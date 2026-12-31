@@ -16,8 +16,7 @@ import {
 import { renderUiIcon } from '../icons/customIcons.ts';
 import {
   escapeHtml,
-  formatProcessLabel,
-  formatRoastLabel,
+  formatCoffeeSubtitleMeta,
   normalizeBagNotes,
   renderBotanicalFlavorMark,
   renderRoastToneBar,
@@ -126,7 +125,7 @@ export function createCoffeePickerDropdown(options: {
       <div class="bt-search-bar">
         <span class="bt-search-bar__icon">${renderUiIcon('search', { size: 18 })}</span>
         <label class="kp-sr-only" for="${searchId}">Search your saved coffees</label>
-        <input id="${searchId}" class="kp-input" type="search" placeholder="Search coffees, roasters, notes..." autocomplete="off" />
+        <input id="${searchId}" class="kp-input" type="search" placeholder="Search coffee, roaster, origin..." autocomplete="off" />
       </div>
 
       <div class="bt-underline-index" role="group" aria-label="Filter saved coffees">
@@ -215,14 +214,14 @@ export function createCoffeePickerDropdown(options: {
 
   const renderPickerRow = (item: CoffeePickerItem): string => {
     const coffee = item.coffee;
-    // BT-065: Always keep Roast & Process on their own guaranteed line so inventory meta never hides them!
-    const roastProcessSpecs = [
-      coffee.roastLevel !== 'unknown' ? formatRoastLabel(coffee.roastLevel) : 'Roast unset',
-      formatProcessLabel(coffee.process) || '',
-    ]
-      .filter(Boolean)
-      .join(' · ');
-    const invMeta = formatBagInventoryMeta(coffee);
+    // BT-150: Rich disambiguating metadata (`Roaster · Origin · Roast · Process · Weight · $Price`, zero 'unknown' tokens)
+    const subtitleMeta = formatCoffeeSubtitleMeta(coffee);
+    const hasRemainingDelta =
+      !coffee.finished &&
+      typeof coffee.remainingG === 'number' &&
+      Number.isFinite(coffee.remainingG) &&
+      coffee.remainingG > 0 &&
+      coffee.remainingG !== coffee.bagWeightG;
     const cleanHint = coffee.finished ? 'Finished' : formatPickerHint(item.hintLabel);
     const isConfirmDel = confirmDeleteId === coffee.id;
     const canManage = Boolean(
@@ -234,10 +233,9 @@ export function createCoffeePickerDropdown(options: {
         <button type="button" class="bt-coffee-option" role="option" aria-selected="${item.isSelected ? 'true' : 'false'}" data-cp-select="${escapeHtml(coffee.id)}">
           ${renderBotanicalFlavorMark(coffee)}
           <span class="bt-coffee-picker__summary">
-            <span class="bt-coffee-picker__roaster">${escapeHtml(coffee.roaster || 'Independent roaster')}</span>
             <span class="bt-coffee-picker__name" style="font-size:1rem;line-height:1.28;">${escapeHtml(coffee.name || 'Untitled coffee')}</span>
-            <span class="bt-coffee-picker__specs">${coffee.roastLevel !== 'unknown' ? renderRoastToneBar(coffee.roastLevel) : ''}<span>${escapeHtml(roastProcessSpecs)}</span></span>
-            ${invMeta ? `<span class="bt-coffee-picker__roaster bt-tnum">${escapeHtml(invMeta)}</span>` : ''}
+            <span class="bt-coffee-picker__specs bt-tnum">${coffee.roastLevel !== 'unknown' ? renderRoastToneBar(coffee.roastLevel) : ''}<span>${escapeHtml(subtitleMeta || 'Saved coffee bag')}</span></span>
+            ${hasRemainingDelta ? `<span class="bt-coffee-picker__roaster bt-tnum">${Math.round(coffee.remainingG!)}g left</span>` : ''}
           </span>
           <span class="bt-coffee-option__meta bt-tnum">
             <span style="${coffee.finished ? 'color:var(--ink-muted);font-weight:600;' : item.isGold ? 'color:var(--accent-support-ink);' : ''}">${escapeHtml(cleanHint)}</span>

@@ -251,6 +251,7 @@ function computeSnapshot(
   elapsedS: number,
   reducedMotion: boolean,
   explicitStepIndex: number | null = null,
+  stepTriggerNonce = 0,
 ): BrewTimerSnapshot {
   const safeTotalS = Math.max(1, plan.totalTimeS);
   const clampedElapsed = Math.max(0, Math.min(safeTotalS, elapsedS));
@@ -305,6 +306,8 @@ function computeSnapshot(
   const extractionEyPct = status === "idle" ? 0 : Math.round(plan.targetEyPct * eyCurve * 10) / 10;
   const tdsPct = status === "idle" ? 0 : Math.round(plan.targetTdsPct * (0.4 + 0.6 * eyCurve) * 100) / 100;
 
+  const isPaused = clampedElapsed > 0 && status === "paused";
+
   return {
     status,
     elapsedS: Math.round(clampedElapsed * 10) / 10,
@@ -333,6 +336,8 @@ function computeSnapshot(
       beanjaminMood: beanjamin.mood,
       beanjaminLine: beanjamin.line,
       reducedMotion,
+      isPaused,
+      stepTriggerNonce,
     },
   };
 }
@@ -354,6 +359,9 @@ export function createBrewTimer(options: {
   let startedAtMs = 0;
   let lastAnnouncedStep = -1;
   let explicitStepIndex: number | null = null;
+  let stepTriggerNonce = 0;
+  let lastTriggeredStepIndex = 0;
+  let completionTriggered = false;
   let intervalHandle: ReturnType<typeof setInterval> | null = null;
 
   const listeners = new Set<(snapshot: BrewTimerSnapshot) => void>();
@@ -363,7 +371,7 @@ export function createBrewTimer(options: {
     return (accumulatedMs + runningMs) / 1000;
   };
 
-  let snapshot = computeSnapshot(plan, status, 0, reducedMotion, explicitStepIndex);
+  let snapshot = computeSnapshot(plan, status, 0, reducedMotion, explicitStepIndex, stepTriggerNonce);
 
   const emit = (): void => {
     for (const listener of listeners) {
@@ -409,17 +417,29 @@ export function createBrewTimer(options: {
     if (elapsedS > 0) {
       explicitStepIndex = null;
     }
+    const clampedElapsed = Math.min(elapsedS, plan.totalTimeS);
     if (status === "running" && elapsedS >= plan.totalTimeS) {
       accumulatedMs = plan.totalTimeS * 1000;
       status = "complete";
       stopLoop();
+      if (!completionTriggered) {
+        completionTriggered = true;
+        stepTriggerNonce += 1;
+      }
+    } else if (status === "running") {
+      const nextStepIdx = resolveActiveStepIndex(plan.steps, clampedElapsed, explicitStepIndex);
+      if (nextStepIdx > lastTriggeredStepIndex) {
+        lastTriggeredStepIndex = nextStepIdx;
+        stepTriggerNonce += 1;
+      }
     }
     snapshot = computeSnapshot(
       plan,
       status,
-      Math.min(elapsedS, plan.totalTimeS),
+      clampedElapsed,
       reducedMotion,
       explicitStepIndex,
+      stepTriggerNonce,
     );
     announceStepIfChanged(snapshot);
     emit();
@@ -445,7 +465,9 @@ export function createBrewTimer(options: {
       startedAtMs = 0;
       lastAnnouncedStep = -1;
       explicitStepIndex = null;
-      snapshot = computeSnapshot(plan, status, 0, reducedMotion, explicitStepIndex);
+      lastTriggeredStepIndex = 0;
+      completionTriggered = false;
+      snapshot = computeSnapshot(plan, status, 0, reducedMotion, explicitStepIndex, stepTriggerNonce);
       emit();
     },
     start(): void {
@@ -454,10 +476,13 @@ export function createBrewTimer(options: {
         accumulatedMs = 0;
         lastAnnouncedStep = -1;
         explicitStepIndex = null;
+        lastTriggeredStepIndex = 0;
+        completionTriggered = false;
       }
       options.audio?.playCue("click");
       status = "running";
       startedAtMs = nowFn();
+      stepTriggerNonce += 1;
       startLoop();
       tick(startedAtMs);
     },
@@ -475,6 +500,7 @@ export function createBrewTimer(options: {
       options.audio?.playCue("click");
       status = "running";
       startedAtMs = nowFn();
+      stepTriggerNonce += 1;
       startLoop();
       tick(startedAtMs);
     },
@@ -494,6 +520,8 @@ export function createBrewTimer(options: {
         accumulatedMs = plan.totalTimeS * 1000;
         explicitStepIndex = null;
         status = "complete";
+        completionTriggered = true;
+        stepTriggerNonce += 1;
         stopLoop();
         tick(nowFn());
         return;
@@ -501,6 +529,8 @@ export function createBrewTimer(options: {
       const targetStep = plan.steps[nextIdx]!;
       accumulatedMs = targetStep.startTimeS * 1000;
       explicitStepIndex = targetStep.startTimeS <= 0 ? nextIdx : null;
+      lastTriggeredStepIndex = nextIdx;
+      stepTriggerNonce += 1;
       startedAtMs = nowFn();
       if (status === "idle") {
         status = "paused";
@@ -513,6 +543,8 @@ export function createBrewTimer(options: {
       const targetStep = plan.steps[prevIdx]!;
       accumulatedMs = targetStep.startTimeS * 1000;
       explicitStepIndex = targetStep.startTimeS <= 0 ? prevIdx : null;
+      lastTriggeredStepIndex = prevIdx;
+      completionTriggered = false;
       startedAtMs = nowFn();
       if (status === "complete") {
         status = "paused";
@@ -527,7 +559,9 @@ export function createBrewTimer(options: {
       startedAtMs = 0;
       lastAnnouncedStep = -1;
       explicitStepIndex = null;
-      snapshot = computeSnapshot(plan, status, 0, reducedMotion, explicitStepIndex);
+      lastTriggeredStepIndex = 0;
+      completionTriggered = false;
+      snapshot = computeSnapshot(plan, status, 0, reducedMotion, explicitStepIndex, stepTriggerNonce);
       emit();
     },
     tick,

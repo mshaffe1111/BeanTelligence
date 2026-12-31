@@ -44,9 +44,9 @@ function makeCoffee(overrides: Partial<CoffeeBag> = {}): CoffeeBag {
   };
 }
 
-describe('Universal Gear Catalog (15 Brewers, 4 Techniques, 29 Calibrated Grinders)', () => {
-  it('defines all 15 canonical brew methods with physically valid bounds', () => {
-    expect(BREW_METHOD_LIST).toHaveLength(15);
+describe('Universal Gear Catalog (25 Brewers, 14 Techniques, 29 Calibrated Grinders)', () => {
+  it('defines all 25 canonical brew methods with physically valid bounds', () => {
+    expect(BREW_METHOD_LIST).toHaveLength(25);
     for (const id of ALL_BREW_METHOD_IDS) {
       const m = BREW_METHODS[id];
       expect(m).toBeDefined();
@@ -85,11 +85,15 @@ describe('Universal Gear Catalog (15 Brewers, 4 Techniques, 29 Calibrated Grinde
     expect(formatBrewDuration(BREW_METHODS.cold.defaultBrewTimeS)).toBe('15h');
   });
 
-  it('defines all 4 techniques and valid method compatibility matrices', () => {
-    expect(BREW_TECHNIQUE_LIST).toHaveLength(4);
+  it('defines all 14 techniques and valid method compatibility matrices', () => {
+    expect(BREW_TECHNIQUE_LIST).toHaveLength(14);
     expect(techniquesForMethod('v60').map((t) => t.id)).toEqual([
       'standard',
+      'hoffmann',
       'pulse',
+      'hedrick_121',
+      'rao_two_pour',
+      'osmotic_flow',
       'flash',
       'iceafter',
     ]);
@@ -159,7 +163,7 @@ describe('Universal Gear Catalog (15 Brewers, 4 Techniques, 29 Calibrated Grinde
 });
 
 describe('Peer-Reviewed Coffee Physics Engine Invariants', () => {
-  it('synthesizes distinct, valid, zero-NaN recipes across ALL 15 brew methods x 4 techniques', () => {
+  it('synthesizes distinct, valid, zero-NaN recipes across ALL 25 brew methods x 14 techniques', () => {
     const coffee = makeCoffee();
     const seenFirstStepLabels = new Set<string>();
 
@@ -202,7 +206,7 @@ describe('Peer-Reviewed Coffee Physics Engine Invariants', () => {
       }
     }
 
-    expect(seenFirstStepLabels.size).toBe(15);
+    expect(seenFirstStepLabels.size).toBe(25);
   });
 
   it('strictly separates Liang (2021) immersion total-water EY from Gagné percolation beverage-weight EY + brixToTds', () => {

@@ -143,7 +143,7 @@ export function preloadKettleModel(url = resolveKettleModelUrl()): Promise<void>
   return cachedKettlePromise.then(() => undefined);
 }
 
-/** Soft curling sunlit steam cloud texture (crisp against luminous `#F9F7F3` cyclorama). */
+/** Soft curling sunlit steam cloud texture (shimmers crisply against the honed dark-slate café arch!). */
 function createSteamWispTexture(): Texture | null {
   if (typeof document === 'undefined') {
     return null;
@@ -157,9 +157,9 @@ function createSteamWispTexture(): Texture | null {
 
   const half = size * 0.5;
   const grad = ctx.createRadialGradient(half, half, 2, half, half, half);
-  grad.addColorStop(0, 'rgba(218, 210, 200, 0.44)');
-  grad.addColorStop(0.45, 'rgba(230, 224, 216, 0.22)');
-  grad.addColorStop(0.78, 'rgba(242, 238, 232, 0.06)');
+  grad.addColorStop(0, 'rgba(255, 250, 242, 0.58)');
+  grad.addColorStop(0.42, 'rgba(252, 246, 236, 0.30)');
+  grad.addColorStop(0.76, 'rgba(248, 244, 236, 0.09)');
   grad.addColorStop(1, 'rgba(246, 243, 236, 0)');
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, size, size);

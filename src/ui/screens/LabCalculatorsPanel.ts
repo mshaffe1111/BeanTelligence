@@ -218,8 +218,8 @@ export function createLabCalculatorsPanel(actions?: UiActions): LabSubPanelContr
       <div class="bt-lab-bezel">
         <div class="bt-lab-bezel__head">
           <div class="bt-lab-bezel__titles">
-            <span class="bt-lab-kicker">CALCULATOR 01 &middot; CONSERVATION OF MASS</span>
-            <h2 class="bt-lab-bezel__title">Yield, Bypass &amp; Flash-Iced</h2>
+            <span class="bt-lab-kicker">RATIO &amp; BYPASS MIXER</span>
+            <h2 class="bt-lab-bezel__title" data-c1-title="1">Brew Ratio &amp; Cup Yield</h2>
           </div>
           <div class="bt-lab-mode-switch bt-lab-mode-switch--3" role="group" aria-label="Yield calculator mode">
             <button type="button" class="bt-lab-mode-btn" data-c1-mode="yield" aria-pressed="true">Yield</button>
@@ -335,8 +335,8 @@ export function createLabCalculatorsPanel(actions?: UiActions): LabSubPanelContr
       <div class="bt-lab-bezel">
         <div class="bt-lab-bezel__head">
           <div class="bt-lab-bezel__titles">
-            <span class="bt-lab-kicker">CALCULATOR 02 &middot; OPTICAL REFRACTOMETRY</span>
-            <h2 class="bt-lab-bezel__title">TDS% / Brix &harr; EY% Solver</h2>
+            <span class="bt-lab-kicker">STRENGTH &amp; EXTRACTION</span>
+            <h2 class="bt-lab-bezel__title">TDS% / Brix &harr; Extraction Yield</h2>
           </div>
           <div class="bt-lab-mode-switch" role="group" aria-label="Refractometer direction">
             <button type="button" class="bt-lab-mode-btn" data-c2-dir="tds_to_ey" aria-pressed="true">TDS &rarr; EY%</button>
@@ -420,8 +420,8 @@ export function createLabCalculatorsPanel(actions?: UiActions): LabSubPanelContr
       <div class="bt-lab-bezel">
         <div class="bt-lab-bezel__head">
           <div class="bt-lab-bezel__titles">
-            <span class="bt-lab-kicker">CALCULATOR 03 &middot; BATEMAN PHARMACOKINETICS</span>
-            <h2 class="bt-lab-bezel__title">24h Caffeine &amp; Bedtime Cutoff</h2>
+            <span class="bt-lab-kicker">CAFFEINE &middot; 24-HOUR SLEEP FORECAST</span>
+            <h2 class="bt-lab-bezel__title">Will This Keep Me Awake Tonight?</h2>
           </div>
           <div class="bt-lab-mode-switch" role="group" aria-label="Sleep sensitivity threshold">
             <button type="button" class="bt-lab-mode-btn" data-c3-thresh="35" aria-pressed="true">Careful 35mg</button>
@@ -461,8 +461,8 @@ export function createLabCalculatorsPanel(actions?: UiActions): LabSubPanelContr
       <div class="bt-lab-bezel">
         <div class="bt-lab-bezel__head">
           <div class="bt-lab-bezel__titles">
-            <span class="bt-lab-kicker">CALCULATOR 04 &middot; BAG ECONOMICS &amp; BURN-DOWN</span>
-            <h2 class="bt-lab-bezel__title">2-Bag Value Comparator</h2>
+            <span class="bt-lab-kicker">CUP VALUE &amp; FRESHNESS</span>
+            <h2 class="bt-lab-bezel__title">Compare Two Coffee Bags</h2>
           </div>
         </div>
         <div data-c4-svg="1"></div>
@@ -522,8 +522,8 @@ export function createLabCalculatorsPanel(actions?: UiActions): LabSubPanelContr
       <div class="bt-lab-bezel">
         <div class="bt-lab-bezel__head">
           <div class="bt-lab-bezel__titles">
-            <span class="bt-lab-kicker">CALCULATOR 05 &middot; IUPAC STOICHIOMETRY</span>
-            <h2 class="bt-lab-bezel__title">GH / KH Water Mineral Lab</h2>
+            <span class="bt-lab-kicker">WATER MINERALS &middot; IUPAC GH/KH</span>
+            <h2 class="bt-lab-bezel__title">Recipe Water &amp; Tap/RO Mixer</h2>
           </div>
           <div class="bt-lab-mode-switch" role="group" aria-label="Water builder mode">
             <button type="button" class="bt-lab-mode-btn" data-c5-mode="remin" aria-pressed="true">RO Remineralize</button>
@@ -612,8 +612,8 @@ export function createLabCalculatorsPanel(actions?: UiActions): LabSubPanelContr
       <div class="bt-lab-bezel">
         <div class="bt-lab-bezel__head">
           <div class="bt-lab-bezel__titles">
-            <span class="bt-lab-kicker">CALCULATOR 06 &middot; 29 CALIBRATED GRINDERS</span>
-            <h2 class="bt-lab-bezel__title">Dual-Rotary Grinder Translator</h2>
+            <span class="bt-lab-kicker">GRINDER CONVERTER &middot; 29 GRINDERS</span>
+            <h2 class="bt-lab-bezel__title">Match Any Grinder Setting</h2>
           </div>
           <button type="button" class="bt-lab-swap-btn" data-c6-swap="1" title="Swap Grinder A and Grinder B">Swap A &harr; B</button>
         </div>
@@ -651,25 +651,41 @@ export function createLabCalculatorsPanel(actions?: UiActions): LabSubPanelContr
     id: 'bt-c1-method-pick',
     label: 'Brew Method',
     placeholder: 'Hario V60',
-    searchPlaceholder: 'Search 14 brew methods...',
+    searchPlaceholder: 'Search 25 brew methods...',
     allowCustom: false,
     groups: [
       {
-        heading: 'Percolation & Pour-Over',
+        heading: 'Modern Specialty & Pour-Over',
         options: [
           { value: 'Hario V60', hint: 'Percolation · L_ret 2.1 g/g' },
+          { value: 'Orea V4', hint: 'Flat-Bottom · L_ret 2.0 g/g' },
+          { value: 'Origami Dripper', hint: 'Cone / Wave · L_ret 2.1 g/g' },
+          { value: 'April Brewer', hint: 'Flat-Bottom · L_ret 2.0 g/g' },
+          { value: 'Fellow Stagg [X]', hint: 'Insulated Flat · L_ret 2.0 g/g' },
+          { value: 'Cafec Deep 27', hint: '27° Micro-Dose · L_ret 2.0 g/g' },
+          { value: 'Timemore B75', hint: 'Fast Flat-Bottom · L_ret 2.0 g/g' },
+          { value: 'Ceado Hoop', hint: 'Zero-Bypass Radial · L_ret 2.0 g/g' },
           { value: 'Kalita Wave', hint: 'Percolation · L_ret 2.1 g/g' },
           { value: 'Chemex', hint: 'Percolation · L_ret 2.1 g/g' },
+          { value: 'xBloom Studio', hint: 'Automated Precision · L_ret 2.0 g/g' },
+          { value: 'Fellow Aiden', hint: 'Precision Batch · L_ret 1.9 g/g' },
           { value: 'Auto-Drip', hint: 'Percolation · L_ret 1.8 g/g' },
+        ],
+      },
+      {
+        heading: 'Espresso, Lever & Pressure',
+        options: [
           { value: 'Espresso', hint: 'Beverage Ratio · 9-Bar' },
+          { value: 'Flair 58 Lever', hint: 'Direct Manual Lever · 6–9 Bar' },
           { value: 'Moka Pot', hint: 'Boiler Delivery ~75%' },
           { value: 'Turkish Cezve', hint: 'Boil-off + Grounds' },
           { value: 'Vietnamese Phin', hint: 'Percolation Concentrate' },
         ],
       },
       {
-        heading: 'Full Immersion & Hybrid (Liang Eq. 4)',
+        heading: 'Full Immersion & Zero-Bypass Hybrid (Liang Eq. 4)',
         options: [
+          { value: 'NextLevel Pulsar', hint: 'Zero-Bypass Valve · L_ret 2.0 g/g' },
           { value: 'French Press', hint: 'Immersion · Liang Total-Water' },
           { value: 'Clever Dripper', hint: 'Immersion · Liang Total-Water' },
           { value: 'Hario Switch', hint: 'Immersion · Liang Total-Water' },
@@ -687,13 +703,24 @@ export function createLabCalculatorsPanel(actions?: UiActions): LabSubPanelContr
   });
   const methodEntries: Array<[string, BrewMethodId]> = [
     ['Hario V60', 'v60'],
+    ['Orea V4', 'orea_v4'],
+    ['Origami Dripper', 'origami'],
+    ['April Brewer', 'april'],
+    ['Fellow Stagg [X]', 'fellow_stagg_x'],
+    ['Cafec Deep 27', 'cafec_deep_27'],
+    ['Timemore B75', 'timemore_b75'],
+    ['Ceado Hoop', 'ceado_hoop'],
     ['Kalita Wave', 'kalita'],
     ['Chemex', 'chemex'],
+    ['xBloom Studio', 'xbloom'],
+    ['Fellow Aiden', 'fellow_aiden'],
     ['Auto-Drip', 'drip'],
     ['Espresso', 'espresso'],
+    ['Flair 58 Lever', 'flair_58'],
     ['Moka Pot', 'moka'],
     ['Turkish Cezve', 'turkish'],
     ['Vietnamese Phin', 'phin'],
+    ['NextLevel Pulsar', 'nextlevel_pulsar'],
     ['French Press', 'press'],
     ['Clever Dripper', 'clever'],
     ['Hario Switch', 'switch'],
@@ -793,6 +820,15 @@ export function createLabCalculatorsPanel(actions?: UiActions): LabSubPanelContr
 
   // ---- Renderers for all 6 Calculators ----
   const renderCalc1 = (): void => {
+    const c1TitleEl = root.querySelector('[data-c1-title]') as HTMLElement | null;
+    if (c1TitleEl) {
+      c1TitleEl.textContent =
+        c1Mode === 'bypass'
+          ? 'Dilute Strong Concentrate (Bypass Mixer)'
+          : c1Mode === 'iced'
+            ? 'Japanese Flash-Iced Brewer'
+            : 'Brew Ratio & Cup Yield';
+    }
     root.querySelectorAll<HTMLElement>('[data-c1-mode]').forEach((b) => {
       b.setAttribute('aria-pressed', b.dataset.c1Mode === c1Mode ? 'true' : 'false');
     });

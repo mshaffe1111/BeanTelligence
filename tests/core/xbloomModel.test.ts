@@ -84,8 +84,8 @@ const SAMPLE_COFFEE: CoffeeBag = {
 };
 
 describe('xBloom Recipe Synthesis, Safety Locks & Bidirectional Import', () => {
-  it('includes xbloom as the 15th canonical brewer in ALL_BREW_METHOD_IDS while synthesizing integer-exact xBloom cards', () => {
-    expect(ALL_BREW_METHOD_IDS).toHaveLength(15);
+  it('includes xbloom and all 25 canonical brewers in ALL_BREW_METHOD_IDS while synthesizing integer-exact xBloom cards', () => {
+    expect(ALL_BREW_METHOD_IDS).toHaveLength(25);
     expect(ALL_BREW_METHOD_IDS).toContain('xbloom');
     expect(XBLOOM_GATT_UUIDS.service).toBe(
       '0000e0ff-3c17-d293-8e48-14fe2e4da212',
@@ -508,7 +508,7 @@ describe('xBloom Recipe Synthesis, Safety Locks & Bidirectional Import', () => {
   });
 
   it('S10-WP2: buildBrewRecipeFromXBloomCard bridges RT Samo blooms, thermal step-downs, Flash-Iced carafe ice, and Omni Step + RPM into NaN-free BrewRecipes', () => {
-    expect(ALL_BREW_METHOD_IDS).toHaveLength(15);
+    expect(ALL_BREW_METHOD_IDS).toHaveLength(25);
 
     // 1. Standard Studio card: Omni Step 48 · 90 RPM + Center/Circular/Spiral + shaker agitation + exact step durations
     const dakImport = parseXBloomCardToCoffeeAndRecipe({
@@ -615,6 +615,9 @@ describe('xBloom Recipe Synthesis, Safety Locks & Bidirectional Import', () => {
     expect(xbSpec.supportsTechniques).toEqual([
       'standard',
       'pulse',
+      'hoffmann',
+      'april_50_50',
+      'osmotic_flow',
       'flash',
       'iceafter',
     ]);

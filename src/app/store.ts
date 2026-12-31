@@ -1,9 +1,10 @@
-import { getMethodWaterBounds, getWaterProfile } from "../core/index.ts";
+import { BREW_METHODS, getMethodWaterBounds, getWaterProfile } from "../core/index.ts";
 import type {
   AiCoffeeParseResult,
   BrewMethodId,
   BrewRecipe,
   BrewTechniqueId,
+  CustomPourPulseInput,
   DialInAdvice,
   DialInSymptomId,
   ExperienceLevel,
@@ -72,6 +73,7 @@ export interface AppState {
   readonly hardwareUi: HardwareUiRuntimeState;
   readonly workspace: SavedWorkspaceSnapshot;
   readonly activeCoffeeId: string | null;
+  readonly editingCoffeeId: string | null;
   readonly activeMethodId: BrewMethodId;
   readonly activeTechniqueId: BrewTechniqueId;
   readonly activeGrinderId: string;
@@ -86,6 +88,7 @@ export interface AppState {
   readonly ratioLocked: boolean;
   readonly pulse46: Pulse46Options;
   readonly iceSharePct: number;
+  readonly customPourPulses: readonly CustomPourPulseInput[] | null;
   readonly activeRecipe: BrewRecipe | null;
   readonly aiGeneratedPrompt: string;
   readonly aiParseResult: AiCoffeeParseResult | null;
@@ -108,10 +111,18 @@ export interface AppStore<T extends object> {
 }
 
 /**
- * Clamps water/yield grams against the canonical Core bounds for `methodId` (BT-047)
- * so Espresso (`36 g`, `[18..90]`) never gets clamped up to filter water (`250 g`).
+ * Clamps water/yield grams against the canonical Core bounds for `(methodId, techniqueId)` (BT-047 & BT-144)
+ * so Espresso (`36 g`, `[18..90]`) and Fellow Prismo concentrate (`58 g`, `[35..90]`) never clamp up to filter water.
  */
-export function clampMethodWaterG(methodId: BrewMethodId, waterG: number): number {
+export function clampMethodWaterG(
+  methodId: BrewMethodId,
+  waterG: number,
+  techniqueId?: BrewTechniqueId,
+): number {
+  if (methodId === "aeropress" && techniqueId === "aeropress_prismo") {
+    if (!Number.isFinite(waterG)) return 58;
+    return Math.max(35, Math.min(90, Math.round(waterG)));
+  }
   const bounds = getMethodWaterBounds(methodId);
   if (!Number.isFinite(waterG)) return bounds.defaultG;
   return Math.max(bounds.minG, Math.min(bounds.maxG, Math.round(waterG)));
@@ -119,6 +130,7 @@ export function clampMethodWaterG(methodId: BrewMethodId, waterG: number): numbe
 
 export function createInitialAppState(params: {
   route: AppRoute;
+  editingCoffeeId?: string | null;
   persistence: PersistenceHealth;
   bleSupported: boolean;
   nfcSupported?: boolean;
@@ -145,12 +157,27 @@ export function createInitialAppState(params: {
 
   // BT-047: Resolve activeMethodId FIRST and accept persisted water >= 15g clamped to Core bounds
   const activeMethodId: BrewMethodId = session.activeMethodId ?? params.timer.scene3d.methodId;
-  const methodDefaultWaterG = getMethodWaterBounds(activeMethodId).defaultG;
+  const activeMethodSpec = BREW_METHODS[activeMethodId];
+  const candidateTechniqueId: BrewTechniqueId =
+    session.activeTechniqueId ?? params.timer.scene3d.techniqueId;
+  const activeTechniqueId: BrewTechniqueId = activeMethodSpec?.supportsTechniques.includes(
+    candidateTechniqueId,
+  )
+    ? candidateTechniqueId
+    : "standard";
+  const methodDefaultWaterG =
+    activeMethodId === "aeropress" && activeTechniqueId === "aeropress_prismo"
+      ? 58
+      : getMethodWaterBounds(activeMethodId).defaultG;
   const targetWaterG =
     typeof session.targetWaterG === "number" &&
     Number.isFinite(session.targetWaterG) &&
     session.targetWaterG >= 15
-      ? clampMethodWaterG(activeMethodId, session.targetWaterG)
+      ? activeMethodId === "aeropress" &&
+        activeTechniqueId === "aeropress_prismo" &&
+        session.targetWaterG > 90
+        ? 58
+        : clampMethodWaterG(activeMethodId, session.targetWaterG, activeTechniqueId)
       : methodDefaultWaterG;
 
   const rawBle = params.workspace.prefs.gear.ble;
@@ -177,6 +204,16 @@ export function createInitialAppState(params: {
             params.workspace.prefs.gear.grinderKey !== "xbloom-omni"
           ? params.workspace.prefs.gear.grinderKey
           : "comandante-c40";
+
+  const resolvedEditingCoffee =
+    params.route === "entry" && params.editingCoffeeId
+      ? params.workspace.coffees.find(
+          (c) =>
+            c.id === params.editingCoffeeId ||
+            c.coffeeId === params.editingCoffeeId ||
+            Boolean(c.legacyCoffeeIds?.includes(params.editingCoffeeId!)),
+        )
+      : undefined;
 
   return {
     route: params.route,
@@ -222,8 +259,9 @@ export function createInitialAppState(params: {
     },
     workspace: params.workspace,
     activeCoffeeId: firstCoffee?.id ?? null,
+    editingCoffeeId: resolvedEditingCoffee?.id ?? null,
     activeMethodId,
-    activeTechniqueId: session.activeTechniqueId ?? params.timer.scene3d.techniqueId,
+    activeTechniqueId,
     activeGrinderId,
     lastStandaloneGrinderId: candidateStandalone,
     activeFilterMedium: session.activeFilterMedium ?? null,
@@ -236,6 +274,7 @@ export function createInitialAppState(params: {
     ratioLocked: session.ratioLocked ?? true,
     pulse46: { balance: "balanced", strength: "medium" },
     iceSharePct: 40,
+    customPourPulses: null,
     activeRecipe: null,
     aiGeneratedPrompt: "",
     aiParseResult: null,

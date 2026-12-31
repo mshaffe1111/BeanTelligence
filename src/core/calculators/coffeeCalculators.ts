@@ -201,6 +201,16 @@ const YIELD_RETENTION_BANDS: Record<
   moka: { r: 1.5, lo: 1.2, hi: 1.8, defaultTds: 3.6 },
   turkish: { r: 0.0, lo: 0.0, hi: 0.0, defaultTds: 2.4 },
   xbloom: { r: 2.0, lo: 1.7, hi: 2.4, defaultTds: 1.35 },
+  orea_v4: { r: 1.95, lo: 1.7, hi: 2.3, defaultTds: 1.36 },
+  origami: { r: 1.95, lo: 1.7, hi: 2.35, defaultTds: 1.35 },
+  april: { r: 2.0, lo: 1.75, hi: 2.35, defaultTds: 1.32 },
+  fellow_stagg_x: { r: 2.0, lo: 1.75, hi: 2.4, defaultTds: 1.36 },
+  cafec_deep_27: { r: 1.9, lo: 1.65, hi: 2.25, defaultTds: 1.38 },
+  timemore_b75: { r: 1.95, lo: 1.7, hi: 2.3, defaultTds: 1.35 },
+  nextlevel_pulsar: { r: 1.9, lo: 1.65, hi: 2.25, defaultTds: 1.34 },
+  ceado_hoop: { r: 1.95, lo: 1.7, hi: 2.3, defaultTds: 1.34 },
+  fellow_aiden: { r: 2.0, lo: 1.75, hi: 2.4, defaultTds: 1.36 },
+  flair_58: { r: 1.2, lo: 1.0, hi: 1.5, defaultTds: 9.2 },
 };
 
 /**
@@ -244,14 +254,18 @@ export function solveBrewRatioAndYield(
     safeMethodId === 'switch' ||
     safeMethodId === 'cold';
   const isHybrid =
-    safeMethodId === 'aeropress' || safeMethodId === 'siphon';
+    safeMethodId === 'aeropress' ||
+    safeMethodId === 'siphon' ||
+    safeMethodId === 'nextlevel_pulsar';
+  const isEspressoMethod =
+    safeMethodId === 'espresso' || safeMethodId === 'flair_58';
 
   const basis: BrewRatioAndYieldResult['accountingBasis'] =
     safeMethodId === 'moka'
       ? 'moka_boiler_fraction'
       : safeMethodId === 'turkish'
         ? 'turkish_boil_balance'
-        : safeMethodId === 'espresso'
+        : isEspressoMethod
           ? 'espresso_beverage_ratio'
           : isFullImmersion
             ? 'liang_full_immersion'
@@ -270,7 +284,7 @@ export function solveBrewRatioAndYield(
     let solvedWaterRatio: number;
     let hybridRange: [number, number] | undefined;
 
-    if (safeMethodId === 'espresso') {
+    if (isEspressoMethod) {
       const bevRatio = eFrac / tFrac;
       const expectedBevG = doseG * bevRatio;
       const waterChargedG = expectedBevG * (1 - tFrac) + r * doseG;
@@ -451,9 +465,11 @@ export function solveBrewRatioAndYield(
   // Mode 2: Inverse (`cup_to_water` — Desired Cup Size + Ratio -> Required Coffee Dose & Water to Pour)
   const desiredBev = isFinitePositive(input.desiredBeverageG)
     ? clamp(input.desiredBeverageG, 5, 100000)
-    : safeMethodId === 'espresso'
-      ? 36
-      : 250;
+    : safeMethodId === 'flair_58'
+      ? 40
+      : safeMethodId === 'espresso'
+        ? 36
+        : 250;
   const ratio = isFinitePositive(input.ratio)
     ? clamp(input.ratio, 0.5, 100)
     : spec.defaultRatio;
@@ -507,12 +523,12 @@ export function solveBrewRatioAndYield(
     };
   }
 
-  if (safeMethodId === 'espresso') {
+  if (isEspressoMethod) {
     const doseG = desiredBev / ratio;
     const waterG = desiredBev * (1 - tFrac) + r * doseG;
     return {
       ok: true,
-      methodId: 'espresso',
+      methodId: safeMethodId,
       accountingBasis: basis,
       doseG: round1(doseG),
       waterPouredG: round1(waterG),

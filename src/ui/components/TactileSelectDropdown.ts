@@ -102,9 +102,9 @@ export function createTactileSelectDropdown(
     <div class="bt-tactile-select__backdrop kp-hidden" data-tsel-backdrop="1" aria-hidden="true"></div>
 
     <div class="bt-tactile-select__popover kp-hidden" role="dialog" aria-modal="true" aria-label="${escapeHtml(opts.label)}" data-tsel-panel="1">
-      <div class="bt-row bt-row--between">
+      <div class="bt-tactile-select__head">
         <strong class="bt-tactile-select__title">${escapeHtml(opts.label)}</strong>
-        <div class="bt-row" style="gap:4px;">
+        <div class="bt-tactile-select__head-actions">
           <button type="button" class="bt-quiet-link kp-hidden" data-tsel-clear="1">Clear</button>
           <button type="button" class="bt-icon-action" data-tsel-close="1" aria-label="Close ${escapeHtml(opts.label)}">
             ${renderUiIcon('close', { size: 18 })}
@@ -135,6 +135,18 @@ export function createTactileSelectDropdown(
     return selected.some((s) => foldDiacritics(s) === low);
   };
 
+  const labelForValue = (val: string): string => {
+    const low = foldDiacritics(val);
+    for (const grp of groups) {
+      for (const opt of grp.options) {
+        if (foldDiacritics(opt.value) === low) {
+          return opt.label || opt.value;
+        }
+      }
+    }
+    return val;
+  };
+
   const renderTrigger = (): void => {
     clearBtn.classList.toggle('kp-hidden', selected.length === 0);
     if (opts.compactTrigger && opts.triggerLabelOverride) {
@@ -145,11 +157,13 @@ export function createTactileSelectDropdown(
     if (selected.length === 0) {
       valueEl.textContent = opts.placeholder;
       triggerBtn.classList.remove('has-value');
-    } else if (opts.multi && selected.length > 2) {
-      valueEl.textContent = `${selected.slice(0, 2).join(', ')} (+${selected.length - 2})`;
-      triggerBtn.classList.add('has-value');
     } else {
-      valueEl.textContent = selected.join(', ');
+      const displayLabels = selected.map(labelForValue);
+      if (opts.multi && displayLabels.length > 2) {
+        valueEl.textContent = `${displayLabels.slice(0, 2).join(', ')} (+${displayLabels.length - 2})`;
+      } else {
+        valueEl.textContent = displayLabels.join(', ');
+      }
       triggerBtn.classList.add('has-value');
     }
   };
@@ -349,6 +363,7 @@ export function createTactileSelectDropdown(
     element: root,
     setGroups(nextGroups: readonly TactileSelectGroup[]): void {
       groups = nextGroups;
+      renderTrigger();
       if (isOpen) renderList();
     },
     setSelected(values: readonly string[]): void {

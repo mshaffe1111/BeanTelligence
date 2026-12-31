@@ -18,12 +18,28 @@ import type {
   Scene3DState as CoreScene3DState,
 } from '../core/contracts.ts';
 
-/** All 15 sculpted 3D brew methods (14 classic brewers + live `xbloom` Studio tower). */
-export type BrewMethodId = CoreBrewMethodId | 'xbloom';
+/** All 25 sculpted 3D brew methods (14 classic + live `xbloom` + 10 modern specialty brewers). */
+export type BrewMethodId =
+  | CoreBrewMethodId
+  | 'xbloom'
+  | 'orea_v4'
+  | 'origami'
+  | 'april'
+  | 'fellow_stagg_x'
+  | 'cafec_deep_27'
+  | 'timemore_b75'
+  | 'nextlevel_pulsar'
+  | 'ceado_hoop'
+  | 'fellow_aiden'
+  | 'flair_58';
 
-/** Typed 3D stage state contract supporting all 15 canonical brew methods including `'xbloom'`. */
+/** Typed 3D stage state contract supporting all 25 canonical brew methods and expressive Beanjamin triggers. */
 export type Scene3DState = Omit<CoreScene3DState, 'methodId'> & {
   readonly methodId: BrewMethodId;
+  /** True when brew timer is paused or drawdown stalled (triggers Beanjamin empathetic head-tilt). */
+  readonly isPaused?: boolean;
+  /** Increments on Start Pour or brew step advance (triggers Beanjamin Pixar celebration hop). */
+  readonly stepTriggerNonce?: number;
 };
 
 export type {

@@ -201,13 +201,13 @@ describe('BT-027 & BT-028 — Zero Step-Skip, Exact Pour Sums, Turkish Alignment
           expect(step.endTimeS).toBeGreaterThan(step.startTimeS);
         }
 
-        // BT-028: Pour step water sums match hotWaterG (or expectedYieldG on Espresso) to 0.00g!
-        const sumPourG = Math.round(
-          rec.steps.reduce((acc, s) => acc + s.pourWaterG, 0) * 10,
-        ) / 10;
+        // BT-028 & BT-145B: Integer pour step water sums match Math.round(hotWaterG) (or expectedYieldG on Espresso) with 0g drift!
+        const sumPourG = rec.steps.reduce((acc, s) => acc + s.pourWaterG, 0);
         const expectedPourTotal =
-          methodId === 'espresso' ? rec.expectedYieldG : rec.hotWaterG;
-        expect(sumPourG).toBeCloseTo(expectedPourTotal, 1);
+          methodId === 'espresso' || methodId === 'flair_58'
+            ? rec.expectedYieldG
+            : rec.hotWaterG;
+        expect(sumPourG).toBe(Math.round(expectedPourTotal));
       }
     }
 

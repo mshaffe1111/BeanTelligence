@@ -64,6 +64,11 @@
   color: var(--ink-white);
   font-weight: 700;
   box-shadow: 0 4px 0 var(--lip-hero), 0 8px 18px rgba(142, 47, 18, 0.22);
+  --ico-porcelain: #fffaf0;
+  --ico-brass: #ffd778;
+  --ico-terracotta: #7f2109;
+  --ico-coffee: #5c1e0b;
+  --ico-sage: #b3ebd0;
 }
 
 .bt-btn--terracotta:hover:not(:disabled),
@@ -91,6 +96,10 @@
   color: var(--ink-white);
   font-weight: 700;
   box-shadow: 0 4px 0 var(--lip-support), 0 8px 16px rgba(17, 58, 37, 0.22);
+  --ico-porcelain: #fffaf0;
+  --ico-brass: #f5be4f;
+  --ico-terracotta: #ff8e66;
+  --ico-sage: #b3ebd0;
 }
 
 .bt-btn--jade:hover:not(:disabled),

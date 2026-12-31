@@ -27,6 +27,7 @@ import type {
   BrewTechniqueId,
   Co2FreshnessStage,
   CoffeeBag,
+  CustomPourPulseInput,
   ExperienceLevel,
   FilterMedium,
   ImmersionEyBasis,
@@ -38,6 +39,7 @@ import type {
   Pulse46Options,
   RecipeReason,
   TastingRecord,
+  TempUnit,
   UserGrinderCalibration,
   WaterProfile,
   WaterProfileKey,
@@ -54,7 +56,10 @@ import {
   predictOmniOpticalD50Um,
 } from '../gear/grinders';
 import { getBrewMethod, isSupportedBrewMethodId } from '../gear/methods';
-import { isTechniqueCompatible } from '../gear/techniques';
+import {
+  BREW_TECHNIQUES,
+  isTechniqueCompatible,
+} from '../gear/techniques';
 import {
   classifyElevationMeters,
   normalizeCoffeeIdentityKey,
@@ -179,9 +184,27 @@ function getMethodMinTempF(methodId: BrewMethodId): number {
       return 188;
     case 'turkish':
       return 186;
+    case 'flair_58':
+      return 185;
     default:
       return 185;
   }
+}
+
+/**
+ * Plain-English tactile kitchen grind analogy (`BT-137`) so a brand-new coffee lover
+ * at 6:45 AM immediately knows how their grounds should look and feel between their fingers.
+ */
+export function describeGrindKitchenTexture(microns: number): string {
+  const um = Number.isFinite(microns) ? clamp(microns, 80, 1600) : 660;
+  if (um < 205) return 'Powder-fine, like powdered sugar';
+  if (um < 310) return 'Extra-fine, like fine espresso sugar';
+  if (um < 430) return 'Fine, like caster baking sugar';
+  if (um < 710) return 'Medium-fine, like table salt';
+  if (um < 835) return 'Medium, like granulated white sugar';
+  if (um < 980) return 'Medium-coarse, like rough beach sand';
+  if (um < 1120) return 'Coarse, like kosher salt flakes';
+  return 'Extra-coarse, like cracked sea salt';
 }
 
 // ---------------------------------------------------------------------------
@@ -601,7 +624,7 @@ export function computeExtractionYield(
   const waterG = Math.max(1, Number.isFinite(input.waterG) ? input.waterG : method.defaultWaterG);
   const tdsPct = Math.max(0, Number.isFinite(input.tdsPct) ? input.tdsPct : 0);
 
-  const isEspresso = safeMethodId === 'espresso';
+  const isEspresso = safeMethodId === 'espresso' || safeMethodId === 'flair_58';
   const expectedBeverageOutG = isEspresso
     ? Number((input.beverageOutG ?? waterG).toFixed(1))
     : Number(
@@ -820,6 +843,9 @@ function buildPrepTip(p: StepBuildParams): string {
     if (p.methodId === 'xbloom') {
       return `Rinse your flat paper filter, seat Omni Dripper 2 on the cradle, load ${wG(p.iceG)}g ice in the carafe, and dose ${dG(p.doseG)}g beans.`;
     }
+    if (p.methodId === 'fellow_aiden') {
+      return `Rinse basket paper, load ${wG(p.iceG)}g ice into the Aiden thermal carafe, fill tank past ${wG(p.hotWaterG + 60)} mL, and dose ${dG(p.doseG)}g.`;
+    }
     return `Rinse your paper filter hot and discard rinse first, then load ${wG(p.iceG)}g ice into the server and dose ${dG(p.doseG)}g grounds.`;
   }
 
@@ -837,7 +863,11 @@ function buildPrepTip(p: StepBuildParams): string {
     case 'siphon':
       return `Soak cloth filter in warm water, hook spring cleanly onto the upper funnel tube, and wipe the lower glass bulb dry.`;
     case 'aeropress':
-      return `Rinse paper cap with hot water, twist cap onto chamber over a sturdy mug, and add ${dG(p.doseG)}g grounds.`;
+      return p.techniqueId === 'aeropress_inverted'
+        ? `Seat the rubber plunger firmly 2 cm into the chamber upside-down on a flat counter and add ${dG(p.doseG)}g grounds.`
+        : p.techniqueId === 'aeropress_prismo'
+          ? `Pre-warm your Prismo valve cap and metal filter with hot water, lock onto chamber over a mug, and dose ${dG(p.doseG)}g.`
+          : `Rinse paper cap with hot water, twist cap onto chamber over a sturdy mug, and add ${dG(p.doseG)}g grounds.`;
     case 'press':
       return `Warm the French press carafe with hot water, discard rinse, and add ${dG(p.doseG)}g coarse grounds.`;
     case 'moka': {
@@ -856,6 +886,28 @@ function buildPrepTip(p: StepBuildParams): string {
       return `Set out a clean lidded jar with ${dG(p.doseG)}g coarse grounds and ${wG(p.hotWaterG)}g cool filtered water.`;
     case 'xbloom':
       return `Fill the rear water tank past ${Math.max(250, wG(p.hotWaterG + 50))} mL, seat Omni Dripper 2 with a rinsed flat filter, and load ${dG(p.doseG)}g beans.`;
+    case 'orea_v4':
+      return `Seat your wave or negotiated flat paper snug in the Orea V4, rinse hot, discard rinse, and level ${dG(p.doseG)}g grounds.`;
+    case 'origami':
+      return `Seat your cone or wave paper gently into the 20 Origami folds, preheat well with hot water, discard rinse, and dose ${dG(p.doseG)}g.`;
+    case 'april':
+      return `Rest wave paper lightly on the April raised floor fins without pressing pleats flat, rinse hot, discard rinse, and dose ${dG(p.doseG)}g.`;
+    case 'fellow_stagg_x':
+      return `Rinse your flat wave filter with hot water inside the vacuum Stagg [X], discard rinse, and level ${dG(p.doseG)}g grounds.`;
+    case 'cafec_deep_27':
+      return `Fold the 27-degree Abaca paper seam crisp, rinse hot to hug the narrow cone, discard rinse, and dose ${dG(p.doseG)}g.`;
+    case 'timemore_b75':
+      return `Rinse your 155 wave filter gently in the 75-degree B75 basket, discard rinse, and tap ${dG(p.doseG)}g grounds level.`;
+    case 'nextlevel_pulsar':
+      return `Close the Pulsar valve, wet the 80mm flat paper disc flush to the floor, drain rinse, re-close valve, and level ${dG(p.doseG)}g.`;
+    case 'ceado_hoop':
+      return `Clamp a rinsed round paper filter between the Hoop tower and base over your mug, then level ${dG(p.doseG)}g grounds inside.`;
+    case 'fellow_aiden':
+      return `Insert the ${p.hotWaterG >= 450 ? 'blue batch flat' : 'green single-serve cone'} basket with rinsed paper, dose ${dG(p.doseG)}g, and fill tank past ${wG(p.hotWaterG + 60)} mL.`;
+    case 'flair_58': {
+      const heatLed = isDenseLight ? 'High (95°C / 3 LEDs)' : isPorousOrFermented ? 'Low (85°C / 1 LED)' : 'Medium (90°C / 2 LEDs)';
+      return `Preheat Flair 58 brew cylinder on ${heatLed}, WDT and tamp ${dG(p.doseG)}g in your 58mm basket, and warm your puck screen.`;
+    }
   }
 }
 
@@ -868,13 +920,22 @@ const KETTLE_POURED_METHODS = new Set<BrewMethodId>([
   'aeropress',
   'press',
   'phin',
+  'orea_v4',
+  'origami',
+  'april',
+  'fellow_stagg_x',
+  'cafec_deep_27',
+  'timemore_b75',
+  'nextlevel_pulsar',
+  'ceado_hoop',
 ]);
 
 /**
  * Predict total kettle fill water (g) from Clausius-Clapeyron saturation vapor-pressure
  * proximity P_sat(T_brew) / P_sat(T_boil,alt), heated water mass, active multi-pour hold duration,
  * Gagné Ch. 4 laminar spout-head & thermal-mass heel buffer, and filter-rinse allowance.
- * Returns `null` for non-kettle or cold methods (`cold`, `espresso`, `drip`, `moka`, `turkish`, `siphon`).
+ * Returns `{ applicable: false, ... }` for inline-tank / heated-chamber gear (`xbloom`, `fellow_aiden`, `flair_58`)
+ * and `null` for classic non-kettle or cold methods (`cold`, `espresso`, `drip`, `moka`, `turkish`, `siphon`).
  */
 export function computeKettleFillPrediction(params: {
   methodId: BrewMethodId;
@@ -901,6 +962,34 @@ export function computeKettleFillPrediction(params: {
       summary: `xBloom Studio heats water inline from its rear reservoir (no gooseneck kettle needed); keep at least ${minReservoirMl} mL brew water in the tank.`,
     };
   }
+  if (params.methodId === 'fellow_aiden') {
+    const pourWaterG = r1(Math.max(0, params.hotWaterG));
+    const minTankMl = Math.max(300, Math.ceil((pourWaterG + 60) / 10) * 10);
+    return {
+      applicable: false,
+      pourWaterG,
+      evapLossG: 0,
+      pourBufferG: 0,
+      filterRinseG: 0,
+      recommendedFillG: minTankMl,
+      withRinseFillG: minTankMl,
+      summary: `Fellow Aiden heats and pulses water automatically from its removable PID tank (no gooseneck kettle needed); fill tank past ${minTankMl} mL.`,
+    };
+  }
+  if (params.methodId === 'flair_58') {
+    const targetYieldG = r1(Math.max(0, params.hotWaterG));
+    const chamberFillG = Math.max(95, Math.ceil((targetYieldG + 55) / 5) * 5);
+    return {
+      applicable: false,
+      pourWaterG: targetYieldG,
+      evapLossG: 0,
+      pourBufferG: 0,
+      filterRinseG: 0,
+      recommendedFillG: chamberFillG,
+      withRinseFillG: chamberFillG,
+      summary: `Flair 58 uses its active 85/90/95°C heated cylinder (no gooseneck pour-over needed); boil ~${chamberFillG}g water to top off the brew head cleanly.`,
+    };
+  }
   if (!KETTLE_POURED_METHODS.has(params.methodId) || params.hotWaterG <= 0) {
     return null;
   }
@@ -921,7 +1010,14 @@ export function computeKettleFillPrediction(params: {
     params.methodId === 'kalita' ||
     params.methodId === 'chemex' ||
     params.methodId === 'switch' ||
-    params.methodId === 'phin';
+    params.methodId === 'phin' ||
+    params.methodId === 'orea_v4' ||
+    params.methodId === 'origami' ||
+    params.methodId === 'april' ||
+    params.methodId === 'fellow_stagg_x' ||
+    params.methodId === 'cafec_deep_27' ||
+    params.methodId === 'timemore_b75' ||
+    params.methodId === 'nextlevel_pulsar';
   const massScale = clamp(0.82 + pourWaterG / 1400, 0.85, 1.45);
   const holdBonusG = isStagedPour
     ? clamp((params.totalTimeS - 60) * 0.022, 1.2, 4.5)
@@ -969,32 +1065,94 @@ export function computeKettleFillPrediction(params: {
   };
 }
 
+/**
+ * Reconcile positive raw pour shares into exact integer grams (>= 1g when total >= N)
+ * whose sum equals `Math.round(totalWaterG)` with 0g rounding drift (Hamilton / Largest-Remainder
+ * method + final-pour remainder clamping).
+ */
+function reconcileIntegerPours(
+  rawSharesG: readonly number[],
+  totalWaterG: number,
+): { poursG: number[]; cumulativeG: number[] } {
+  const targetTotal = Math.max(0, Math.round(totalWaterG));
+  const n = rawSharesG.length;
+  if (n === 0) return { poursG: [], cumulativeG: [] };
+  if (n === 1) return { poursG: [targetTotal], cumulativeG: [targetTotal] };
+
+  const rawPositive = rawSharesG.map((v) =>
+    Number.isFinite(v) && v > 0 ? v : 0,
+  );
+  const rawSum = rawPositive.reduce((a, b) => a + b, 0);
+  const scaled =
+    rawSum > 0
+      ? rawPositive.map((v) => (v / rawSum) * targetTotal)
+      : rawPositive.map(() => targetTotal / n);
+
+  const minPerStep = targetTotal >= n ? 1 : 0;
+  const floors = scaled.map((v) => Math.max(minPerStep, Math.floor(v)));
+  const currentSum = floors.reduce((a, b) => a + b, 0);
+
+  if (currentSum < targetTotal) {
+    const order = scaled
+      .map((v, idx) => ({ idx, frac: v - Math.floor(v) }))
+      .sort((a, b) => b.frac - a.frac || a.idx - b.idx);
+    const rem = targetTotal - currentSum;
+    for (let i = 0; i < rem; i++) {
+      floors[order[i % n]!.idx]! += 1;
+    }
+  } else if (currentSum > targetTotal) {
+    let excess = currentSum - targetTotal;
+    for (let i = n - 1; i >= 0 && excess > 0; i--) {
+      const reducible = Math.min(excess, Math.max(0, floors[i]! - minPerStep));
+      floors[i]! -= reducible;
+      excess -= reducible;
+    }
+  }
+
+  const priorSum = floors.slice(0, n - 1).reduce((a, b) => a + b, 0);
+  floors[n - 1] = Math.max(0, targetTotal - priorSum);
+
+  const cumulativeG: number[] = [];
+  let running = 0;
+  for (const g of floors) {
+    running += g;
+    cumulativeG.push(running);
+  }
+  return { poursG: floors, cumulativeG };
+}
+
 function buildPourSteps(p: StepBuildParams): PourStep[] {
   const steps: PourStep[] = [];
   let idx = 0;
   const push = (step: Omit<PourStep, 'index'>) => {
     steps.push({ index: idx++, ...step });
   };
+  const hotTotalG = Math.max(1, Math.round(p.hotWaterG));
+  const yieldTotalG = Math.max(1, Math.round(p.expectedYieldG));
+  const iceTotalG = Math.max(0, Math.round(p.iceG));
+  const isAidenAuto = p.methodId === 'fellow_aiden';
 
   // Optional prep/ice placement step for Flash Iced (strictly positive duration so t=0 starts on Step 1!)
-  const isFlashIced = p.techniqueId === 'flash' && p.iceG > 0;
+  const isFlashIced = p.techniqueId === 'flash' && iceTotalG > 0;
   const usesPaperFilter =
-    p.methodId === 'v60' ||
-    p.methodId === 'kalita' ||
-    p.methodId === 'chemex' ||
-    p.methodId === 'switch' ||
-    p.methodId === 'clever' ||
-    p.methodId === 'aeropress' ||
-    p.methodId === 'drip' ||
-    p.methodId === 'xbloom';
+    p.methodId !== 'press' &&
+    p.methodId !== 'moka' &&
+    p.methodId !== 'turkish' &&
+    p.methodId !== 'phin' &&
+    p.methodId !== 'espresso' &&
+    p.methodId !== 'flair_58' &&
+    p.methodId !== 'siphon' &&
+    p.methodId !== 'cold';
   let timeOffset = 0;
   if (isFlashIced) {
     const flashPrepInstruction =
       p.methodId === 'chemex'
-        ? `Align 3-ply fold over front spout, rinse hot and discard rinse first, then add ${wG(p.iceG)}g ice to carafe and tare.`
-        : usesPaperFilter
-          ? `Rinse paper filter hot and discard rinse first, then place ${wG(p.iceG)}g ice into the empty server and tare.`
-          : `Place ${wG(p.iceG)}g clean ice cubes directly into the server below your brewer and tare the scale.`;
+        ? `Align 3-ply fold over front spout, rinse hot and discard rinse first, then add ${iceTotalG}g ice to carafe and tare.`
+        : isAidenAuto
+          ? `Load ${dG(p.doseG)}g grounds into your rinsed Aiden basket, place ${iceTotalG}g ice into the thermal carafe, and close the lid.`
+          : usesPaperFilter
+            ? `Rinse paper filter hot and discard rinse first, then place ${iceTotalG}g ice into the empty server and tare.`
+            : `Place ${iceTotalG}g clean ice cubes directly into the server below your brewer and tare the scale.`;
     push({
       kind: 'ice',
       label: 'Load Carafe Ice',
@@ -1008,10 +1166,10 @@ function buildPourSteps(p: StepBuildParams): PourStep[] {
     timeOffset = 10;
   }
 
-  // Tetsu Kasuya 4:6 Pulse Pours (for v60, kalita, chemex)
+  // Tetsu Kasuya 4:6 Pulse Pours (reconciled to 0g integer sum drift!)
   if (p.techniqueId === 'pulse') {
-    const first40 = p.hotWaterG * 0.4;
-    const rem60 = p.hotWaterG - first40;
+    const first40 = hotTotalG * 0.4;
+    const rem60 = hotTotalG - first40;
     const p1Share =
       p.pulse46.balance === 'bright'
         ? 0.58
@@ -1024,31 +1182,40 @@ function buildPourSteps(p: StepBuildParams): PourStep[] {
         : p.pulse46.balance === 'sweet'
           ? '42/58 sweet split'
           : '50/50 balanced split';
-    const pour1 = r1(first40 * p1Share);
-    const pour2 = r1(first40 - pour1);
     const strengthCount =
       p.pulse46.strength === 'light'
         ? 2
         : p.pulse46.strength === 'strong'
           ? 4
           : 3;
-    const pulseAmt = rem60 / strengthCount;
+    const raw46Shares = [
+      first40 * p1Share,
+      first40 * (1 - p1Share),
+      ...Array.from({ length: strengthCount }, () => rem60 / strengthCount),
+    ];
+    const { poursG, cumulativeG } = reconcileIntegerPours(raw46Shares, hotTotalG);
+    const pour1 = poursG[0]!;
+    const pour2 = poursG[1]!;
+    const cum1 = cumulativeG[0]!;
+    const cum2 = cumulativeG[1]!;
 
     let t = 0;
-    let cum = 0;
-
-    cum = r1(cum + pour1);
     push({
       kind: 'bloom',
-      label: '4:6 Pour 1 (Acidity/Sweetness)',
-      instruction: `Pour ${wG(pour1)}g evenly to saturate grounds (${balanceSplitLabel}), then let the bed nearly drain.`,
+      label: isAidenAuto
+        ? 'Aiden PID 4:6 Bloom Pulse 1'
+        : '4:6 Pour 1 (Acidity/Sweetness)',
+      instruction: isAidenAuto
+        ? `Aiden pulses ${pour1}g via the PID showerhead (${balanceSplitLabel}) and pauses 45s while the bed drains.`
+        : `Pour ${pour1}g evenly to saturate grounds (${balanceSplitLabel}), then let the bed nearly drain.`,
       startTimeS: t,
       endTimeS: t + 45,
       pourWaterG: pour1,
-      cumulativeWaterG: cum,
+      cumulativeWaterG: cum1,
       flowRateGps: r1(pour1 / 12),
-      agitationCue:
-        p.agitationLevel === 'gentle'
+      agitationCue: isAidenAuto
+        ? 'Automated PID showerhead bloom pulse'
+        : p.agitationLevel === 'gentle'
           ? 'Gentle low-height center spiral'
           : p.agitationLevel === 'active'
             ? 'Brisk spiral wet + 3s bloom swirl'
@@ -1056,18 +1223,22 @@ function buildPourSteps(p: StepBuildParams): PourStep[] {
     });
     t += 45;
 
-    cum = r1(cum + pour2);
     push({
       kind: 'pour',
-      label: '4:6 Pour 2 (Finish First 40%)',
-      instruction: `Pour ${wG(pour2)}g in calm circles to ${wG(cum)}g to finish the first 40%, then let slurry drain.`,
+      label: isAidenAuto
+        ? 'Aiden PID 4:6 Pulse 2 (40% Mark)'
+        : '4:6 Pour 2 (Finish First 40%)',
+      instruction: isAidenAuto
+        ? `Aiden dispenses ${pour2}g across the showerhead to ${cum2}g total, finishing the first 40% sweetness split.`
+        : `Pour ${pour2}g in calm circles to ${cum2}g to finish the first 40%, then let slurry drain.`,
       startTimeS: t,
       endTimeS: t + 45,
       pourWaterG: pour2,
-      cumulativeWaterG: cum,
+      cumulativeWaterG: cum2,
       flowRateGps: r1(pour2 / 12),
-      agitationCue:
-        p.agitationLevel === 'gentle'
+      agitationCue: isAidenAuto
+        ? 'Closed-lid PID showerhead dispersion'
+        : p.agitationLevel === 'gentle'
           ? 'Calm laminar center pour'
           : p.agitationLevel === 'active'
             ? 'Energetic concentric spiral'
@@ -1077,22 +1248,28 @@ function buildPourSteps(p: StepBuildParams): PourStep[] {
 
     const pulseDur = Math.max(30, Math.round(105 / strengthCount));
     for (let k = 1; k <= strengthCount; k++) {
-      const amt = k === strengthCount ? r1(p.hotWaterG - cum) : r1(pulseAmt);
-      cum = k === strengthCount ? r1(p.hotWaterG) : r1(cum + amt);
+      const amt = poursG[1 + k]!;
+      const cum = cumulativeG[1 + k]!;
       push({
         kind: k === strengthCount ? 'drawdown' : 'pour',
-        label: `4:6 Strength Pulse ${k}/${strengthCount}`,
-        instruction:
-          k === strengthCount
-            ? `Pour final ${wG(amt)}g pulse to ${wG(cum)}g total and let the bed draw down cleanly.`
-            : `Pour ${wG(amt)}g pulse to ${wG(cum)}g and wait for the bed to drain before the next pulse.`,
+        label: isAidenAuto
+          ? `Aiden PID Strength Pulse ${k}/${strengthCount}`
+          : `4:6 Strength Pulse ${k}/${strengthCount}`,
+        instruction: isAidenAuto
+          ? k === strengthCount
+            ? `Aiden pulses the final ${amt}g to ${cum}g total; let the basket finish draining and swirl the carafe.`
+            : `Aiden pulses ${amt}g through the PID showerhead to ${cum}g and pauses between intervals.`
+          : k === strengthCount
+            ? `Pour final ${amt}g pulse to ${cum}g total and let the bed draw down cleanly.`
+            : `Pour ${amt}g pulse to ${cum}g and wait for the bed to drain before the next pulse.`,
         startTimeS: t,
         endTimeS: t + pulseDur,
         pourWaterG: amt,
         cumulativeWaterG: cum,
         flowRateGps: r1(amt / 12),
-        agitationCue:
-          k === strengthCount
+        agitationCue: isAidenAuto
+          ? 'Automated PID pulse interval'
+          : k === strengthCount
             ? p.agitationLevel === 'gentle'
               ? 'Hands off, natural settle'
               : p.agitationLevel === 'active'
@@ -1104,11 +1281,523 @@ function buildPourSteps(p: StepBuildParams): PourStep[] {
       });
       t += pulseDur;
     }
+  } else if (p.techniqueId === 'hoffmann') {
+    // James Hoffmann Better 1-Cup 5-Pulse (5 x 20% pulses reconciled to 0g integer sum drift!)
+    const { poursG, cumulativeG } = reconcileIntegerPours([1, 1, 1, 1, 1], hotTotalG);
+    const [b1, b2, b3, b4, b5] = poursG as [number, number, number, number, number];
+    const [c1, c2, c3, c4, c5] = cumulativeG as [number, number, number, number, number];
+    push({
+      kind: 'bloom',
+      label: isAidenAuto ? 'Aiden PID Bloom Pulse 1/5 (20%)' : 'Hoffmann Swirl Bloom (20%)',
+      instruction: isAidenAuto
+        ? `Aiden dispenses ${b1}g over ${dG(p.doseG)}g grounds inside the sealed chamber and blooms 45s.`
+        : `Pour ${b1}g over ${dG(p.doseG)}g grounds, swirl gently until every grain is wet, and bloom 45s.`,
+      startTimeS: 0,
+      endTimeS: 45,
+      pourWaterG: b1,
+      cumulativeWaterG: c1,
+      flowRateGps: r1(b1 / 10),
+      agitationCue: isAidenAuto
+        ? 'PID showerhead bloom under closed thermal lid'
+        : 'Gentle bloom swirl until dry clumps vanish',
+    });
+    push({
+      kind: 'pour',
+      label: isAidenAuto ? 'Aiden PID Pulse 2/5 (40%)' : 'Pulse 2 of 5 (40% Mark)',
+      instruction: isAidenAuto
+        ? `Aiden pulses ${b2}g across the showerhead to ${c2}g total while holding PID slurry temperature steady.`
+        : `Pour ${b2}g in steady circles to ${c2}g total, then pause 10s while keeping slurry warm.`,
+      startTimeS: 45,
+      endTimeS: 70,
+      pourWaterG: b2,
+      cumulativeWaterG: c2,
+      flowRateGps: r1(b2 / 12),
+    });
+    push({
+      kind: 'pour',
+      label: isAidenAuto ? 'Aiden PID Pulse 3/5 (60%)' : 'Pulse 3 of 5 (60% Mark)',
+      instruction: isAidenAuto
+        ? `Aiden pulses ${b3}g through the showerhead to ${c3}g total to keep single-cup extraction hot and even.`
+        : `Pour ${b3}g smoothly to ${c3}g total to hold single-cup thermal mass high and even.`,
+      startTimeS: 70,
+      endTimeS: 90,
+      pourWaterG: b3,
+      cumulativeWaterG: c3,
+      flowRateGps: r1(b3 / 10),
+    });
+    push({
+      kind: 'pour',
+      label: isAidenAuto ? 'Aiden PID Pulse 4/5 (80%)' : 'Pulse 4 of 5 (80% Mark)',
+      instruction: isAidenAuto
+        ? `Aiden pulses ${b4}g evenly across the basket to ${c4}g total without disturbing the sealed chamber.`
+        : `Pour ${b4}g in calm center-out circles to ${c4}g total without splashing high up the walls.`,
+      startTimeS: 90,
+      endTimeS: 110,
+      pourWaterG: b4,
+      cumulativeWaterG: c4,
+      flowRateGps: r1(b4 / 10),
+    });
+    push({
+      kind: 'pour',
+      label: isAidenAuto ? 'Aiden PID Pulse 5/5 (100%)' : 'Pulse 5 of 5 (100% Mark)',
+      instruction: isAidenAuto
+        ? `Aiden dispenses the final ${b5}g to ${c5}g total so every ground finishes submerged at target heat.`
+        : `Pour the final ${b5}g gently to ${c5}g total so all grounds stay evenly submerged.`,
+      startTimeS: 110,
+      endTimeS: 130,
+      pourWaterG: b5,
+      cumulativeWaterG: c5,
+      flowRateGps: r1(b5 / 10),
+    });
+    push({
+      kind: 'drawdown',
+      label: isAidenAuto ? 'Sealed Chamber Drawdown & Carafe Swirl' : 'Two-Way Swirl & Level Drawdown',
+      instruction: isAidenAuto
+        ? 'Wait for Aiden to chime at final drawdown, then swirl the thermal carafe gently before pouring.'
+        : 'Give one light clockwise and counterclockwise swirl, then let the cup finish draining cleanly.',
+      startTimeS: 130,
+      endTimeS: Math.max(175, p.totalTimeS),
+      pourWaterG: 0,
+      cumulativeWaterG: c5,
+      agitationCue: isAidenAuto
+        ? 'Hands off basket; swirl carafe after finish chime'
+        : '1 gentle clockwise + counterclockwise swirl',
+    });
+  } else if (p.techniqueId === 'hedrick_121') {
+    // Lance Hedrick 1-2-1: 1 generous 3x bloom -> 2-minute (120s) complete CO2 degas -> 1 laminar pour
+    const rawB = Math.min(Math.max(p.doseG * 3, p.bloomWaterG), hotTotalG * 0.36);
+    const { poursG, cumulativeG } = reconcileIntegerPours(
+      [rawB, Math.max(1, hotTotalG - rawB)],
+      hotTotalG,
+    );
+    const [bWater, rem] = poursG as [number, number];
+    const [c1, c2] = cumulativeG as [number, number];
+    const pourEnd = 120 + Math.max(25, Math.round(rem / 6.2));
+    push({
+      kind: 'bloom',
+      label: '1-2-1 Deep 2-Minute Bloom',
+      instruction: `Pour ${bWater}g briskly over ${dG(p.doseG)}g grounds, swirl to wet all pockets, and degas a full 2 minutes.`,
+      startTimeS: 0,
+      endTimeS: 120,
+      pourWaterG: bWater,
+      cumulativeWaterG: c1,
+      flowRateGps: r1(bWater / 8),
+      agitationCue: 'Thorough bloom swirl or wet WDT, then full 120s rest',
+    });
+    push({
+      kind: 'pour',
+      label: 'Single Unbroken Laminar Pour',
+      instruction: `Pour the remaining ${rem}g in one steady laminar spiral (~6 g/s) straight to ${c2}g total.`,
+      startTimeS: 120,
+      endTimeS: pourEnd,
+      pourWaterG: rem,
+      cumulativeWaterG: c2,
+      flowRateGps: 6.2,
+      agitationCue: 'Steady laminar stream (~6 g/s) just above breakup height',
+    });
+    push({
+      kind: 'drawdown',
+      label: 'Leveling Spin & Clean Drawdown',
+      instruction: 'Give one gentle horizontal leveling spin and let the fully degassed bed drain crystal clean.',
+      startTimeS: pourEnd,
+      endTimeS: Math.max(pourEnd + 45, p.totalTimeS),
+      pourWaterG: 0,
+      cumulativeWaterG: c2,
+      agitationCue: 'Single leveling spin for flat bed',
+    });
+  } else if (p.techniqueId === 'rao_two_pour') {
+    // Scott Rao 2-Pour + Horizontal Spin (or Aiden 2-Pulse PID profile)
+    const rawB = Math.min(Math.max(p.doseG * 3, p.bloomWaterG), hotTotalG * 0.32);
+    const rawRem = Math.max(1, hotTotalG - rawB);
+    const { poursG, cumulativeG } = reconcileIntegerPours(
+      [rawB, rawRem * 0.56, rawRem * 0.44],
+      hotTotalG,
+    );
+    const [bWater, p1, p2] = poursG as [number, number, number];
+    const [c1, c2, c3] = cumulativeG as [number, number, number];
+    const t1 = Math.max(45, p.bloomTimeS);
+    const t2 = t1 + 35;
+    const t3 = t2 + 35;
+    push({
+      kind: 'bloom',
+      label: isAidenAuto ? 'Aiden PID 3x Bloom' : 'Rao Excavating Bloom (3x)',
+      instruction: isAidenAuto
+        ? `Aiden dispenses ${bWater}g across the showerhead over ${dG(p.doseG)}g grounds and blooms ${t1}s.`
+        : `Pour ${bWater}g over ${dG(p.doseG)}g grounds, swirl or gently excavate dry clumps, and let bloom ${t1}s.`,
+      startTimeS: 0,
+      endTimeS: t1,
+      pourWaterG: bWater,
+      cumulativeWaterG: c1,
+      flowRateGps: r1(bWater / 9),
+      agitationCue: isAidenAuto
+        ? 'Automated PID showerhead bloom'
+        : 'Gentle swirl or spoon excavation so zero dry pockets remain',
+    });
+    push({
+      kind: 'pour',
+      label: isAidenAuto ? 'Aiden PID Deep Pulse 1' : 'Rao Main Pour 1 (To ~60%)',
+      instruction: isAidenAuto
+        ? `Aiden pulses ${p1}g through the PID showerhead to ${c2}g total to build a warm, even slurry.`
+        : `Pour ${p1}g in even concentric circles to ${c2}g total to establish a warm, deep slurry.`,
+      startTimeS: t1,
+      endTimeS: t2,
+      pourWaterG: p1,
+      cumulativeWaterG: c2,
+      flowRateGps: r1(p1 / 18),
+    });
+    push({
+      kind: 'pour',
+      label: isAidenAuto ? 'Aiden PID Deep Pulse 2' : 'Rao Main Pour 2 + Spin',
+      instruction: isAidenAuto
+        ? `Aiden pulses the final ${p2}g via the PID showerhead to ${c3}g total inside the closed chamber.`
+        : `Before the bed drains past halfway, pour ${p2}g smoothly to ${c3}g total to lock in heat.`,
+      startTimeS: t2,
+      endTimeS: t3,
+      pourWaterG: p2,
+      cumulativeWaterG: c3,
+      flowRateGps: r1(p2 / 18),
+    });
+    push({
+      kind: 'drawdown',
+      label: isAidenAuto ? 'PID Basket Drawdown & Carafe Swirl' : 'Rao Spin & Table-Flat Drawdown',
+      instruction: isAidenAuto
+        ? 'Let Aiden finish draining into the thermal carafe, then swirl the carafe gently before serving.'
+        : 'Give one gentle horizontal Rao spin so the coffee bed finishes table-flat as it drains.',
+      startTimeS: t3,
+      endTimeS: Math.max(t3 + 45, p.totalTimeS),
+      pourWaterG: 0,
+      cumulativeWaterG: c3,
+      agitationCue: isAidenAuto
+        ? 'Swirl carafe after Aiden finish chime'
+        : 'Horizontal Rao spin to wash grounds off filter walls',
+    });
+  } else if (p.techniqueId === 'osmotic_flow') {
+    // Cafec Osmotic Flow: center-dome micro-stream preserving outer fines rim (0g integer drift!)
+    const rawB = Math.min(p.doseG * 2.2, hotTotalG * 0.25);
+    const rawRem = Math.max(1, hotTotalG - rawB);
+    const { poursG, cumulativeG } = reconcileIntegerPours(
+      [rawB, rawRem * 0.52, rawRem * 0.48],
+      hotTotalG,
+    );
+    const [bWater, p1, p2] = poursG as [number, number, number];
+    const [c1, c2, c3] = cumulativeG as [number, number, number];
+    const t1 = 40;
+    const t2 = 95;
+    const t3 = 150;
+    push({
+      kind: 'bloom',
+      label: 'Osmotic Center-Drop Dome',
+      instruction: `Drip ${bWater}g slowly onto the very center of ${dG(p.doseG)}g grounds so a coffee dome swells upward.`,
+      startTimeS: 0,
+      endTimeS: t1,
+      pourWaterG: bWater,
+      cumulativeWaterG: c1,
+      flowRateGps: r1(bWater / 15),
+      agitationCue: 'Ultra-gentle center drops, zero swirling',
+    });
+    push({
+      kind: 'pour',
+      label: 'Center-Coin Micro-Stream 1',
+      instruction: `Feed ${p1}g in a coin-sized center thread to ${c2}g without washing the outer grounds rim.`,
+      startTimeS: t1,
+      endTimeS: t2,
+      pourWaterG: p1,
+      cumulativeWaterG: c2,
+      flowRateGps: r1(p1 / 40),
+      agitationCue: 'Coin-sized center pour preserving expanding dome wall',
+    });
+    push({
+      kind: 'pour',
+      label: 'Center-Dome Sweet Finish',
+      instruction: `Continue pouring ${p2}g gently into the center dome to ${c3}g while peripheral fines stay trapped.`,
+      startTimeS: t2,
+      endTimeS: t3,
+      pourWaterG: p2,
+      cumulativeWaterG: c3,
+      flowRateGps: r1(p2 / 40),
+    });
+    push({
+      kind: 'drawdown',
+      label: 'Calm Dome Settle & Lift',
+      instruction: 'Lift the dripper cleanly once the center dome settles so bitter tail drops stay behind.',
+      startTimeS: t3,
+      endTimeS: Math.max(180, p.totalTimeS),
+      pourWaterG: 0,
+      cumulativeWaterG: c3,
+      agitationCue: 'Hands off, zero swirl',
+    });
+  } else if (p.techniqueId === 'april_50_50') {
+    // Patrik Rolf April 50/50 Split: two equal 50% blocks at 0:00 and 0:35, each 30% circle + 70% center
+    const { poursG, cumulativeG } = reconcileIntegerPours([0.5, 0.5], hotTotalG);
+    const [half1, half2] = poursG as [number, number];
+    const [cum1, cum2] = cumulativeG as [number, number];
+    const c1 = Math.round(half1 * 0.3);
+    const m1 = half1 - c1;
+    const c2 = Math.round(half2 * 0.3);
+    const m2 = half2 - c2;
+    push({
+      kind: 'bloom',
+      label: '0:00 First 50% (30/70 Circle + Center)',
+      instruction: `At 0:00, pour ${c1}g in a brisk outer circle then ${m1}g dead-center to reach ${cum1}g.`,
+      startTimeS: 0,
+      endTimeS: 35,
+      pourWaterG: half1,
+      cumulativeWaterG: cum1,
+      flowRateGps: r1(half1 / 10),
+      agitationCue: '30% fast circle (3s) -> 70% center pour (7s)',
+    });
+    push({
+      kind: 'pour',
+      label: '0:35 Second 50% (30/70 Circle + Center)',
+      instruction: `At 0:35, pour ${c2}g in a brisk outer circle then ${m2}g dead-center to reach ${cum2}g.`,
+      startTimeS: 35,
+      endTimeS: 80,
+      pourWaterG: half2,
+      cumulativeWaterG: cum2,
+      flowRateGps: r1(half2 / 10),
+      agitationCue: '30% fast circle (3s) -> 70% center pour (7s)',
+    });
+    push({
+      kind: 'drawdown',
+      label: 'Nordic Flat-Bed Drawdown',
+      instruction: 'Hands off the flat-bottom brewer and let the two-block brew drain sweet and tea-clean.',
+      startTimeS: 80,
+      endTimeS: Math.max(165, p.totalTimeS),
+      pourWaterG: 0,
+      cumulativeWaterG: cum2,
+    });
+  } else if (p.techniqueId === 'gagne_zero_bypass') {
+    // Jonathan Gagné Steeped-Valve Zero-Bypass (Pulsar / Switch / Clever / AeroPress / Hoop)
+    const rawB = Math.min(Math.max(p.doseG * 3, p.bloomWaterG), hotTotalG * 0.32);
+    const rawRem = Math.max(1, hotTotalG - rawB);
+    const { poursG, cumulativeG } = reconcileIntegerPours(
+      [rawB, rawRem * 0.52, rawRem * 0.48],
+      hotTotalG,
+    );
+    const [bWater, p1, p2] = poursG as [number, number, number];
+    const [c1, c2, c3] = cumulativeG as [number, number, number];
+    push({
+      kind: 'bloom',
+      label: '60s Closed-Valve Steeped Bloom',
+      instruction: `With valve closed, pour ${bWater}g gently over ${dG(p.doseG)}g grounds and steep 60s for full saturation.`,
+      startTimeS: 0,
+      endTimeS: 60,
+      pourWaterG: bWater,
+      cumulativeWaterG: c1,
+      valveState: 'closed',
+      agitationCue: 'Gentle pocket-free wet with valve closed 60s',
+    });
+    push({
+      kind: 'pour',
+      label: 'Open Valve & Shallow Dispersion 1',
+      instruction: `Open the valve partway and add ${p1}g gently to ${c2}g, holding ~1 cm shallow head.`,
+      startTimeS: 60,
+      endTimeS: 120,
+      pourWaterG: p1,
+      cumulativeWaterG: c2,
+      valveState: 'open',
+      flowRateGps: r1(p1 / 25),
+    });
+    push({
+      kind: 'pour',
+      label: 'Zero-Bypass Piston Pulse 2',
+      instruction: `Add the final ${p2}g calmly to ${c3}g so zero-bypass water moves like a level piston.`,
+      startTimeS: 120,
+      endTimeS: 175,
+      pourWaterG: p2,
+      cumulativeWaterG: c3,
+      valveState: 'open',
+      flowRateGps: r1(p2 / 25),
+    });
+    push({
+      kind: 'drawdown',
+      label: 'Uniform Zero-Bypass Drawdown',
+      instruction: 'Let the flat zero-bypass bed finish draining evenly into your server with zero swirling needed.',
+      startTimeS: 175,
+      endTimeS: Math.max(230, p.totalTimeS),
+      pourWaterG: 0,
+      cumulativeWaterG: c3,
+      valveState: 'open',
+    });
+  } else if (p.techniqueId === 'aeropress_inverted') {
+    const steepEnd = Math.max(115, p.totalTimeS - 40);
+    push({
+      kind: 'pour',
+      label: 'Inverted Chamber Fill & Stir',
+      instruction: `With plunger inverted securely, pour ${hotTotalG}g water over ${dG(p.doseG)}g grounds and stir gently 5 times.`,
+      startTimeS: 0,
+      endTimeS: 24,
+      pourWaterG: hotTotalG,
+      cumulativeWaterG: hotTotalG,
+      agitationCue: '5 calm back-and-forth paddle strokes',
+    });
+    push({
+      kind: 'steep',
+      label: 'Zero-Drip Full Immersion Steep',
+      instruction: 'Steep undisturbed in full zero-drip immersion so sweet sugars dissolve evenly across every particle.',
+      startTimeS: 24,
+      endTimeS: steepEnd,
+      pourWaterG: 0,
+      cumulativeWaterG: hotTotalG,
+    });
+    push({
+      kind: 'agitate',
+      label: 'Cap Filter & Confident Flip',
+      instruction: 'Lock on your rinsed filter cap, hold both chamber and plunger firmly, and flip onto your mug.',
+      startTimeS: steepEnd,
+      endTimeS: steepEnd + 10,
+      pourWaterG: 0,
+      cumulativeWaterG: hotTotalG,
+    });
+    push({
+      kind: 'press',
+      label: 'Settled 30-Second Press',
+      instruction: 'Wait 5s for grounds to settle, then press smoothly for 30s and stop at the soft hiss.',
+      startTimeS: steepEnd + 10,
+      endTimeS: Math.max(steepEnd + 40, p.totalTimeS),
+      pourWaterG: 0,
+      cumulativeWaterG: hotTotalG,
+    });
+  } else if (p.techniqueId === 'aeropress_prismo') {
+    push({
+      kind: 'pour',
+      label: 'Hot Concentrate Fill Above Valve',
+      instruction: `Pour ${hotTotalG}g hot water over ${dG(p.doseG)}g fine grounds above your Prismo flow-control valve.`,
+      startTimeS: 0,
+      endTimeS: 8,
+      pourWaterG: hotTotalG,
+      cumulativeWaterG: hotTotalG,
+      valveState: 'closed',
+    });
+    push({
+      kind: 'agitate',
+      label: 'Brisk 20s Stir & Covered Steep',
+      instruction: 'Stir briskly for 20s to dissolve rich solids, then steep covered until 1:00 on the clock.',
+      startTimeS: 8,
+      endTimeS: 60,
+      pourWaterG: 0,
+      cumulativeWaterG: hotTotalG,
+      agitationCue: '20s energetic stir to unlock espresso-style sweetness',
+      valveState: 'closed',
+    });
+    push({
+      kind: 'press',
+      label: 'Firm Valve Press for Crema Shot',
+      instruction: 'Press firmly straight down through the valve into your cup for a velvety crema-topped shot.',
+      startTimeS: 60,
+      endTimeS: Math.max(85, p.totalTimeS),
+      pourWaterG: 0,
+      cumulativeWaterG: hotTotalG,
+      valveState: 'open',
+    });
+  } else if (p.techniqueId === 'espresso_turbo') {
+    // Cameron & Hendon (2020, Matter) 6-Bar Turbo Shot (15-17s pull, <=19s total timeline, lever-aware for Flair 58!)
+    const pullDur = Math.max(14, Math.min(17, p.totalTimeS));
+    const isFlair = p.methodId === 'flair_58';
+    const rawPre = Math.min(4, Math.max(1, yieldTotalG * 0.12));
+    const { poursG, cumulativeG } = reconcileIntegerPours(
+      [rawPre, Math.max(1, yieldTotalG - rawPre)],
+      yieldTotalG,
+    );
+    const [preG, pullG] = poursG as [number, number];
+    const [c1, c2] = cumulativeG as [number, number];
+    push({
+      kind: 'prep',
+      label: isFlair ? 'Load 58mm Basket & Fill Cylinder' : 'WDT & Light Level Tamp',
+      instruction: isFlair
+        ? `WDT and tamp ${dG(p.doseG)}g turbo grounds level, lock 58mm portafilter, and fill the heated cylinder.`
+        : `Dose ${dG(p.doseG)}g coarser turbo grounds, declump thoroughly with WDT, and tamp light and level.`,
+      startTimeS: 0,
+      endTimeS: 2,
+      pourWaterG: 0,
+      cumulativeWaterG: 0,
+    });
+    push({
+      kind: 'bloom',
+      label: isFlair ? '2-Bar Lever Pre-Infusion' : 'Fast 6-Bar Puck Saturation',
+      instruction: isFlair
+        ? `Ease the walnut lever to ~2 bar until ${preG}g of golden drops coat the bottomless basket.`
+        : `Engage flow smoothly toward 6 bar until ${preG}g of golden drops coat the basket floor.`,
+      startTimeS: 2,
+      endTimeS: 5,
+      pourWaterG: preG,
+      cumulativeWaterG: c1,
+    });
+    push({
+      kind: 'press',
+      label: isFlair
+        ? `6-Bar Lever Turbo Pull to ${c2}g`
+        : `6-Bar Turbo Pull to ${c2}g`,
+      instruction: isFlair
+        ? `Pull the walnut lever smoothly at ~6 bar for ${pullDur}s, adding ${pullG}g to finish at ${c2}g out.`
+        : `Hold ~6 bar for a fast ${pullDur}s turbo pull, pulling ${pullG}g more to cut right at ${c2}g yield.`,
+      startTimeS: 5,
+      endTimeS: 2 + pullDur,
+      pourWaterG: pullG,
+      cumulativeWaterG: c2,
+      flowRateGps: r1(c2 / Math.max(10, pullDur - 3)),
+    });
+  } else if (p.techniqueId === 'espresso_blooming') {
+    // Scott Rao 30-Second Blooming Lever / Profiled Espresso (authentic walnut-lever wording on Flair 58!)
+    const pullEnd = Math.max(52, p.totalTimeS);
+    const isFlair = p.methodId === 'flair_58';
+    const rawPre = Math.min(3, Math.max(1, yieldTotalG * 0.1));
+    const { poursG, cumulativeG } = reconcileIntegerPours(
+      [rawPre, Math.max(1, yieldTotalG - rawPre)],
+      yieldTotalG,
+    );
+    const [preG, pullG] = poursG as [number, number];
+    const [c1, c2] = cumulativeG as [number, number];
+    push({
+      kind: 'prep',
+      label: isFlair ? 'Lock 58mm Basket & Fill Cylinder' : 'WDT, Tamp & Warm Puck Screen',
+      instruction: isFlair
+        ? `WDT and tamp ${dG(p.doseG)}g light-roast grounds, seat puck screen, and fill the heated 58mm cylinder.`
+        : `Dose ${dG(p.doseG)}g fine light-roast grounds, WDT evenly, tamp level, and seat your puck screen.`,
+      startTimeS: 0,
+      endTimeS: 5,
+      pourWaterG: 0,
+      cumulativeWaterG: 0,
+    });
+    push({
+      kind: 'pour',
+      label: isFlair ? '2-Bar Lever Pre-Infusion' : '2-Bar Pre-Wetting Fill',
+      instruction: isFlair
+        ? `Press the walnut lever gently at ~2 bar until ${preG}g of dark drops appear across the basket.`
+        : `Fill gently at ~2 bar until ${preG}g of first dark drops saturate the entire puck evenly.`,
+      startTimeS: 5,
+      endTimeS: 12,
+      pourWaterG: preG,
+      cumulativeWaterG: c1,
+    });
+    push({
+      kind: 'bloom',
+      label: '30-Second Zero-Flow Puck Bloom',
+      instruction: isFlair
+        ? 'Hold the walnut lever at zero flow for 30s while cylinder heat unlocks dense light-roast sugars.'
+        : 'Hold zero flow for a full 30-second bloom pause while hot water unlocks dense sugars.',
+      startTimeS: 12,
+      endTimeS: 42,
+      pourWaterG: 0,
+      cumulativeWaterG: c1,
+    });
+    push({
+      kind: 'press',
+      label: isFlair
+        ? `8-to-4 Bar Declining Lever Pull (${c2}g)`
+        : `8-to-4 Bar Declining Pull (${c2}g)`,
+      instruction: isFlair
+        ? `Pull the walnut lever to ~8 bar then taper to 4 bar, extracting ${pullG}g more to ${c2}g out.`
+        : `Ramp smoothly to ~8 bar then taper toward 4 bar, pulling ${pullG}g more to stop at ${c2}g out.`,
+      startTimeS: 42,
+      endTimeS: pullEnd,
+      pourWaterG: pullG,
+      cumulativeWaterG: c2,
+      flowRateGps: r1(c2 / Math.max(10, pullEnd - 42)),
+    });
+  } else {
 
-    return steps;
-  }
-
-  // Method-specific authentic step schedules for ALL 14 brewers (distinct dripper geometry, bypass & thermal physics!)
+  // Method-specific authentic step schedules for ALL 25 brewers (distinct dripper geometry, bypass & thermal physics!)
   const isPorousOrFermented =
     p.roastLevel === 'dark' ||
     p.roastLevel === 'medium_dark' ||
@@ -1126,40 +1815,42 @@ function buildPourSteps(p: StepBuildParams): PourStep[] {
   switch (p.methodId) {
     // 1. HARIO V60 — 60° spiral-ribbed cone (~25–35% side-wall bypass); adapts pour structure by batch thermal mass!
     case 'v60': {
-      const bWater = Math.min(r1(p.bloomWaterG), r1(p.hotWaterG * 0.35));
-      const rem = r1(p.hotWaterG - bWater);
+      const rawB = Math.min(p.bloomWaterG, hotTotalG * 0.35);
+      const rawRem = Math.max(1, hotTotalG - rawB);
       const t1 = p.bloomTimeS;
 
-      push({
-        kind: 'bloom',
-        label: 'V60 Spiral Bloom',
-        instruction: isFlashIced
-          ? `Pour ${wG(bWater)}g low (~2 cm) over ${dG(p.doseG)}g grounds in your pre-rinsed cone and let CO₂ degas.`
-          : `Pour ${wG(bWater)}g low (~2 cm) over ${dG(p.doseG)}g grounds in your rinsed cone until wet, then let CO₂ degas.`,
-        startTimeS: 0,
-        endTimeS: t1,
-        pourWaterG: bWater,
-        cumulativeWaterG: bWater,
-        flowRateGps: r1(bWater / 10),
-        agitationCue:
-          p.agitationLevel === 'gentle'
-            ? 'Gentle low-height wet, skip vigorous swirling'
-            : p.agitationLevel === 'active'
-              ? 'Brisk 4s bloom swirl to saturate dense cone core'
-              : 'Swirl gently 2s to level bloom bed',
-      });
-
-      if (p.hotWaterG <= 220) {
-        // Small single-cup V60: 1 continuous steady pour preserves slurry thermal mass (Gagné Ch. 4 / Rao)!
+      if (hotTotalG <= 220) {
+        const { poursG, cumulativeG } = reconcileIntegerPours([rawB, rawRem], hotTotalG);
+        const [bWater, rem] = poursG as [number, number];
+        const [c1, c2] = cumulativeG as [number, number];
         const t2 = Math.max(t1 + 35, Math.round(t1 + (p.totalTimeS - t1) * 0.58));
+
+        push({
+          kind: 'bloom',
+          label: 'V60 Spiral Bloom',
+          instruction: isFlashIced
+            ? `Pour ${bWater}g low (~2 cm) over ${dG(p.doseG)}g grounds in your pre-rinsed cone and let CO₂ degas.`
+            : `Pour ${bWater}g low (~2 cm) over ${dG(p.doseG)}g grounds in your rinsed cone until wet, then let CO₂ degas.`,
+          startTimeS: 0,
+          endTimeS: t1,
+          pourWaterG: bWater,
+          cumulativeWaterG: c1,
+          flowRateGps: r1(bWater / 10),
+          agitationCue:
+            p.agitationLevel === 'gentle'
+              ? 'Gentle low-height wet, skip vigorous swirling'
+              : p.agitationLevel === 'active'
+                ? 'Brisk 4s bloom swirl to saturate dense cone core'
+                : 'Swirl gently 2s to level bloom bed',
+        });
         push({
           kind: 'pour',
           label: 'Single Continuous Main Pour',
-          instruction: `Keep spout low (~2–3 cm) and pour ${wG(rem)}g in one steady spiral to ${wG(p.hotWaterG)}g to hold single-cup heat.`,
+          instruction: `Keep spout low (~2–3 cm) and pour ${rem}g in one steady spiral to ${c2}g to hold single-cup heat.`,
           startTimeS: t1,
           endTimeS: t2,
           pourWaterG: rem,
-          cumulativeWaterG: r1(p.hotWaterG),
+          cumulativeWaterG: c2,
           flowRateGps: r1(rem / Math.max(20, t2 - t1)),
           agitationCue:
             p.agitationLevel === 'gentle'
@@ -1180,7 +1871,7 @@ function buildPourSteps(p: StepBuildParams): PourStep[] {
           startTimeS: t2,
           endTimeS: Math.max(t2 + 25, p.totalTimeS),
           pourWaterG: 0,
-          cumulativeWaterG: r1(p.hotWaterG),
+          cumulativeWaterG: c2,
           agitationCue:
             p.agitationLevel === 'gentle'
               ? 'No swirl, natural drawdown'
@@ -1188,35 +1879,55 @@ function buildPourSteps(p: StepBuildParams): PourStep[] {
                 ? 'Confident horizontal Rao spin'
                 : 'One light settling spin',
         });
-      } else if (p.hotWaterG >= 400) {
-        // Large carafe V60: 3 structured pours manage deep conical bed height & curb rib bypass
-        const p1 = r1(rem * 0.36);
-        const p2 = r1(rem * 0.34);
-        const p3 = r1(p.hotWaterG - bWater - p1 - p2);
+      } else if (hotTotalG >= 400) {
+        const { poursG, cumulativeG } = reconcileIntegerPours(
+          [rawB, rawRem * 0.36, rawRem * 0.34, rawRem * 0.3],
+          hotTotalG,
+        );
+        const [bWater, p1, p2, p3] = poursG as [number, number, number, number];
+        const [c1, c2, c3, c4] = cumulativeG as [number, number, number, number];
         const span = Math.max(90, p.totalTimeS - t1);
         const t2 = t1 + Math.round(span * 0.24);
         const t3 = t1 + Math.round(span * 0.48);
         const t4 = t1 + Math.round(span * 0.72);
 
         push({
+          kind: 'bloom',
+          label: 'V60 Spiral Bloom',
+          instruction: isFlashIced
+            ? `Pour ${bWater}g low (~2 cm) over ${dG(p.doseG)}g grounds in your pre-rinsed cone and let CO₂ degas.`
+            : `Pour ${bWater}g low (~2 cm) over ${dG(p.doseG)}g grounds in your rinsed cone until wet, then let CO₂ degas.`,
+          startTimeS: 0,
+          endTimeS: t1,
+          pourWaterG: bWater,
+          cumulativeWaterG: c1,
+          flowRateGps: r1(bWater / 10),
+          agitationCue:
+            p.agitationLevel === 'gentle'
+              ? 'Gentle low-height wet, skip vigorous swirling'
+              : p.agitationLevel === 'active'
+                ? 'Brisk 4s bloom swirl to saturate dense cone core'
+                : 'Swirl gently 2s to level bloom bed',
+        });
+        push({
           kind: 'pour',
           label: 'Carafe Pour 1 (Establish Slurry)',
-          instruction: `Pour ${wG(p1)}g in calm center circles to ${wG(bWater + p1)}g, staying off the ribbed cone walls.`,
+          instruction: `Pour ${p1}g in calm center circles to ${c2}g, staying off the ribbed cone walls.`,
           startTimeS: t1,
           endTimeS: t2,
           pourWaterG: p1,
-          cumulativeWaterG: r1(bWater + p1),
+          cumulativeWaterG: c2,
           flowRateGps: r1(p1 / Math.max(15, t2 - t1)),
           agitationCue: 'Low spout height (~5–6 g/s), center-focused spiral',
         });
         push({
           kind: 'pour',
           label: 'Carafe Pour 2 (Maintain Head)',
-          instruction: `Once slurry drops ~1.5 cm, pour ${wG(p2)}g smoothly to ${wG(bWater + p1 + p2)}g to hold slurry heat.`,
+          instruction: `Once slurry drops ~1.5 cm, pour ${p2}g smoothly to ${c3}g to hold slurry heat.`,
           startTimeS: t2,
           endTimeS: t3,
           pourWaterG: p2,
-          cumulativeWaterG: r1(bWater + p1 + p2),
+          cumulativeWaterG: c3,
           flowRateGps: r1(p2 / Math.max(15, t3 - t2)),
           agitationCue:
             p.agitationLevel === 'gentle'
@@ -1226,11 +1937,11 @@ function buildPourSteps(p: StepBuildParams): PourStep[] {
         push({
           kind: 'pour',
           label: 'Carafe Final Pour',
-          instruction: `Pour the final ${wG(p3)}g in a low spiral to ${wG(p.hotWaterG)}g to wash stray grounds off the walls.`,
+          instruction: `Pour the final ${p3}g in a low spiral to ${c4}g to wash stray grounds off the walls.`,
           startTimeS: t3,
           endTimeS: t4,
           pourWaterG: p3,
-          cumulativeWaterG: r1(p.hotWaterG),
+          cumulativeWaterG: c4,
           flowRateGps: r1(p3 / Math.max(15, t4 - t3)),
           agitationCue: 'Low center spiral (~4–5 g/s)',
         });
@@ -1244,27 +1955,48 @@ function buildPourSteps(p: StepBuildParams): PourStep[] {
           startTimeS: t4,
           endTimeS: Math.max(t4 + 30, p.totalTimeS),
           pourWaterG: 0,
-          cumulativeWaterG: r1(p.hotWaterG),
+          cumulativeWaterG: c4,
           agitationCue:
             p.agitationLevel === 'gentle'
               ? 'No swirl, natural drain'
               : 'Gentle horizontal spin to flatten bed',
         });
       } else {
-        // Standard V60 (221–399g): Bloom + 2 balanced low-height concentric pours + horizontal spin
-        const midPour = r1(rem * 0.55);
-        const finalPour = r1(p.hotWaterG - bWater - midPour);
+        const { poursG, cumulativeG } = reconcileIntegerPours(
+          [rawB, rawRem * 0.55, rawRem * 0.45],
+          hotTotalG,
+        );
+        const [bWater, midPour, finalPour] = poursG as [number, number, number];
+        const [c1, c2, c3] = cumulativeG as [number, number, number];
         const t2 = t1 + Math.round((p.totalTimeS - t1) * 0.35);
         const t3 = t1 + Math.round((p.totalTimeS - t1) * 0.68);
 
         push({
+          kind: 'bloom',
+          label: 'V60 Spiral Bloom',
+          instruction: isFlashIced
+            ? `Pour ${bWater}g low (~2 cm) over ${dG(p.doseG)}g grounds in your pre-rinsed cone and let CO₂ degas.`
+            : `Pour ${bWater}g low (~2 cm) over ${dG(p.doseG)}g grounds in your rinsed cone until wet, then let CO₂ degas.`,
+          startTimeS: 0,
+          endTimeS: t1,
+          pourWaterG: bWater,
+          cumulativeWaterG: c1,
+          flowRateGps: r1(bWater / 10),
+          agitationCue:
+            p.agitationLevel === 'gentle'
+              ? 'Gentle low-height wet, skip vigorous swirling'
+              : p.agitationLevel === 'active'
+                ? 'Brisk 4s bloom swirl to saturate dense cone core'
+                : 'Swirl gently 2s to level bloom bed',
+        });
+        push({
           kind: 'pour',
           label: 'First Main Pour (Low Height)',
-          instruction: `Keep spout ~2–3 cm low and pour ${wG(midPour)}g in a calm spiral to ${wG(bWater + midPour)}g, staying off paper ribs.`,
+          instruction: `Keep spout ~2–3 cm low and pour ${midPour}g in a calm spiral to ${c2}g, staying off paper ribs.`,
           startTimeS: t1,
           endTimeS: t2,
           pourWaterG: midPour,
-          cumulativeWaterG: r1(bWater + midPour),
+          cumulativeWaterG: c2,
           flowRateGps: r1(midPour / Math.max(15, t2 - t1)),
           agitationCue:
             p.agitationLevel === 'gentle'
@@ -1276,11 +2008,11 @@ function buildPourSteps(p: StepBuildParams): PourStep[] {
         push({
           kind: 'pour',
           label: 'Second Main Pour',
-          instruction: `Once slurry drops halfway, pour the final ${wG(finalPour)}g smoothly in center circles to ${wG(p.hotWaterG)}g total.`,
+          instruction: `Once slurry drops halfway, pour the final ${finalPour}g smoothly in center circles to ${c3}g total.`,
           startTimeS: t2,
           endTimeS: t3,
           pourWaterG: finalPour,
-          cumulativeWaterG: r1(p.hotWaterG),
+          cumulativeWaterG: c3,
           flowRateGps: r1(finalPour / Math.max(15, t3 - t2)),
           agitationCue:
             p.agitationLevel === 'gentle'
@@ -1301,7 +2033,7 @@ function buildPourSteps(p: StepBuildParams): PourStep[] {
           startTimeS: t3,
           endTimeS: Math.max(t3 + 25, p.totalTimeS),
           pourWaterG: 0,
-          cumulativeWaterG: r1(p.hotWaterG),
+          cumulativeWaterG: c3,
           agitationCue:
             p.agitationLevel === 'gentle'
               ? 'No swirl, let drain naturally'
@@ -1315,10 +2047,14 @@ function buildPourSteps(p: StepBuildParams): PourStep[] {
 
     // 2. KALITA WAVE — Flat-bottom 3-hole restricted-flow dripper (minimal bypass, shallow-head pulse pours prevent 3-hole stalling!)
     case 'kalita': {
-      const bWater = Math.min(r1(p.bloomWaterG), r1(p.hotWaterG * 0.3));
-      const rem = r1(p.hotWaterG - bWater);
-      const pulseCount = p.hotWaterG >= 400 ? 4 : 3;
-      const pulseAmt = rem / pulseCount;
+      const rawB = Math.min(p.bloomWaterG, hotTotalG * 0.3);
+      const rawRem = Math.max(1, hotTotalG - rawB);
+      const pulseCount = hotTotalG >= 400 ? 4 : 3;
+      const { poursG, cumulativeG } = reconcileIntegerPours(
+        [rawB, ...Array.from({ length: pulseCount }, () => rawRem / pulseCount)],
+        hotTotalG,
+      );
+      const bWater = poursG[0]!;
       const t1 = p.bloomTimeS;
       const activeSpan = Math.max(75, Math.round((p.totalTimeS - t1) * 0.72));
       const pulseDur = Math.max(20, Math.round(activeSpan / pulseCount));
@@ -1327,12 +2063,12 @@ function buildPourSteps(p: StepBuildParams): PourStep[] {
         kind: 'bloom',
         label: 'Wave Flat-Bed Bloom',
         instruction: isFlashIced
-          ? `Pour ${wG(bWater)}g in tight center circles over ${dG(p.doseG)}g grounds in your pre-rinsed wave filter to bloom.`
-          : `Pour ${wG(bWater)}g in nickel-sized center circles over ${dG(p.doseG)}g grounds without flattening the wave pleats.`,
+          ? `Pour ${bWater}g in tight center circles over ${dG(p.doseG)}g grounds in your pre-rinsed wave filter to bloom.`
+          : `Pour ${bWater}g in nickel-sized center circles over ${dG(p.doseG)}g grounds without flattening the wave pleats.`,
         startTimeS: 0,
         endTimeS: t1,
         pourWaterG: bWater,
-        cumulativeWaterG: bWater,
+        cumulativeWaterG: cumulativeG[0]!,
         flowRateGps: r1(bWater / 10),
         agitationCue:
           p.agitationLevel === 'gentle'
@@ -1341,17 +2077,16 @@ function buildPourSteps(p: StepBuildParams): PourStep[] {
       });
 
       let t = t1;
-      let cum = bWater;
       for (let k = 1; k <= pulseCount; k++) {
-        const amt = k === pulseCount ? r1(p.hotWaterG - cum) : r1(pulseAmt);
-        cum = k === pulseCount ? r1(p.hotWaterG) : r1(cum + amt);
+        const amt = poursG[k]!;
+        const cum = cumulativeG[k]!;
         push({
           kind: 'pour',
           label: `Shallow Pulse ${k}/${pulseCount}`,
           instruction:
             k === pulseCount
-              ? `Pour final ${wG(amt)}g in center circles to ${wG(cum)}g, keeping water shallow (~1–1.5 cm) so 3 bottom holes flow free.`
-              : `Pour ${wG(amt)}g in calm center circles to ${wG(cum)}g, keeping slurry shallow (~1.5 cm) before the next pulse.`,
+              ? `Pour final ${amt}g in center circles to ${cum}g, keeping water shallow (~1–1.5 cm) so 3 bottom holes flow free.`
+              : `Pour ${amt}g in calm center circles to ${cum}g, keeping slurry shallow (~1.5 cm) before the next pulse.`,
           startTimeS: t,
           endTimeS: t + pulseDur,
           pourWaterG: amt,
@@ -1377,7 +2112,7 @@ function buildPourSteps(p: StepBuildParams): PourStep[] {
         startTimeS: t,
         endTimeS: Math.max(t + 25, p.totalTimeS),
         pourWaterG: 0,
-        cumulativeWaterG: r1(p.hotWaterG),
+        cumulativeWaterG: hotTotalG,
         agitationCue:
           p.agitationLevel === 'gentle'
             ? 'No swirl, prevents 3-hole stalling'
@@ -1388,9 +2123,15 @@ function buildPourSteps(p: StepBuildParams): PourStep[] {
 
     // 3. CHEMEX — Smooth ribless 60° glass cone + thick 3-ply bonded paper + single spout air-channel (3.5–5 g/s intermittent pours!)
     case 'chemex': {
-      const bWater = Math.min(r1(p.bloomWaterG), r1(p.hotWaterG * 0.28));
-      const rem = r1(p.hotWaterG - bWater);
-      const pulseCount = p.hotWaterG >= 520 ? 3 : 2;
+      const rawB = Math.min(p.bloomWaterG, hotTotalG * 0.28);
+      const rawRem = Math.max(1, hotTotalG - rawB);
+      const pulseCount = hotTotalG >= 520 ? 3 : 2;
+      const pulseShares = pulseCount === 2 ? [0.55, 0.45] : [0.38, 0.34, 0.28];
+      const { poursG, cumulativeG } = reconcileIntegerPours(
+        [rawB, ...pulseShares.map((sh) => rawRem * sh)],
+        hotTotalG,
+      );
+      const bWater = poursG[0]!;
       const t1 = p.bloomTimeS;
       const activeSpan = Math.max(85, Math.round((p.totalTimeS - t1) * 0.68));
       const pulseDur = Math.max(25, Math.round(activeSpan / pulseCount));
@@ -1399,12 +2140,12 @@ function buildPourSteps(p: StepBuildParams): PourStep[] {
         kind: 'bloom',
         label: 'Chemex 3-Ply Bloom',
         instruction: isFlashIced
-          ? `Keep the 3-ply fold open over the front spout air vent, then pour ${wG(bWater)}g to wet all ${dG(p.doseG)}g grounds.`
-          : `Keep the 3-ply fold over the front spout air vent to stop vapor-lock, then pour ${wG(bWater)}g over ${dG(p.doseG)}g grounds.`,
+          ? `Keep the 3-ply fold open over the front spout air vent, then pour ${bWater}g to wet all ${dG(p.doseG)}g grounds.`
+          : `Keep the 3-ply fold over the front spout air vent to stop vapor-lock, then pour ${bWater}g over ${dG(p.doseG)}g grounds.`,
         startTimeS: 0,
         endTimeS: t1,
         pourWaterG: bWater,
-        cumulativeWaterG: bWater,
+        cumulativeWaterG: cumulativeG[0]!,
         flowRateGps: r1(bWater / 10),
         agitationCue:
           p.agitationLevel === 'gentle'
@@ -1413,19 +2154,16 @@ function buildPourSteps(p: StepBuildParams): PourStep[] {
       });
 
       let t = t1;
-      let cum = bWater;
       for (let k = 1; k <= pulseCount; k++) {
-        const share =
-          pulseCount === 2 ? (k === 1 ? 0.55 : 0.45) : k === 1 ? 0.38 : k === 2 ? 0.34 : 0.28;
-        const amt = k === pulseCount ? r1(p.hotWaterG - cum) : r1(rem * share);
-        cum = k === pulseCount ? r1(p.hotWaterG) : r1(cum + amt);
+        const amt = poursG[k]!;
+        const cum = cumulativeG[k]!;
         push({
           kind: 'pour',
           label: `Chemex Steady Pour ${k}/${pulseCount}`,
           instruction:
             k === pulseCount
-              ? `Top up with the final ${wG(amt)}g at 3.5–5 g/s to ${wG(cum)}g, staying ~1.5 cm below the glass rim.`
-              : `Pour ${wG(amt)}g at a calm 3.5–5 g/s spiral to ${wG(cum)}g and let the bed recede slightly.`,
+              ? `Top up with the final ${amt}g at 3.5–5 g/s to ${cum}g, staying ~1.5 cm below the glass rim.`
+              : `Pour ${amt}g at a calm 3.5–5 g/s spiral to ${cum}g and let the bed recede slightly.`,
           startTimeS: t,
           endTimeS: t + pulseDur,
           pourWaterG: amt,
@@ -1447,7 +2185,7 @@ function buildPourSteps(p: StepBuildParams): PourStep[] {
         startTimeS: t,
         endTimeS: Math.max(t + 35, p.totalTimeS),
         pourWaterG: 0,
-        cumulativeWaterG: r1(p.hotWaterG),
+        cumulativeWaterG: hotTotalG,
         agitationCue:
           p.agitationLevel === 'active'
             ? 'One gentle swirl before final drain'
@@ -1458,8 +2196,14 @@ function buildPourSteps(p: StepBuildParams): PourStep[] {
 
     // 4. HARIO SWITCH — Sequential hybrid percolation + closed steep (Kasuya Devil thermal-decline on porous/fermented lots!)
     case 'switch': {
-      const openPour = r1(p.hotWaterG * 0.45);
-      const steepPour = r1(p.hotWaterG - openPour);
+      const rawB = Math.min(p.bloomWaterG, hotTotalG * 0.35);
+      const rawOpenTarget = Math.max(rawB + 1, hotTotalG * 0.45);
+      const { poursG, cumulativeG } = reconcileIntegerPours(
+        [rawB, Math.max(1, rawOpenTarget - rawB), Math.max(1, hotTotalG - rawOpenTarget)],
+        hotTotalG,
+      );
+      const [bWater, openAddG, steepPour] = poursG as [number, number, number];
+      const [c1, openCumG, c3] = cumulativeG as [number, number, number];
       const t1 = p.bloomTimeS;
       const openDur = isDenseLight ? 40 : 35;
       const steepDur = isDenseLight ? 90 : isPorousOrFermented ? 55 : 70;
@@ -1470,22 +2214,22 @@ function buildPourSteps(p: StepBuildParams): PourStep[] {
       push({
         kind: 'bloom',
         label: 'Open-Valve Bloom',
-        instruction: `With switch lever DOWN (open), pour ${wG(p.bloomWaterG)}g in a low circle over ${dG(p.doseG)}g grounds to bloom.`,
+        instruction: `With switch lever DOWN (open), pour ${bWater}g in a low circle over ${dG(p.doseG)}g grounds to bloom.`,
         startTimeS: 0,
         endTimeS: t1,
-        pourWaterG: r1(p.bloomWaterG),
-        cumulativeWaterG: r1(p.bloomWaterG),
+        pourWaterG: bWater,
+        cumulativeWaterG: c1,
         valveState: 'open',
         agitationCue: 'Gentle circular wet with valve open',
       });
       push({
         kind: 'pour',
         label: 'Open-Valve Percolation',
-        instruction: `Keep switch OPEN and pour calmly to ${wG(openPour)}g at ${Math.round(p.tempF)}°F to pull bright aromatics first.`,
+        instruction: `Keep switch OPEN and pour ${openAddG}g calmly to ${openCumG}g at ${Math.round(p.tempF)}°F for bright aromatics.`,
         startTimeS: t1,
         endTimeS: t2,
-        pourWaterG: r1(openPour - p.bloomWaterG),
-        cumulativeWaterG: openPour,
+        pourWaterG: openAddG,
+        cumulativeWaterG: openCumG,
         valveState: 'open',
         agitationCue: 'Steady low-height center spiral',
       });
@@ -1495,12 +2239,12 @@ function buildPourSteps(p: StepBuildParams): PourStep[] {
           ? `Closed-Valve Thermal-Decline Steep (${steepDur}s)`
           : `Closed-Valve Immersion Steep (${steepDur}s)`,
         instruction: isPorousOrFermented
-          ? `Flip switch UP (closed), cool kettle ~20°F (Kasuya ~${kasuyaCoolF}°F), pour ${wG(steepPour)}g to ${wG(p.hotWaterG)}g, and steep ${steepDur}s.`
-          : `Flip switch UP (closed), pour the remaining ${wG(steepPour)}g to ${wG(p.hotWaterG)}g, and steep ${steepDur}s for round sweetness.`,
+          ? `Flip switch UP (closed), cool kettle ~20°F (Kasuya ~${kasuyaCoolF}°F), pour ${steepPour}g to ${c3}g, and steep ${steepDur}s.`
+          : `Flip switch UP (closed), pour the remaining ${steepPour}g to ${c3}g, and steep ${steepDur}s for round sweetness.`,
         startTimeS: t2,
         endTimeS: t3,
         pourWaterG: steepPour,
-        cumulativeWaterG: r1(p.hotWaterG),
+        cumulativeWaterG: c3,
         valveState: 'closed',
         agitationCue:
           p.agitationLevel === 'gentle'
@@ -1519,7 +2263,7 @@ function buildPourSteps(p: StepBuildParams): PourStep[] {
         startTimeS: t3,
         endTimeS: Math.max(t3 + 45, p.totalTimeS),
         pourWaterG: 0,
-        cumulativeWaterG: r1(p.hotWaterG),
+        cumulativeWaterG: c3,
         valveState: 'open',
       });
       break;
@@ -1532,11 +2276,11 @@ function buildPourSteps(p: StepBuildParams): PourStep[] {
       push({
         kind: 'pour',
         label: 'Water-First Fill & Dose',
-        instruction: `Pour all ${wG(p.hotWaterG)}g hot water into rinsed Clever FIRST, then stir in ${dG(p.doseG)}g grounds on top to stop stalling.`,
+        instruction: `Pour all ${hotTotalG}g hot water into rinsed Clever FIRST, then stir in ${dG(p.doseG)}g grounds on top to stop stalling.`,
         startTimeS: 0,
         endTimeS: 20,
-        pourWaterG: r1(p.hotWaterG),
-        cumulativeWaterG: r1(p.hotWaterG),
+        pourWaterG: hotTotalG,
+        cumulativeWaterG: hotTotalG,
         valveState: 'closed',
         agitationCue:
           p.agitationLevel === 'gentle'
@@ -1550,7 +2294,7 @@ function buildPourSteps(p: StepBuildParams): PourStep[] {
         startTimeS: 20,
         endTimeS: steepEnd,
         pourWaterG: 0,
-        cumulativeWaterG: r1(p.hotWaterG),
+        cumulativeWaterG: hotTotalG,
         valveState: 'closed',
       });
       push({
@@ -1560,7 +2304,7 @@ function buildPourSteps(p: StepBuildParams): PourStep[] {
         startTimeS: steepEnd,
         endTimeS: steepEnd + 25,
         pourWaterG: 0,
-        cumulativeWaterG: r1(p.hotWaterG),
+        cumulativeWaterG: hotTotalG,
         valveState: 'closed',
         agitationCue: '2 gentle top-crust stirs + 25s settle',
       });
@@ -1571,7 +2315,7 @@ function buildPourSteps(p: StepBuildParams): PourStep[] {
         startTimeS: steepEnd + 25,
         endTimeS: Math.max(steepEnd + 75, p.totalTimeS),
         pourWaterG: 0,
-        cumulativeWaterG: r1(p.hotWaterG),
+        cumulativeWaterG: hotTotalG,
         valveState: 'open',
       });
       break;
@@ -1581,11 +2325,11 @@ function buildPourSteps(p: StepBuildParams): PourStep[] {
       push({
         kind: 'prep',
         label: 'Vapor Rise to Upper Chamber',
-        instruction: `Heat ${wG(p.hotWaterG)}g water in the lower bulb until vapor pushes it into the top globe (~${Math.round(p.tempF)}°F).`,
+        instruction: `Heat ${hotTotalG}g water in the lower bulb until vapor pushes it into the top globe (~${Math.round(p.tempF)}°F).`,
         startTimeS: 0,
         endTimeS: 35,
-        pourWaterG: r1(p.hotWaterG),
-        cumulativeWaterG: r1(p.hotWaterG),
+        pourWaterG: hotTotalG,
+        cumulativeWaterG: hotTotalG,
       });
       push({
         kind: 'steep',
@@ -1594,7 +2338,7 @@ function buildPourSteps(p: StepBuildParams): PourStep[] {
         startTimeS: 35,
         endTimeS: isDenseLight ? 115 : isPorousOrFermented ? 90 : 105,
         pourWaterG: 0,
-        cumulativeWaterG: r1(p.hotWaterG),
+        cumulativeWaterG: hotTotalG,
         agitationCue: 'Gentle figure-8 fold at start & 15s before drawdown',
       });
       const siphonPullStart = isDenseLight ? 115 : isPorousOrFermented ? 90 : 105;
@@ -1605,7 +2349,7 @@ function buildPourSteps(p: StepBuildParams): PourStep[] {
         startTimeS: siphonPullStart,
         endTimeS: Math.max(siphonPullStart + 50, p.totalTimeS),
         pourWaterG: 0,
-        cumulativeWaterG: r1(p.hotWaterG),
+        cumulativeWaterG: hotTotalG,
       });
       break;
     }
@@ -1615,11 +2359,11 @@ function buildPourSteps(p: StepBuildParams): PourStep[] {
       push({
         kind: 'pour',
         label: 'Add Water & Seal Plunger',
-        instruction: `Pour ${wG(p.hotWaterG)}g water over ${dG(p.doseG)}g grounds, then insert plunger 1 cm to hold a vacuum seal.`,
+        instruction: `Pour ${hotTotalG}g water over ${dG(p.doseG)}g grounds, then insert plunger 1 cm to hold a vacuum seal.`,
         startTimeS: 0,
         endTimeS: 15,
-        pourWaterG: r1(p.hotWaterG),
-        cumulativeWaterG: r1(p.hotWaterG),
+        pourWaterG: hotTotalG,
+        cumulativeWaterG: hotTotalG,
         agitationCue: 'Wet all grounds evenly',
       });
       push({
@@ -1629,7 +2373,7 @@ function buildPourSteps(p: StepBuildParams): PourStep[] {
         startTimeS: 15,
         endTimeS: steepEnd - 15,
         pourWaterG: 0,
-        cumulativeWaterG: r1(p.hotWaterG),
+        cumulativeWaterG: hotTotalG,
       });
       push({
         kind: 'agitate',
@@ -1643,7 +2387,7 @@ function buildPourSteps(p: StepBuildParams): PourStep[] {
         startTimeS: steepEnd - 15,
         endTimeS: steepEnd,
         pourWaterG: 0,
-        cumulativeWaterG: r1(p.hotWaterG),
+        cumulativeWaterG: hotTotalG,
         agitationCue:
           p.agitationLevel === 'gentle'
             ? 'Light single swirl, minimal turbulence'
@@ -1658,7 +2402,7 @@ function buildPourSteps(p: StepBuildParams): PourStep[] {
         startTimeS: steepEnd,
         endTimeS: Math.max(steepEnd + 30, p.totalTimeS),
         pourWaterG: 0,
-        cumulativeWaterG: r1(p.hotWaterG),
+        cumulativeWaterG: hotTotalG,
       });
       break;
     }
@@ -1670,11 +2414,11 @@ function buildPourSteps(p: StepBuildParams): PourStep[] {
       push({
         kind: 'pour',
         label: 'Full Immersion Pour',
-        instruction: `Pour all ${wG(p.hotWaterG)}g hot water evenly over ${dG(p.doseG)}g coarse grounds to wet every particle.`,
+        instruction: `Pour all ${hotTotalG}g hot water evenly over ${dG(p.doseG)}g coarse grounds to wet every particle.`,
         startTimeS: 0,
         endTimeS: 20,
-        pourWaterG: r1(p.hotWaterG),
-        cumulativeWaterG: r1(p.hotWaterG),
+        pourWaterG: hotTotalG,
+        cumulativeWaterG: hotTotalG,
       });
       push({
         kind: 'steep',
@@ -1683,7 +2427,7 @@ function buildPourSteps(p: StepBuildParams): PourStep[] {
         startTimeS: 20,
         endTimeS: steepEnd,
         pourWaterG: 0,
-        cumulativeWaterG: r1(p.hotWaterG),
+        cumulativeWaterG: hotTotalG,
       });
       push({
         kind: 'agitate',
@@ -1692,7 +2436,7 @@ function buildPourSteps(p: StepBuildParams): PourStep[] {
         startTimeS: steepEnd,
         endTimeS: steepEnd + 25,
         pourWaterG: 0,
-        cumulativeWaterG: r1(p.hotWaterG),
+        cumulativeWaterG: hotTotalG,
         agitationCue: 'Skim surface foam with 2 spoons',
       });
       push({
@@ -1702,7 +2446,7 @@ function buildPourSteps(p: StepBuildParams): PourStep[] {
         startTimeS: steepEnd + 25,
         endTimeS: Math.max(steepEnd + 265, p.totalTimeS),
         pourWaterG: 0,
-        cumulativeWaterG: r1(p.hotWaterG),
+        cumulativeWaterG: hotTotalG,
       });
       break;
     }
@@ -1713,11 +2457,11 @@ function buildPourSteps(p: StepBuildParams): PourStep[] {
       push({
         kind: 'prep',
         label: `Pre-Heat Boiler (~${boilerStartF}°F) & Load Basket`,
-        instruction: `Fill base with ${wG(p.hotWaterG)}g warm water (~${boilerStartF}°F) below the valve, level ${dG(p.doseG)}g untamped grounds, and screw tight.`,
+        instruction: `Fill base with ${hotTotalG}g warm water (~${boilerStartF}°F) below the valve, level ${dG(p.doseG)}g untamped grounds, and screw tight.`,
         startTimeS: 0,
         endTimeS: 45,
-        pourWaterG: r1(p.hotWaterG),
-        cumulativeWaterG: r1(p.hotWaterG),
+        pourWaterG: hotTotalG,
+        cumulativeWaterG: hotTotalG,
       });
       push({
         kind: 'pour',
@@ -1726,7 +2470,7 @@ function buildPourSteps(p: StepBuildParams): PourStep[] {
         startTimeS: 45,
         endTimeS: 130,
         pourWaterG: 0,
-        cumulativeWaterG: r1(p.hotWaterG),
+        cumulativeWaterG: hotTotalG,
       });
       push({
         kind: 'finish',
@@ -1735,7 +2479,7 @@ function buildPourSteps(p: StepBuildParams): PourStep[] {
         startTimeS: 130,
         endTimeS: Math.max(150, p.totalTimeS),
         pourWaterG: 0,
-        cumulativeWaterG: r1(p.hotWaterG),
+        cumulativeWaterG: hotTotalG,
       });
       break;
     }
@@ -1746,11 +2490,11 @@ function buildPourSteps(p: StepBuildParams): PourStep[] {
       push({
         kind: 'prep',
         label: 'Dissolve Powder-Fine Grounds (140°F Start)',
-        instruction: `Stir ${dG(p.doseG)}g powder-fine coffee into ${wG(p.hotWaterG)}g warm water (~140°F, ramping to ${targetPeakF}°F) until lump-free.`,
+        instruction: `Stir ${dG(p.doseG)}g powder-fine coffee into ${hotTotalG}g warm water (~140°F, ramping to ${targetPeakF}°F) until lump-free.`,
         startTimeS: 0,
         endTimeS: 20,
-        pourWaterG: r1(p.hotWaterG),
-        cumulativeWaterG: r1(p.hotWaterG),
+        pourWaterG: hotTotalG,
+        cumulativeWaterG: hotTotalG,
       });
       push({
         kind: 'steep',
@@ -1759,7 +2503,7 @@ function buildPourSteps(p: StepBuildParams): PourStep[] {
         startTimeS: 20,
         endTimeS: 135,
         pourWaterG: 0,
-        cumulativeWaterG: r1(p.hotWaterG),
+        cumulativeWaterG: hotTotalG,
       });
       push({
         kind: 'finish',
@@ -1768,31 +2512,36 @@ function buildPourSteps(p: StepBuildParams): PourStep[] {
         startTimeS: 135,
         endTimeS: Math.max(150, p.totalTimeS),
         pourWaterG: 0,
-        cumulativeWaterG: r1(p.hotWaterG),
+        cumulativeWaterG: hotTotalG,
       });
       break;
     }
 
     case 'phin': {
-      const bWater = Math.min(r1(p.doseG * 1.5), r1(p.hotWaterG * 0.3));
-      const mainWater = r1(p.hotWaterG - bWater);
+      const rawB = Math.min(p.doseG * 1.5, hotTotalG * 0.3);
+      const { poursG, cumulativeG } = reconcileIntegerPours(
+        [rawB, Math.max(1, hotTotalG - rawB)],
+        hotTotalG,
+      );
+      const [bWater, mainWater] = poursG as [number, number];
+      const [c1, c2] = cumulativeG as [number, number];
       push({
         kind: 'bloom',
         label: 'Phin Chamber Bloom',
-        instruction: `Level ${dG(p.doseG)}g grounds, rest the gravity press lightly on top, and pour ${wG(bWater)}g to bloom 45s.`,
+        instruction: `Level ${dG(p.doseG)}g grounds, rest the gravity press lightly on top, and pour ${bWater}g to bloom 45s.`,
         startTimeS: 0,
         endTimeS: 45,
         pourWaterG: bWater,
-        cumulativeWaterG: bWater,
+        cumulativeWaterG: c1,
       });
       push({
         kind: 'pour',
         label: 'Fill Chamber & Cap Lid',
-        instruction: `Pour the remaining ${wG(mainWater)}g gently to ${wG(p.hotWaterG)}g total and cap the lid to hold heat.`,
+        instruction: `Pour the remaining ${mainWater}g gently to ${c2}g total and cap the lid to hold heat.`,
         startTimeS: 45,
         endTimeS: 75,
         pourWaterG: mainWater,
-        cumulativeWaterG: r1(p.hotWaterG),
+        cumulativeWaterG: c2,
       });
       push({
         kind: 'drawdown',
@@ -1801,7 +2550,7 @@ function buildPourSteps(p: StepBuildParams): PourStep[] {
         startTimeS: 75,
         endTimeS: Math.max(300, p.totalTimeS),
         pourWaterG: 0,
-        cumulativeWaterG: r1(p.hotWaterG),
+        cumulativeWaterG: c2,
       });
       break;
     }
@@ -1811,6 +2560,13 @@ function buildPourSteps(p: StepBuildParams): PourStep[] {
       const prepEnd = 5;
       const preInfEnd = 11;
       const pullEnd = Math.max(preInfEnd + 18, prepEnd + shotTime);
+      const rawPre = Math.min(2, Math.max(1, yieldTotalG * 0.08));
+      const { poursG, cumulativeG } = reconcileIntegerPours(
+        [rawPre, Math.max(1, yieldTotalG - rawPre)],
+        yieldTotalG,
+      );
+      const [preG, pullG] = poursG as [number, number];
+      const [c1, c2] = cumulativeG as [number, number];
       push({
         kind: 'prep',
         label: 'WDT, Level & Tamp Puck',
@@ -1823,32 +2579,38 @@ function buildPourSteps(p: StepBuildParams): PourStep[] {
       push({
         kind: 'bloom',
         label: 'Pre-Infusion',
-        instruction: 'Pre-infuse gently at low pressure until dark drops bead evenly across the bottom basket.',
+        instruction: `Pre-infuse gently at low pressure until ${preG}g of dark drops bead across the bottom basket.`,
         startTimeS: prepEnd,
         endTimeS: preInfEnd,
-        pourWaterG: 2,
-        cumulativeWaterG: 2,
+        pourWaterG: preG,
+        cumulativeWaterG: c1,
       });
       push({
         kind: 'press',
-        label: `9-Bar Pull to ${wG(p.expectedYieldG)}g Yield`,
-        instruction: `Pull smoothly at ~9 bar and stop the shot right at ${wG(p.expectedYieldG)}g in cup (~${shotTime}s total).`,
+        label: `9-Bar Pull to ${c2}g Yield`,
+        instruction: `Pull smoothly at ~9 bar, extracting ${pullG}g more to stop right at ${c2}g in cup (~${shotTime}s).`,
         startTimeS: preInfEnd,
         endTimeS: pullEnd,
-        pourWaterG: r1(p.expectedYieldG - 2),
-        cumulativeWaterG: r1(p.expectedYieldG),
-        flowRateGps: r1(p.expectedYieldG / Math.max(15, shotTime - 6)),
+        pourWaterG: pullG,
+        cumulativeWaterG: c2,
+        flowRateGps: r1(c2 / Math.max(15, shotTime - 6)),
       });
       break;
     }
 
     case 'drip': {
+      const { poursG, cumulativeG } = reconcileIntegerPours(
+        [hotTotalG * 0.18, hotTotalG * 0.82],
+        hotTotalG,
+      );
+      const [bloomG, mainG] = poursG as [number, number];
+      const [c1, c2] = cumulativeG as [number, number];
       push({
         kind: 'prep',
         label: isFlashIced ? 'Load Basket & Reservoir' : 'Rinse Filter & Load Reservoir',
         instruction: isFlashIced
-          ? `Level ${dG(p.doseG)}g grounds in your pre-rinsed basket and fill the reservoir with ${wG(p.hotWaterG)}g fresh water.`
-          : `Rinse basket filter, level ${dG(p.doseG)}g grounds flat, and fill the reservoir with ${wG(p.hotWaterG)}g fresh water.`,
+          ? `Level ${dG(p.doseG)}g grounds in your pre-rinsed basket and fill the reservoir with ${hotTotalG}g fresh water.`
+          : `Rinse basket filter, level ${dG(p.doseG)}g grounds flat, and fill the reservoir with ${hotTotalG}g fresh water.`,
         startTimeS: 0,
         endTimeS: 15,
         pourWaterG: 0,
@@ -1857,20 +2619,20 @@ function buildPourSteps(p: StepBuildParams): PourStep[] {
       push({
         kind: 'bloom',
         label: 'Showerhead Bloom',
-        instruction: 'Start the brew cycle so the first ~15% of hot water wets and blooms the coffee bed.',
+        instruction: `Start the brew cycle so the first ${bloomG}g of hot water wets and blooms the coffee bed.`,
         startTimeS: 15,
         endTimeS: 55,
-        pourWaterG: r1(p.hotWaterG * 0.18),
-        cumulativeWaterG: r1(p.hotWaterG * 0.18),
+        pourWaterG: bloomG,
+        cumulativeWaterG: c1,
       });
       push({
         kind: 'drawdown',
         label: 'Batch Percolation & Swirl Carafe',
-        instruction: `Let the machine finish brewing all ${wG(p.hotWaterG)}g water, then swirl the carafe before serving.`,
+        instruction: `Let the machine brew the remaining ${mainG}g to ${c2}g total, then swirl the carafe before serving.`,
         startTimeS: 55,
         endTimeS: Math.max(240, p.totalTimeS),
-        pourWaterG: r1(p.hotWaterG * 0.82),
-        cumulativeWaterG: r1(p.hotWaterG),
+        pourWaterG: mainG,
+        cumulativeWaterG: c2,
       });
       break;
     }
@@ -1880,11 +2642,11 @@ function buildPourSteps(p: StepBuildParams): PourStep[] {
       push({
         kind: 'pour',
         label: 'Combine Coarse Grounds & Cold Water',
-        instruction: `Pour ${wG(p.hotWaterG)}g cool filtered water over ${dG(p.doseG)}g coarse grounds and stir until every bean is wet.`,
+        instruction: `Pour ${hotTotalG}g cool filtered water over ${dG(p.doseG)}g coarse grounds and stir until every bean is wet.`,
         startTimeS: 0,
         endTimeS: 60,
-        pourWaterG: r1(p.hotWaterG),
-        cumulativeWaterG: r1(p.hotWaterG),
+        pourWaterG: hotTotalG,
+        cumulativeWaterG: hotTotalG,
       });
       push({
         kind: 'steep',
@@ -1893,7 +2655,7 @@ function buildPourSteps(p: StepBuildParams): PourStep[] {
         startTimeS: 60,
         endTimeS: steepSec,
         pourWaterG: 0,
-        cumulativeWaterG: r1(p.hotWaterG),
+        cumulativeWaterG: hotTotalG,
       });
       push({
         kind: 'drawdown',
@@ -1902,17 +2664,21 @@ function buildPourSteps(p: StepBuildParams): PourStep[] {
         startTimeS: steepSec,
         endTimeS: steepSec + 300,
         pourWaterG: 0,
-        cumulativeWaterG: r1(p.hotWaterG),
+        cumulativeWaterG: hotTotalG,
       });
       break;
     }
 
     // 15. xBLOOM STUDIO — Integrated 48mm grinder + 3.0-3.5 mL/s kinematic inline-heated spout + Omni Dripper 2 cradle
     case 'xbloom': {
-      const bWater = Math.min(r1(p.bloomWaterG), r1(p.hotWaterG * 0.3));
-      const rem = r1(p.hotWaterG - bWater);
-      const p1 = r1(rem * 0.54);
-      const p2 = r1(p.hotWaterG - bWater - p1);
+      const rawB = Math.min(p.bloomWaterG, hotTotalG * 0.3);
+      const rawRem = Math.max(1, hotTotalG - rawB);
+      const { poursG, cumulativeG } = reconcileIntegerPours(
+        [rawB, rawRem * 0.54, rawRem * 0.46],
+        hotTotalG,
+      );
+      const [bWater, p1, p2] = poursG as [number, number, number];
+      const [c1, c2, c3] = cumulativeG as [number, number, number];
       const t1 = p.bloomTimeS;
       const span = Math.max(80, p.totalTimeS - t1);
       const t2 = t1 + Math.round(span * 0.36);
@@ -1921,11 +2687,11 @@ function buildPourSteps(p: StepBuildParams): PourStep[] {
       push({
         kind: 'bloom',
         label: 'xBloom Spiral Bloom',
-        instruction: `Dispense ${wG(bWater)}g in a 3.0 mL/s spiral over ${dG(p.doseG)}g grounds in Omni Dripper 2 to bloom.`,
+        instruction: `Dispense ${bWater}g in a 3.0 mL/s spiral over ${dG(p.doseG)}g grounds in Omni Dripper 2 to bloom.`,
         startTimeS: 0,
         endTimeS: t1,
         pourWaterG: bWater,
-        cumulativeWaterG: bWater,
+        cumulativeWaterG: c1,
         flowRateGps: 3.0,
         agitationCue:
           p.agitationLevel === 'gentle'
@@ -1935,22 +2701,22 @@ function buildPourSteps(p: StepBuildParams): PourStep[] {
       push({
         kind: 'pour',
         label: 'Kinematic Spiral Pour 1',
-        instruction: `Pour ${wG(p1)}g in a 3.3 mL/s spiral to ${wG(bWater + p1)}g total to extract bright aromatics evenly.`,
+        instruction: `Pour ${p1}g in a 3.3 mL/s spiral to ${c2}g total to extract bright aromatics evenly.`,
         startTimeS: t1,
         endTimeS: t2,
         pourWaterG: p1,
-        cumulativeWaterG: r1(bWater + p1),
+        cumulativeWaterG: c2,
         flowRateGps: 3.3,
         agitationCue: 'Kinematic spiral trajectory (~3.3 mL/s)',
       });
       push({
         kind: 'pour',
         label: 'Kinematic Center Pour 2',
-        instruction: `Pour final ${wG(p2)}g in a calm 3.1 mL/s center stream to ${wG(p.hotWaterG)}g total for sweet balance.`,
+        instruction: `Pour final ${p2}g in a calm 3.1 mL/s center stream to ${c3}g total for sweet balance.`,
         startTimeS: t2,
         endTimeS: t3,
         pourWaterG: p2,
-        cumulativeWaterG: r1(p.hotWaterG),
+        cumulativeWaterG: c3,
         flowRateGps: 3.1,
         agitationCue:
           p.agitationLevel === 'active'
@@ -1965,27 +2731,525 @@ function buildPourSteps(p: StepBuildParams): PourStep[] {
         startTimeS: t3,
         endTimeS: Math.max(t3 + 25, p.totalTimeS),
         pourWaterG: 0,
-        cumulativeWaterG: r1(p.hotWaterG),
+        cumulativeWaterG: c3,
         agitationCue: 'Hands off cradle until scale drip stabilizes',
       });
       break;
     }
+
+    // 16. OREA V3 / V4 — 73° low-bypass flat-bottom competition dripper
+    case 'orea_v4': {
+      const rawB = Math.min(p.bloomWaterG, hotTotalG * 0.3);
+      const rawRem = Math.max(1, hotTotalG - rawB);
+      const { poursG, cumulativeG } = reconcileIntegerPours(
+        [rawB, rawRem * 0.54, rawRem * 0.46],
+        hotTotalG,
+      );
+      const [bWater, p1, p2] = poursG as [number, number, number];
+      const [c1, c2, c3] = cumulativeG as [number, number, number];
+      const t1 = p.bloomTimeS;
+      const t2 = t1 + 35;
+      const t3 = t2 + 35;
+      push({
+        kind: 'bloom',
+        label: 'Orea V4 Low-Bypass Bloom',
+        instruction: `Pour ${bWater}g in tight center circles over ${dG(p.doseG)}g grounds in your Orea V4 to bloom.`,
+        startTimeS: 0,
+        endTimeS: t1,
+        pourWaterG: bWater,
+        cumulativeWaterG: c1,
+        flowRateGps: r1(bWater / 9),
+        agitationCue: 'Gentle flat-bed swirl to wet corners evenly',
+      });
+      push({
+        kind: 'pour',
+        label: 'Fast Flat-Bed Pour 1',
+        instruction: `Pour ${p1}g smoothly in quarter-sized circles to ${c2}g without riding up the sidewalls.`,
+        startTimeS: t1,
+        endTimeS: t2,
+        pourWaterG: p1,
+        cumulativeWaterG: c2,
+        flowRateGps: r1(p1 / 16),
+      });
+      push({
+        kind: 'pour',
+        label: 'Sweet Center Finish Pour',
+        instruction: `Pour the final ${p2}g in a calm center stream to ${c3}g total for juicy sweetness.`,
+        startTimeS: t2,
+        endTimeS: t3,
+        pourWaterG: p2,
+        cumulativeWaterG: c3,
+        flowRateGps: r1(p2 / 16),
+      });
+      push({
+        kind: 'drawdown',
+        label: 'Open-Ring Flat Drawdown',
+        instruction: 'Give one tiny leveling wiggle and let the Orea flat floor drain fast and even.',
+        startTimeS: t3,
+        endTimeS: Math.max(t3 + 35, p.totalTimeS),
+        pourWaterG: 0,
+        cumulativeWaterG: c3,
+      });
+      break;
+    }
+
+    // 17. ORIGAMI DRIPPER — 20 vertical air-channel folds (supports both Cone & Kalita Wave flat papers!)
+    case 'origami': {
+      const rawB = Math.min(p.bloomWaterG, hotTotalG * 0.3);
+      const rawRem = Math.max(1, hotTotalG - rawB);
+      const { poursG, cumulativeG } = reconcileIntegerPours(
+        [rawB, rawRem * 0.55, rawRem * 0.45],
+        hotTotalG,
+      );
+      const [bWater, p1, p2] = poursG as [number, number, number];
+      const [c1, c2, c3] = cumulativeG as [number, number, number];
+      const t1 = p.bloomTimeS;
+      const t2 = t1 + 36;
+      const t3 = t2 + 36;
+      push({
+        kind: 'bloom',
+        label: 'Origami 20-Fold Bloom',
+        instruction: `Pour ${bWater}g gently over ${dG(p.doseG)}g grounds in your Origami filter and let trapped gas bloom.`,
+        startTimeS: 0,
+        endTimeS: t1,
+        pourWaterG: bWater,
+        cumulativeWaterG: c1,
+        flowRateGps: r1(bWater / 9),
+        agitationCue: 'Keep stream off outer 20 fluted ribs during bloom',
+      });
+      push({
+        kind: 'pour',
+        label: '20-Channel Aromatic Pour 1',
+        instruction: `Pour ${p1}g in calm concentric circles to ${c2}g total, staying clear of the paper folds.`,
+        startTimeS: t1,
+        endTimeS: t2,
+        pourWaterG: p1,
+        cumulativeWaterG: c2,
+        flowRateGps: r1(p1 / 18),
+      });
+      push({
+        kind: 'pour',
+        label: 'Origami Balance Pour 2',
+        instruction: `As the slurry recedes halfway, pour ${p2}g smoothly into the center to ${c3}g total.`,
+        startTimeS: t2,
+        endTimeS: t3,
+        pourWaterG: p2,
+        cumulativeWaterG: c3,
+        flowRateGps: r1(p2 / 18),
+      });
+      push({
+        kind: 'drawdown',
+        label: 'Vented Fluted Drawdown',
+        instruction: 'Hands off the Origami folds so all 20 air channels vent smoothly until the bed drains flat.',
+        startTimeS: t3,
+        endTimeS: Math.max(t3 + 35, p.totalTimeS),
+        pourWaterG: 0,
+        cumulativeWaterG: c3,
+      });
+      break;
+    }
+
+    // 18. APRIL BREWER — Patrik Rolf Copenhagen raised-fin flat-bottom 2-block structure
+    case 'april': {
+      const { poursG, cumulativeG } = reconcileIntegerPours([0.5, 0.5], hotTotalG);
+      const [half1, half2] = poursG as [number, number];
+      const [cum1, cum2] = cumulativeG as [number, number];
+      const c1 = Math.round(half1 * 0.3);
+      const m1 = half1 - c1;
+      const c2 = Math.round(half2 * 0.3);
+      const m2 = half2 - c2;
+      push({
+        kind: 'bloom',
+        label: 'April Block 1 (30/70 Split)',
+        instruction: `Pour ${c1}g in a quick circle over ${dG(p.doseG)}g grounds, then ${m1}g center to hit ${cum1}g.`,
+        startTimeS: 0,
+        endTimeS: 35,
+        pourWaterG: half1,
+        cumulativeWaterG: cum1,
+        flowRateGps: r1(half1 / 10),
+        agitationCue: '30% outer circle -> 70% center pour inside 10s',
+      });
+      push({
+        kind: 'pour',
+        label: 'April Block 2 (0:35 Split)',
+        instruction: `At 0:35, pour ${c2}g in a quick circle then ${m2}g center to reach ${cum2}g total.`,
+        startTimeS: 35,
+        endTimeS: 80,
+        pourWaterG: half2,
+        cumulativeWaterG: cum2,
+        flowRateGps: r1(half2 / 10),
+      });
+      push({
+        kind: 'drawdown',
+        label: 'Raised-Fin Nordic Drawdown',
+        instruction: 'Let the April raised bottom fins drain completely without swirling, then swirl your server.',
+        startTimeS: 80,
+        endTimeS: Math.max(165, p.totalTimeS),
+        pourWaterG: 0,
+        cumulativeWaterG: cum2,
+      });
+      break;
+    }
+
+    // 19. FELLOW STAGG [X] — Vacuum double-wall SS + 10-hole anti-clog flat floor
+    case 'fellow_stagg_x': {
+      const rawB = Math.min(p.bloomWaterG, hotTotalG * 0.3);
+      const rawRem = Math.max(1, hotTotalG - rawB);
+      const { poursG, cumulativeG } = reconcileIntegerPours(
+        [rawB, rawRem * 0.54, rawRem * 0.46],
+        hotTotalG,
+      );
+      const [bWater, p1, p2] = poursG as [number, number, number];
+      const [c1, c2, c3] = cumulativeG as [number, number, number];
+      const t1 = p.bloomTimeS;
+      const t2 = t1 + 38;
+      const t3 = t2 + 38;
+      push({
+        kind: 'bloom',
+        label: 'Stagg [X] Vacuum-Wall Bloom',
+        instruction: `Pour ${bWater}g in tight center circles over ${dG(p.doseG)}g grounds inside your insulated Stagg [X].`,
+        startTimeS: 0,
+        endTimeS: t1,
+        pourWaterG: bWater,
+        cumulativeWaterG: c1,
+        flowRateGps: r1(bWater / 10),
+      });
+      push({
+        kind: 'pour',
+        label: 'Insulated Flat-Bed Pour 1',
+        instruction: `Pour ${p1}g steadily in center spirals to ${c2}g while double-wall steel holds slurry heat.`,
+        startTimeS: t1,
+        endTimeS: t2,
+        pourWaterG: p1,
+        cumulativeWaterG: c2,
+        flowRateGps: r1(p1 / 18),
+      });
+      push({
+        kind: 'pour',
+        label: '10-Hole Balance Pour 2',
+        instruction: `Pour the remaining ${p2}g calmly into the center to ${c3}g without flooding the wave pleats.`,
+        startTimeS: t2,
+        endTimeS: t3,
+        pourWaterG: p2,
+        cumulativeWaterG: c3,
+        flowRateGps: r1(p2 / 18),
+      });
+      push({
+        kind: 'drawdown',
+        label: '10-Hole Anti-Clog Drawdown',
+        instruction: 'Let the 10-hole bump floor finish draining into your mug for syrupy flat-bed sweetness.',
+        startTimeS: t3,
+        endTimeS: Math.max(t3 + 35, p.totalTimeS),
+        pourWaterG: 0,
+        cumulativeWaterG: c3,
+      });
+      break;
+    }
+
+    // 20. CAFEC DEEP 27 — Ultra-steep 27° micro-dose tall filtration column (6-15g)
+    case 'cafec_deep_27': {
+      const rawB = Math.min(p.bloomWaterG, hotTotalG * 0.28);
+      const rawRem = Math.max(1, hotTotalG - rawB);
+      const { poursG, cumulativeG } = reconcileIntegerPours(
+        [rawB, rawRem * 0.54, rawRem * 0.46],
+        hotTotalG,
+      );
+      const [bWater, p1, p2] = poursG as [number, number, number];
+      const [c1, c2, c3] = cumulativeG as [number, number, number];
+      const t1 = Math.min(40, p.bloomTimeS);
+      const t2 = t1 + 28;
+      const t3 = t2 + 28;
+      push({
+        kind: 'bloom',
+        label: 'Deep 27 Micro-Column Bloom',
+        instruction: `Pour ${bWater}g dead-center over ${dG(p.doseG)}g grounds in the narrow 27-degree cone and bloom ${t1}s.`,
+        startTimeS: 0,
+        endTimeS: t1,
+        pourWaterG: bWater,
+        cumulativeWaterG: c1,
+        flowRateGps: r1(bWater / 8),
+        agitationCue: 'Center-only wet; tall 27° column self-saturates without swirling',
+      });
+      push({
+        kind: 'pour',
+        label: 'Deep Column Pulse 1',
+        instruction: `Pour ${p1}g in a dime-sized center stream to ${c2}g without overflowing the narrow cone.`,
+        startTimeS: t1,
+        endTimeS: t2,
+        pourWaterG: p1,
+        cumulativeWaterG: c2,
+        flowRateGps: r1(p1 / 14),
+      });
+      push({
+        kind: 'pour',
+        label: 'Deep Column Pulse 2',
+        instruction: `Once slurry drops ~1.5 cm, pour ${p2}g gently dead-center to ${c3}g total.`,
+        startTimeS: t2,
+        endTimeS: t3,
+        pourWaterG: p2,
+        cumulativeWaterG: c3,
+        flowRateGps: r1(p2 / 14),
+      });
+      push({
+        kind: 'drawdown',
+        label: '27-Degree Tall-Bed Drawdown',
+        instruction: 'Let the tall micro-dose coffee column finish draining cleanly for bright, full-bodied sweetness.',
+        startTimeS: t3,
+        endTimeS: Math.max(t3 + 30, p.totalTimeS),
+        pourWaterG: 0,
+        cumulativeWaterG: c3,
+      });
+      break;
+    }
+
+    // 21. TIMEMORE B75 — 75° steep wall + 20 ribs + raised fast-flow flat grid
+    case 'timemore_b75': {
+      const rawB = Math.min(p.bloomWaterG, hotTotalG * 0.3);
+      const rawRem = Math.max(1, hotTotalG - rawB);
+      const { poursG, cumulativeG } = reconcileIntegerPours(
+        [rawB, rawRem * 0.54, rawRem * 0.46],
+        hotTotalG,
+      );
+      const [bWater, p1, p2] = poursG as [number, number, number];
+      const [c1, c2, c3] = cumulativeG as [number, number, number];
+      const t1 = p.bloomTimeS;
+      const t2 = t1 + 32;
+      const t3 = t2 + 32;
+      push({
+        kind: 'bloom',
+        label: 'B75 Crystal-Eye Bloom',
+        instruction: `Pour ${bWater}g in quick center spirals over ${dG(p.doseG)}g grounds in your B75 and bloom ${t1}s.`,
+        startTimeS: 0,
+        endTimeS: t1,
+        pourWaterG: bWater,
+        cumulativeWaterG: c1,
+        flowRateGps: r1(bWater / 9),
+      });
+      push({
+        kind: 'pour',
+        label: '75-Degree Fast Pulse 1',
+        instruction: `Pour ${p1}g smoothly in concentric circles to ${c2}g as the suspended grid flows briskly.`,
+        startTimeS: t1,
+        endTimeS: t2,
+        pourWaterG: p1,
+        cumulativeWaterG: c2,
+        flowRateGps: r1(p1 / 15),
+      });
+      push({
+        kind: 'pour',
+        label: '75-Degree Sweet Pulse 2',
+        instruction: `Pour the final ${p2}g into the center circle to ${c3}g total for crisp fruit balance.`,
+        startTimeS: t2,
+        endTimeS: t3,
+        pourWaterG: p2,
+        cumulativeWaterG: c3,
+        flowRateGps: r1(p2 / 15),
+      });
+      push({
+        kind: 'drawdown',
+        label: 'Suspended-Grid Drawdown',
+        instruction: 'Hands off the B75 and let the fast 20-rib flat floor finish draining cleanly.',
+        startTimeS: t3,
+        endTimeS: Math.max(t3 + 30, p.totalTimeS),
+        pourWaterG: 0,
+        cumulativeWaterG: c3,
+      });
+      break;
+    }
+
+    // 22. NEXTLEVEL PULSAR — 80mm valved zero-bypass cylinder + dual dispersion shower cap
+    case 'nextlevel_pulsar': {
+      const rawB = Math.min(Math.max(p.doseG * 3, p.bloomWaterG), hotTotalG * 0.3);
+      const rawRem = Math.max(1, hotTotalG - rawB);
+      const { poursG, cumulativeG } = reconcileIntegerPours(
+        [rawB, rawRem * 0.52, rawRem * 0.48],
+        hotTotalG,
+      );
+      const [bWater, p1, p2] = poursG as [number, number, number];
+      const [c1, c2, c3] = cumulativeG as [number, number, number];
+      push({
+        kind: 'bloom',
+        label: 'Pulsar Closed-Valve Steeped Bloom',
+        instruction: `With Pulsar valve closed, pour ${bWater}g over ${dG(p.doseG)}g grounds, seat dispersion cap, and bloom 55s.`,
+        startTimeS: 0,
+        endTimeS: 55,
+        pourWaterG: bWater,
+        cumulativeWaterG: c1,
+        valveState: 'closed',
+        agitationCue: 'Gentle pocket-free swirl at 0:10 with valve closed',
+      });
+      push({
+        kind: 'pour',
+        label: 'Dispersion Cap Pulse 1',
+        instruction: `Open Pulsar valve to ~2 o'clock and pour ${p1}g onto the dispersion cap to ${c2}g.`,
+        startTimeS: 55,
+        endTimeS: 115,
+        pourWaterG: p1,
+        cumulativeWaterG: c2,
+        valveState: 'open',
+        flowRateGps: r1(p1 / 24),
+      });
+      push({
+        kind: 'pour',
+        label: 'Dispersion Cap Pulse 2',
+        instruction: `Pour the remaining ${p2}g onto the dispersion cap to ${c3}g, holding ~1.5 cm shallow head.`,
+        startTimeS: 115,
+        endTimeS: 170,
+        pourWaterG: p2,
+        cumulativeWaterG: c3,
+        valveState: 'open',
+        flowRateGps: r1(p2 / 24),
+      });
+      push({
+        kind: 'drawdown',
+        label: 'Zero-Bypass Cylinder Drawdown',
+        instruction: 'Open valve fully for the last drawdown and let the zero-bypass bed drain table-flat.',
+        startTimeS: 170,
+        endTimeS: Math.max(225, p.totalTimeS),
+        pourWaterG: 0,
+        cumulativeWaterG: c3,
+        valveState: 'open',
+      });
+      break;
+    }
+
+    // 23. CEADO HOOP — Hands-off radial outer-moat zero-bypass infusion column
+    case 'ceado_hoop': {
+      const { poursG, cumulativeG } = reconcileIntegerPours([0.6, 0.4], hotTotalG);
+      const [firstFill, secondFill] = poursG as [number, number];
+      const [c1, c2] = cumulativeG as [number, number];
+      push({
+        kind: 'pour',
+        label: 'Outer Moat Radial Fill 1',
+        instruction: `Pour ${firstFill}g directly into the outer Hoop moat (never onto the grounds!) so side holes feed inward.`,
+        startTimeS: 0,
+        endTimeS: 35,
+        pourWaterG: firstFill,
+        cumulativeWaterG: c1,
+        flowRateGps: r1(firstFill / 12),
+        agitationCue: 'Hands-off radial side-hole wetting',
+      });
+      push({
+        kind: 'pour',
+        label: 'Outer Moat Top-Up Fill',
+        instruction: `Top up the outer moat with the remaining ${secondFill}g to ${c2}g total and step back.`,
+        startTimeS: 35,
+        endTimeS: 75,
+        pourWaterG: secondFill,
+        cumulativeWaterG: c2,
+        flowRateGps: r1(secondFill / 12),
+      });
+      push({
+        kind: 'drawdown',
+        label: 'Hands-Off Radial Percolation',
+        instruction: 'Let radial hydrostatic pressure feed and drain the zero-bypass coffee column completely into your mug.',
+        startTimeS: 75,
+        endTimeS: Math.max(220, p.totalTimeS),
+        pourWaterG: 0,
+        cumulativeWaterG: c2,
+      });
+      break;
+    }
+
+    // 24. FELLOW AIDEN — PID inline-heated dual-showerhead precision pulse brewer
+    case 'fellow_aiden': {
+      const rawBloom = Math.min(p.doseG * 2.5, hotTotalG * 0.28);
+      const { poursG, cumulativeG } = reconcileIntegerPours(
+        [rawBloom, Math.max(1, hotTotalG - rawBloom)],
+        hotTotalG,
+      );
+      const [bloomG, pulsesG] = poursG as [number, number];
+      const [c1, c2] = cumulativeG as [number, number];
+      push({
+        kind: 'prep',
+        label: 'Load Aiden Basket & Close Lid',
+        instruction: `Level ${dG(p.doseG)}g grounds in your rinsed Aiden basket, close the thermal lid, and start the profile.`,
+        startTimeS: 0,
+        endTimeS: 12,
+        pourWaterG: 0,
+        cumulativeWaterG: 0,
+      });
+      push({
+        kind: 'bloom',
+        label: `PID Showerhead Bloom (${Math.round(p.tempF)}°F)`,
+        instruction: `Aiden dispenses ${bloomG}g at ${Math.round(p.tempF)}°F across the PID showerhead and pauses ${p.bloomTimeS}s to degas.`,
+        startTimeS: 12,
+        endTimeS: 12 + p.bloomTimeS,
+        pourWaterG: bloomG,
+        cumulativeWaterG: c1,
+      });
+      push({
+        kind: 'drawdown',
+        label: 'PID Pulse Percolation & Swirl',
+        instruction: `Let Aiden pulse the remaining ${pulsesG}g via the showerhead to ${c2}g total, then swirl the carafe.`,
+        startTimeS: 12 + p.bloomTimeS,
+        endTimeS: Math.max(195, p.totalTimeS),
+        pourWaterG: pulsesG,
+        cumulativeWaterG: c2,
+      });
+      break;
+    }
+
+    // 25. FLAIR 58 LEVER — Heated 58mm direct manual lever espresso (2-bar pre-infusion + declining 6-9 bar walnut lever pull)
+    case 'flair_58': {
+      const shotDur = Math.max(26, Math.min(40, p.totalTimeS));
+      const rawPre = Math.min(3, Math.max(1, yieldTotalG * 0.08));
+      const { poursG, cumulativeG } = reconcileIntegerPours(
+        [rawPre, Math.max(1, yieldTotalG - rawPre)],
+        yieldTotalG,
+      );
+      const [preG, pullG] = poursG as [number, number];
+      const [c1, c2] = cumulativeG as [number, number];
+      push({
+        kind: 'prep',
+        label: 'Lock 58mm Portafilter & Fill Cylinder',
+        instruction: `Lock in your tamped ${dG(p.doseG)}g 58mm basket with puck screen and fill the preheated cylinder.`,
+        startTimeS: 0,
+        endTimeS: 6,
+        pourWaterG: 0,
+        cumulativeWaterG: 0,
+      });
+      push({
+        kind: 'bloom',
+        label: '2-Bar Tactile Lever Pre-Infusion',
+        instruction: `Ease the walnut lever gently at ~2 bar for 7s until ${preG}g of dark drops coat the basket.`,
+        startTimeS: 6,
+        endTimeS: 13,
+        pourWaterG: preG,
+        cumulativeWaterG: c1,
+      });
+      push({
+        kind: 'press',
+        label: `6-to-9 Bar Declining Lever Pull (${c2}g)`,
+        instruction: `Pull the walnut lever smoothly at ~6-9 bar declining pressure, extracting ${pullG}g more to ${c2}g out.`,
+        startTimeS: 13,
+        endTimeS: 6 + shotDur,
+        pourWaterG: pullG,
+        cumulativeWaterG: c2,
+        flowRateGps: r1(c2 / Math.max(14, shotDur - 7)),
+      });
+      break;
+    }
+  }
   }
 
   // Iced After chilling step
-  if (p.techniqueId === 'iceafter' && p.iceG > 0) {
+  const isEspressoStepMode =
+    p.methodId === 'espresso' || p.methodId === 'flair_58';
+  if (p.techniqueId === 'iceafter' && iceTotalG > 0) {
     const lastEnd = steps[steps.length - 1]?.endTimeS ?? p.totalTimeS;
+    const totalWithIceG = Math.round(p.waterG);
     push({
       kind: 'ice',
-      label: p.methodId === 'espresso' ? 'Pour Espresso Over Ice' : 'Pour Brew Over Ice',
+      label: isEspressoStepMode ? 'Pour Espresso Over Ice' : 'Pour Brew Over Ice',
       instruction:
-        p.methodId === 'espresso'
-          ? `Swirl your fresh ${wG(p.expectedYieldG)}g espresso shot, pour over ~${wG(p.iceG)}g ice cubes, and stir 10s to chill.`
-          : `Swirl the hot brew, pour smoothly over ${wG(p.iceG)}g fresh ice cubes, and stir 10s to flash-chill.`,
+        isEspressoStepMode
+          ? `Swirl your fresh ${yieldTotalG}g espresso shot, pour over ${iceTotalG}g ice cubes, and stir 10s to chill.`
+          : `Swirl the hot brew, pour smoothly over ${iceTotalG}g fresh ice cubes, and stir 10s to flash-chill.`,
       startTimeS: lastEnd,
       endTimeS: lastEnd + 15,
       pourWaterG: 0,
-      cumulativeWaterG: r1(p.waterG),
+      cumulativeWaterG: totalWithIceG,
       isIceStep: true,
     });
   }
@@ -1999,30 +3263,32 @@ function buildPourSteps(p: StepBuildParams): PourStep[] {
     }
   }
 
-  // Exact pour-sum reconciliation: guarantee sum(pourWaterG) === target hotWaterG (or expectedYieldG on Espresso)
-  const expectedPourTotalG =
-    p.methodId === 'espresso' ? r1(p.expectedYieldG) : r1(p.hotWaterG);
+  // Exact integer pour-sum reconciliation: guarantee sum(pourWaterG) === Math.round(hotWaterG) (0g drift!)
+  const expectedPourTotalG = isEspressoStepMode ? yieldTotalG : hotTotalG;
   let lastPourIdx = -1;
   let pourSum = 0;
   for (let i = 0; i < steps.length; i++) {
-    if (steps[i]!.pourWaterG > 0) {
-      pourSum = r1(pourSum + steps[i]!.pourWaterG);
+    const roundedStepG = Math.max(0, Math.round(steps[i]!.pourWaterG));
+    steps[i]!.pourWaterG = roundedStepG;
+    if (roundedStepG > 0) {
+      pourSum += roundedStepG;
       lastPourIdx = i;
     }
   }
-  if (lastPourIdx >= 0 && Math.abs(expectedPourTotalG - pourSum) > 0.001) {
-    const residual = r1(expectedPourTotalG - pourSum);
-    steps[lastPourIdx]!.pourWaterG = r1(
-      Math.max(0.1, steps[lastPourIdx]!.pourWaterG + residual),
+  if (lastPourIdx >= 0 && expectedPourTotalG !== pourSum) {
+    const residual = expectedPourTotalG - pourSum;
+    steps[lastPourIdx]!.pourWaterG = Math.max(
+      0,
+      steps[lastPourIdx]!.pourWaterG + residual,
     );
   }
   let runningWaterG = 0;
   for (const s of steps) {
     if (s.pourWaterG > 0) {
-      runningWaterG = r1(runningWaterG + s.pourWaterG);
+      runningWaterG += s.pourWaterG;
     }
     if (s.isIceStep && p.techniqueId === 'iceafter') {
-      s.cumulativeWaterG = r1(p.waterG);
+      s.cumulativeWaterG = Math.round(p.waterG);
     } else {
       s.cumulativeWaterG = runningWaterG;
     }
@@ -2069,11 +3335,14 @@ export function synthesizeBrewRecipe(request: BrewRecipeRequest): BrewRecipe {
   }
 
   const isCold = methodId === 'cold';
-  const isEspresso = methodId === 'espresso';
+  const isEspresso = methodId === 'espresso' || methodId === 'flair_58';
   const isGravityFilter =
     method.extractionPhysics === 'percolation' ||
     method.extractionPhysics === 'hybrid';
-  const isGravityDrainHybrid = methodId === 'switch' || methodId === 'clever';
+  const isGravityDrainHybrid =
+    methodId === 'switch' ||
+    methodId === 'clever' ||
+    methodId === 'nextlevel_pulsar';
 
   // Active filtration medium (Gagné Darcy permeability & LRR physics)
   const effectiveFilterMedium: FilterMedium =
@@ -3120,8 +4389,25 @@ export function synthesizeBrewRecipe(request: BrewRecipeRequest): BrewRecipe {
     });
   }
 
-  // --- FACTOR 7B: Filter Medium Permeability & LRR (Gagné *The Physics of Filter Coffee*) ---
-  if (
+  // --- FACTOR 7B: Filter Medium Permeability & LRR (Gagné *The Physics of Filter Coffee* + Origami 20-Rib Cone vs. Wave) ---
+  let techniqueOrGeometryEyShift = 0;
+  if (methodId === 'origami' && effectiveFilterMedium === 'paper_flat') {
+    // Origami with Kalita Wave 155/185 pleated paper: pleats lock into all 20 folds, sealing sidewall air-gap bypass!
+    grindUm += 45;
+    extraDrawdownTimeS += 32;
+    filterLrrDelta += 0.05;
+    techniqueOrGeometryEyShift += 0.3;
+    reasons.push({
+      factor: 'Origami 20-Rib Wave vs. Cone Hydrodynamics',
+      summary:
+        'Wave paper seated in Origami folds seals peripheral air-channel bypass: coarsened +45 µm for round flat-bed sweetness.',
+      detail:
+        'Conical paper rides open across Origami’s 20 deep vertical flutes for fast high-clarity drainage, whereas Kalita Wave pleats nest into the flutes to create a low-bypass flat bed.',
+      deltaSummary: '+45 µm, +32s, LRR +0.05',
+      evidenceTier: 'physics_model',
+      citation: 'Jonathan Gagné (2020) & Origami 20-flute cone/wave bypass physics',
+    });
+  } else if (
     effectiveFilterMedium !== method.filterMedium &&
     (isGravityFilter || methodId === 'press')
   ) {
@@ -3355,6 +4641,176 @@ export function synthesizeBrewRecipe(request: BrewRecipeRequest): BrewRecipe {
       deltaSummary: `${icePctLabel}% serving ice, ${iceRatioDelta} ratio`,
       evidenceTier: 'craft_convention',
     });
+  } else if (techniqueId === 'hoffmann') {
+    grindUm -= 35;
+    if (!isCold) tempF += 2.0;
+    addRatioDelta(scaleRatio(0.45));
+    extraDrawdownTimeS += 12;
+    techniqueOrGeometryEyShift += 0.45;
+    wantsActiveAgitation = true;
+    reasons.push({
+      factor: 'Technique (James Hoffmann 5-Pulse 1-Cup)',
+      summary:
+        'Ground -35 µm finer with +2°F hotter 5-pulse schedule to keep single-cup slurry temperature high.',
+      detail:
+        'Five rapid 20% pulses hold thermal mass steady in smaller doses while finer grind and gentle bloom/drawdown swirls unlock sweet 20.5%+ extraction.',
+      deltaSummary: '-35 µm, +2°F, 5 pulses',
+      evidenceTier: 'craft_convention',
+      citation: 'James Hoffmann Better 1-Cup V60 protocol',
+    });
+  } else if (techniqueId === 'hedrick_121') {
+    grindUm -= 25;
+    if (!isCold) tempF += 2.0;
+    extraBloomTimeS += 65; // Extends bloom to 105-120s!
+    extraDrawdownTimeS += 45;
+    techniqueOrGeometryEyShift += 0.4;
+    wantsActiveAgitation = true;
+    reasons.push({
+      factor: 'Technique (Lance Hedrick 1-2-1)',
+      summary:
+        'Extended 2-minute degassing bloom + -25 µm finer grind for one unbroken laminar main pour.',
+      detail:
+        'Letting trapped CO2 vent completely over 120 seconds removes hydrophobic gas pockets so a single laminar stream extracts evenly with high clarity.',
+      deltaSummary: '-25 µm, +2°F, 120s bloom',
+      evidenceTier: 'physics_model',
+      citation: 'Lance Hedrick 1-2-1 protocol & Smrke CO2 degassing kinetics',
+    });
+  } else if (techniqueId === 'rao_two_pour') {
+    grindUm -= 20;
+    if (!isCold) tempF += 1.5;
+    addRatioDelta(scaleRatio(0.35));
+    extraDrawdownTimeS += 15;
+    techniqueOrGeometryEyShift += 0.5;
+    wantsActiveAgitation = true;
+    reasons.push({
+      factor: 'Technique (Scott Rao 2-Pour + Leveling Spin)',
+      summary:
+        'Fined -20 µm with +1.5°F thermal boost and two deep pours plus horizontal Rao leveling spin.',
+      detail:
+        'Two deep pours maximize slurry thermal mass and maintain uniform hydraulic head while the gentle Rao spin prevents high-and-dry wall channeling.',
+      deltaSummary: '-20 µm, +1.5°F, +0.35 ratio',
+      evidenceTier: 'physics_model',
+      citation: 'Scott Rao & Jonathan Gagné flat-bed percolation physics',
+    });
+  } else if (techniqueId === 'osmotic_flow') {
+    grindUm += 45;
+    if (!isCold) tempF -= 3.0;
+    addRatioDelta(scaleRatio(-0.45));
+    extraDrawdownTimeS += 10;
+    techniqueOrGeometryEyShift -= 0.35;
+    needsGentleAgitation = true;
+    reasons.push({
+      factor: 'Technique (Cafec Osmotic Flow)',
+      summary:
+        'Coarsened +45 µm and cooled -3°F for a center-dome micro-stream that leaves outer fines undisturbed.',
+      detail:
+        'Feeding a gentle center thread into the expanding CO2 dome keeps peripheral grounds acting as a natural fines wall, accentuating plush sweetness over sharp acidity.',
+      deltaSummary: '+45 µm, -3°F, center dome',
+      evidenceTier: 'craft_convention',
+      citation: 'Shigeyoshi Nakatsuka (Cafec Japan) Osmotic Flow method',
+    });
+  } else if (techniqueId === 'april_50_50') {
+    grindUm += 55;
+    if (!isCold) tempF -= 2.0;
+    addRatioDelta(scaleRatio(0.4));
+    extraDrawdownTimeS -= 10;
+    techniqueOrGeometryEyShift -= 0.15;
+    reasons.push({
+      factor: 'Technique (Patrik Rolf April 50/50)',
+      summary:
+        'Coarsened +55 µm with -2°F Nordic heat for two equal 50% blocks (30% circle + 70% center).',
+      detail:
+        'Splitting brew water into two identical 0:00 and 0:35 circle-plus-center pours avoids choking flat-bottom papers and yields transparent, tea-clean sweetness.',
+      deltaSummary: '+55 µm, -2°F, 2x 50% pours',
+      evidenceTier: 'craft_convention',
+      citation: 'Patrik Rolf (April Coffee Copenhagen) competition recipe',
+    });
+  } else if (techniqueId === 'gagne_zero_bypass') {
+    grindUm += 70;
+    if (!isCold) tempF += 2.0;
+    addRatioDelta(scaleRatio(0.8));
+    extraBloomTimeS += 20;
+    extraDrawdownTimeS += 35;
+    techniqueOrGeometryEyShift += 0.65;
+    needsGentleAgitation = true;
+    reasons.push({
+      factor: 'Technique (Jonathan Gagné Zero-Bypass Valve)',
+      summary:
+        'Coarsened +70 µm at a wider +0.8 ratio with a 60s closed-valve bloom for piston-even zero-bypass extraction.',
+      detail:
+        'Eliminating peripheral wall bypass forces 100% of brew water uniformly through the bed, reaching sweet 21%+ EY at coarser grinds without fine-channel astringency.',
+      deltaSummary: '+70 µm, +2°F, +0.8 ratio',
+      evidenceTier: 'peer_reviewed',
+      citation: 'Jonathan Gagné, The Physics of Filter Coffee (Zero-Bypass Percolation)',
+    });
+  } else if (techniqueId === 'aeropress_inverted') {
+    grindUm += 35;
+    if (!isCold) tempF -= 2.0;
+    addRatioDelta(-0.5);
+    extraDrawdownTimeS += 25;
+    techniqueOrGeometryEyShift += 0.25;
+    reasons.push({
+      factor: 'Technique (Inverted AeroPress Steep)',
+      summary:
+        'Full zero-drip inverted immersion (+35 µm coarser, -0.5 richer ratio, +25s steep) before flip and 30s press.',
+      detail:
+        'Brewing plunger-down eliminates early gravity bypass before pressing, building fuller syrupy immersion body.',
+      deltaSummary: '+35 µm, -2°F, -0.5 ratio',
+      evidenceTier: 'craft_convention',
+      citation: 'World AeroPress Championship inverted immersion method',
+    });
+  } else if (techniqueId === 'aeropress_prismo') {
+    grindUm -= 135;
+    if (!isCold) tempF += 3.0;
+    if (!hasExplicitRatio) {
+      ratio = 3.2;
+    }
+    totalTimeS = 85;
+    filterLrrDelta -= 0.55;
+    techniqueOrGeometryEyShift += 0.2;
+    wantsActiveAgitation = true;
+    reasons.push({
+      factor: 'Technique (Fellow Prismo / Flow-Control Shot)',
+      summary:
+        'Concentrated 1:3.2 espresso-style valve press (-135 µm finer, +3°F hotter, brisk 20s stir).',
+      detail:
+        'Pressure-actuated valve prevents drip-through while fine grounds and vigorous stirring build high-TDS velvety concentrate for milk drinks or Americanos.',
+      deltaSummary: '1:3.2 ratio, -135 µm, +3°F',
+      evidenceTier: 'craft_convention',
+      citation: 'Fellow Prismo flow-control espresso-style concentrate protocol',
+    });
+  } else if (techniqueId === 'espresso_turbo') {
+    grindUm += 75;
+    tempF -= 2.0;
+    addRatioDelta(0.75);
+    totalTimeS = 16;
+    techniqueOrGeometryEyShift += 0.75;
+    reasons.push({
+      factor: 'Technique (Hendon / Cameron 6-Bar Turbo Shot)',
+      summary:
+        'Coarsened +75 µm and pulled faster (~16s at 6 bar) to 1:2.75+ for higher, channel-free extraction yield.',
+      detail:
+        'Per Cameron, Morisco, Foster & Hendon (2020, Matter), fine 9-bar espresso pucks suffer localized clogging; coarsening at 6 bar restores homogeneous flow and boosts EY%.',
+      deltaSummary: '+75 µm, 16s @ 6 bar, +0.75 ratio',
+      evidenceTier: 'peer_reviewed',
+      citation: 'Cameron, Morisco, Foster & Hendon (2020, Matter)',
+    });
+  } else if (techniqueId === 'espresso_blooming') {
+    grindUm -= 12;
+    tempF += 2.5;
+    addRatioDelta(0.5);
+    totalTimeS = 54;
+    techniqueOrGeometryEyShift += 0.95;
+    reasons.push({
+      factor: 'Technique (Scott Rao 30s Blooming Lever Shot)',
+      summary:
+        'Fined -12 µm with +2.5°F heat, 30s zero-flow puck soak, and declining 8-to-4 bar pull to 1:2.6+.',
+      detail:
+        'Pausing flow for 30 seconds after low-pressure wetting equalizes internal particle moisture and dissolves dense light-roast sugars before pressure ramps.',
+      deltaSummary: '-12 µm, +2.5°F, 30s bloom pause',
+      evidenceTier: 'physics_model',
+      citation: 'Scott Rao Blooming Espresso & lever pressure-decline profiling',
+    });
   }
 
   // Soft hyperbolic saturation damping on stacked hot temperature deltas (1:1 up to ±10°F, smooth cap toward ±14°F)
@@ -3390,23 +4846,64 @@ export function synthesizeBrewRecipe(request: BrewRecipeRequest): BrewRecipe {
         Number.isFinite(request.targetDoseG) &&
         request.targetDoseG > 0);
     const prelimWaterG =
-      request.targetWaterG !== undefined &&
-      Number.isFinite(request.targetWaterG) &&
-      request.targetWaterG > 0
-        ? request.targetWaterG
-        : request.targetDoseG !== undefined &&
-            Number.isFinite(request.targetDoseG) &&
-            request.targetDoseG > 0
-          ? request.targetDoseG * prelimRatio
-          : method.defaultWaterG;
+      techniqueId === 'aeropress_prismo' && !hasValidTargetDose
+        ? !hasValidTargetWater
+          ? 58
+          : request.targetWaterG! > 90
+            ? Math.round(
+                clamp(50 + ((request.targetWaterG! - 100) / 160) * 16, 48, 75),
+              )
+            : Math.round(clamp(request.targetWaterG!, 36, 78))
+        : request.targetWaterG !== undefined &&
+            Number.isFinite(request.targetWaterG) &&
+            request.targetWaterG > 0
+          ? request.targetWaterG
+          : request.targetDoseG !== undefined &&
+              Number.isFinite(request.targetDoseG) &&
+              request.targetDoseG > 0
+            ? request.targetDoseG * prelimRatio
+            : method.defaultWaterG;
+    const prelimMaxDose =
+      techniqueId === 'aeropress_prismo'
+        ? 24
+        : (method.maxDoseG ?? 250);
     const prelimDoseG =
       request.targetDoseG !== undefined &&
       Number.isFinite(request.targetDoseG) &&
       request.targetDoseG > 0
         ? clamp(request.targetDoseG, 4, 250)
-        : clamp(prelimWaterG / prelimRatio, 4, 250);
+        : clamp(prelimWaterG / prelimRatio, 4, prelimMaxDose);
     const doseDeltaG = prelimDoseG - method.defaultDoseG;
-    if (Math.abs(doseDeltaG) >= 1.5) {
+    if (methodId === 'cafec_deep_27') {
+      // Ultra-narrow 27° cone already builds a tall column on 6–10g micro-doses (never over-fine 6g!),
+      // while 11–15g extra-tall columns coarsen +6 µm/g to preserve brisk drawdown.
+      if (prelimDoseG > 15.5) {
+        warnings.push(
+          `Cafec Deep 27 micro-cone holds ~15g max dry grounds (${r1(prelimDoseG)}g requested); reduce dose to 6–15g to prevent cone overflow.`,
+        );
+      }
+      const deep27Um =
+        doseDeltaG > 1.0
+          ? Math.round(clamp(doseDeltaG * 6, 0, 48))
+          : doseDeltaG < -1.5
+            ? -6
+            : 0;
+      if (deep27Um !== 0) {
+        grindUm += deep27Um;
+        reasons.push({
+          factor: `Deep 27° Narrow-Column Scaling (${r1(prelimDoseG)}g micro-dose)`,
+          summary:
+            deep27Um > 0
+              ? `Coarsened +${deep27Um} µm for a tall ${r1(prelimDoseG)}g column inside the steep 27° cone.`
+              : 'Held micro-dose grind steady (-6 µm gentle touch) because the 27° cone preserves full bed depth at 6g.',
+          detail:
+            'A 27° cone triples bed height per gram vs. a 60° V60, avoiding shallow-bed under-extraction on 6–10g micro-doses.',
+          deltaSummary: `${deep27Um >= 0 ? '+' : ''}${deep27Um} µm`,
+          evidenceTier: 'physics_model',
+          citation: 'Cafec 27° narrow-angle column geometry & Darcy bed-depth scaling',
+        });
+      }
+    } else if (Math.abs(doseDeltaG) >= 1.5) {
       const bedDepthUm = Math.round(clamp(doseDeltaG * 5, -35, 75));
       grindUm += bedDepthUm;
       reasons.push({
@@ -3753,8 +5250,9 @@ export function synthesizeBrewRecipe(request: BrewRecipeRequest): BrewRecipe {
   let wasBoilCapped = false;
 
   // Compare against sea-level-clamped target so low altitudes (e.g. 820 ft, boil=210.6°F) NEVER falsely show "(Alt)" at 210°F!
-  // xBloom Studio's proportional inline heater regulates numbered steps up to 95°C (203°F).
-  const seaLevelCeilingF = methodId === 'xbloom' ? 203 : 210;
+  // xBloom Studio's proportional inline heater regulates numbered steps up to 95°C (203°F); Flair 58 cylinder regulates up to ~96°C (205°F).
+  const seaLevelCeilingF =
+    methodId === 'xbloom' ? 203 : methodId === 'flair_58' ? 205 : 210;
   const seaLevelTargetTempF = isCold
     ? clamp(Math.round(tempF), 38, 75)
     : Number(clamp(tempF, 175, seaLevelCeilingF).toFixed(1));
@@ -3797,11 +5295,10 @@ export function synthesizeBrewRecipe(request: BrewRecipeRequest): BrewRecipe {
     clamp(grindUm, method.grindRangeUm[0], method.grindRangeUm[1]),
   );
 
-  // Dose & Water reconciliation — preserve user's exact targetWaterG (e.g. 250.0g / 500.0g),
-  // exact independent (targetDoseG + targetWaterG) pairs (e.g. 18.5g + 290g -> 0.0g drift!),
-  // AND exact target/locked ratio (never clobbering Gold-locked 16.4 due to 0.1g dose rounding).
-  // Espresso guardrail (BT-047): cap unoverridden target yield to [18g, 90g] and basket dose to [7g, 32g]
-  // so accidental filter-scale water carryover (e.g. 250g V60) NEVER creates an impossible 117g portafilter dose!
+  // Dose & Water reconciliation — preserve user's exact targetWaterG (e.g. 250g / 500g),
+  // exact independent (targetDoseG + targetWaterG) pairs, AND exact target/locked ratio,
+  // while enforcing physical basket/chamber ceilings (`doseG <= method.maxDoseG` & Fellow Prismo
+  // concentrate chamber scaling — BT-047 & BT-144) so filter-scale water carryover NEVER overflows a brewer!
   let doseG: number;
   let waterG: number;
   if (hasValidTargetDose && hasValidTargetWater && !hasDirectRatio) {
@@ -3834,35 +5331,65 @@ export function synthesizeBrewRecipe(request: BrewRecipeRequest): BrewRecipe {
       clamp(request.targetDoseG!, isEspresso ? 7 : 4, isEspresso ? 32 : 250),
     );
     waterG = r1(doseG * ratio);
+  } else if (techniqueId === 'aeropress_prismo') {
+    // BT-144: Fellow Prismo brews 1:3.2 espresso-style concentrate shots (~58g water / ~18g dose);
+    // rescale full-cup AeroPress carryover (e.g. 218g) cleanly into [48, 75]g water / [15, 24]g dose!
+    const rawReqWater = hasValidTargetWater ? request.targetWaterG! : 58;
+    if (!hasValidTargetWater) {
+      waterG = 58;
+    } else if (rawReqWater > 90) {
+      waterG = Math.round(
+        clamp(50 + ((rawReqWater - 100) / 160) * 16, 48, 75),
+      );
+      warnings.push(
+        `Fellow Prismo brews concentrated espresso-style shots: scaled chamber water from ${Math.round(rawReqWater)}g to ${waterG}g.`,
+      );
+    } else {
+      waterG = r1(clamp(rawReqWater, 36, 78));
+    }
+    const rawDose = waterG / ratio;
+    doseG = r1(clamp(rawDose, 12, 24));
+    if (rawDose < 12 || rawDose > 24) {
+      waterG = Math.max(1, Math.round(doseG * ratio));
+    }
   } else {
     const requestedWater = hasValidTargetWater
       ? request.targetWaterG!
       : method.defaultWaterG;
     if (isEspresso) {
-      const clampedYield = r1(clamp(requestedWater, 18, 90));
-      if (requestedWater > 90) {
+      const minYield = method.minWaterG ?? 18;
+      const maxYield = method.maxWaterG ?? 90;
+      const clampedYield = r1(clamp(requestedWater, minYield, maxYield));
+      if (requestedWater > maxYield) {
         warnings.push(
-          `Espresso target yield capped from ${Math.round(requestedWater)}g to ${clampedYield}g (realistic espresso range: 18–90g out).`,
+          `Espresso target yield capped from ${Math.round(requestedWater)}g to ${clampedYield}g (realistic ${method.shortName} range: ${minYield}-${maxYield}g out).`,
         );
       }
       waterG = clampedYield;
+      const maxChamberDose = method.maxDoseG ?? 26;
       const rawDose = waterG / ratio;
-      doseG = r1(clamp(rawDose, 7, 32));
-      if (rawDose < 7 || rawDose > 32) {
-        waterG = r1(doseG * ratio);
+      doseG = r1(clamp(rawDose, 7, maxChamberDose));
+      if (rawDose < 7 || rawDose > maxChamberDose) {
+        waterG = Math.max(1, Math.round(doseG * ratio));
       }
     } else {
       waterG = r1(clamp(requestedWater, 15, 3000));
+      const maxChamberDose = method.maxDoseG ?? 250;
       const rawDose = waterG / ratio;
-      doseG = r1(clamp(rawDose, 4, 250));
-      if (rawDose < 4 || rawDose > 250) {
-        waterG = r1(doseG * ratio);
+      doseG = r1(clamp(rawDose, 4, maxChamberDose));
+      if (rawDose > maxChamberDose) {
+        waterG = Math.max(1, Math.round(doseG * ratio));
+        warnings.push(
+          `Capped coffee dose at ${doseG}g (${method.name} physical chamber limit) and scaled water to ${waterG}g at 1:${ratio}.`,
+        );
+      } else if (rawDose < 4) {
+        waterG = Math.max(1, Math.round(doseG * ratio));
       }
     }
   }
 
   const iceG = iceShare > 0 ? r1(waterG * iceShare) : 0;
-  const hotWaterG = r1(waterG - iceG);
+  const hotWaterG = r1(Math.max(0.5, waterG - iceG));
   const isLightRoast =
     coffee.roastLevel === 'light' || coffee.roastLevel === 'medium_light';
   const effectiveBloomMult = isLightRoast
@@ -3882,7 +5409,12 @@ export function synthesizeBrewRecipe(request: BrewRecipeRequest): BrewRecipe {
         ? r1(Math.min(hotWaterG * 0.42, doseG * (effectiveBloomMult * 0.6)))
         : r1(Math.min(hotWaterG * 0.35, doseG * effectiveBloomMult));
   const bloomTimeS =
-    isCold || isEspresso ? 0 : Math.min(75, effectiveBloomTimeS + extraBloomTimeS);
+    isCold || isEspresso
+      ? 0
+      : Math.min(
+          techniqueId === 'hedrick_121' ? 125 : 75,
+          effectiveBloomTimeS + extraBloomTimeS,
+        );
 
   // Map microns -> calibrated grinder setting (honoring locked Gold Cup setting & bitter/sour directionality!)
   let mappedGrind = micronsToGrinderSetting(
@@ -4056,10 +5588,23 @@ export function synthesizeBrewRecipe(request: BrewRecipeRequest): BrewRecipe {
       ),
     );
   } else if (isEspresso) {
-    const grindShotS = Math.round(
-      clamp((method.defaultGrindUm - grindUm) * 0.12, -5, 4),
-    );
-    totalTimeS = Math.round(clamp(totalTimeS + grindShotS, 24, 33));
+    if (techniqueId === 'espresso_turbo') {
+      const turboDeltaS = Math.round(
+        clamp((method.defaultGrindUm + 75 - grindUm) * 0.08, -2, 3),
+      );
+      totalTimeS = Math.round(clamp(16 + turboDeltaS, 14, 19));
+    } else if (techniqueId === 'espresso_blooming') {
+      const bloomShotDeltaS = Math.round(
+        clamp((method.defaultGrindUm - 12 - grindUm) * 0.1, -4, 5),
+      );
+      totalTimeS = Math.round(clamp(54 + bloomShotDeltaS, 48, 60));
+    } else {
+      const grindShotS = Math.round(
+        clamp((method.defaultGrindUm - grindUm) * 0.12, -5, 5),
+      );
+      const maxStdShot = methodId === 'flair_58' ? 40 : 33;
+      totalTimeS = Math.round(clamp(totalTimeS + grindShotS, 24, maxStdShot));
+    }
   } else if (isCold) {
     // Fuller & Rao (2017, Scientific Reports) + porosity-scaled Cold Brew steep window (11h–18h):
     // Dense light roasts & Liberica need 16–17h; porous dark/wet-hulled/decaf reach sweet equilibrium in 12–13h!
@@ -4156,21 +5701,23 @@ export function synthesizeBrewRecipe(request: BrewRecipeRequest): BrewRecipe {
       decafPenalty +
       speciesEyShift +
       waterEyShift +
-      paramEyShift,
+      paramEyShift +
+      techniqueOrGeometryEyShift,
     16.5,
-    methodId === 'phin' ? 18.6 : 22.6,
+    methodId === 'phin' ? 18.6 : 23.2,
   );
   if (sameCoffeeMeasuredEy !== undefined) {
     targetEyPct = clamp(
       targetEyPct * 0.65 + sameCoffeeMeasuredEy * 0.35,
       15.5,
-      23.0,
+      23.2,
     );
   }
 
+  const minRetentionFloor = techniqueId === 'aeropress_prismo' ? 1.15 : 1.4;
   const effectiveRetentionRatio = clamp(
     method.retentionRatio + filterLrrDelta,
-    1.4,
+    minRetentionFloor,
     2.35,
   );
   const expectedYieldG = isEspresso
@@ -4194,8 +5741,9 @@ export function synthesizeBrewRecipe(request: BrewRecipeRequest): BrewRecipe {
   if (method.extractionPhysics === 'immersion') {
     // Exact inverse of Liang Eq. 4: E = [t / (1 - t)] * R_water => t = E / (R_water + E)
     solvedTdsPct = (targetE / (rWater + targetE)) * 100;
-  } else if (method.extractionPhysics === 'hybrid' && effectiveBasis === 'liang') {
-    // Exact fixed-point inverse of 0.55 * t * R_bev + 0.45 * [t / (1 - t)] * R_water = E
+  } else if (method.extractionPhysics === 'hybrid') {
+    // Physical hybrid equilibrium TDS is invariant to reporting basis ('liang' vs 'beverage');
+    // prevents impossible >30% total-water EY on 1:3.2 Prismo concentrates when viewing beverage basis!
     let t = targetE / Math.max(0.1, 0.55 * rBev + 0.45 * rWater);
     for (let iter = 0; iter < 5; iter++) {
       const denom = 0.55 * rBev + (0.45 * rWater) / Math.max(0.5, 1 - t);
@@ -4311,6 +5859,9 @@ export function synthesizeBrewRecipe(request: BrewRecipeRequest): BrewRecipe {
     grinderName: mappedGrind.grinder.name,
     grinderSetting: mappedGrind.setting,
     grinderSettingLabel: mappedGrind.label,
+    grindTextureAnalogy: describeGrindKitchenTexture(
+      predictedOpticalD50Um ?? grindUm,
+    ),
     bloomWaterG,
     bloomTimeS,
     totalTimeS: resolvedTotalTimeS,
@@ -4378,7 +5929,12 @@ export function applyRecipeDialInDeltas(
   );
 
   const practicalCapF = Number((recipe.altitudeBoilCapF - 0.5).toFixed(1));
-  const seaLevelCeilingF = recipe.methodId === 'xbloom' ? 203 : 210;
+  const seaLevelCeilingF =
+    recipe.methodId === 'xbloom'
+      ? 203
+      : recipe.methodId === 'flair_58'
+        ? 205
+        : 210;
   const nextTempF = isCold
     ? clamp(Math.round(recipe.tempF), 38, 75)
     : Number(
@@ -4451,6 +6007,9 @@ export function applyRecipeDialInDeltas(
     predictedOpticalD50Um: nextOpticalD50Um,
     grinderSetting: mapped.setting,
     grinderSettingLabel: mapped.label,
+    grindTextureAnalogy: describeGrindKitchenTexture(
+      nextOpticalD50Um ?? nextGrindUm,
+    ),
     tempF: nextTempF,
     tempC: nextTempC,
     predictedSlurryTempF: nextSlurryTempF,
@@ -4458,6 +6017,338 @@ export function applyRecipeDialInDeltas(
     kettleFill: nextKettleFill,
     totalTimeS: nextTotalTimeS,
     steps: syncedSteps,
+  };
+}
+
+/**
+ * 20-Year Coffee Experimenter Stage-by-Stage Custom Per-Pulse Override (`BT-138`).
+ *
+ * Accepts an arbitrary user-authored `CustomPourPulseInput[]` sequence, enforces
+ * Clausius-Clapeyron local boiling-point safety on every stage temperature, and
+ * recomputes cumulative `PourStep[]` targets, `hotWaterG`, `waterG`, `ratio`,
+ * `expectedYieldG`, `totalTimeS`, volume-weighted `predictedSlurryTempC`/`F`,
+ * `kettleFill`, and pulse-fractionated percolation/immersion `predictedEyPct` & `predictedTdsPct`.
+ */
+export function applyCustomPourPulses(
+  baseRecipe: BrewRecipe,
+  pulses: readonly CustomPourPulseInput[],
+  tempUnit: TempUnit = 'F',
+): BrewRecipe {
+  if (!Array.isArray(pulses) || pulses.length === 0) {
+    return baseRecipe;
+  }
+
+  const method = getBrewMethod(baseRecipe.methodId);
+  const isCold = baseRecipe.methodId === 'cold';
+  const isEspresso =
+    baseRecipe.methodId === 'espresso' || baseRecipe.methodId === 'flair_58';
+  const maxAllowedC = isCold
+    ? 25
+    : Number(
+        Math.min(
+          baseRecipe.methodId === 'xbloom'
+            ? 95
+            : baseRecipe.methodId === 'flair_58'
+              ? 96
+              : 99,
+          baseRecipe.altitudeBoilCapC - 0.3,
+        ).toFixed(1),
+      );
+  const minAllowedC = isCold ? 3 : 20;
+
+  const sortedPulses = [...pulses]
+    .map((raw, idx) => {
+      const waterDeltaG =
+        Number.isFinite(raw.waterDeltaG) && raw.waterDeltaG >= 0
+          ? r1(clamp(raw.waterDeltaG, 0, 3000))
+          : 0;
+      const durationS =
+        Number.isFinite(raw.durationS) && raw.durationS > 0
+          ? Math.max(1, Math.round(clamp(raw.durationS, 1, 72000)))
+          : 25;
+      const startS =
+        Number.isFinite(raw.startS) && raw.startS >= 0
+          ? Math.round(clamp(raw.startS, 0, 72000))
+          : idx * 30;
+      const stageTempC =
+        raw.tempC !== undefined && Number.isFinite(raw.tempC)
+          ? Number(clamp(raw.tempC, minAllowedC, maxAllowedC).toFixed(1))
+          : Number(clamp(baseRecipe.tempC, minAllowedC, maxAllowedC).toFixed(1));
+      const label =
+        (raw.label ?? '').trim() ||
+        (idx === 0 ? 'Custom Bloom' : `Custom Pulse ${idx + 1}`);
+      return {
+        label,
+        waterDeltaG,
+        startS,
+        durationS,
+        stageTempC,
+        agitation: raw.agitation,
+        note: raw.note?.trim(),
+      };
+    })
+    .sort((a, b) => a.startS - b.startS);
+
+  // Preserve leading Flash-Iced carafe-ice step if baseRecipe uses Flash Iced and user pulses are hot pours
+  const steps: PourStep[] = [];
+  let cursorS = 0;
+  let cumWaterG = 0;
+  const baseIceG =
+    baseRecipe.iceG > 0 &&
+    (baseRecipe.techniqueId === 'flash' || baseRecipe.techniqueId === 'iceafter')
+      ? baseRecipe.iceG
+      : 0;
+
+  if (baseRecipe.techniqueId === 'flash' && baseIceG > 0) {
+    steps.push({
+      index: 0,
+      kind: 'ice',
+      label: 'Load Carafe Ice',
+      instruction: `Rinse filter hot and discard rinse first, then place ${wG(baseIceG)}g clean ice into the server and tare.`,
+      startTimeS: 0,
+      endTimeS: 10,
+      pourWaterG: 0,
+      cumulativeWaterG: 0,
+      isIceStep: true,
+    });
+    cursorS = 10;
+  }
+
+  let weightedTempSum = 0;
+  let activePourCount = 0;
+
+  sortedPulses.forEach((p, idx) => {
+    const startTimeS = Math.max(cursorS, p.startS);
+    const endTimeS = Math.max(startTimeS + 1, startTimeS + p.durationS);
+    cumWaterG = r1(cumWaterG + p.waterDeltaG);
+    if (p.waterDeltaG > 0) {
+      activePourCount++;
+      weightedTempSum += p.stageTempC * p.waterDeltaG;
+    }
+
+    const tempDisplay =
+      tempUnit === 'C'
+        ? `${p.stageTempC}°C`
+        : `${Math.round(cToF(p.stageTempC))}°F`;
+    const agPhrase =
+      p.agitation === 'active'
+        ? 'with brisk swirl'
+        : p.agitation === 'gentle'
+          ? 'with calm low stream'
+          : 'in steady circles';
+    const noteSuffix = p.note ? ` (${p.note.replace(/—/g, '-')})` : '';
+
+    const instruction =
+      p.waterDeltaG > 0
+        ? `Pour ${wG(p.waterDeltaG)}g at ${tempDisplay} ${agPhrase} to reach ${wG(cumWaterG)}g total${noteSuffix}.`
+        : `Hold and let the coffee bed drain or steep for ${p.durationS}s at ${wG(cumWaterG)}g total${noteSuffix}.`;
+
+    const kind: PourPhaseKind =
+      p.waterDeltaG <= 0
+        ? idx === sortedPulses.length - 1
+          ? 'drawdown'
+          : 'steep'
+        : idx === 0
+          ? 'bloom'
+          : 'pour';
+
+    steps.push({
+      index: steps.length,
+      kind,
+      label: p.label.replace(/—/g, '-'),
+      instruction,
+      startTimeS,
+      endTimeS,
+      pourWaterG: p.waterDeltaG,
+      cumulativeWaterG: cumWaterG,
+      ...(p.waterDeltaG > 0
+        ? { flowRateGps: r1(p.waterDeltaG / Math.max(4, Math.min(p.durationS, 20))) }
+        : {}),
+      ...(p.agitation
+        ? {
+            agitationCue:
+              p.agitation === 'active'
+                ? 'Active swirl / turbulence'
+                : p.agitation === 'gentle'
+                  ? 'Gentle laminar low-agitation stream'
+                  : 'Moderate concentric pour',
+          }
+        : {}),
+    });
+    cursorS = endTimeS;
+  });
+
+  if (baseRecipe.techniqueId === 'iceafter' && baseIceG > 0) {
+    steps.push({
+      index: steps.length,
+      kind: 'ice',
+      label: isEspresso ? 'Pour Espresso Over Ice' : 'Pour Brew Over Ice',
+      instruction: `Swirl the hot brew and pour smoothly over ${wG(baseIceG)}g fresh ice cubes to chill.`,
+      startTimeS: cursorS,
+      endTimeS: cursorS + 15,
+      pourWaterG: 0,
+      cumulativeWaterG: r1(cumWaterG + baseIceG),
+      isIceStep: true,
+    });
+    cursorS += 15;
+  }
+
+  const nextHotWaterG = cumWaterG > 0 ? cumWaterG : baseRecipe.hotWaterG;
+  const nextWaterG = r1(nextHotWaterG + baseIceG);
+  const nextDoseG = Math.max(0.5, baseRecipe.doseG);
+  const nextRatio = Number((nextWaterG / nextDoseG).toFixed(2));
+  const nextTotalTimeS = Math.max(10, cursorS);
+
+  const primaryTempC =
+    cumWaterG > 0
+      ? Number(clamp(weightedTempSum / cumWaterG, minAllowedC, maxAllowedC).toFixed(1))
+      : Number(clamp(baseRecipe.tempC, minAllowedC, maxAllowedC).toFixed(1));
+  const primaryTempF = cToF(primaryTempC);
+  const wasBoilCapped =
+    !isCold &&
+    sortedPulses.some(
+      (raw, idx) =>
+        pulses[idx]?.tempC !== undefined &&
+        Number.isFinite(pulses[idx]!.tempC!) &&
+        pulses[idx]!.tempC! > maxAllowedC + 0.05 &&
+        raw.stageTempC <= maxAllowedC,
+    );
+
+  const baseDropC = Math.max(0, baseRecipe.tempC - baseRecipe.predictedSlurryTempC);
+  const nextSlurryTempC = isCold
+    ? primaryTempC
+    : Number(clamp(primaryTempC - baseDropC, 18, primaryTempC).toFixed(1));
+  const nextSlurryTempF = cToF(nextSlurryTempC);
+
+  const nextExpectedYieldG = isEspresso
+    ? nextWaterG
+    : r1(
+        Math.max(
+          nextWaterG * 0.45,
+          nextWaterG - nextDoseG * method.retentionRatio,
+        ),
+      );
+
+  // Physics-coupled EY% & TDS% shift from custom pulse fractionation, ratio, thermal shift, and contact time:
+  // More clean fresh-water pulses in percolation maintain higher concentration gradient (Gagné / Liang 2021).
+  const basePourCount = Math.max(
+    1,
+    baseRecipe.steps.filter((s) => s.pourWaterG > 0).length,
+  );
+  const pulseCountShiftEy =
+    method.extractionPhysics === 'percolation' ||
+    method.extractionPhysics === 'hybrid'
+      ? clamp((activePourCount - basePourCount) * 0.24, -0.7, 0.9)
+      : 0;
+  const ratioShiftEy = clamp((nextRatio - baseRecipe.ratio) * 0.28, -1.6, 1.6);
+  const tempShiftEy = isCold
+    ? 0
+    : clamp((primaryTempC - baseRecipe.tempC) * 0.09, -1.2, 1.0);
+  const timeShiftEy = isCold
+    ? 0
+    : clamp(
+        ((nextTotalTimeS - baseRecipe.totalTimeS) /
+          Math.max(25, baseRecipe.totalTimeS)) *
+          1.1,
+        -1.0,
+        1.1,
+      );
+
+  const nextTargetEy = clamp(
+    baseRecipe.predictedEyPct +
+      pulseCountShiftEy +
+      ratioShiftEy +
+      tempShiftEy +
+      timeShiftEy,
+    13.5,
+    24.5,
+  );
+
+  let nextTdsPct: number;
+  if (method.extractionPhysics === 'immersion') {
+    const e = nextTargetEy / 100;
+    const rw = nextWaterG / nextDoseG;
+    nextTdsPct = (e / Math.max(0.2, rw + e)) * 100;
+  } else {
+    nextTdsPct = (nextTargetEy * nextDoseG) / Math.max(5, nextExpectedYieldG);
+  }
+  const clampedTdsPct = Number(clamp(nextTdsPct, 0.3, 18.0).toFixed(2));
+  const eyRes = computeExtractionYield({
+    methodId: baseRecipe.methodId,
+    doseG: nextDoseG,
+    waterG: nextWaterG,
+    beverageOutG: nextExpectedYieldG,
+    tdsPct: clampedTdsPct,
+    basis: baseRecipe.eyBasis,
+  });
+
+  const extractionZone: BrewRecipe['extractionZone'] =
+    eyRes.eyPct < 18.0 ? 'under' : eyRes.eyPct > 22.5 ? 'over' : 'balanced';
+  const strengthZone: BrewRecipe['strengthZone'] =
+    clampedTdsPct < 1.15
+      ? 'light'
+      : clampedTdsPct <= 1.55
+        ? 'balanced'
+        : clampedTdsPct <= 2.4
+          ? 'strong'
+          : 'concentrated';
+
+  const firstWaterStep = steps.find((s) => s.pourWaterG > 0);
+  const nextKettleFill = computeKettleFillPrediction({
+    methodId: baseRecipe.methodId,
+    hotWaterG: nextHotWaterG,
+    tempF: primaryTempF,
+    altitudeBoilCapF: baseRecipe.altitudeBoilCapF,
+    totalTimeS: nextTotalTimeS,
+    filterMedium: baseRecipe.effectiveFilterMedium,
+  });
+
+  const customReason: RecipeReason = {
+    factor: `Custom Per-Pulse Schedule (${activePourCount} Pour${activePourCount === 1 ? '' : 's'})`,
+    summary: `User-authored ${sortedPulses.length}-stage schedule (${nextHotWaterG}g hot water at ~${tempUnit === 'C' ? `${primaryTempC}°C` : `${Math.round(primaryTempF)}°F`}, 1:${nextRatio}).`,
+    detail:
+      'Recomputed cumulative pulse masses, volume-weighted slurry heat, local boiling-point safety, and percolation/immersion mass-transfer extraction yield.',
+    deltaSummary: `${activePourCount} pours, 1:${nextRatio}, ${formatBrewDuration(nextTotalTimeS)}`,
+    evidenceTier: 'physics_model',
+  };
+
+  return {
+    ...baseRecipe,
+    waterG: nextWaterG,
+    hotWaterG: nextHotWaterG,
+    iceG: baseIceG,
+    ratio: nextRatio,
+    expectedYieldG: nextExpectedYieldG,
+    kettleFill: nextKettleFill,
+    tempF: primaryTempF,
+    tempC: primaryTempC,
+    predictedSlurryTempF: nextSlurryTempF,
+    predictedSlurryTempC: nextSlurryTempC,
+    wasBoilCapped: baseRecipe.wasBoilCapped || wasBoilCapped,
+    grindTextureAnalogy:
+      baseRecipe.grindTextureAnalogy ??
+      describeGrindKitchenTexture(
+        baseRecipe.predictedOpticalD50Um ?? baseRecipe.grindUm,
+      ),
+    hasCustomPulses: true,
+    bloomWaterG: firstWaterStep ? firstWaterStep.pourWaterG : 0,
+    bloomTimeS: firstWaterStep
+      ? Math.max(0, firstWaterStep.endTimeS - firstWaterStep.startTimeS)
+      : 0,
+    totalTimeS: nextTotalTimeS,
+    steps,
+    predictedTdsPct: clampedTdsPct,
+    predictedEyPct: eyRes.eyPct,
+    predictedEyBeveragePct: eyRes.eyBeveragePct,
+    predictedEyTotalWaterPct: eyRes.eyTotalWaterPct,
+    extractionZone,
+    strengthZone,
+    reasons: [
+      customReason,
+      ...baseRecipe.reasons.filter(
+        (r) => !r.factor.startsWith('Custom Per-Pulse Schedule'),
+      ),
+    ],
   };
 }
 
@@ -4522,7 +6413,7 @@ export interface ControlChartData {
 function chartRegimeForMethod(
   methodId: BrewMethodId,
 ): 'filter' | 'concentrate' | 'espresso' {
-  if (methodId === 'espresso') return 'espresso';
+  if (methodId === 'espresso' || methodId === 'flair_58') return 'espresso';
   if (
     methodId === 'moka' ||
     methodId === 'turkish' ||
@@ -4858,6 +6749,16 @@ const TECHNIQUE_TASTE_OUTCOMES: Record<BrewTechniqueId, string> = {
   pulse: 'Bright layered pulse control',
   flash: 'Crisp aromatic flash-chill',
   iceafter: 'Smooth slow-chilled body',
+  hoffmann: 'Hot 5-pulse single-cup sweetness',
+  hedrick_121: '2-min bloom crystal clarity',
+  rao_two_pour: 'High-evenness flat-bed sweetness',
+  osmotic_flow: 'Plush center-dome syrupy body',
+  april_50_50: 'Tea-clean Nordic 50/50 balance',
+  gagne_zero_bypass: 'Lush piston-even zero-bypass',
+  aeropress_inverted: 'Full zero-drip immersion body',
+  aeropress_prismo: 'Velvety 1:3.2 espresso-style shot',
+  espresso_turbo: 'Juicy 16s 6-bar turbo clarity',
+  espresso_blooming: 'Syrupy 30s-bloom light-roast pull',
 };
 
 const REFERENCE_CURVE_COFFEE: CoffeeBag = {
@@ -4889,7 +6790,7 @@ export function buildTechniquePourCurve(
     techniqueId,
   )
     ? methodId
-    : 'v60';
+    : (BREW_TECHNIQUES[techniqueId]?.compatibleMethods[0] ?? 'v60');
 
   const recipe = synthesizeBrewRecipe({
     coffee: REFERENCE_CURVE_COFFEE,
@@ -5127,17 +7028,20 @@ export function buildRecipeCoaching(
     }
 
     const isPaperBrewer =
-      recipe.methodId === 'v60' ||
-      recipe.methodId === 'kalita' ||
-      recipe.methodId === 'chemex' ||
-      recipe.methodId === 'switch' ||
-      recipe.methodId === 'clever' ||
-      recipe.methodId === 'aeropress' ||
-      recipe.methodId === 'drip' ||
-      recipe.methodId === 'xbloom';
+      recipe.methodId !== 'press' &&
+      recipe.methodId !== 'moka' &&
+      recipe.methodId !== 'turkish' &&
+      recipe.methodId !== 'phin' &&
+      recipe.methodId !== 'espresso' &&
+      recipe.methodId !== 'flair_58' &&
+      recipe.methodId !== 'siphon' &&
+      recipe.methodId !== 'cold';
+    const textureCue = recipe.grindTextureAnalogy
+      ? ` (${recipe.grindTextureAnalogy.toLowerCase()})`
+      : '';
     let quickTip: string;
     if (recipe.co2FreshnessStage === 'peak_degas' && recipe.co2FreshnessDays !== null) {
-      if (recipe.methodId === 'espresso') {
+      if (recipe.methodId === 'espresso' || recipe.methodId === 'flair_58') {
         quickTip = `These beans are only ${recipe.co2FreshnessDays} days off roast; fresh gas makes espresso extra foamy, so resting them a few more days helps sweeten the shot.`;
       } else if (isCold || recipe.bloomTimeS <= 0) {
         quickTip = `These beans are super fresh (${recipe.co2FreshnessDays} days off roast): stir the grounds well in the first minute so trapped bubbles escape cleanly.`;
@@ -5151,31 +7055,47 @@ export function buildRecipeCoaching(
     } else if (recipe.wasBoilCapped) {
       quickTip = `Water boils a little cooler at your elevation (${recipe.altitudeBoilCapF}°F), so we ground a notch finer to keep the cup sweet.`;
     } else if (isCold) {
-      quickTip = `Stir once so every coarse ground is wet, steep ${durText}, and strain through a wet paper filter for a clean concentrate.`;
+      quickTip = `Stir once so every coarse ground${textureCue} is wet, steep ${durText}, and strain through a wet paper filter for a clean concentrate.`;
     } else if (recipe.methodId === 'espresso') {
-      quickTip = `Set ${recipe.grinderName} to ${recipe.grinderSettingLabel}, tamp level, and stop the shot right at ${recipe.expectedYieldG}g in the cup.`;
+      quickTip = `Set ${recipe.grinderName} to ${recipe.grinderSettingLabel}${textureCue}, tamp level, and stop the shot right at ${recipe.expectedYieldG}g in the cup.`;
+    } else if (recipe.methodId === 'flair_58') {
+      quickTip = `Preheat your Flair 58 cylinder, set ${recipe.grinderName} to ${recipe.grinderSettingLabel}${textureCue}, pre-infuse gently at 2 bar, and pull smoothly to ${recipe.expectedYieldG}g.`;
     } else if (recipe.methodId === 'moka') {
-      quickTip = `Set ${recipe.grinderName} to ${recipe.grinderSettingLabel}, fill the base with warm water below the valve, level grounds loosely, and pull off heat before sputtering.`;
+      quickTip = `Set ${recipe.grinderName} to ${recipe.grinderSettingLabel}${textureCue}, fill the base with warm water below the valve, level grounds loosely, and pull off heat before sputtering.`;
     } else if (recipe.methodId === 'turkish') {
-      quickTip = `Stir powder-fine grounds into warm water before heating, simmer slowly over low flame, and lift right before boiling to keep the velvety foam.`;
+      quickTip = `Stir powder-fine grounds${textureCue} into warm water before heating, simmer slowly over low flame, and lift right before boiling to keep the velvety foam.`;
     } else if (recipe.methodId === 'press') {
-      quickTip = `Set ${recipe.grinderName} to ${recipe.grinderSettingLabel}, steep calmly, skim off top foam, and wait 5 minutes before resting the screen at the surface to pour.`;
+      quickTip = `Set ${recipe.grinderName} to ${recipe.grinderSettingLabel}${textureCue}, steep calmly, skim off top foam, and wait 5 minutes before resting the screen at the surface to pour.`;
     } else if (recipe.methodId === 'clever') {
-      quickTip = `Pour hot water into your rinsed Clever first, add grounds on top, steep covered, then place onto your mug to drain cleanly.`;
+      quickTip = `Pour hot water into your rinsed Clever first, add grounds${textureCue} on top, steep covered, then place onto your mug to drain cleanly.`;
     } else if (recipe.methodId === 'aeropress') {
-      quickTip = `Set ${recipe.grinderName} to ${recipe.grinderSettingLabel}, seal the plunger right after pouring, steep calmly, and stop pressing at the soft air hiss.`;
+      quickTip = `Set ${recipe.grinderName} to ${recipe.grinderSettingLabel}${textureCue}, seal the plunger right after pouring, steep calmly, and stop pressing at the soft air hiss.`;
     } else if (recipe.methodId === 'drip') {
-      quickTip = `Set ${recipe.grinderName} to ${recipe.grinderSettingLabel}, rinse the basket filter, level the grounds flat, and swirl the carafe when the brew finishes.`;
+      quickTip = `Set ${recipe.grinderName} to ${recipe.grinderSettingLabel}${textureCue}, rinse the basket filter, level the grounds flat, and swirl the carafe when the brew finishes.`;
+    } else if (recipe.methodId === 'fellow_aiden') {
+      quickTip = `Set ${recipe.grinderName} to ${recipe.grinderSettingLabel}${textureCue}, load your rinsed Aiden basket, close the thermal lid, and let the PID showerhead pulse to ${durText}.`;
     } else if (recipe.methodId === 'siphon') {
-      quickTip = `Let hot water rise to the upper globe, fold grounds in gently with your paddle, then remove heat so vacuum draws a crisp cup.`;
+      quickTip = `Let hot water rise to the upper globe, fold grounds${textureCue} in gently with your paddle, then remove heat so vacuum draws a crisp cup.`;
     } else if (recipe.methodId === 'phin') {
-      quickTip = `Set the gravity press gently over your grounds, bloom briefly, cap the lid, and let it drip slowly (~1 drop per second).`;
+      quickTip = `Set the gravity press gently over your grounds${textureCue}, bloom briefly, cap the lid, and let it drip slowly (~1 drop per second).`;
     } else if (recipe.methodId === 'xbloom') {
       quickTip = `Set ${recipe.grinderName} to ${recipe.grinderSettingLabel}, seat Omni Dripper 2 cleanly on the cradle, and let the kinematic spout finish around ${durText}.`;
-    } else if (recipe.methodId === 'kalita') {
-      quickTip = `Set ${recipe.grinderName} to ${recipe.grinderSettingLabel}, pour in calm nickel-sized center circles without flooding the rim, and aim to finish around ${durText}.`;
+    } else if (recipe.methodId === 'nextlevel_pulsar') {
+      quickTip = `Set ${recipe.grinderName} to ${recipe.grinderSettingLabel}${textureCue}, close the Pulsar valve for a calm bloom, then pour onto the dispersion cap toward ${durText}.`;
+    } else if (recipe.methodId === 'ceado_hoop') {
+      quickTip = `Set ${recipe.grinderName} to ${recipe.grinderSettingLabel}${textureCue}, pour hot water into the outer Hoop moat only, and relax while radial flow finishes near ${durText}.`;
+    } else if (recipe.methodId === 'cafec_deep_27') {
+      quickTip = `Set ${recipe.grinderName} to ${recipe.grinderSettingLabel}${textureCue}, pour gently dead-center into the narrow 27-degree cone, and finish near ${durText}.`;
+    } else if (
+      recipe.methodId === 'kalita' ||
+      recipe.methodId === 'orea_v4' ||
+      recipe.methodId === 'april' ||
+      recipe.methodId === 'fellow_stagg_x' ||
+      recipe.methodId === 'timemore_b75'
+    ) {
+      quickTip = `Set ${recipe.grinderName} to ${recipe.grinderSettingLabel}${textureCue}, pour in calm center circles without flooding the flat wave pleats, and aim to finish around ${durText}.`;
     } else {
-      quickTip = `Set ${recipe.grinderName} to ${recipe.grinderSettingLabel}, pour in calm circular spirals, and aim to finish around ${durText}.`;
+      quickTip = `Set ${recipe.grinderName} to ${recipe.grinderSettingLabel}${textureCue}, pour in calm circular spirals, and aim to finish around ${durText}.`;
     }
 
     const whyBullets: string[] = [];

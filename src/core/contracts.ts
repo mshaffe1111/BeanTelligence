@@ -39,7 +39,7 @@ export type EvidenceTier =
   | 'craft_convention';
 
 // ---------------------------------------------------------------------------
-// 2. Universal Gear: 15 Brew Methods, 4 Techniques, 29 Calibrated Grinders
+// 2. Universal Gear: 25 Brew Methods, 14 Techniques, 29 Calibrated Grinders
 // ---------------------------------------------------------------------------
 
 export const ALL_BREW_METHOD_IDS = [
@@ -58,6 +58,16 @@ export const ALL_BREW_METHOD_IDS = [
   'drip',
   'cold',
   'xbloom',
+  'orea_v4',
+  'origami',
+  'april',
+  'fellow_stagg_x',
+  'cafec_deep_27',
+  'timemore_b75',
+  'nextlevel_pulsar',
+  'ceado_hoop',
+  'fellow_aiden',
+  'flair_58',
 ] as const;
 
 export type BrewMethodId = (typeof ALL_BREW_METHOD_IDS)[number];
@@ -86,6 +96,16 @@ export const ALL_BREW_TECHNIQUE_IDS = [
   'pulse',
   'flash',
   'iceafter',
+  'hoffmann',
+  'hedrick_121',
+  'rao_two_pour',
+  'osmotic_flow',
+  'april_50_50',
+  'gagne_zero_bypass',
+  'aeropress_inverted',
+  'aeropress_prismo',
+  'espresso_turbo',
+  'espresso_blooming',
 ] as const;
 
 export type BrewTechniqueId = (typeof ALL_BREW_TECHNIQUE_IDS)[number];
@@ -144,12 +164,15 @@ export interface BrewMethodSpec {
 
 export interface BrewTechniqueSpec {
   id: BrewTechniqueId;
-  legacyKey: 'standard' | 'pulse_4_6' | 'flash_iced' | 'iced_after';
+  legacyKey: string;
   name: string;
   shortName: string;
   description: string;
   compatibleMethods: BrewMethodId[];
   evidenceTier: EvidenceTier;
+  creatorAttribution?: string;
+  beginnerFriendly?: boolean;
+  plainOneLiner?: string;
 }
 
 export type GrinderBurrType =
@@ -507,6 +530,10 @@ export interface BrewRecipe {
   grinderName: string;
   grinderSetting: number;
   grinderSettingLabel: string;
+  /** Plain-English tactile kitchen grind analogy for beginners (e.g. "Medium-fine, like table salt"). */
+  grindTextureAnalogy?: string;
+  /** True when custom per-pulse recipe tinkering (`applyCustomPourPulses`) overrides the base schedule. */
+  hasCustomPulses?: boolean;
   bloomWaterG: number;
   bloomTimeS: number;
   totalTimeS: number;
@@ -536,6 +563,43 @@ export interface BrewRecipe {
   reasons: RecipeReason[];
   adaptedFromHistory: BrewAdaptationSummary;
   warnings: string[];
+}
+
+export interface CustomPourPulseInput {
+  readonly label: string;
+  readonly waterDeltaG: number;
+  readonly startS: number;
+  readonly durationS: number;
+  readonly tempC?: number;
+  readonly agitation?: AgitationLevel;
+  readonly note?: string;
+}
+
+export interface CoffeeLearningCard {
+  readonly id: string;
+  readonly term: string;
+  readonly plainTitle: string;
+  readonly warmExplanation: string;
+  readonly masterNote: string;
+}
+
+export type BagFlavorPaletteId =
+  | 'berry_rose'
+  | 'citrus_apricot'
+  | 'floral_sage'
+  | 'cacao_hazelnut'
+  | 'spiced_terracotta'
+  | 'tropical_coral';
+
+export interface BagFlavorPalette {
+  readonly familyId: BagFlavorPaletteId;
+  readonly paletteId: BagFlavorPaletteId;
+  readonly label: string;
+  readonly cardSurfaceHex: string;
+  readonly spineAccentHex: string;
+  readonly inkHex: string;
+  readonly foilBadgeHex: string;
+  readonly tastingMoodLine: string;
 }
 
 // ---------------------------------------------------------------------------
@@ -1015,6 +1079,10 @@ export interface Scene3DState {
   beanjaminMood: BeanjaminMood;
   beanjaminLine: string;
   reducedMotion: boolean;
+  /** True when active pour timer is paused mid-brew (`elapsedS > 0 && !running && !completed`). */
+  isPaused?: boolean;
+  /** Monotonically incrementing nonce firing on Start Pour & step transitions for Beanjamin celebration hops. */
+  stepTriggerNonce?: number;
 }
 
 // ---------------------------------------------------------------------------

@@ -43,6 +43,7 @@ import {
 import {
   boilingPointAtAltitudeC,
   cToF,
+  describeGrindKitchenTexture,
   synthesizeBrewRecipe,
 } from '../physics/brewEngine';
 import { bytesToUtf8 } from '../storage/schema';
@@ -2847,9 +2848,9 @@ export function buildBrewRecipeFromXBloomCard(
       factor: '48mm Conical Step & Burr RPM',
       summary: grinderSettingLabel,
       detail: useBuiltInGrinder
-        ? (card.rpmReason || `${rpm} RPM rotational speed paired with Step ${grindStep} (~${grindUm} um).`).replace(/—/g, '-')
-        : `Built-in grinder disabled on card; dose ${doseG}g pre-ground near ${grindUm} um.`,
-      deltaSummary: `~${grindUm} um`,
+        ? (card.rpmReason || `${rpm} RPM rotational speed paired with Step ${grindStep} (~${grindUm} µm).`).replace(/—/g, '-')
+        : `Built-in grinder disabled on card; dose ${doseG}g pre-ground near ${grindUm} µm.`,
+      deltaSummary: `~${grindUm} µm`,
       evidenceTier: 'craft_convention',
     },
     {
@@ -2911,6 +2912,7 @@ export function buildBrewRecipeFromXBloomCard(
         : 'xBloom Studio / Omni Grinder (1-80)',
     grinderSetting: grindStep,
     grinderSettingLabel,
+    grindTextureAnalogy: describeGrindKitchenTexture(grindUm),
     bloomWaterG: firstStage.volumeMl,
     bloomTimeS: bloomDurationS,
     totalTimeS: cursorS,

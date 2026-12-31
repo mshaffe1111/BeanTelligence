@@ -469,6 +469,20 @@ Every gravity dripper forms a parallel hydraulic network between the coffee bed 
    - Computes relative particle span $(D_{90} - D_{10}) / D_{50}$, log-normal plus bimodal `<100 µm` cell-wall shard share, and harmonic Sauter mean diameter $D_{32}$ permeability shift ($k \propto D_{32}^2$) to classify distributions into `tight_unimodal`, `balanced_specialty`, `broad_bimodal`, or `excess_fines_choke` while emitting a ready-to-save `OmniParticleCalibration` anchor.
    - Evaluates live gooseneck pour flow rates against Gagné Rayleigh-Plateau stream regimes (`droplet_breakup < 2.2 g/s`, `gentle_laminar 2.2-3.0 g/s`, `laminar_steady 3.0-5.5 g/s`, `active_mixing 5.5-7.5 g/s`, `turbulent_high_agitation > 7.5 g/s`) from manual weight-milestone taps or paired scale samples.
 
+---
+
+## 12. 25 Modern Specialty Brewers, 14 Non-Placebo World-Champion Architectures, Custom Per-Pulse Thermodynamics & Beginner Hospitality (`v1.6.0`)
+
+1. **25 Calibrated Specialty Brewers (`25 × 29 = 725` Verified Brewer × Grinder Combos):**
+   - Expands the canonical 15 brewers with 10 modern specialty benchmarks: **Orea V3 / V4** (`73°` low-bypass flat bed), **Origami Dripper** (`20` deep air-channel folds with distinct hydrodynamics for `paper_cone` conical bypass clarity vs. `paper_flat` Kalita Wave pleated low-bypass sweetness `+45 µm, +18s`), **April Brewer** (`12g:200g` `1:16.7` raised-fin Nordic flat bed), **Fellow Stagg [X]** (vacuum double-wall steel `1.6°F` low thermal loss + `10`-hole bump floor), **Cafec Deep 27** (`27°` ultra-narrow micro-dose cone tripling column height on `6-15g` micro-doses), **Timemore B75** (`75°` steep sidewall + `20`-rib suspended flat grid), **NextLevel Pulsar** (`80mm` valved zero-bypass dispersion cylinder, `1:17.0`, `780 µm`), **Ceado Hoop** (hands-off radial outer-moat side-hole zero-bypass infusion), **Fellow Aiden** (PID inline dual-showerhead single/batch pulse brewer, `usesGooseneckKettle: false`), and **Flair 58 Lever** (`58mm` `85/90/95°C` heated manual lever espresso, `usesGooseneckKettle: false`).
+2. **14 Non-Placebo Brew Architectures (`121` Compatible Method × Technique Pairs):**
+   - Every architecture physically modifies `>= 3` recipe dimensions (`grindUm`, `tempF`, `ratio`, `totalTimeS`, step count, gram splits, and `predictedEyPct`/`predictedTdsPct`): `standard`, `pulse` (Kasuya 4:6), `flash`, `iceafter`, **James Hoffmann 5-Pulse** (`hoffmann`, `-35 µm`, `+2°F`, `5 × 20%` pulses), **Lance Hedrick 1-2-1** (`hedrick_121`, `120s` full CO2 degassing bloom + `1` laminar pour), **Scott Rao 2-Pour + Spin** (`rao_two_pour`), **Cafec Osmotic Flow** (`osmotic_flow`, `+45 µm`, `-3°F`, center-dome micro-stream), **Patrik Rolf April 50/50** (`april_50_50`, `0:00` & `0:35` `30% circle + 70% center`), **Jonathan Gagné Steeped-Valve Zero-Bypass** (`gagne_zero_bypass`, `60s` closed-valve bloom + `1:17+` dispersion), **Inverted AeroPress Steep** (`aeropress_inverted`), **Fellow Prismo Shot** (`aeropress_prismo`, `1:3.2` fine concentrate), **Cameron & Hendon 6-Bar Turbo Shot** (`espresso_turbo`, *Matter* 2020: `+75 µm` coarser, `6 bar`, `~16s`, `1:2.75+`), and **Scott Rao 30s Blooming Lever Shot** (`espresso_blooming`, `2-bar` pre-wet + `30s` zero-flow soak + `8-to-4 bar` decline).
+3. **20-Year Experimenter Stage-by-Stage Per-Pulse Override (`applyCustomPourPulses`):**
+   - Recomputes cumulative step masses, Clausius-Clapeyron local boiling-point caps on every stage temperature, volume-weighted slurry heat drop, `kettleFill`, and pulse-fractionated percolation/immersion `predictedEyPct` and `predictedTdsPct`.
+4. **6:45 AM Beginner Hospitality & DAK/Onyx Packaging Palettes (`describeGrindKitchenTexture`, `COFFEE_LEARNING_CARDS`, `classifyBagFlavorPalette`):**
+   - Pairs every numeric dial setting with tactile kitchen analogies (*"Medium-fine, like table salt"*), 12 warm Beanjamin `"What's this?"` micro-cards (`warmExplanation` + peer-reviewed `masterNote`), and 6 WCAG-harmonious 60-30-10 specialty roaster bag palettes (`berry_rose`, `citrus_apricot`, `floral_sage`, `cacao_hazelnut`, `spiced_terracotta`, `tropical_coral`).
+
+
 
 
 

@@ -665,7 +665,50 @@
   box-shadow: 0 0 0 1.5px var(--surface-forest-band), var(--shadow-soft);
 }
 
-/* ---- Coffee Entry Header Actions, Inline Start Fresh + Undo Bar & TactileSelectDropdown ---- */
+/* ---- Coffee Entry Header Actions, Saved-Coffee Quick Edit Bar, Undo Bar & TactileSelectDropdown ---- */
+.bt-entry-saved-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px;
+  border-radius: var(--radius-card);
+  background-color: var(--surface-card);
+  box-shadow: inset 0 0 0 1.5px rgba(24, 54, 40, 0.16), var(--shadow-soft);
+}
+
+.bt-entry-saved-bar__label {
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  font-size: var(--text-xs);
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  color: var(--surface-forest-bar);
+}
+
+.bt-entry-saved-bar__slot {
+  width: 100%;
+  min-width: 0;
+}
+
+@media (min-width: 720px) {
+  .bt-entry-saved-bar {
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    gap: 14px;
+  }
+
+  .bt-entry-saved-bar__label {
+    flex-shrink: 0;
+  }
+
+  .bt-entry-saved-bar__slot {
+    flex: 1 1 320px;
+    max-width: 520px;
+  }
+}
+
 .bt-entry-head {
   gap: 10px;
 }
@@ -833,16 +876,36 @@
     0 20px 44px rgba(13, 32, 23, 0.34);
 }
 
+.bt-tactile-select__head {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+
+.bt-tactile-select__head-actions {
+  display: inline-flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 4px;
+  flex: 0 0 auto;
+}
+
 .bt-tactile-select__title {
+  flex: 1 1 auto;
+  min-width: 0;
   font-family: var(--font-display);
   font-size: 1.05rem;
+  line-height: 1.25;
   color: var(--ink-primary);
 }
 
 .bt-tactile-select__list {
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: 6px;
   flex: 1 1 auto;
   min-height: 0;
   overflow-y: auto;
@@ -864,18 +927,21 @@
 
   .bt-tactile-select__opt {
     min-height: 44px;
-    padding: 6px 10px;
+    height: auto;
+    padding: 8px 10px;
   }
 }
 
 .bt-tactile-select__opt {
+  flex: 0 0 auto;
   display: flex;
-  align-items: center;
+  align-items: flex-start;
   justify-content: space-between;
   gap: 10px;
   width: 100%;
   min-height: 44px;
-  padding: 8px 12px;
+  height: auto;
+  padding: 10px 12px;
   border: 0;
   border-radius: var(--radius-md);
   background-color: var(--surface-card);
@@ -902,21 +968,25 @@
 }
 
 .bt-tactile-select__opt-main {
+  flex: 1 1 auto;
   display: flex;
   flex-direction: column;
-  gap: 1px;
+  gap: 3px;
   min-width: 0;
 }
 
 .bt-tactile-select__opt-label {
   font-size: var(--text-sm);
   font-weight: 700;
-  line-height: 1.2;
+  line-height: 1.28;
+  overflow-wrap: anywhere;
 }
 
 .bt-tactile-select__opt-hint {
   font-size: var(--text-xs);
+  line-height: 1.32;
   color: var(--ink-muted);
+  overflow-wrap: anywhere;
 }
 
 .bt-tactile-select__opt.is-selected .bt-tactile-select__opt-hint {
@@ -1028,9 +1098,9 @@
   flex-direction: column;
   align-items: flex-start;
   justify-content: center;
-  gap: 4px;
-  min-height: 68px;
-  padding: 8px 10px;
+  gap: 2px;
+  min-height: 58px;
+  padding: 6px 8px;
   border: 0;
   border-radius: var(--radius-sm);
   background-color: transparent;
@@ -1062,7 +1132,7 @@
 
 .bt-tech-rocker__svg {
   width: 100%;
-  max-width: 90px;
+  max-width: 74px;
   display: flex;
   align-items: center;
 }
@@ -1744,15 +1814,29 @@
 
 .bt-hardware-deck__head {
   display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.bt-hardware-deck__top {
+  display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: 10px;
 }
 
 .bt-hardware-deck__dial-row {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: 14px;
+  min-width: 0;
+  width: 100%;
+}
+
+.bt-hardware-deck__readout {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
   min-width: 0;
   flex: 1 1 auto;
 }
@@ -1761,6 +1845,8 @@
   font-size: var(--text-xs);
   font-weight: 600;
   color: var(--ink-on-forest-muted);
+  min-width: 0;
+  flex: 1 1 auto;
 }
 
 .bt-hardware-deck__grinder-val {
@@ -1771,6 +1857,13 @@
   color: #f5be4f;
   font-variant-numeric: tabular-nums;
   line-height: 1.15;
+}
+
+.bt-hardware-deck__analogy {
+  font-size: var(--text-xs);
+  font-weight: 600;
+  color: var(--ink-on-forest);
+  line-height: 1.35;
 }
 
 .bt-hardware-deck .bt-btn--clay {
@@ -4786,11 +4879,62 @@
 .bt-entry-xbloom-strip {
   display: flex;
   flex-direction: column;
-  gap: 8px;
-  padding: 12px 14px;
+  gap: 0;
+  padding: 0;
   border-radius: var(--radius-card);
   background-color: var(--surface-card);
   box-shadow: var(--shadow-soft);
+}
+
+.bt-entry-xbloom-bar {
+  display: flex;
+  flex-wrap: nowrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  min-height: 44px;
+  padding: 8px 14px;
+  border: 0;
+  border-radius: var(--radius-card);
+  background-color: transparent;
+  color: var(--ink-primary);
+  font-size: var(--text-sm);
+  font-weight: 700;
+  text-align: left;
+  cursor: pointer;
+  touch-action: manipulation;
+  transition: background-color var(--dur-ui) var(--ease-tactile);
+}
+
+.bt-entry-xbloom-bar:hover {
+  background-color: var(--surface-hover);
+}
+
+.bt-entry-xbloom-bar__title {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.bt-entry-xbloom-bar__chev {
+  display: inline-flex;
+  align-items: center;
+  color: var(--ink-muted);
+  flex-shrink: 0;
+  transition: transform var(--dur-ui) var(--ease-tactile);
+}
+
+.bt-entry-xbloom-bar[aria-expanded='true'] .bt-entry-xbloom-bar__chev {
+  transform: rotate(180deg);
+}
+
+.bt-entry-xbloom-body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 2px 14px 12px;
 }
 
 .bt-entry-xbloom-strip__actions {
@@ -5096,13 +5240,14 @@
   color: var(--ink-white);
 }
 
+/* BT-143B: Symmetric 3-column Vol | Temp | Pause row even on 360x780 & 390x844 */
 .bt-xbloom-pour-controls {
   display: grid;
-  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-template-columns: minmax(0, 0.9fr) minmax(0, 1.35fr) minmax(0, 0.85fr);
   gap: 6px;
 }
 
-@media (max-width: 420px) {
+@media (max-width: 339px) {
   .bt-xbloom-pour-controls {
     grid-template-columns: repeat(2, minmax(0, 1fr));
   }
@@ -5334,4 +5479,359 @@
   flex-wrap: wrap;
   align-items: center;
   gap: 8px;
+}
+
+/* ==========================================================================
+   Sprint 12 (v1.6.0) — 25 Brewers, Origami/Orea Paper Switcher, Per-Pulse Editor,
+   "What's this?" Coffee Learning Micro-Cards & DAK/Onyx Flavor-Mood Accent Strip
+   (0 new literal 1px solid borders — 9/28 preserved, 0 pillboxes, >=44px tap targets)
+   ========================================================================== */
+
+.bt-metric-cell__sub {
+  display: block;
+  margin-top: 2px;
+  font-size: 0.75rem;
+  font-weight: 500;
+  color: var(--ink-secondary);
+  line-height: 1.25;
+}
+
+.bt-bag-palette-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px 8px;
+  padding: 8px 12px;
+  border-radius: var(--radius-md);
+  font-size: var(--text-xs);
+  line-height: 1.35;
+}
+
+.bt-bag-palette-strip__swatch {
+  width: 10px;
+  height: 10px;
+  border-radius: 3px;
+  flex-shrink: 0;
+}
+
+.bt-bag-palette-strip__label {
+  font-weight: 700;
+}
+
+.bt-bag-palette-strip__mood {
+  opacity: 0.88;
+}
+
+.bt-shape-paper-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 11px 12px;
+  border-radius: var(--radius-md);
+  background-color: var(--surface-ticket);
+  box-shadow: inset 0 0 0 1.5px var(--surface-forest-band);
+}
+
+.bt-shape-paper-card__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 4px 10px;
+  font-size: var(--text-xs);
+}
+
+/* 20-Year Experimenter Per-Pulse Recipe Editor */
+.bt-pulse-editor {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.bt-pulse-editor__toggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  width: 100%;
+  min-height: 48px;
+  padding: 9px 13px;
+  border: 0;
+  border-radius: var(--radius-card);
+  background-color: var(--surface-card);
+  box-shadow: var(--shadow-soft);
+  color: var(--ink-primary);
+  text-align: left;
+  cursor: pointer;
+}
+
+.bt-pulse-editor__copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.bt-pulse-editor__title {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  font-weight: 700;
+  font-size: var(--text-sm);
+}
+
+.bt-pulse-editor__active-tag {
+  padding: 2px 7px;
+  border-radius: 4px;
+  background-color: var(--accent-hero);
+  color: var(--ink-white);
+  font-size: 0.7rem;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+}
+
+.bt-pulse-editor__sub {
+  font-size: var(--text-xs);
+  color: var(--ink-secondary);
+}
+
+.bt-pulse-editor__body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px;
+  border-radius: var(--radius-card);
+  background-color: var(--surface-card);
+  box-shadow: var(--shadow-soft);
+}
+
+.bt-pulse-editor__sum {
+  padding: 8px 11px;
+  border-radius: var(--radius-md);
+  background-color: var(--surface-forest-bar);
+  color: #f5be4f;
+  font-size: var(--text-xs);
+  font-weight: 700;
+}
+
+.bt-pulse-editor__list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.bt-pulse-row {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 11px;
+  border-radius: var(--radius-md);
+  background-color: var(--surface-canvas);
+  box-shadow: inset 0 0 0 1px var(--hairline-strong);
+}
+
+.bt-pulse-row__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: var(--text-xs);
+  color: var(--surface-forest-bar);
+}
+
+.bt-pulse-row__rm {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 44px;
+  min-height: 44px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--ink-secondary);
+  cursor: pointer;
+}
+
+.bt-pulse-row__grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px;
+}
+
+@media (min-width: 640px) {
+  .bt-pulse-row__grid {
+    grid-template-columns: minmax(0, 1.4fr) repeat(3, minmax(0, 0.85fr)) minmax(0, 0.95fr);
+    align-items: end;
+  }
+}
+
+.bt-pulse-row__label-field {
+  grid-column: 1 / -1;
+}
+
+@media (min-width: 640px) {
+  .bt-pulse-row__label-field {
+    grid-column: auto;
+  }
+}
+
+.bt-pulse-row__ag-field button {
+  width: 100%;
+  min-height: 44px;
+}
+
+.bt-pulse-editor__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+
+/* Friendly "What's this?" Coffee Learning Micro-Cards */
+.bt-learn-drawer {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.bt-learn-toggle {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  min-height: 48px;
+  padding: 9px 12px;
+  border: 0;
+  border-radius: var(--radius-card);
+  background-color: var(--surface-ticket);
+  box-shadow: inset 0 0 0 1px rgba(200, 138, 27, 0.34), var(--shadow-soft);
+  color: var(--ink-primary);
+  text-align: left;
+  cursor: pointer;
+}
+
+.bt-learn-toggle__avatar {
+  width: 34px;
+  height: 34px;
+  object-fit: contain;
+  flex-shrink: 0;
+}
+
+.bt-learn-toggle__copy {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.bt-learn-toggle__title {
+  font-size: var(--text-sm);
+  font-weight: 700;
+  color: var(--ink-primary);
+  line-height: 1.25;
+}
+
+.bt-learn-toggle__sub {
+  font-size: 0.75rem;
+  color: var(--ink-secondary);
+  line-height: 1.3;
+}
+
+.bt-learn-toggle__cta {
+  padding: 5px 9px;
+  border-radius: var(--radius-sm);
+  background-color: var(--surface-forest-bar);
+  color: #f5be4f;
+  font-size: 0.75rem;
+  font-weight: 700;
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.bt-learn-body {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 13px;
+  border-radius: var(--radius-card);
+  background-color: var(--surface-card);
+  box-shadow: var(--shadow-soft);
+}
+
+.bt-learn-terms {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.bt-learn-term-btn {
+  min-height: 44px;
+  padding: 7px 11px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background-color: var(--surface-well);
+  color: var(--ink-primary);
+  font-size: var(--text-xs);
+  font-weight: 700;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.bt-learn-term-btn[aria-selected='true'] {
+  background-color: var(--surface-forest-bar);
+  color: #f5be4f;
+}
+
+.bt-learn-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px;
+  border-radius: var(--radius-md);
+  background-color: var(--surface-ticket);
+  box-shadow: inset 0 0 0 1px rgba(24, 54, 40, 0.14);
+}
+
+.bt-learn-card__title {
+  font-size: var(--text-md);
+  color: var(--surface-forest-bar);
+  line-height: 1.3;
+}
+
+.bt-learn-card__text {
+  font-size: var(--text-sm);
+  color: var(--ink-primary);
+  line-height: 1.5;
+}
+
+.bt-learn-geek-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding-top: 6px;
+  box-shadow: inset 0 1px 0 rgba(24, 54, 40, 0.12);
+}
+
+.bt-learn-geek-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  align-self: flex-start;
+  min-height: 44px;
+  padding: 6px 10px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background-color: rgba(24, 54, 40, 0.08);
+  color: var(--surface-forest-bar);
+  font-size: var(--text-xs);
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.bt-learn-geek-note {
+  font-size: var(--text-xs);
+  color: var(--ink-secondary);
+  line-height: 1.48;
 }

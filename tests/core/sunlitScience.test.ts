@@ -352,7 +352,7 @@ describe.runIf(existsSync(REAL_SAVE_PATH))(
 );
 
 describe('Physics-Driven Technique Pour-Flow Sparklines & Audience-Aware Coaching (S2-CORE-2)', () => {
-  it('computes distinct, finite, monotonic (0 -> 1) pour curves across all 4 techniques', () => {
+  it('computes distinct, finite, monotonic (0 -> 1) pour curves across all 14 techniques', () => {
     const fingerprints = new Set<string>();
 
     for (const techniqueId of ALL_BREW_TECHNIQUE_IDS) {
@@ -388,8 +388,8 @@ describe('Physics-Driven Technique Pour-Flow Sparklines & Audience-Aware Coachin
       );
     }
 
-    // All 4 techniques must have genuinely distinct physics curves
-    expect(fingerprints.size).toBe(4);
+    // All 14 techniques must have genuinely distinct physics curves
+    expect(fingerprints.size).toBe(ALL_BREW_TECHNIQUE_IDS.length);
     expect(buildTechniquePourCurve('pulse', 'v60').pourCount).toBeGreaterThanOrEqual(4);
     expect(buildTechniquePourCurve('flash', 'v60').iceFraction).toBeCloseTo(0.4, 1);
     expect(buildTechniquePourCurve('iceafter', 'v60').iceFraction).toBeCloseTo(0.28, 1);

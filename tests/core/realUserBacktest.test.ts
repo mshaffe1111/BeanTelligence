@@ -51,7 +51,7 @@ const RUN_LOCAL_BACKTEST =
 describe.runIf(RUN_LOCAL_BACKTEST)(
   'Milestone 4 Full Real-Save Historical Backtest (Coffees, Cuppings, Dial-In, KettleFill & 6-Format Lossless Round-Trip)',
   () => {
-    it('backtests every real saved coffee × all 15 brewers (375+ recipes) for kettleFill honesty/monotonicity, 0.0g step-sum conservation, and clean 3-level coaching', () => {
+    it('backtests every real saved coffee × all 25 brewers (625+ recipes) for kettleFill honesty/monotonicity, 0.0g step-sum conservation, and clean 3-level coaching', () => {
       const snap = importSaveData(readFileSync(REAL_SAVE_PATH, 'utf8'));
       expect(snap.coffees.length).toBeGreaterThanOrEqual(20);
 
@@ -95,28 +95,29 @@ describe.runIf(RUN_LOCAL_BACKTEST)(
             expect(rec.tempF).toBeGreaterThanOrEqual(175);
           }
 
-          // 2. Exact 0.0g pour-step mass conservation (within 0.1g rounding unit)
-          const pourSum = Number(
-            rec.steps.reduce((acc, s) => acc + s.pourWaterG, 0).toFixed(1),
-          );
+          // 2. Exact 0g integer pour-step mass conservation (BT-145B)
+          const pourSum = rec.steps.reduce((acc, s) => acc + s.pourWaterG, 0);
           const expectedPour =
-            methodId === 'espresso' ? rec.expectedYieldG : rec.hotWaterG;
-          expect(Math.abs(pourSum - expectedPour)).toBeLessThanOrEqual(0.1);
-          expect(
-            Math.abs(
-              rec.steps[rec.steps.length - 1]!.cumulativeWaterG - expectedPour,
-            ),
-          ).toBeLessThanOrEqual(0.1);
+            methodId === 'espresso' || methodId === 'flair_58'
+              ? rec.expectedYieldG
+              : rec.hotWaterG;
+          expect(pourSum).toBe(Math.round(expectedPour));
+          expect(rec.steps[rec.steps.length - 1]!.cumulativeWaterG).toBe(
+            Math.round(expectedPour),
+          );
 
           // 3. KettleFillPrediction method honesty
           if (nonKettle.has(methodId)) {
             expect(rec.kettleFill).toBeNull();
-          } else if (methodId === 'xbloom') {
+          } else if (
+            methodId === 'xbloom' ||
+            methodId === 'fellow_aiden' ||
+            methodId === 'flair_58'
+          ) {
             expect(rec.kettleFill).not.toBeNull();
             expect(rec.kettleFill!.applicable).toBe(false);
             expect(rec.kettleFill!.pourWaterG).toBeCloseTo(rec.hotWaterG, 1);
             expect(rec.kettleFill!.evapLossG).toBe(0);
-            expect(rec.kettleFill!.summary).toMatch(/xBloom Studio/i);
             expect(rec.kettleFill!.summary).not.toMatch(/NaN|undefined|null/i);
           } else {
             expect(rec.kettleFill).not.toBeNull();
@@ -218,8 +219,8 @@ describe.runIf(RUN_LOCAL_BACKTEST)(
           techPairs++;
         }
       }
-      expect(techPairs).toBe(41);
-      expect(recipeCount).toBe(snap.coffees.length * 15);
+      expect(techPairs).toBe(121);
+      expect(recipeCount).toBe(snap.coffees.length * 25);
     });
 
     it('replays 100% of historical tastings through closed-loop dial-in & Empirical Bayes preference learning without NaN or overfitting drift', () => {

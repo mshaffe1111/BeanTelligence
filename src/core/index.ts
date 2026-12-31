@@ -10,3 +10,4 @@ export * from './shops';
 export * from './analytics';
 export * from './calculators';
 export * from './xbloom';
+export * from './learning';

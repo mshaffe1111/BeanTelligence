@@ -9,6 +9,7 @@
  */
 
 import type { BrewMethodId, BrewRecipe, CoffeeBag, PourStep, SoundMode } from '../../core/contracts.ts';
+import { createCoffeeLearningDrawer } from '../components/CoffeeLearningDrawer.ts';
 import { createCoffeePickerDropdown } from '../components/CoffeePickerDropdown.ts';
 import { renderUiIcon } from '../icons/customIcons.ts';
 import type { CameraPreset, KettleFillInfo, ScreenController, UiActions, UiViewModel } from '../types.ts';
@@ -19,14 +20,41 @@ import {
   formatTemp,
   formatTimer,
 } from '../utils/formatters.ts';
-import { formatBrewDuration, renderScaControlChartSvg } from '../utils/uiCraftHelpers.ts';
+import {
+  formatBrewDuration,
+  formatGrindTextureAnalogy,
+  renderScaControlChartSvg,
+} from '../utils/uiCraftHelpers.ts';
 
 export interface BrewStudioController extends ScreenController {
   getBrewStageMount(): HTMLElement;
   getExtractionChartMount(): HTMLElement;
 }
 
-const SPIRAL_POUR_METHODS = new Set<BrewMethodId>(['v60', 'chemex', 'switch']);
+const SPIRAL_POUR_METHODS = new Set<BrewMethodId>([
+  'v60',
+  'chemex',
+  'switch',
+  'origami',
+  'orea_v4',
+  'april',
+  'fellow_stagg_x',
+  'cafec_deep_27',
+  'timemore_b75',
+  'nextlevel_pulsar',
+  'ceado_hoop',
+]);
+const CLOSEUP_CAMERA_METHODS = new Set<BrewMethodId>([
+  'fellow_aiden',
+  'flair_58',
+  'xbloom',
+  'espresso',
+  'drip',
+  'moka',
+  'turkish',
+  'cold',
+  'siphon',
+]);
 const NON_SCALE_METHODS = new Set<BrewMethodId>([
   'moka',
   'turkish',
@@ -34,6 +62,7 @@ const NON_SCALE_METHODS = new Set<BrewMethodId>([
   'cold',
   'siphon',
   'drip',
+  'fellow_aiden',
 ]);
 
 const COACH_GLYPHS = {
@@ -134,11 +163,31 @@ function buildStageCoachSnapshot(
   }
   if (isIdle || !activeStep) {
     const firstTarget = activeStep ? Math.round(activeStep.cumulativeWaterG) : Math.round(totalTargetG);
-    const thirdCam = NON_SCALE_METHODS.has(vm.activeMethodId) ? 'Close-Up' : 'Scale';
+    const thirdCam = CLOSEUP_CAMERA_METHODS.has(vm.activeMethodId) ? 'Close-Up' : 'Scale';
+    const idleTitle =
+      vm.activeMethodId === 'fellow_aiden'
+        ? 'FELLOW AIDEN · READY'
+        : vm.activeMethodId === 'flair_58'
+          ? 'FLAIR 58 LEVER · READY'
+          : vm.activeMethodId === 'espresso'
+            ? 'ESPRESSO · READY'
+            : vm.activeMethodId === 'drip'
+              ? 'AUTO-DRIP · READY'
+              : vm.activeMethodId === 'moka'
+                ? 'MOKA POT · READY'
+                : vm.activeMethodId === 'turkish'
+                  ? 'TURKISH CEZVE · READY'
+                  : vm.activeMethodId === 'siphon'
+                    ? 'VACUUM SIPHON · READY'
+                    : vm.activeMethodId === 'cold'
+                      ? 'COLD BREW · READY'
+                      : vm.activeMethodId === 'press'
+                        ? 'FRENCH PRESS · READY'
+                        : `${methodShort.toUpperCase()} · READY TO POUR`;
     return {
       tone: 'idle',
-      glyph: 'ready',
-      badgeTitle: `${methodShort.toUpperCase()} · READY TO POUR`,
+      glyph: vm.activeMethodId === 'flair_58' || vm.activeMethodId === 'espresso' ? 'espresso' : 'ready',
+      badgeTitle: idleTitle,
       subCue: `Drag to orbit · Tap Pour or ${thirdCam}`,
       stepTargetG: firstTarget,
       waterLeftG: firstTarget,
@@ -173,8 +222,75 @@ function buildStageCoachSnapshot(
     activeStep.kind !== 'agitate' &&
     activeStep.kind !== 'finish';
 
+  if (vm.activeMethodId === 'fellow_aiden') {
+    const stepText = `${activeStep.label} ${activeStep.instruction}`;
+    const isAidenPrep =
+      activeStep.pourWaterG <= 0 &&
+      /load|basket|lid|prep|start|grind|filter/i.test(stepText);
+    const isAidenBloom = activeStep.kind === 'bloom' || /bloom/i.test(stepText);
+    const isAidenDispensing =
+      activeStep.pourWaterG > 0 &&
+      vm.timer.targetWaterNowG < activeStep.cumulativeWaterG - 1.5;
+    const isAidenDrawdown =
+      !isAidenPrep &&
+      !isAidenBloom &&
+      !isAidenDispensing &&
+      (activeStep.kind === 'drawdown' ||
+        activeStep.kind === 'finish' ||
+        activeStep.pourWaterG <= 0 ||
+        /drawdown|drain|carafe/i.test(activeStep.label));
+    return {
+      tone: isAidenPrep || isAidenDrawdown ? 'hold' : 'pour',
+      glyph: isAidenPrep ? 'ready' : isAidenDrawdown ? 'hold' : 'center',
+      badgeTitle: isAidenPrep
+        ? 'FELLOW AIDEN · LOAD BASKET'
+        : isAidenBloom
+          ? 'AIDEN SHOWERHEAD · BLOOM'
+          : isAidenDrawdown
+            ? 'THERMAL CARAFE · DRAWDOWN'
+            : 'AIDEN PID PULSE · SHOWERHEAD',
+      subCue: isAidenPrep
+        ? 'Level grounds in basket, close sealed thermal lid'
+        : 'Precision dual-showerhead pulse cycle',
+      stepTargetG,
+      waterLeftG: 0,
+      stepRemainingS,
+      stepProgressPct,
+      showTelemetry: !isAidenPrep,
+    };
+  }
+
+  if (vm.activeMethodId === 'flair_58') {
+    const stepText = `${activeStep.label} ${activeStep.instruction}`;
+    const isFlairPrep =
+      activeStep.pourWaterG <= 0 &&
+      /lock|portafilter|cylinder|fill|prep|preheat|tamp/i.test(stepText);
+    const isPreInfusion =
+      !isFlairPrep &&
+      (activeStep.kind === 'bloom' ||
+        /pre-?infus|bloom|soak|2\s*[-–]?\s*bar/i.test(stepText));
+    return {
+      tone: isFlairPrep ? 'hold' : 'pour',
+      glyph: 'espresso',
+      badgeTitle: isFlairPrep
+        ? 'FLAIR 58 · LOCK & FILL CYLINDER'
+        : isPreInfusion
+          ? '2-BAR LEVER PRE-INFUSION'
+          : '6–9 BAR LEVER EXTRACTION',
+      subCue: isFlairPrep
+        ? 'Lock 58mm portafilter, fill heated cylinder, raise lever'
+        : 'Pull walnut T-handle lever steadily, watch the pressure gauge',
+      stepTargetG,
+      waterLeftG: isFlairPrep ? 0 : waterLeftG,
+      stepRemainingS,
+      stepProgressPct,
+      showTelemetry: !isFlairPrep,
+    };
+  }
+
   if (vm.activeMethodId === 'espresso') {
-    if (!isActivelyPouring && activeStep.pourWaterG === 0) {
+    const stepText = `${activeStep.label} ${activeStep.instruction}`;
+    if (activeStep.pourWaterG === 0 && /prep|tamp|lock|distribut/i.test(stepText)) {
       return {
         tone: 'hold',
         glyph: 'espresso',
@@ -187,12 +303,31 @@ function buildStageCoachSnapshot(
         showTelemetry: false,
       };
     }
-    if (isActivelyPouring || activeStep.kind === 'pour' || activeStep.kind === 'press') {
+    const isEspPreInfusion = activeStep.kind === 'bloom' || /pre-?infus/i.test(stepText);
+    return {
+      tone: 'pour',
+      glyph: 'espresso',
+      badgeTitle: isEspPreInfusion ? 'ESPRESSO · PRE-INFUSION' : `9-BAR PULL${flowStr}`,
+      subCue:
+        activeStep.agitationCue ||
+        (isEspPreInfusion
+          ? 'Gentle low-pressure soak before 9-bar ramp'
+          : 'Watch steady honey-thick stream'),
+      stepTargetG,
+      waterLeftG,
+      stepRemainingS,
+      stepProgressPct,
+      showTelemetry: true,
+    };
+  }
+
+  if (vm.activeMethodId === 'press') {
+    if (isActivelyPouring) {
       return {
         tone: 'pour',
-        glyph: 'espresso',
-        badgeTitle: `9-BAR PULL${flowStr}`,
-        subCue: activeStep.agitationCue || 'Watch steady honey-thick stream',
+        glyph: 'center',
+        badgeTitle: 'FRENCH PRESS · FILL CARAFE',
+        subCue: activeStep.agitationCue || 'Saturate coarse grounds evenly to target weight',
         stepTargetG,
         waterLeftG,
         stepRemainingS,
@@ -200,6 +335,30 @@ function buildStageCoachSnapshot(
         showTelemetry: true,
       };
     }
+    if (activeStep.kind === 'press' || /plunge|press/i.test(activeStep.label)) {
+      return {
+        tone: 'pour',
+        glyph: 'center',
+        badgeTitle: 'GENTLE PLUNGE · FILTER',
+        subCue: activeStep.agitationCue || 'Press mesh screen slowly and stop above the fines bed',
+        stepTargetG,
+        waterLeftG: 0,
+        stepRemainingS,
+        stepProgressPct,
+        showTelemetry: true,
+      };
+    }
+    return {
+      tone: 'hold',
+      glyph: 'hold',
+      badgeTitle: 'HANDS OFF · IMMERSION STEEP',
+      subCue: activeStep.agitationCue || 'Let grounds steep undisturbed until crust settles',
+      stepTargetG,
+      waterLeftG: 0,
+      stepRemainingS,
+      stepProgressPct,
+      showTelemetry: true,
+    };
   }
 
   if (
@@ -520,6 +679,7 @@ export function createBrewStudioScreen(
         <div class="bt-metric-cell">
           <span class="bt-metric-cell__label">Grind</span>
           <span class="bt-metric-cell__value" data-rec-grind="1">Medium</span>
+          <span class="bt-metric-cell__sub" data-rec-grind-analogy="1"></span>
         </div>
       </div>
       <div class="bt-kettle-fill-strip kp-hidden" data-rec-kettle-fill="1"></div>
@@ -576,7 +736,19 @@ export function createBrewStudioScreen(
   hwStripEl.dataset.brewHwStrip = '1';
   hwStripEl.setAttribute('aria-label', 'Live Brew Hardware Telemetry');
 
-  workbench.append(studioHead, pickerHost, timerPanel, hwStripEl, recipePanel, whyWrap, physicsWrap);
+  // Sprint 12 (v1.6.0): Friendly "What's this?" Learning Micro-Cards strictly below Recipe/Physics
+  const brewLearningDrawer = createCoffeeLearningDrawer({ idPrefix: 'brew', compact: true });
+
+  workbench.append(
+    studioHead,
+    pickerHost,
+    timerPanel,
+    hwStripEl,
+    recipePanel,
+    whyWrap,
+    physicsWrap,
+    brewLearningDrawer.element,
+  );
   root.append(stageCol, workbench);
 
   // Cached element handles for zero-jank in-place patching
@@ -618,6 +790,7 @@ export function createBrewStudioScreen(
   const recWaterEl = recipePanel.querySelector('[data-rec-water]') as HTMLElement;
   const recTempEl = recipePanel.querySelector('[data-rec-temp]') as HTMLElement;
   const recGrindEl = recipePanel.querySelector('[data-rec-grind]') as HTMLElement;
+  const recGrindAnalogyEl = recipePanel.querySelector('[data-rec-grind-analogy]') as HTMLElement;
   const recKettleFillEl = recipePanel.querySelector('[data-rec-kettle-fill]') as HTMLElement;
   const recWarningsEl = recipePanel.querySelector('[data-rec-warnings]') as HTMLElement;
   const recLabRowEl = recipePanel.querySelector('[data-rec-lab-row]') as HTMLElement;
@@ -687,7 +860,7 @@ export function createBrewStudioScreen(
     const method = vm.brewMethods.find((m) => m.id === vm.activeMethodId);
     const recipe = vm.activeRecipe;
 
-    const thirdCamLabel = NON_SCALE_METHODS.has(vm.activeMethodId) ? 'Close-Up' : 'Scale';
+    const thirdCamLabel = CLOSEUP_CAMERA_METHODS.has(vm.activeMethodId) ? 'Close-Up' : 'Scale';
     if (scaleCamBtn.textContent !== thirdCamLabel) {
       scaleCamBtn.textContent = thirdCamLabel;
     }
@@ -705,6 +878,7 @@ export function createBrewStudioScreen(
     studioSubEl.textContent = coffee
       ? `${coffee.roaster ? `${coffee.roaster} · ` : ''}${method?.shortName ?? vm.activeMethodId}`
       : `${method?.name ?? vm.activeMethodId}`;
+    brewLearningDrawer.update(vm.learningCards);
     studioEditBtn.classList.toggle('kp-hidden', !coffee || !onEditCoffee);
     coffeePicker.update(vm.coffees, vm.tastings, vm.activeCoffeeId);
 
@@ -814,6 +988,10 @@ export function createBrewStudioScreen(
         vm.experienceLevel === 'expert' && !hasUmInLabel
           ? `${recipe.grinderSettingLabel} · ${effectiveUm} ${umUnit}`
           : recipe.grinderSettingLabel;
+      recGrindAnalogyEl.textContent = formatGrindTextureAnalogy(
+        effectiveUm,
+        recipe.grindTextureAnalogy,
+      );
 
       const isXbloom = String(vm.activeMethodId) === 'xbloom';
       const kf = isXbloom ? null : (recipe as BrewRecipe & { kettleFill?: KettleFillInfo | null }).kettleFill;
@@ -1180,6 +1358,7 @@ export function createBrewStudioScreen(
     getExtractionChartMount: () => legacyChartMount,
     dispose(): void {
       coffeePicker.dispose();
+      brewLearningDrawer.dispose();
       stageCanvasHost.removeEventListener('pointerdown', onCanvasInteract);
       root.removeEventListener('click', onClick);
     },

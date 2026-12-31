@@ -824,12 +824,25 @@ export function buildGeometryProbeExpression(routeName) {
       };
     }
 
+    // BT-125: Zero-ghost SPA route visibility check — strictly 1 [data-screen] visible & 0 Home intent buttons leaking behind sub-screens
+    const visibleScreens = [...document.querySelectorAll('[data-screen]')]
+      .filter((el) => !el.hasAttribute('hidden') && getComputedStyle(el).display !== 'none')
+      .map((el) => el.getAttribute('data-screen') || 'unknown');
+    const homeGhostBtns =
+      route === 'home' || route === 'home-loaded'
+        ? []
+        : [...document.querySelectorAll('[data-screen="home"] .bt-intent-btn')]
+            .filter(isVisible)
+            .map(describeEl);
+
     return {
       route,
       viewport: { vw, vh },
       scrollHeight: Math.round(scrollHeight),
       horizontalOverflowPx,
       homeScrollOverflowPx: route === 'home' ? Math.max(0, Math.round(scrollHeight - vh)) : 0,
+      visibleScreens,
+      homeGhostBtns,
       nativeSelects,
       nativeCheckboxes,
       interactiveCount: interactiveEls.length,
@@ -931,7 +944,21 @@ async function main() {
         }
 
         await cdp.send("Page.navigate", { url: `${BASE_URL}#/home` });
-        await sleep(SOFTWARE_GL ? 1400 : 900);
+        // Wait for app hydration (__BEANTELLIGENCE_READY__) before probing route #1 so cold bundles never race
+        const readyDeadline = Date.now() + (SOFTWARE_GL ? 7000 : 5000);
+        while (Date.now() < readyDeadline) {
+          const bootRes = await cdp.send(
+            "Runtime.evaluate",
+            {
+              expression: "Boolean(window.__BEANTELLIGENCE_READY__ && document.querySelector('[data-screen=\"home\"]'))",
+              returnByValue: true,
+            },
+            10000,
+          );
+          if (bootRes?.result?.value === true) break;
+          await sleep(120);
+        }
+        await sleep(SOFTWARE_GL ? 700 : 350);
 
         for (const route of ROUTES) {
           try {
@@ -982,6 +1009,16 @@ async function main() {
             results.push({ vp: vp.name, ...data });
 
             const tag = `${vp.name} (${vp.width}x${vp.height}) #/${route}`;
+            if (Array.isArray(data.visibleScreens) && data.visibleScreens.length !== 1) {
+              hardFailures.push(
+                `[${tag}] BT-125 SPA route ghosting: expected strictly 1 visible [data-screen], found ${data.visibleScreens.length} (${data.visibleScreens.join(", ") || "none"})`,
+              );
+            }
+            if (data.homeGhostBtns?.length > 0) {
+              hardFailures.push(
+                `[${tag}] BT-125 Home intent button(s) visible behind #/${route}: ${data.homeGhostBtns.join(", ")}`,
+              );
+            }
             if (data.horizontalOverflowPx > 1) {
               hardFailures.push(`[${tag}] Horizontal overflow: +${data.horizontalOverflowPx}px`);
             }
@@ -1651,6 +1688,138 @@ async function main() {
                   }
                 }
               }
+            }
+          }
+          await cdp.send(
+            "Runtime.evaluate",
+            { expression: "window.location.hash = '#/entry';" },
+            18000,
+          );
+          await sleep(160);
+          // BT-148 / BT-149 / BT-150: With seeded 3-bean shelf still loaded in ?qa=1 sessionStorage,
+          // verify #bt-entry-saved-picker autofills Edit Saved Coffee on Front of Bag, syncs #/entry?edit=<id>,
+          // and survives Page.reload() cleanly!
+          const bt148PickRes = await cdp.send(
+            "Runtime.evaluate",
+            {
+              expression: `(() => {
+                const trig = document.querySelector('#bt-entry-saved-picker');
+                if (!(trig instanceof HTMLElement)) return { hasPicker: false };
+                trig.scrollIntoView({ block: 'center', behavior: 'instant' });
+                trig.click();
+                const panel = document.querySelector('[data-tsel-panel="1"]:not(.kp-hidden)');
+                const opts = panel ? [...panel.querySelectorAll('[role="option"]')] : [];
+                const rowOverlaps = [];
+                let prevRect = null;
+                for (let i = 0; i < opts.length; i += 1) {
+                  const r = opts[i].getBoundingClientRect();
+                  if (prevRect && prevRect.bottom > r.top + 0.5) {
+                    rowOverlaps.push({
+                      idx: i,
+                      overlapPx: Math.round((prevRect.bottom - r.top) * 10) / 10,
+                    });
+                  }
+                  prevRect = r;
+                }
+                const headerTitle = panel?.querySelector('h2, h3, [data-tsel-title], .bt-tsel-head__title, .bt-tactile-select__title');
+                const closeBtn = panel?.querySelector('[data-tsel-close="1"]');
+                const pr = panel ? panel.getBoundingClientRect() : null;
+                const tr = headerTitle ? headerTitle.getBoundingClientRect() : null;
+                const cr = closeBtn ? closeBtn.getBoundingClientRect() : null;
+                const closeOnHeaderRow =
+                  !tr || !cr || !pr
+                    ? true
+                    : Math.abs(cr.top - tr.top) <= 20 && cr.right <= pr.right + 1;
+
+                const opt = opts.find((el) => (el.textContent || '').includes('Finca Hartmann Geisha'));
+                if (!(opt instanceof HTMLElement)) {
+                  return { hasPicker: true, foundOpt: false, rowOverlaps, closeOnHeaderRow };
+                }
+                opt.click();
+                const nameEl = document.querySelector('#bt-bag-name');
+                const preview = document.querySelector('[data-screen="entry"] [data-bag-preview="1"]');
+                return {
+                  hasPicker: true,
+                  foundOpt: true,
+                  optionCount: opts.length,
+                  rowOverlaps,
+                  closeOnHeaderRow,
+                  hash: window.location.hash,
+                  heading: document.querySelector('[data-entry-heading="1"]')?.textContent?.trim() ?? '',
+                  nameVal: nameEl instanceof HTMLInputElement ? nameEl.value : '',
+                  hasListAttr: nameEl instanceof HTMLInputElement ? nameEl.hasAttribute('list') : null,
+                  flipped: preview?.getAttribute('data-bag-flipped') ?? null,
+                };
+              })()`,
+              returnByValue: true,
+            },
+            18000,
+          );
+          const bt148 = bt148PickRes?.result?.value;
+          const bt148Tag = `${vp.name} (${vp.width}x${vp.height}) #/entry [BT-148..BT-151 Saved Edit Reload]`;
+          if (bt148?.rowOverlaps?.length > 0) {
+            hardFailures.push(
+              `[${bt148Tag}] BT-151 #bt-entry-saved-picker option rows overlap: ${bt148.rowOverlaps.map((o) => `row#${o.idx}(+${o.overlapPx}px)`).join(", ")}`,
+            );
+          }
+          if (bt148?.closeOnHeaderRow === false) {
+            hardFailures.push(
+              `[${bt148Tag}] BT-151 #bt-entry-saved-picker close button wrapped off header row or clipped.`,
+            );
+          }
+          if (
+            !bt148?.hasPicker ||
+            !bt148?.foundOpt ||
+            !String(bt148.hash || "").includes("?edit=") ||
+            bt148.nameVal !== "Finca Hartmann Geisha" ||
+            bt148.hasListAttr !== false ||
+            bt148.flipped !== "false"
+          ) {
+            hardFailures.push(
+              `[${bt148Tag}] Saved-coffee edit picker failed (picker=${bt148?.hasPicker}, opt=${bt148?.foundOpt}, hash="${bt148?.hash}", name="${bt148?.nameVal}", list=${bt148?.hasListAttr}, flipped=${bt148?.flipped}).`,
+            );
+          } else {
+            await cdp.send("Page.reload", { ignoreCache: true });
+            const rDeadline = Date.now() + 4000;
+            while (Date.now() < rDeadline) {
+              const rOk = await cdp.send(
+                "Runtime.evaluate",
+                { expression: "Boolean(window.__BEANTELLIGENCE_READY__ && document.querySelector('#bt-bag-name')?.value)", returnByValue: true },
+                10000,
+              );
+              if (rOk?.result?.value === true) break;
+              await sleep(100);
+            }
+            const bt150Res = await cdp.send(
+              "Runtime.evaluate",
+              {
+                expression: `(() => {
+                  const nameEl = document.querySelector('#bt-bag-name');
+                  const roasterEl = document.querySelector('#bt-bag-roaster');
+                  const preview = document.querySelector('[data-screen="entry"] [data-bag-preview="1"]');
+                  return {
+                    hash: window.location.hash,
+                    heading: document.querySelector('[data-entry-heading="1"]')?.textContent?.trim() ?? '',
+                    nameVal: nameEl instanceof HTMLInputElement ? nameEl.value : '',
+                    roasterVal: roasterEl instanceof HTMLInputElement ? roasterEl.value : '',
+                    flipped: preview?.getAttribute('data-bag-flipped') ?? null,
+                  };
+                })()`,
+                returnByValue: true,
+              },
+              18000,
+            );
+            const bt150 = bt150Res?.result?.value;
+            if (
+              !bt150 ||
+              bt150.heading !== "Edit Saved Coffee" ||
+              bt150.nameVal !== "Finca Hartmann Geisha" ||
+              bt150.roasterVal !== "La Cabra" ||
+              bt150.flipped !== "false"
+            ) {
+              hardFailures.push(
+                `[${bt148Tag}] BT-150 reload at #/entry?edit=<id> lost edit state (hash="${bt150?.hash}", heading="${bt150?.heading}", name="${bt150?.nameVal}", roaster="${bt150?.roasterVal}", flipped=${bt150?.flipped}).`,
+              );
             }
           }
           await cdp.send(
@@ -2515,7 +2684,10 @@ async function main() {
                 await sleep(80);
                 const rdy = await cdp.send(
                   "Runtime.evaluate",
-                  { expression: `Boolean(document.querySelector('#bt-entry-xbloom-toggle'))`, returnByValue: true },
+                  {
+                    expression: `Boolean(document.querySelector('#bt-entry-xbloom-bar, #bt-entry-xbloom-toggle'))`,
+                    returnByValue: true,
+                  },
                   10000,
                 );
                 if (rdy?.result?.value === true) break;
@@ -2524,6 +2696,12 @@ async function main() {
                 "Runtime.evaluate",
                 {
                   expression: `(() => {
+                    // BT-152: Expand compact 1-line #bt-entry-xbloom-bar accordion first if collapsed
+                    const bar = document.querySelector('#bt-entry-xbloom-bar');
+                    if (bar instanceof HTMLElement && bar.getAttribute('aria-expanded') === 'false') {
+                      bar.scrollIntoView({ block: 'center', behavior: 'instant' });
+                      bar.click();
+                    }
                     const btn = document.querySelector('#bt-entry-xbloom-toggle');
                     if (btn instanceof HTMLElement && btn.getAttribute('aria-expanded') !== 'true') {
                       btn.scrollIntoView({ block: 'center', behavior: 'instant' });
@@ -2629,7 +2807,8 @@ async function main() {
               }
             }
 
-            // 2. #/gear with xBloom Studio selected + Inspector open + 390x460 keyboard focus on #bt-xbloom-bind-uid-input
+            // 2. Sprint 12 (v1.6.0): #/gear 25-brewer catalog images, BT-143A zero-5-line Grinder Deck,
+            // "What's this?" learning micro-card drawer, and Custom Per-Pulse Editor, followed by Sprint 11 xBloom Cockpit!
             await cdp.send("Page.navigate", { url: `${BASE_URL}#/gear` });
             for (let w = 0; w < 20; w += 1) {
               await sleep(80);
@@ -2640,6 +2819,249 @@ async function main() {
               );
               if (rdy?.result?.value === true) break;
             }
+
+            if (vp.name === "mobile-390" || vp.name === "laptop-1280") {
+              const s12Tag = `${vp.name} (${vp.width}x${vp.height}) #/gear [Sprint 12 25 Brewers + Learning + Custom Pulses]`;
+              // 2a. Expand all 25 brewers and verify every brewer <img> decodes cleanly (naturalWidth > 0)
+              await cdp.send(
+                "Runtime.evaluate",
+                {
+                  expression: `(() => {
+                    const v60 = document.querySelector('[data-select-method="v60"]');
+                    if (v60 instanceof HTMLElement) v60.click();
+                    const toggleAll = document.querySelector('[data-screen="gear"] [data-toggle-all-methods="1"]');
+                    if (toggleAll instanceof HTMLElement && toggleAll.getAttribute('aria-expanded') !== 'true') {
+                      toggleAll.scrollIntoView({ block: 'center', behavior: 'instant' });
+                      toggleAll.click();
+                    }
+                  })()`,
+                },
+                18000,
+              );
+              await sleep(160);
+              // Force eager decode of any loading="lazy" tiles below the fold before inspecting naturalWidth
+              await cdp.send(
+                "Runtime.evaluate",
+                {
+                  expression: `(async () => {
+                    const imgs = [...document.querySelectorAll('[data-screen="gear"] [data-select-method] img')];
+                    for (const img of imgs) {
+                      if (img instanceof HTMLImageElement) {
+                        img.loading = 'eager';
+                        img.scrollIntoView({ block: 'nearest', behavior: 'instant' });
+                      }
+                    }
+                    const deadline = Date.now() + 3000;
+                    while (Date.now() < deadline) {
+                      if (imgs.every((i) => i instanceof HTMLImageElement && i.complete && i.naturalWidth > 0)) break;
+                      await new Promise((r) => setTimeout(r, 80));
+                    }
+                    window.scrollTo(0, 0);
+                  })()`,
+                  awaitPromise: true,
+                },
+                18000,
+              );
+              const brewersAuditRes = await cdp.send(
+                "Runtime.evaluate",
+                {
+                  expression: `(() => {
+                    const tiles = [...document.querySelectorAll('[data-screen="gear"] [data-select-method]')];
+                    const brokenImgs = [];
+                    let loadedCount = 0;
+                    for (const tile of tiles) {
+                      const id = tile.getAttribute('data-select-method') || 'unknown';
+                      const img = tile.querySelector('img');
+                      if (!(img instanceof HTMLImageElement) || !img.complete || img.naturalWidth <= 0) {
+                        brokenImgs.push(id);
+                      } else {
+                        loadedCount += 1;
+                      }
+                    }
+                    const overflowPx = Math.max(0, Math.round(document.documentElement.scrollWidth - window.innerWidth));
+                    const gName = document.querySelector('[data-screen="gear"] [data-active-grinder-name]');
+                    const gSetting = document.querySelector('[data-screen="gear"] [data-active-grinder-setting]');
+                    const gAnalogy = document.querySelector('[data-screen="gear"] [data-active-grinder-analogy]');
+                    const deckHead = document.querySelector('[data-screen="gear"] .bt-hardware-deck__head');
+                    const gnr = gName ? gName.getBoundingClientRect() : null;
+                    const gsr = gSetting ? gSetting.getBoundingClientRect() : null;
+                    const gar = gAnalogy ? gAnalogy.getBoundingClientRect() : null;
+                    const dhr = deckHead ? deckHead.getBoundingClientRect() : null;
+                    const toggleAll = document.querySelector('[data-screen="gear"] [data-toggle-all-methods="1"]');
+                    if (toggleAll instanceof HTMLElement && toggleAll.getAttribute('aria-expanded') === 'true') {
+                      toggleAll.click();
+                    }
+                    return {
+                      tileCount: tiles.length,
+                      loadedCount,
+                      brokenImgs,
+                      overflowPx,
+                      grinderNameRect: gnr ? { w: Math.round(gnr.width), h: Math.round(gnr.height), text: (gName.textContent || '').trim() } : null,
+                      grinderSettingRect: gsr ? { w: Math.round(gsr.width), h: Math.round(gsr.height), text: (gSetting.textContent || '').trim() } : null,
+                      analogyText: gAnalogy ? (gAnalogy.textContent || '').trim() : '',
+                      analogyVisible: Boolean(gar && gar.height > 8),
+                      deckHeadH: dhr ? Math.round(dhr.height) : null,
+                    };
+                  })()`,
+                  returnByValue: true,
+                },
+                18000,
+              );
+              const ba = brewersAuditRes?.result?.value;
+              results.push({ vp: vp.name, route: "gear-s12-25-brewers", s12Brewers: ba });
+              if (!ba || ba.tileCount !== 25) {
+                hardFailures.push(`[${s12Tag}] Expected 25 brewer tiles after expanding catalog, found ${ba?.tileCount ?? 0}.`);
+              }
+              if (ba?.brokenImgs?.length > 0) {
+                hardFailures.push(`[${s12Tag}] Broken brewer artwork <img> (naturalWidth=0): ${ba.brokenImgs.join(", ")}`);
+              }
+              if (ba && ba.overflowPx > 1) {
+                hardFailures.push(`[${s12Tag}] Horizontal overflow with 25 brewers expanded: +${ba.overflowPx}px`);
+              }
+              // BT-143A: On 390x844, Grinder Deck name must stay compact (<= 48px, never wrapped to 5 lines!)
+              if (vp.name === "mobile-390" && ba?.grinderNameRect) {
+                if (ba.grinderNameRect.h > 48 || ba.grinderNameRect.w < 140) {
+                  hardFailures.push(
+                    `[${s12Tag} BT-143A] Grinder Deck name squeezed/wrapped excessively on 390x844 (${ba.grinderNameRect.w}x${ba.grinderNameRect.h}px, "${ba.grinderNameRect.text}").`,
+                  );
+                }
+                if (ba.grinderSettingRect && ba.grinderSettingRect.h > 64) {
+                  hardFailures.push(
+                    `[${s12Tag} BT-143A] Grinder setting readout wrapped too tall on 390x844 (${ba.grinderSettingRect.w}x${ba.grinderSettingRect.h}px).`,
+                  );
+                }
+              }
+
+              // 2b. "What's this?" Beginner Learning Micro-Card Drawer (#gear-learn-toggle)
+              const learnRes = await cdp.send(
+                "Runtime.evaluate",
+                {
+                  expression: `(() => {
+                    const tog = document.querySelector('#gear-learn-toggle');
+                    if (!(tog instanceof HTMLElement)) return { exists: false };
+                    tog.scrollIntoView({ block: 'center', behavior: 'instant' });
+                    tog.click();
+                    const body = document.querySelector('[data-learning-drawer="gear"] [data-learn-body="1"]');
+                    const terms = [...document.querySelectorAll('[data-learning-drawer="gear"] [data-learn-term]')];
+                    const geekBtn = document.querySelector('[data-learning-drawer="gear"] [data-learn-geek-toggle="1"]');
+                    if (geekBtn instanceof HTMLElement) geekBtn.click();
+                    const geekNote = document.querySelector('[data-learning-drawer="gear"] .bt-learn-geek-note:not(.kp-hidden)');
+                    const overflowPx = Math.max(0, Math.round(document.documentElement.scrollWidth - window.innerWidth));
+                    const out = {
+                      exists: true,
+                      bodyOpen: Boolean(body && !body.classList.contains('kp-hidden')),
+                      termCount: terms.length,
+                      geekOpened: Boolean(geekNote && (geekNote.textContent || '').trim().length > 20),
+                      overflowPx,
+                    };
+                    tog.click();
+                    return out;
+                  })()`,
+                  returnByValue: true,
+                },
+                18000,
+              );
+              const ln = learnRes?.result?.value;
+              results.push({ vp: vp.name, route: "gear-s12-learning", s12Learning: ln });
+              if (!ln?.exists || !ln.bodyOpen || (ln.termCount ?? 0) < 4 || !ln.geekOpened) {
+                hardFailures.push(
+                  `[${s12Tag}] "What's this?" learning drawer failed (exists=${ln?.exists}, open=${ln?.bodyOpen}, terms=${ln?.termCount ?? 0}, geekOpened=${ln?.geekOpened}).`,
+                );
+              }
+              if (ln && ln.overflowPx > 1) {
+                hardFailures.push(`[${s12Tag}] "What's this?" drawer horizontal overflow: +${ln.overflowPx}px`);
+              }
+
+              // 2c. 20-Year Custom Per-Pulse Recipe Editor (#bt-custom-pulses-toggle)
+              const pulseRes = await cdp.send(
+                "Runtime.evaluate",
+                {
+                  expression: `(() => {
+                    const tog = document.querySelector('#bt-custom-pulses-toggle');
+                    if (!(tog instanceof HTMLElement)) return { exists: false };
+                    tog.scrollIntoView({ block: 'center', behavior: 'instant' });
+                    tog.click();
+                    const body = document.querySelector('[data-custom-pulse-editor="1"] [data-cp-body="1"]');
+                    const bodyOpen = Boolean(body && !body.classList.contains('kp-hidden'));
+                    const rowsBefore = document.querySelectorAll('[data-custom-pulse-editor="1"] .bt-pulse-row').length;
+                    const addBtn = document.querySelector('#bt-custom-pulses-add');
+                    if (addBtn instanceof HTMLElement) addBtn.click();
+                    const rowsAfterAdd = document.querySelectorAll('[data-custom-pulse-editor="1"] .bt-pulse-row').length;
+                    const applyBtn = document.querySelector('#bt-custom-pulses-apply');
+                    if (applyBtn instanceof HTMLElement) applyBtn.click();
+                    const activeTag = document.querySelector('[data-custom-pulse-editor="1"] [data-cp-active-tag="1"]');
+                    const activeAfterApply = Boolean(activeTag && !activeTag.classList.contains('kp-hidden'));
+                    const overflowPx = Math.max(0, Math.round(document.documentElement.scrollWidth - window.innerWidth));
+                    const resetBtn = document.querySelector('#bt-custom-pulses-reset');
+                    if (resetBtn instanceof HTMLElement) resetBtn.click();
+                    const activeAfterReset = Boolean(activeTag && !activeTag.classList.contains('kp-hidden'));
+                    tog.click();
+                    return {
+                      exists: true,
+                      bodyOpen,
+                      rowsBefore,
+                      rowsAfterAdd,
+                      activeAfterApply,
+                      activeAfterReset,
+                      overflowPx,
+                    };
+                  })()`,
+                  returnByValue: true,
+                },
+                18000,
+              );
+              const cp = pulseRes?.result?.value;
+              results.push({ vp: vp.name, route: "gear-s12-custom-pulses", s12Pulses: cp });
+              if (!cp?.exists || !cp.bodyOpen || (cp.rowsAfterAdd ?? 0) !== (cp.rowsBefore ?? 0) + 1) {
+                hardFailures.push(
+                  `[${s12Tag}] Custom Per-Pulse Editor failed to open/add row (exists=${cp?.exists}, open=${cp?.bodyOpen}, rows=${cp?.rowsBefore}->${cp?.rowsAfterAdd}).`,
+                );
+              }
+              if (!cp?.activeAfterApply || cp?.activeAfterReset) {
+                hardFailures.push(
+                  `[${s12Tag}] Custom Per-Pulse Apply/Reset state mismatch (activeAfterApply=${cp?.activeAfterApply}, activeAfterReset=${cp?.activeAfterReset}).`,
+                );
+              }
+              if (cp && cp.overflowPx > 1) {
+                hardFailures.push(`[${s12Tag}] Custom Per-Pulse Editor horizontal overflow: +${cp.overflowPx}px`);
+              }
+              // 2d. Origami Cone vs Flat Wave Paper Shape-Shifter (#bt-shape-shifter-paper)
+              const shapeRes = await cdp.send(
+                "Runtime.evaluate",
+                {
+                  expression: `(() => {
+                    const origBtn = document.querySelector('[data-select-method="origami"]');
+                    if (!(origBtn instanceof HTMLElement)) return { exists: false };
+                    origBtn.click();
+                    const card = document.querySelector('#bt-shape-shifter-paper');
+                    const visible = Boolean(card && !card.classList.contains('kp-hidden'));
+                    const coneBtn = card?.querySelector('[data-shape-paper="paper_cone"]');
+                    const flatBtn = card?.querySelector('[data-shape-paper="paper_flat"]');
+                    if (coneBtn instanceof HTMLElement) coneBtn.click();
+                    const conePressed = coneBtn?.getAttribute('aria-pressed');
+                    if (flatBtn instanceof HTMLElement) flatBtn.click();
+                    const flatPressed = flatBtn?.getAttribute('aria-pressed');
+                    const v60Btn = document.querySelector('[data-select-method="v60"]');
+                    if (v60Btn instanceof HTMLElement) v60Btn.click();
+                    return {
+                      exists: true,
+                      visible,
+                      conePressed,
+                      flatPressed,
+                    };
+                  })()`,
+                  returnByValue: true,
+                },
+                18000,
+              );
+              const sh = shapeRes?.result?.value;
+              if (!sh?.exists || !sh.visible || sh.conePressed !== "true" || sh.flatPressed !== "true") {
+                hardFailures.push(
+                  `[${s12Tag}] Origami #bt-shape-shifter-paper failed (exists=${sh?.exists}, visible=${sh?.visible}, cone=${sh?.conePressed}, flat=${sh?.flatPressed}).`,
+                );
+              }
+            }
+
             const gearSelectRes = await cdp.send(
               "Runtime.evaluate",
               {
@@ -3030,6 +3452,24 @@ async function main() {
         const k = kEntry.bt139;
         console.log(
           `  Sprint 11 xBloom BT-139 (${kEntry.vp} #/gear Temp typing): after "9" activeId=${k?.activeId}, midVal="${k?.midVal}", after "2"+blur finalVal="${k?.finalVal}"`,
+        );
+      }
+      for (const sEntry of results.filter((r) => r.s12Brewers)) {
+        const b = sEntry.s12Brewers;
+        console.log(
+          `  Sprint 12 25-Brewer Catalog & BT-143A (${sEntry.vp} #/gear): tiles=${b?.tileCount}, imgsLoaded=${b?.loadedCount}/${b?.tileCount}, grinderName=${b?.grinderNameRect ? `${b.grinderNameRect.w}x${b.grinderNameRect.h}px` : "n/a"}, analogy="${b?.analogyText ?? ""}"`,
+        );
+      }
+      for (const lEntry of results.filter((r) => r.s12Learning)) {
+        const l = lEntry.s12Learning;
+        console.log(
+          `  Sprint 12 Learning Drawer (${lEntry.vp} #/gear): open=${l?.bodyOpen}, terms=${l?.termCount}, geekNote=${l?.geekOpened}, overflow=${l?.overflowPx}px`,
+        );
+      }
+      for (const pEntry of results.filter((r) => r.s12Pulses)) {
+        const p = pEntry.s12Pulses;
+        console.log(
+          `  Sprint 12 Custom Pulses (${pEntry.vp} #/gear): open=${p?.bodyOpen}, rows=${p?.rowsBefore}->${p?.rowsAfterAdd}, applyActive=${p?.activeAfterApply}, resetCleared=${!p?.activeAfterReset}, overflow=${p?.overflowPx}px`,
         );
       }
       if (flagshipFindings.length > 0) {

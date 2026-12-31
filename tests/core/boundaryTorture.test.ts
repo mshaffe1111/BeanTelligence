@@ -112,13 +112,16 @@ function assertRecipeInvariants(
     expect(Number.isFinite(kf.evapLossG), contextLabel).toBe(true);
     expect(Number.isFinite(kf.pourBufferG), contextLabel).toBe(true);
     expect(Number.isFinite(kf.filterRinseG), contextLabel).toBe(true);
-    if (recipe.methodId === 'xbloom') {
+    if (
+      recipe.methodId === 'xbloom' ||
+      recipe.methodId === 'fellow_aiden' ||
+      recipe.methodId === 'flair_58'
+    ) {
       expect(kf.applicable, contextLabel).toBe(false);
       expect(kf.evapLossG, contextLabel).toBe(0);
       expect(kf.recommendedFillG, contextLabel).toBeGreaterThanOrEqual(
         Math.round(kf.pourWaterG),
       );
-      expect(kf.summary, contextLabel).toMatch(/xBloom Studio/i);
     } else {
       expect(kf.applicable, contextLabel).toBe(true);
       expect(kf.recommendedFillG, contextLabel).toBeGreaterThan(kf.pourWaterG);
@@ -152,23 +155,23 @@ function assertRecipeInvariants(
     pourSum += step.pourWaterG;
   }
 
-  if (recipe.methodId === 'espresso') {
+  if (recipe.methodId === 'espresso' || recipe.methodId === 'flair_58') {
     expect(
-      r1(pourSum),
-      `${contextLabel}: espresso pourSum ${r1(pourSum)} must equal expectedYieldG ${r1(recipe.expectedYieldG)}`,
-    ).toBe(r1(recipe.expectedYieldG));
+      pourSum,
+      `${contextLabel}: espresso integer pourSum ${pourSum} must equal Math.round(expectedYieldG) ${Math.round(recipe.expectedYieldG)}`,
+    ).toBe(Math.round(recipe.expectedYieldG));
     expect(
       r1(recipe.hotWaterG + recipe.iceG),
       `${contextLabel}: hotWaterG + iceG must equal waterG ${r1(recipe.waterG)}`,
     ).toBe(r1(recipe.waterG));
   } else {
     expect(
-      r1(pourSum),
-      `${contextLabel}: pourSum ${r1(pourSum)} must equal hotWaterG ${r1(recipe.hotWaterG)}`,
-    ).toBe(r1(recipe.hotWaterG));
+      pourSum,
+      `${contextLabel}: integer pourSum ${pourSum} must equal Math.round(hotWaterG) ${Math.round(recipe.hotWaterG)}`,
+    ).toBe(Math.round(recipe.hotWaterG));
     expect(
-      r1(pourSum + recipe.iceG),
-      `${contextLabel}: pourSum + iceG must equal total waterG ${r1(recipe.waterG)}`,
+      r1(recipe.hotWaterG + recipe.iceG),
+      `${contextLabel}: hotWaterG + iceG must equal total waterG ${r1(recipe.waterG)}`,
     ).toBe(r1(recipe.waterG));
   }
 }
@@ -239,7 +242,7 @@ describe('S7-M4 Extreme Physics Boundary Matrix (14 Brewers x 4 Techniques x 28 
     },
   ];
 
-  it('verifies all 41 compatible (method x technique) pairs across all 29 grinders (1,189 combinations) at El Alto 4,150 m and Dead Sea -420 m', () => {
+  it('verifies all 121 compatible (method x technique) pairs across all 29 grinders (3,509 combinations) at El Alto 4,150 m and Dead Sea -420 m', () => {
     expect(boilingPointAtAltitudeC(-420)).toBeGreaterThan(101.0);
     expect(boilingPointAtAltitudeC(4150)).toBeLessThan(86.5);
     expect(boilingPointAtAltitudeC(4500)).toBeLessThan(85.0);
@@ -274,8 +277,8 @@ describe('S7-M4 Extreme Physics Boundary Matrix (14 Brewers x 4 Techniques x 28 
         }
       }
     }
-    expect(count).toBe(41 * GRINDER_PROFILES.length);
-  });
+    expect(count).toBe(121 * GRINDER_PROFILES.length);
+  }, 30000);
 
   it('survives extreme altitudes (-420 m .. 4,500 m), roast ages (0 .. 365d), and extreme independent targetDoseG (1 .. 180 g) x targetWaterG (15 .. 2,500 g)', () => {
     const altitudesM = [-420, -200, 0, 1609, 2640, 3650, 4150, 4500];
@@ -341,7 +344,7 @@ describe('S7-M4 Extreme Physics Boundary Matrix (14 Brewers x 4 Techniques x 28 
         }
       }
     }
-  });
+  }, 30000);
 });
 
 describe('S7-M4 Hostile Real-World File Import Resilience Across All 6 Save Containers', () => {

@@ -26,8 +26,23 @@ export function formatBrewDuration(totalSeconds: number): string {
 }
 
 /**
+ * Plain-English kitchen grind analogy so first-time brewers instantly know
+ * what any micron target feels like between their fingertips.
+ */
+export function formatGrindTextureAnalogy(grindUm: number, serverAnalogy?: string): string {
+  if (serverAnalogy && serverAnalogy.trim()) return serverAnalogy.trim();
+  const um = Number.isFinite(grindUm) ? grindUm : 600;
+  if (um <= 260) return 'Super-fine, like powdered sugar';
+  if (um <= 380) return 'Fine, like espresso powder';
+  if (um <= 520) return 'Medium-fine, like table salt';
+  if (um <= 680) return 'Medium, like kosher salt';
+  if (um <= 860) return 'Medium-coarse, like raw sugar';
+  return 'Coarse, like cracked sea salt';
+}
+
+/**
  * Renders a bespoke 120x34 SVG Pour-Flow Wave Sparkline visualizing how each
- * of the 4 canonical brew techniques adds water over time.
+ * of the 14 canonical & world-champion brew architectures adds water or pressure over time.
  */
 export function renderTechniquePourSparkline(techId: BrewTechniqueId): string {
   switch (techId) {
@@ -37,6 +52,13 @@ export function renderTechniquePourSparkline(techId: BrewTechniqueId): string {
         <circle cx="18" cy="19" r="2.5" fill="var(--accent-tangerine)"/>
         <circle cx="54" cy="7" r="2.5" fill="var(--accent-jade)"/>
       </svg>`;
+    case 'hoffmann':
+      return `<svg viewBox="0 0 120 34" width="120" height="34" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+        <path d="M4 30 L16 22 L28 22 L38 17 L50 17 L60 13 L72 13 L82 9 L94 9 L104 6 L116 30" fill="var(--accent-jade-wash)" stroke="var(--accent-jade)" stroke-width="2" stroke-linejoin="round"/>
+        <circle cx="22" cy="22" r="2.2" fill="var(--accent-tangerine)"/>
+        <circle cx="66" cy="13" r="2.2" fill="var(--accent-gold)"/>
+        <circle cx="104" cy="6" r="2.2" fill="var(--accent-tangerine)"/>
+      </svg>`;
     case 'pulse':
       return `<svg viewBox="0 0 120 34" width="120" height="34" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
         <path d="M4 30 L16 20 L26 26 L38 15 L48 22 L62 11 L74 18 L88 8 L100 15 L116 30" fill="var(--accent-cerulean-wash)" stroke="var(--accent-cerulean)" stroke-width="2" stroke-linejoin="round"/>
@@ -44,6 +66,59 @@ export function renderTechniquePourSparkline(techId: BrewTechniqueId): string {
         <circle cx="38" cy="15" r="2.2" fill="var(--accent-tangerine)"/>
         <circle cx="62" cy="11" r="2.2" fill="var(--accent-cerulean)"/>
         <circle cx="88" cy="8" r="2.2" fill="var(--accent-cerulean)"/>
+      </svg>`;
+    case 'hedrick_121':
+      return `<svg viewBox="0 0 120 34" width="120" height="34" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+        <path d="M4 30 L16 20 L56 20 L74 6 L104 6 L116 30" fill="var(--accent-jade-wash)" stroke="var(--accent-jade)" stroke-width="2" stroke-linejoin="round"/>
+        <line x1="18" y1="24" x2="54" y2="24" stroke="var(--accent-gold)" stroke-width="1.8" stroke-dasharray="3 2"/>
+        <circle cx="74" cy="6" r="2.6" fill="var(--accent-tangerine)"/>
+      </svg>`;
+    case 'rao_two_pour':
+      return `<svg viewBox="0 0 120 34" width="120" height="34" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+        <path d="M4 30 L16 20 L30 22 L48 11 L66 15 L84 6 L102 9 L116 30" fill="var(--accent-tangerine-wash)" stroke="var(--accent-tangerine)" stroke-width="2" stroke-linejoin="round"/>
+        <circle cx="30" cy="22" r="2.3" fill="var(--accent-jade)"/>
+        <circle cx="66" cy="15" r="2.3" fill="var(--accent-jade)"/>
+        <circle cx="102" cy="9" r="2.3" fill="var(--accent-jade)"/>
+      </svg>`;
+    case 'osmotic_flow':
+      return `<svg viewBox="0 0 120 34" width="120" height="34" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+        <path d="M4 30 Q 24 22 44 17 Q 68 8 92 14 Q 106 18 116 30" fill="var(--accent-tangerine-wash)" stroke="var(--accent-tangerine)" stroke-width="2" stroke-linejoin="round"/>
+        <circle cx="62" cy="12" r="2.5" fill="var(--accent-gold)"/>
+        <circle cx="78" cy="12" r="2.5" fill="var(--accent-gold)"/>
+      </svg>`;
+    case 'april_50_50':
+      return `<svg viewBox="0 0 120 34" width="120" height="34" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+        <path d="M4 30 L14 14 L52 14 L60 22 L68 7 L106 7 L116 30" fill="var(--accent-jade-wash)" stroke="var(--accent-jade)" stroke-width="2" stroke-linejoin="round"/>
+        <circle cx="33" cy="14" r="2.3" fill="var(--accent-tangerine)"/>
+        <circle cx="87" cy="7" r="2.3" fill="var(--accent-tangerine)"/>
+      </svg>`;
+    case 'gagne_zero_bypass':
+      return `<svg viewBox="0 0 120 34" width="120" height="34" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+        <path d="M4 30 L14 18 L48 18 L56 12 L78 12 L86 7 L106 7 L116 30" fill="var(--accent-cerulean-wash)" stroke="var(--accent-cerulean)" stroke-width="2" stroke-linejoin="round"/>
+        <rect x="18" y="22" width="24" height="4" rx="1" fill="var(--accent-gold)"/>
+        <circle cx="56" cy="12" r="2.2" fill="var(--accent-tangerine)"/>
+        <circle cx="86" cy="7" r="2.2" fill="var(--accent-tangerine)"/>
+      </svg>`;
+    case 'aeropress_inverted':
+      return `<svg viewBox="0 0 120 34" width="120" height="34" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+        <path d="M6 30 L14 10 L82 10 L100 28 L114 28" fill="var(--accent-tangerine-wash)" stroke="var(--accent-tangerine)" stroke-width="2" stroke-linejoin="round"/>
+        <circle cx="82" cy="10" r="2.6" fill="var(--accent-jade)"/>
+      </svg>`;
+    case 'aeropress_prismo':
+      return `<svg viewBox="0 0 120 34" width="120" height="34" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+        <path d="M6 30 L18 14 L56 14 L68 6 L96 6 L112 30" fill="var(--accent-tangerine-wash)" stroke="var(--accent-tangerine)" stroke-width="2" stroke-linejoin="round"/>
+        <line x1="68" y1="12" x2="96" y2="12" stroke="var(--accent-gold)" stroke-width="2"/>
+      </svg>`;
+    case 'espresso_turbo':
+      return `<svg viewBox="0 0 120 34" width="120" height="34" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+        <path d="M8 30 L20 11 L78 11 L96 30" fill="var(--accent-tangerine-wash)" stroke="var(--accent-tangerine)" stroke-width="2.2" stroke-linejoin="round"/>
+        <line x1="22" y1="18" x2="76" y2="18" stroke="var(--accent-gold)" stroke-width="1.8" stroke-dasharray="4 2"/>
+      </svg>`;
+    case 'espresso_blooming':
+      return `<svg viewBox="0 0 120 34" width="120" height="34" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">
+        <path d="M6 30 L16 21 L52 21 L66 7 L106 16 L114 30" fill="var(--accent-jade-wash)" stroke="var(--accent-jade)" stroke-width="2" stroke-linejoin="round"/>
+        <circle cx="16" cy="21" r="2.2" fill="var(--accent-gold)"/>
+        <circle cx="66" cy="7" r="2.5" fill="var(--accent-tangerine)"/>
       </svg>`;
     case 'flash':
       return `<svg viewBox="0 0 120 34" width="120" height="34" aria-hidden="true" xmlns="http://www.w3.org/2000/svg">

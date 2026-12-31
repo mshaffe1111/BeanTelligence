@@ -15,7 +15,7 @@ import { createXBloomOrchestrator } from "./hardware/xbloomOrchestrator.ts";
 import type { XBloomOrchestrator } from "./hardware/xbloomOrchestrator.ts";
 import { createLocalPersistence, isQaSandboxSearch } from "./persistence.ts";
 import type { PersistenceAdapter } from "./persistence.ts";
-import { APP_ROUTES, createAppRouter, runGracefulViewTransition } from "./router.ts";
+import { APP_ROUTES, createAppRouter, parseHashRoute, runGracefulViewTransition } from "./router.ts";
 import type { AppRouter } from "./router.ts";
 import { createStage3DBridge, preloadStudioAssets } from "./stageBridge.ts";
 import type { Stage3DBridge } from "./stageBridge.ts";
@@ -305,9 +305,14 @@ export function bootstrapApp(rootEl: HTMLElement): AppRuntime {
     sandboxed: persistence.isSandboxed(),
   };
 
+  const initialHashParsed = globalThis.window
+    ? parseHashRoute(globalThis.window.location.hash)
+    : { route: router.current(), editCoffeeId: router.currentEditCoffeeId() };
+
   const store = createAppStore<AppState>(
     createInitialAppState({
       route: router.current(),
+      editingCoffeeId: router.currentEditCoffeeId() ?? initialHashParsed.editCoffeeId,
       persistence: initialHealth,
       bleSupported: hardware.isSupported(),
       nfcSupported: hardware.nfc.isSupported(),
@@ -407,6 +412,9 @@ export function bootstrapApp(rootEl: HTMLElement): AppRuntime {
           syncSharedStageToRoute(latest.route);
         },
         {
+          // BT-125: Commit SPA route swaps synchronously in 1 frame so Chromium's root
+          // cross-fade never ghosts `#/` behind `#/brew` or delays WebGL2 reparenting.
+          instant: true,
           reducedMotion,
           onFinished: () => {
             if (disposed) return;
@@ -422,11 +430,24 @@ export function bootstrapApp(rootEl: HTMLElement): AppRuntime {
     uiShell?.update(buildUiViewModel(next, workspace));
   });
 
-  const unsubRoute = router.subscribe((route) => {
+  const unsubRoute = router.subscribe((route, editCoffeeId) => {
     if (!isValidUiRoute(route)) return;
     // BT-029: Clear any lingering toast immediately on route navigation
     actionsBundle.clearToast();
-    store.setState({ route });
+    const coffees = store.getState().workspace.coffees;
+    const matchedEditBag =
+      route === "entry" && editCoffeeId
+        ? coffees.find(
+            (c) =>
+              c.id === editCoffeeId ||
+              c.coffeeId === editCoffeeId ||
+              Boolean(c.legacyCoffeeIds?.includes(editCoffeeId)),
+          )
+        : undefined;
+    store.setState({
+      route,
+      editingCoffeeId: matchedEditBag?.id ?? null,
+    });
 
     if (route === "cupping" && timer.getSnapshot().status === "idle") {
       const nextScene = {
@@ -509,6 +530,35 @@ export function bootstrapApp(rootEl: HTMLElement): AppRuntime {
     });
     stage3d.updateState(timerSnap.scene3d);
     stage3d.setScaleReadout(timerSnap.liveTargetWaterG, timerSnap.elapsedS);
+
+    // BT-143B: When local #/brew timer runs on xBloom (without live BLE or Dry-Run overriding),
+    // keep the 3D OLED pour step / pause state synced instead of leaving explicit machineState="IDLE"!
+    const st = store.getState();
+    if (
+      timerSnap.scene3d.methodId === "xbloom" &&
+      st.hardwareUi.xbloomConnectionState !== "connected" &&
+      !st.hardwareUi.xbloomDryRunActive &&
+      st.hardwareUi.activeXBloomCard
+    ) {
+      const card = st.hardwareUi.activeXBloomCard;
+      const pourIdx = Math.max(0, Math.min(card.pours.length - 1, timerSnap.activeStepIndex));
+      const activePour = card.pours[pourIdx];
+      stage3d.setXBloomReadout({
+        machineState: timerSnap.scene3d.isPaused ? "PAUSED" : undefined,
+        grindSize: card.useBuiltInGrinder ? card.grindSize : null,
+        rpm: card.rpm,
+        totalWaterMl: card.totalWaterMl,
+        doseG: card.doseG,
+        pourTotal: card.pours.length,
+        pourNumber: Math.min(card.pours.length, pourIdx + 1),
+        stepIndex: pourIdx,
+        totalSteps: card.pours.length,
+        pattern: activePour?.pattern,
+        agitation: activePour?.agitation,
+        tempC: activePour?.effectiveTempC,
+        weightG: timerSnap.liveTargetWaterG,
+      });
+    }
   });
 
   const unsubWorkspace = workspace.subscribe((nextWorkspace) => {
@@ -523,7 +573,7 @@ export function bootstrapApp(rootEl: HTMLElement): AppRuntime {
 
   if (globalThis.window) {
     globalThis.window.__BEANTELLIGENCE_READY__ = {
-      version: "1.5.0",
+      version: "1.6.0",
       buildId: getCurrentBuildId(),
       mountedAt: new Date().toISOString(),
       qaSandbox: persistence.isSandboxed(),

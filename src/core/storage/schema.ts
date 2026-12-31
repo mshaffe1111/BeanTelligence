@@ -320,6 +320,16 @@ const METHOD_DISPLAY_BY_ID: Record<LegacyRecordMethodId, string> = {
   drip: 'Drip machine',
   cold: 'Cold brew',
   xbloom: 'xBloom Studio',
+  orea_v4: 'Orea V3 / V4',
+  origami: 'Origami Dripper',
+  april: 'April Brewer',
+  fellow_stagg_x: 'Fellow Stagg [X]',
+  cafec_deep_27: 'Cafec Deep 27',
+  timemore_b75: 'Timemore B75',
+  nextlevel_pulsar: 'NextLevel Pulsar',
+  ceado_hoop: 'Ceado Hoop',
+  fellow_aiden: 'Fellow Aiden',
+  flair_58: 'Flair 58 Lever',
   philips5500: 'Philips 5500 LatteGo',
   cupping: 'SCA cupping',
 };
@@ -335,6 +345,34 @@ export function normalizeMethodId(raw?: string | null): LegacyRecordMethodId {
   ) {
     return 'xbloom';
   }
+  if (s === 'orea_v4' || s.includes('orea')) return 'orea_v4';
+  if (s === 'origami' || s.includes('origami')) return 'origami';
+  if (s === 'april' || /\bapril\b/.test(s)) return 'april';
+  if (
+    s === 'fellow_stagg_x' ||
+    s.includes('stagg [x]') ||
+    s.includes('stagg x') ||
+    s.includes('stagg_x')
+  ) {
+    return 'fellow_stagg_x';
+  }
+  if (
+    s === 'cafec_deep_27' ||
+    s.includes('deep 27') ||
+    s.includes('deep_27') ||
+    s.includes('deep27')
+  ) {
+    return 'cafec_deep_27';
+  }
+  if (s === 'timemore_b75' || s.includes('b75')) return 'timemore_b75';
+  if (s === 'nextlevel_pulsar' || s.includes('pulsar') || s.includes('nextlevel')) {
+    return 'nextlevel_pulsar';
+  }
+  if (s === 'ceado_hoop' || s.includes('ceado') || /\bhoop\b/.test(s)) {
+    return 'ceado_hoop';
+  }
+  if (s === 'fellow_aiden' || s.includes('aiden')) return 'fellow_aiden';
+  if (s === 'flair_58' || s.includes('flair')) return 'flair_58';
   if (s === 'v60' || s.includes('v60') || s.includes('cone pour')) return 'v60';
   if (s === 'kalita' || s.includes('kalita') || s.includes('wave'))
     return 'kalita';
@@ -369,12 +407,68 @@ export function formatMethodDisplayName(id: LegacyRecordMethodId): string {
 
 export function normalizeTechniqueId(raw?: string | null): BrewTechniqueId {
   const s = (raw ?? '').trim().toLowerCase();
-  if (s === 'pulse' || s === 'pulse_4_6' || s.includes('4:6') || s.includes('4_6') || s.includes('kasuya'))
+  if (
+    s === 'pulse' ||
+    s === 'pulse_4_6' ||
+    s.includes('4:6') ||
+    s.includes('4_6') ||
+    s.includes('kasuya')
+  ) {
     return 'pulse';
-  if (s === 'flash' || s === 'flash_iced' || s.includes('flash') || s.includes('japanese iced'))
+  }
+  if (
+    s === 'flash' ||
+    s === 'flash_iced' ||
+    s.includes('flash') ||
+    s.includes('japanese iced')
+  ) {
     return 'flash';
-  if (s === 'iceafter' || s === 'iced_after' || s.includes('ice after') || s.includes('iced after'))
+  }
+  if (
+    s === 'iceafter' ||
+    s === 'iced_after' ||
+    s.includes('ice after') ||
+    s.includes('iced after')
+  ) {
     return 'iceafter';
+  }
+  if (s === 'hoffmann' || s === 'hoffmann_5_pulse' || s.includes('hoffmann')) {
+    return 'hoffmann';
+  }
+  if (
+    s === 'hedrick_121' ||
+    s === 'hedrick_1_2_1' ||
+    s.includes('1-2-1') ||
+    s.includes('hedrick')
+  ) {
+    return 'hedrick_121';
+  }
+  if (s === 'rao_two_pour' || s.includes('rao 2') || s.includes('two-pour') || s.includes('two_pour')) {
+    return 'rao_two_pour';
+  }
+  if (s === 'osmotic_flow' || s.includes('osmotic')) return 'osmotic_flow';
+  if (s === 'april_50_50' || s.includes('50/50') || s.includes('50_50') || s.includes('patrik rolf')) {
+    return 'april_50_50';
+  }
+  if (
+    s === 'gagne_zero_bypass' ||
+    s.includes('zero-bypass') ||
+    s.includes('zero_bypass') ||
+    s.includes('gagne') ||
+    s.includes('gagné')
+  ) {
+    return 'gagne_zero_bypass';
+  }
+  if (s === 'aeropress_inverted' || s.includes('inverted')) {
+    return 'aeropress_inverted';
+  }
+  if (s === 'aeropress_prismo' || s.includes('prismo') || s.includes('flow-control')) {
+    return 'aeropress_prismo';
+  }
+  if (s === 'espresso_turbo' || s.includes('turbo')) return 'espresso_turbo';
+  if (s === 'espresso_blooming' || s.includes('blooming')) {
+    return 'espresso_blooming';
+  }
   return 'standard';
 }
 
@@ -386,6 +480,26 @@ export function formatTechniqueLegacyKey(id: BrewTechniqueId): string {
       return 'flash_iced';
     case 'iceafter':
       return 'iced_after';
+    case 'hoffmann':
+      return 'hoffmann_5_pulse';
+    case 'hedrick_121':
+      return 'hedrick_1_2_1';
+    case 'rao_two_pour':
+      return 'rao_two_pour';
+    case 'osmotic_flow':
+      return 'osmotic_flow';
+    case 'april_50_50':
+      return 'april_50_50';
+    case 'gagne_zero_bypass':
+      return 'gagne_zero_bypass';
+    case 'aeropress_inverted':
+      return 'aeropress_inverted';
+    case 'aeropress_prismo':
+      return 'aeropress_prismo';
+    case 'espresso_turbo':
+      return 'espresso_turbo';
+    case 'espresso_blooming':
+      return 'espresso_blooming';
     default:
       return 'standard';
   }

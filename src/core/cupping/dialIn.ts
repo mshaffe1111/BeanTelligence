@@ -158,7 +158,7 @@ export function diagnoseBrew(
   const techniqueId: BrewTechniqueId =
     context.techniqueId ?? recipe?.techniqueId ?? 'standard';
   const method = getBrewMethod(methodId);
-  const isEspresso = methodId === 'espresso';
+  const isEspresso = methodId === 'espresso' || methodId === 'flair_58';
   const isCold = methodId === 'cold';
   const isMoka = methodId === 'moka';
   const isTurkish = methodId === 'turkish';

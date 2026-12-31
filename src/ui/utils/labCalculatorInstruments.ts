@@ -61,35 +61,83 @@ export function renderYieldBypassCarafeSvg(params: {
   if (params.mode === 'bypass' && params.bypassRes) {
     const r = params.bypassRes;
     const total = Math.max(1, r.finalBeverageG);
-    const concH = clamp((r.concentrateBeverageG / total) * 96, 14, 96);
-    const waterH = clamp((r.bypassWaterG / total) * 96, 0, 96 - concH);
+    const concH = clamp((r.concentrateBeverageG / total) * 86, 18, 86);
+    const waterH = clamp((r.bypassWaterG / total) * 86, 0, 86 - concH);
     const concY = 148 - concH;
     const waterY = concY - waterH;
+    const leftH = clamp(concH * 0.92, 22, 74);
+    const leftY = 148 - leftH;
     const eyTxt =
       params.bypassEyPct !== undefined && Number.isFinite(params.bypassEyPct)
-        ? `EY ${params.bypassEyPct.toFixed(1)}% UNCHANGED`
-        : 'EY % INVARIANT';
+        ? `EY ${params.bypassEyPct.toFixed(1)}% STEADY`
+        : 'EY % STEADY';
 
     return `
-      <svg class="bt-lab-svg" viewBox="0 0 340 206" role="img" aria-label="Bypass water dilution: ${r.concentrateBeverageG}g at ${r.initialTdsPct}% TDS plus ${r.bypassWaterG}g pure water yields ${r.finalBeverageG}g at ${r.finalTdsPct}% TDS with unchanged extraction yield" xmlns="http://www.w3.org/2000/svg">
-        <text x="16" y="20" fill="#F5BE4F" font-size="14" font-weight="700" font-family="Plus Jakarta Sans, sans-serif">BYPASS DILUTION</text>
-        <text x="324" y="20" text-anchor="end" fill="#4D9E72" font-size="14" font-weight="700" font-family="Plus Jakarta Sans, sans-serif">${escapeHtml(eyTxt)}</text>
+      <svg class="bt-lab-svg" viewBox="0 0 340 218" role="img" aria-label="Bypass water mixer: ${r.concentrateBeverageG}g concentrate at ${r.initialTdsPct}% TDS plus ${r.bypassWaterG}g hot bypass water yields ${r.finalBeverageG}g at ${r.finalTdsPct}% TDS with unchanged extraction yield" xmlns="http://www.w3.org/2000/svg">
+        <defs>
+          <linearGradient id="bt-conc-grad" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stop-color="#A8421B"/>
+            <stop offset="100%" stop-color="#581C0A"/>
+          </linearGradient>
+          <linearGradient id="bt-bypass-water" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stop-color="#CFEAF4" stop-opacity="0.92"/>
+            <stop offset="100%" stop-color="#5AA0BA" stop-opacity="0.72"/>
+          </linearGradient>
+          <clipPath id="bt-carafe-left-clip">
+            <path d="M 38 62 L 92 62 L 108 134 Q 110 148 94 150 L 36 150 Q 20 148 22 134 Z"/>
+          </clipPath>
+          <clipPath id="bt-carafe-right-clip">
+            <path d="M 218 58 L 284 58 L 304 134 Q 306 149 288 150 L 214 150 Q 196 149 198 134 Z"/>
+          </clipPath>
+        </defs>
 
-        <rect x="24" y="48" width="90" height="104" rx="6" fill="#0F251B" stroke="rgba(246,243,236,0.42)" stroke-width="1.6"/>
-        <rect x="28" y="${(148 - Math.min(92, concH)).toFixed(1)}" width="82" height="${Math.min(92, concH).toFixed(1)}" rx="3" fill="#8E2F12"/>
-        <text x="69" y="172" text-anchor="middle" fill="#F6F3EC" font-size="14" font-weight="700" font-family="Plus Jakarta Sans, sans-serif">${Math.round(r.concentrateBeverageG)}g</text>
-        <text x="69" y="191" text-anchor="middle" fill="#F5BE4F" font-size="14" font-weight="600" font-family="Plus Jakarta Sans, sans-serif">${r.initialTdsPct.toFixed(2)}% TDS</text>
+        <text x="16" y="20" fill="#F5BE4F" font-size="14" font-weight="700" font-family="Plus Jakarta Sans, sans-serif">BYPASS MIXER</text>
+        <text x="324" y="20" text-anchor="end" fill="#6CC293" font-size="14" font-weight="700" font-family="Plus Jakarta Sans, sans-serif">${escapeHtml(eyTxt)}</text>
 
-        <path d="M 124 96 L 166 96" stroke="#F5BE4F" stroke-width="2.2" stroke-dasharray="4 3"/>
-        <polygon points="172,96 162,90 162,102" fill="#F5BE4F"/>
-        <text x="147" y="76" text-anchor="middle" fill="#9FD3E8" font-size="14" font-weight="700" font-family="Plus Jakarta Sans, sans-serif">+${Math.round(r.bypassWaterG)}g</text>
-        <text x="147" y="118" text-anchor="middle" fill="rgba(246,243,236,0.8)" font-size="14" font-weight="600" font-family="Plus Jakarta Sans, sans-serif">H2O</text>
+        <!-- Left Borosilicate Concentrate Carafe -->
+        <g clip-path="url(#bt-carafe-left-clip)">
+          <rect x="18" y="56" width="96" height="96" fill="#0D2017"/>
+          <rect x="18" y="${leftY.toFixed(1)}" width="96" height="${(152 - leftY).toFixed(1)}" fill="url(#bt-conc-grad)"/>
+          <ellipse cx="65" cy="${leftY.toFixed(1)}" rx="40" ry="3.2" fill="#D97B48" opacity="0.62"/>
+        </g>
+        <path d="M 34 56 L 38 62 L 22 134 Q 20 148 36 150 L 94 150 Q 110 148 108 134 L 92 62 L 96 56" fill="none" stroke="rgba(246,243,236,0.68)" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/>
+        <path d="M 96 78 C 114 78 118 94 114 114 C 111 124 104 128 100 128" fill="none" stroke="rgba(246,243,236,0.52)" stroke-width="1.8" stroke-linecap="round"/>
+        <path d="M 33 78 L 28 132" stroke="#FFFFFF" stroke-width="2" stroke-linecap="round" opacity="0.22"/>
+        <line x1="84" y1="88" x2="94" y2="88" stroke="rgba(246,243,236,0.45)" stroke-width="1.2"/>
+        <line x1="87" y1="112" x2="98" y2="112" stroke="rgba(246,243,236,0.45)" stroke-width="1.2"/>
+        <line x1="90" y1="134" x2="101" y2="134" stroke="rgba(246,243,236,0.45)" stroke-width="1.2"/>
 
-        <rect x="184" y="48" width="132" height="104" rx="6" fill="#0F251B" stroke="#F5BE4F" stroke-width="1.8"/>
-        <rect x="188" y="${concY.toFixed(1)}" width="124" height="${concH.toFixed(1)}" rx="2" fill="#A23718"/>
-        ${waterH > 1 ? `<rect x="188" y="${waterY.toFixed(1)}" width="124" height="${waterH.toFixed(1)}" rx="2" fill="#2F6680" opacity="0.88"/>` : ''}
-        <text x="250" y="172" text-anchor="middle" fill="#FFFFFF" font-size="14" font-weight="700" font-family="Plus Jakarta Sans, sans-serif">${Math.round(r.finalBeverageG)}g Final</text>
-        <text x="250" y="191" text-anchor="middle" fill="#4D9E72" font-size="14" font-weight="700" font-family="Plus Jakarta Sans, sans-serif">${r.finalTdsPct.toFixed(2)}% TDS</text>
+        <!-- Brass Gooseneck Kettle Spout Pouring Shimmering Bypass Stream -->
+        <path d="M 124 68 C 142 64 152 43 176 40 L 194 40" fill="none" stroke="#F5BE4F" stroke-width="4.5" stroke-linecap="round"/>
+        <path d="M 126 66 C 142 62 152 43 176 40 L 193 40" fill="none" stroke="#FFF4D1" stroke-width="1.2" stroke-linecap="round" opacity="0.8"/>
+        ${
+          r.bypassWaterG > 0
+            ? `<path d="M 195 41 Q 230 44 246 ${Math.max(66, waterY + 6).toFixed(1)}" fill="none" stroke="#CFEAF4" stroke-width="3.4" stroke-linecap="round" opacity="0.92"/>
+               <path d="M 196 42 Q 228 45 244 ${Math.max(66, waterY + 4).toFixed(1)}" fill="none" stroke="#FFFFFF" stroke-width="1.2" stroke-dasharray="5 4" stroke-linecap="round"/>
+               <ellipse cx="246" cy="${Math.max(66, waterY + 2).toFixed(1)}" rx="11" ry="2.5" fill="none" stroke="#CFEAF4" stroke-width="1.3" opacity="0.85"/>`
+            : ''
+        }
+        <text x="155" y="96" text-anchor="middle" fill="#CFEAF4" font-size="14" font-weight="700" font-family="Plus Jakarta Sans, sans-serif">+${Math.round(r.bypassWaterG)}g</text>
+        <text x="155" y="114" text-anchor="middle" fill="rgba(246,243,236,0.78)" font-size="14" font-weight="600" font-family="Plus Jakarta Sans, sans-serif">Bypass</text>
+
+        <!-- Right Cutaway Borosilicate Blended Carafe -->
+        <g clip-path="url(#bt-carafe-right-clip)">
+          <rect x="192" y="54" width="118" height="98" fill="#0D2017"/>
+          <rect x="192" y="${concY.toFixed(1)}" width="118" height="${(152 - concY).toFixed(1)}" fill="url(#bt-conc-grad)"/>
+          ${waterH > 1 ? `<rect x="192" y="${waterY.toFixed(1)}" width="118" height="${waterH.toFixed(1)}" fill="url(#bt-bypass-water)"/>` : ''}
+          <ellipse cx="251" cy="${(waterH > 1 ? waterY : concY).toFixed(1)}" rx="46" ry="3.2" fill="#FFF8E7" opacity="0.45"/>
+        </g>
+        <path d="M 212 52 L 218 58 L 198 134 Q 196 149 214 150 L 288 150 Q 306 149 304 134 L 284 58 L 290 52" fill="none" stroke="#F5BE4F" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+        <path d="M 288 74 C 312 74 318 92 312 116 C 308 128 300 132 296 132" fill="none" stroke="rgba(245,190,79,0.72)" stroke-width="2" stroke-linecap="round"/>
+        <path d="M 212 74 L 206 132" stroke="#FFFFFF" stroke-width="2.2" stroke-linecap="round" opacity="0.24"/>
+        <line x1="274" y1="84" x2="288" y2="84" stroke="rgba(245,190,79,0.58)" stroke-width="1.3"/>
+        <line x1="278" y1="108" x2="293" y2="108" stroke="rgba(245,190,79,0.58)" stroke-width="1.3"/>
+        <line x1="282" y1="132" x2="298" y2="132" stroke="rgba(245,190,79,0.58)" stroke-width="1.3"/>
+
+        <text x="65" y="178" text-anchor="middle" fill="#F6F3EC" font-size="14" font-weight="700" font-family="Plus Jakarta Sans, sans-serif">${Math.round(r.concentrateBeverageG)}g</text>
+        <text x="65" y="198" text-anchor="middle" fill="#F5BE4F" font-size="14" font-weight="600" font-family="Plus Jakarta Sans, sans-serif">${r.initialTdsPct.toFixed(2)}% TDS</text>
+        <text x="251" y="178" text-anchor="middle" fill="#FFFFFF" font-size="14" font-weight="700" font-family="Plus Jakarta Sans, sans-serif">${Math.round(r.finalBeverageG)}g Cup</text>
+        <text x="251" y="198" text-anchor="middle" fill="#6CC293" font-size="14" font-weight="700" font-family="Plus Jakarta Sans, sans-serif">${r.finalTdsPct.toFixed(2)}% TDS</text>
       </svg>
     `;
   }
@@ -97,66 +145,124 @@ export function renderYieldBypassCarafeSvg(params: {
   if (params.mode === 'iced' && params.icedRes) {
     const r = params.icedRes;
     const tot = Math.max(1, r.totalWaterEquivalentG);
-    const iceH = clamp((r.carafeIceG / tot) * 96, 16, 78);
-    const hotH = clamp((r.hotWaterPouredG / tot) * 96, 16, 96 - iceH);
-    const iceY = 148 - iceH;
+    const iceH = clamp((r.carafeIceG / tot) * 84, 22, 68);
+    const hotH = clamp((r.hotWaterPouredG / tot) * 84, 16, 84 - iceH);
+    const iceY = 150 - iceH;
     const hotY = iceY - hotH;
 
     return `
-      <svg class="bt-lab-svg" viewBox="0 0 340 206" role="img" aria-label="Flash iced split: ${Math.round(r.hotWaterPouredG)}g hot water poured over ${Math.round(r.carafeIceG)}g carafe ice reaching ${r.estimatedEquilibriumTempC} degrees C" xmlns="http://www.w3.org/2000/svg">
-        <text x="16" y="20" fill="#F5BE4F" font-size="14" font-weight="700" font-family="Plus Jakarta Sans, sans-serif">FLASH-ICED EQUILIBRIUM</text>
-        <text x="324" y="20" text-anchor="end" fill="#9FD3E8" font-size="14" font-weight="700" font-family="Plus Jakarta Sans, sans-serif">~${r.estimatedEquilibriumTempC.toFixed(1)}&deg;C</text>
+      <svg class="bt-lab-svg" viewBox="0 0 340 218" role="img" aria-label="Flash iced split: ${Math.round(r.hotWaterPouredG)}g hot water poured over ${Math.round(r.carafeIceG)}g carafe ice reaching ${r.estimatedEquilibriumTempC} degrees C" xmlns="http://www.w3.org/2000/svg">
+        <defs>
+          <linearGradient id="bt-iced-brew" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stop-color="#D4572A"/>
+            <stop offset="100%" stop-color="#7A2B12"/>
+          </linearGradient>
+          <clipPath id="bt-iced-carafe-clip">
+            <path d="M 52 72 L 122 72 L 142 136 Q 144 150 126 152 L 48 152 Q 30 150 32 136 Z"/>
+          </clipPath>
+        </defs>
+        <text x="16" y="20" fill="#F5BE4F" font-size="14" font-weight="700" font-family="Plus Jakarta Sans, sans-serif">JAPANESE FLASH-ICED</text>
+        <text x="324" y="20" text-anchor="end" fill="#CFEAF4" font-size="14" font-weight="700" font-family="Plus Jakarta Sans, sans-serif">~${r.estimatedEquilibriumTempC.toFixed(1)}&deg;C</text>
 
-        <rect x="28" y="48" width="126" height="104" rx="6" fill="#0F251B" stroke="rgba(246,243,236,0.45)" stroke-width="1.6"/>
-        <rect x="32" y="${iceY.toFixed(1)}" width="118" height="${iceH.toFixed(1)}" rx="2" fill="#2F6680"/>
-        <rect x="44" y="${(iceY + 6).toFixed(1)}" width="18" height="14" rx="2" fill="#D5EEF8" opacity="0.85"/>
-        <rect x="72" y="${(iceY + 9).toFixed(1)}" width="18" height="14" rx="2" fill="#FFFFFF" opacity="0.82"/>
-        <rect x="102" y="${(iceY + 5).toFixed(1)}" width="18" height="14" rx="2" fill="#D5EEF8" opacity="0.85"/>
-        <rect x="32" y="${hotY.toFixed(1)}" width="118" height="${hotH.toFixed(1)}" rx="2" fill="#C84620" opacity="0.88"/>
-        <text x="91" y="172" text-anchor="middle" fill="#FFFFFF" font-size="14" font-weight="700" font-family="Plus Jakarta Sans, sans-serif">${Math.round(r.hotWaterPouredG)}g Hot + ${Math.round(r.carafeIceG)}g Ice</text>
-        <text x="91" y="191" text-anchor="middle" fill="#9FD3E8" font-size="14" font-weight="600" font-family="Plus Jakarta Sans, sans-serif">${Math.round(r.iceSharePct)}% Ice Share</text>
+        <!-- Upper Ceramic Dripper Cone -->
+        <path d="M 52 38 L 122 38 L 100 66 L 74 66 Z" fill="#F5EFE4" stroke="#F5BE4F" stroke-width="1.5" stroke-linejoin="round"/>
+        <path d="M 65 50 L 109 50 L 100 64 L 74 64 Z" fill="#5A301A"/>
+        <line x1="87" y1="67" x2="87" y2="${Math.max(76, hotY + 2).toFixed(1)}" stroke="#E66A3C" stroke-width="2.4" stroke-dasharray="4 3" stroke-linecap="round"/>
 
-        <rect x="184" y="48" width="132" height="104" rx="6" fill="#122A1F" stroke="rgba(246,243,236,0.22)" stroke-width="1.2"/>
-        <text x="198" y="76" fill="rgba(246,243,236,0.8)" font-size="14" font-weight="600" font-family="Plus Jakarta Sans, sans-serif">Bloom Pour</text>
-        <text x="304" y="76" text-anchor="end" fill="#F5BE4F" font-size="14" font-weight="700" font-family="Plus Jakarta Sans, sans-serif">${Math.round(r.bloomHotWaterG)}g</text>
-        <text x="198" y="106" fill="rgba(246,243,236,0.8)" font-size="14" font-weight="600" font-family="Plus Jakarta Sans, sans-serif">Chilled Cup</text>
-        <text x="304" y="106" text-anchor="end" fill="#FFFFFF" font-size="14" font-weight="700" font-family="Plus Jakarta Sans, sans-serif">${Math.round(r.expectedChilledBeverageG)}g</text>
-        <text x="198" y="136" fill="rgba(246,243,236,0.8)" font-size="14" font-weight="600" font-family="Plus Jakarta Sans, sans-serif">Melt Status</text>
-        <text x="304" y="136" text-anchor="end" fill="${r.fullyMeltsAndChills ? '#4D9E72' : '#F5BE4F'}" font-size="14" font-weight="700" font-family="Plus Jakarta Sans, sans-serif">${r.fullyMeltsAndChills ? 'Chilled' : 'Add Ice'}</text>
+        <!-- Cutaway Chilled Borosilicate Carafe with Faceted Ice Cubes -->
+        <g clip-path="url(#bt-iced-carafe-clip)">
+          <rect x="28" y="68" width="120" height="86" fill="#0D2017"/>
+          <rect x="28" y="${iceY.toFixed(1)}" width="120" height="${(154 - iceY).toFixed(1)}" fill="#2C657D"/>
+          <rect x="28" y="${hotY.toFixed(1)}" width="120" height="${hotH.toFixed(1)}" fill="url(#bt-iced-brew)" opacity="0.9"/>
+          <!-- Faceted Translucent Ice Cubes -->
+          <rect x="44" y="${(iceY + 6).toFixed(1)}" width="20" height="16" rx="3" transform="rotate(-8 54 ${(iceY + 14).toFixed(1)})" fill="#E3F4FB" stroke="#FFFFFF" stroke-width="1.2" opacity="0.86"/>
+          <rect x="75" y="${(iceY + 9).toFixed(1)}" width="21" height="16" rx="3" transform="rotate(6 85 ${(iceY + 17).toFixed(1)})" fill="#FFFFFF" stroke="#B7DFEE" stroke-width="1.2" opacity="0.82"/>
+          <rect x="106" y="${(iceY + 5).toFixed(1)}" width="19" height="15" rx="3" transform="rotate(-5 115 ${(iceY + 12).toFixed(1)})" fill="#D5EEF8" stroke="#FFFFFF" stroke-width="1.2" opacity="0.84"/>
+        </g>
+        <path d="M 48 66 L 52 72 L 32 136 Q 30 150 48 152 L 126 152 Q 144 150 142 136 L 122 72 L 126 66" fill="none" stroke="#CFEAF4" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/>
+        <path d="M 126 84 C 148 84 154 100 149 120 C 145 131 138 134 134 134" fill="none" stroke="rgba(207,234,244,0.68)" stroke-width="1.8" stroke-linecap="round"/>
+
+        <text x="87" y="178" text-anchor="middle" fill="#FFFFFF" font-size="14" font-weight="700" font-family="Plus Jakarta Sans, sans-serif">${Math.round(r.hotWaterPouredG)}g Hot + ${Math.round(r.carafeIceG)}g Ice</text>
+        <text x="87" y="198" text-anchor="middle" fill="#CFEAF4" font-size="14" font-weight="600" font-family="Plus Jakarta Sans, sans-serif">${Math.round(r.iceSharePct)}% Ice Share</text>
+
+        <!-- Right Readout Specs -->
+        <rect x="180" y="50" width="144" height="104" rx="8" fill="#122A1F" stroke="rgba(246,243,236,0.22)" stroke-width="1.2"/>
+        <text x="194" y="80" fill="rgba(246,243,236,0.8)" font-size="14" font-weight="600" font-family="Plus Jakarta Sans, sans-serif">Bloom</text>
+        <text x="312" y="80" text-anchor="end" fill="#F5BE4F" font-size="14" font-weight="700" font-family="Plus Jakarta Sans, sans-serif">${Math.round(r.bloomHotWaterG)}g</text>
+        <text x="194" y="110" fill="rgba(246,243,236,0.8)" font-size="14" font-weight="600" font-family="Plus Jakarta Sans, sans-serif">Chilled Cup</text>
+        <text x="312" y="110" text-anchor="end" fill="#FFFFFF" font-size="14" font-weight="700" font-family="Plus Jakarta Sans, sans-serif">${Math.round(r.expectedChilledBeverageG)}g</text>
+        <text x="194" y="140" fill="rgba(246,243,236,0.8)" font-size="14" font-weight="600" font-family="Plus Jakarta Sans, sans-serif">Ice Melt</text>
+        <text x="312" y="140" text-anchor="end" fill="${r.fullyMeltsAndChills ? '#6CC293' : '#F5BE4F'}" font-size="14" font-weight="700" font-family="Plus Jakarta Sans, sans-serif">${r.fullyMeltsAndChills ? 'Chilled' : 'Add Ice'}</text>
       </svg>
     `;
   }
 
-  // Default: Water Poured vs Wet-Bed Retention vs Cup Beverage Yield
+  // Default: Cutaway Dripper + Borosilicate Carafe + Machined Brass Vernier Ratio Caliper
   const yRes = params.yieldRes;
   const poured = Math.max(1, yRes?.waterPouredG ?? 300);
   const cup = clamp(yRes?.expectedBeverageG ?? 262, 0, poured);
   const retained = Math.max(0, poured - cup);
-  const cupH = clamp((cup / poured) * 96, 12, 96);
-  const retH = clamp((retained / poured) * 96, 0, 96 - cupH);
+  const ratioVal = yRes?.waterToCoffeeRatio ?? 16;
+  const cupRatioVal = yRes?.beverageToCoffeeRatio ?? 14.5;
+  const cupH = clamp((cup / poured) * 76, 18, 76);
+  const cupY = 148 - cupH;
+  const vernierPct = clamp((ratioVal - 10) / 10, 0, 1);
+  const vernierX = 30 + vernierPct * 280;
 
   return `
-    <svg class="bt-lab-svg" viewBox="0 0 340 206" role="img" aria-label="Brew mass balance: ${Math.round(poured)}g water poured, ${Math.round(retained)}g retained in grounds, ${Math.round(cup)}g liquid coffee in cup" xmlns="http://www.w3.org/2000/svg">
-      <text x="16" y="20" fill="#F5BE4F" font-size="14" font-weight="700" font-family="Plus Jakarta Sans, sans-serif">MASS BALANCE</text>
-      <text x="324" y="20" text-anchor="end" fill="#E6EFE9" font-size="14" font-weight="700" font-family="Plus Jakarta Sans, sans-serif">1:${(yRes?.waterToCoffeeRatio ?? 16).toFixed(1)} Poured</text>
+    <svg class="bt-lab-svg" viewBox="0 0 340 226" role="img" aria-label="Brew ratio and cup yield cutaway: ${Math.round(poured)}g water poured, ${Math.round(retained)}g held in coffee bed, ${Math.round(cup)}g brewed coffee in carafe at 1:${ratioVal.toFixed(1)}" xmlns="http://www.w3.org/2000/svg">
+      <defs>
+        <linearGradient id="bt-brew-amber" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stop-color="#C85324"/>
+          <stop offset="100%" stop-color="#6B250C"/>
+        </linearGradient>
+        <clipPath id="bt-yield-carafe-clip">
+          <path d="M 60 76 L 128 76 L 146 134 Q 148 148 130 150 L 58 150 Q 40 148 42 134 Z"/>
+        </clipPath>
+      </defs>
 
-      <rect x="26" y="48" width="110" height="104" rx="6" fill="#0F251B" stroke="rgba(246,243,236,0.4)" stroke-width="1.6"/>
-      <rect x="30" y="54" width="102" height="94" rx="3" fill="#2F6680" opacity="0.88"/>
-      <text x="81" y="106" text-anchor="middle" fill="#FFFFFF" font-size="15" font-weight="700" font-family="Plus Jakarta Sans, sans-serif">${Math.round(poured)}g</text>
-      <text x="81" y="172" text-anchor="middle" fill="#F6F3EC" font-size="14" font-weight="700" font-family="Plus Jakarta Sans, sans-serif">Water Poured</text>
-      <text x="81" y="191" text-anchor="middle" fill="#F5BE4F" font-size="14" font-weight="600" font-family="Plus Jakarta Sans, sans-serif">${(yRes?.doseG ?? 18).toFixed(1)}g Dose</text>
+      <text x="16" y="20" fill="#F5BE4F" font-size="14" font-weight="700" font-family="Plus Jakarta Sans, sans-serif">BREW RATIO &amp; YIELD</text>
+      <text x="324" y="20" text-anchor="end" fill="#E6EFE9" font-size="14" font-weight="700" font-family="Plus Jakarta Sans, sans-serif">1:${ratioVal.toFixed(1)} Pour</text>
 
-      <path d="M 144 100 L 182 100" stroke="#F5BE4F" stroke-width="2.2" stroke-dasharray="4 3"/>
-      <polygon points="188,100 178,94 178,106" fill="#F5BE4F"/>
-      <text x="166" y="84" text-anchor="middle" fill="#E47A53" font-size="14" font-weight="700" font-family="Plus Jakarta Sans, sans-serif">-${Math.round(retained)}g</text>
-      <text x="166" y="122" text-anchor="middle" fill="rgba(246,243,236,0.78)" font-size="14" font-weight="600" font-family="Plus Jakarta Sans, sans-serif">Bed</text>
+      <!-- Cutaway V60 Dripper with Wet Coffee Bed (L_ret) -->
+      <path d="M 56 36 L 132 36 L 108 70 L 80 70 Z" fill="#F5EFE4" stroke="#F5BE4F" stroke-width="1.6" stroke-linejoin="round"/>
+      <path d="M 68 48 L 120 48 L 108 68 L 80 68 Z" fill="#522D18"/>
+      <path d="M 74 53 Q 94 49 114 53" fill="none" stroke="#B66E41" stroke-width="1.6" stroke-linecap="round"/>
+      <line x1="94" y1="71" x2="94" y2="${Math.max(82, cupY).toFixed(1)}" stroke="#D9683A" stroke-width="2.4" stroke-dasharray="4 3" stroke-linecap="round"/>
 
-      <rect x="196" y="48" width="118" height="104" rx="6" fill="#0F251B" stroke="#F5BE4F" stroke-width="1.8"/>
-      <rect x="200" y="${(148 - cupH).toFixed(1)}" width="110" height="${cupH.toFixed(1)}" rx="2" fill="#A23718"/>
-      ${retH > 2 ? `<rect x="200" y="${(148 - cupH - retH).toFixed(1)}" width="110" height="${retH.toFixed(1)}" rx="2" fill="#5C4432" opacity="0.65"/>` : ''}
-      <text x="255" y="106" text-anchor="middle" fill="#FFFFFF" font-size="15" font-weight="700" font-family="Plus Jakarta Sans, sans-serif">${Math.round(cup)}g</text>
-      <text x="255" y="172" text-anchor="middle" fill="#FFFFFF" font-size="14" font-weight="700" font-family="Plus Jakarta Sans, sans-serif">In Cup</text>
-      <text x="255" y="191" text-anchor="middle" fill="#4D9E72" font-size="14" font-weight="600" font-family="Plus Jakarta Sans, sans-serif">1:${(yRes?.beverageToCoffeeRatio ?? 14.5).toFixed(1)} Cup</text>
+      <!-- Cutaway Graduated Borosilicate Server -->
+      <g clip-path="url(#bt-yield-carafe-clip)">
+        <rect x="38" y="72" width="114" height="80" fill="#0D2017"/>
+        <rect x="38" y="${cupY.toFixed(1)}" width="114" height="${(152 - cupY).toFixed(1)}" fill="url(#bt-brew-amber)"/>
+        <ellipse cx="94" cy="${cupY.toFixed(1)}" rx="44" ry="3.2" fill="#E88B57" opacity="0.58"/>
+      </g>
+      <path d="M 56 70 L 60 76 L 42 134 Q 40 148 58 150 L 130 150 Q 148 148 146 134 L 128 76 L 132 70" fill="none" stroke="#F5BE4F" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/>
+      <path d="M 132 88 C 154 88 158 104 153 122 C 149 132 142 135 138 135" fill="none" stroke="rgba(245,190,79,0.72)" stroke-width="1.8" stroke-linecap="round"/>
+      <path d="M 56 90 L 50 134" stroke="#FFFFFF" stroke-width="2.1" stroke-linecap="round" opacity="0.24"/>
+      <line x1="118" y1="96" x2="132" y2="96" stroke="rgba(245,190,79,0.58)" stroke-width="1.3"/>
+      <line x1="122" y1="116" x2="137" y2="116" stroke="rgba(245,190,79,0.58)" stroke-width="1.3"/>
+      <line x1="126" y1="134" x2="141" y2="134" stroke="rgba(245,190,79,0.58)" stroke-width="1.3"/>
+
+      <!-- Right Mass-Balance Specs Card -->
+      <rect x="174" y="42" width="150" height="108" rx="8" fill="#122A1F" stroke="rgba(246,243,236,0.22)" stroke-width="1.2"/>
+      <text x="186" y="69" fill="rgba(246,243,236,0.8)" font-size="14" font-weight="600" font-family="Plus Jakarta Sans, sans-serif">Poured</text>
+      <text x="312" y="69" text-anchor="end" fill="#CFEAF4" font-size="14" font-weight="700" font-family="Plus Jakarta Sans, sans-serif">${Math.round(poured)}g</text>
+      <text x="186" y="96" fill="rgba(246,243,236,0.8)" font-size="14" font-weight="600" font-family="Plus Jakarta Sans, sans-serif">In Bed</text>
+      <text x="312" y="96" text-anchor="end" fill="#E47A53" font-size="14" font-weight="700" font-family="Plus Jakarta Sans, sans-serif">-${Math.round(retained)}g</text>
+      <text x="186" y="123" fill="rgba(246,243,236,0.8)" font-size="14" font-weight="600" font-family="Plus Jakarta Sans, sans-serif">In Cup</text>
+      <text x="312" y="123" text-anchor="end" fill="#6CC293" font-size="14" font-weight="700" font-family="Plus Jakarta Sans, sans-serif">${Math.round(cup)}g</text>
+      <text x="249" y="143" text-anchor="middle" fill="#F5BE4F" font-size="14" font-weight="600" font-family="Plus Jakarta Sans, sans-serif">${(yRes?.doseG ?? 18).toFixed(1)}g &middot; 1:${cupRatioVal.toFixed(1)} Cup</text>
+
+      <!-- Machined Brass Vernier Ratio Caliper (1:10 Strong -> 1:16 Sweet -> 1:20 Tea-Like) -->
+      <line x1="30" y1="184" x2="310" y2="184" stroke="rgba(245,190,79,0.42)" stroke-width="3" stroke-linecap="round"/>
+      <line x1="30" y1="176" x2="30" y2="192" stroke="#F5BE4F" stroke-width="1.6"/>
+      <line x1="170" y1="177" x2="170" y2="191" stroke="#F5BE4F" stroke-width="1.6"/>
+      <line x1="198" y1="175" x2="198" y2="193" stroke="#6CC293" stroke-width="2"/>
+      <line x1="310" y1="176" x2="310" y2="192" stroke="#F5BE4F" stroke-width="1.6"/>
+      <polygon points="${vernierX.toFixed(1)},172 ${(vernierX - 6).toFixed(1)},182 ${(vernierX + 6).toFixed(1)},182" fill="#C84620" stroke="#FFF8E7" stroke-width="1.2"/>
+      <text x="30" y="212" text-anchor="start" fill="rgba(246,243,236,0.78)" font-size="14" font-weight="600" font-family="Plus Jakarta Sans, sans-serif">1:10 Rich</text>
+      <text x="198" y="212" text-anchor="middle" fill="#6CC293" font-size="14" font-weight="700" font-family="Plus Jakarta Sans, sans-serif">1:16 Sweet</text>
+      <text x="310" y="212" text-anchor="end" fill="rgba(246,243,236,0.78)" font-size="14" font-weight="600" font-family="Plus Jakarta Sans, sans-serif">1:20 Light</text>
     </svg>
   `;
 }
@@ -717,11 +823,11 @@ export function renderFlowRateSpeedometerSvg(res: PourTapPacerResult): string {
     res.streamRegime === 'idle'
       ? 'TAP TO MEASURE'
       : res.streamRegime === 'droplet_breakup'
-        ? 'DROPLET BREAKUP'
+        ? 'STEADY STREAM LIMIT'
         : res.streamRegime === 'gentle_laminar'
-          ? 'GENTLE LAMINAR'
+          ? 'GENTLE STEADY'
           : res.streamRegime === 'laminar_steady'
-            ? 'STEADY LAMINAR'
+            ? 'STEADY STREAM'
             : res.streamRegime === 'active_mixing'
               ? 'ACTIVE MIXING'
               : 'TURBULENT STREAM';

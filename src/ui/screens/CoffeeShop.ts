@@ -506,7 +506,8 @@ export function createCoffeeShopScreen(actions: UiActions): ScreenController {
           </div>
           <div class="kp-field">
             <label class="kp-label" for="bt-shop-beans">Coffee / Bean &amp; Roaster (optional)</label>
-            <input id="bt-shop-beans" class="kp-input" type="text" placeholder="e.g. Ethiopia Guji or House Espresso" />
+            <input id="bt-shop-beans" class="kp-input" type="text" list="bt-shop-known-beans" placeholder="e.g. Ethiopia Guji or House Espresso" autocomplete="off" />
+            <datalist id="bt-shop-known-beans" data-shop-beans-datalist="1"></datalist>
           </div>
         </div>
 
@@ -715,6 +716,7 @@ export function createCoffeeShopScreen(actions: UiActions): ScreenController {
   const ledgerPaneEl = root.querySelector('[data-shop-ledger-pane]') as HTMLElement;
   const ledgerTabLabelEl = root.querySelector('[data-ledger-tab-label]') as HTMLElement;
   const datalistEl = root.querySelector('[data-shop-datalist]') as HTMLDataListElement;
+  const beansDatalistEl = root.querySelector('[data-shop-beans-datalist]') as HTMLDataListElement;
 
   const shopNameEl = root.querySelector('#bt-shop-name') as HTMLInputElement;
   const menuNameEl = root.querySelector('#bt-shop-menu') as HTMLInputElement;
@@ -2047,8 +2049,24 @@ export function createCoffeeShopScreen(actions: UiActions): ScreenController {
   root.addEventListener('click', onClick);
   syncAllOptionButtons();
 
+  let lastBeansDatalistKey = '';
+
   const update = (vm: UiViewModel): void => {
     latestVm = vm;
+    const savedBeans = [
+      ...new Set(
+        vm.coffees
+          .map((c) => `${c.roaster?.trim() ? `${c.roaster.trim()} · ` : ''}${c.name.trim()}`)
+          .filter(Boolean),
+      ),
+    ].sort((a, b) => a.localeCompare(b));
+    const beansKey = savedBeans.join('|');
+    if (beansKey !== lastBeansDatalistKey) {
+      lastBeansDatalistKey = beansKey;
+      beansDatalistEl.innerHTML = savedBeans
+        .map((label) => `<option value="${escapeHtml(label)}"></option>`)
+        .join('');
+    }
     syncHomePlacePrefill(vm);
     renderLedger();
   };

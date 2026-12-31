@@ -40,6 +40,9 @@ import type {
   WorkspaceTasteAnalytics,
 } from '../core/contracts.ts';
 import type {
+  BagFlavorPalette,
+  CoffeeLearningCard,
+  CustomPourPulseInput,
   DialInTrailEntry,
   ParsedXBloomImport,
   XBloomBoundCardEntry,
@@ -193,6 +196,7 @@ export interface UiViewModel {
   shopHomePlace?: ShopHomePlace;
   counts: WorkspaceCounts;
   activeCoffeeId: string | null;
+  editingCoffeeId?: string | null;
 
   brewMethods: readonly BrewMethodSpec[];
   techniques: readonly BrewTechniqueSpec[];
@@ -228,6 +232,9 @@ export interface UiViewModel {
   tasteAnalyticsFilter?: TasteAnalyticsFilter;
   priceBags?: readonly PriceBagRecord[];
   hardware?: UiHardwareSnapshot;
+  customPourPulses?: readonly CustomPourPulseInput[] | null;
+  learningCards?: readonly CoffeeLearningCard[];
+  activeBagPalette?: BagFlavorPalette;
   buildId?: string;
   updateStatusText?: string;
 }
@@ -243,6 +250,7 @@ export interface UiActions {
   onCheckForUpdates?(): void | Promise<unknown>;
 
   onSelectCoffee(coffeeId: string, nextRoute?: UiRoute): void;
+  onStartEditCoffee?(coffeeId: string | null): void;
   onSaveCoffee(bag: CoffeeBag, startBrewAfter?: boolean): void;
   onUpdateCoffee?(bag: CoffeeBag): void;
   onToggleBagFinished?(coffeeId: string): void;
@@ -310,6 +318,9 @@ export interface UiActions {
   onToggleScaleDryRun?(enabled?: boolean): void;
   onTareBleScale?(): Promise<unknown> | void;
   onReadBleRefractometer?(dryRun?: boolean): Promise<number | null> | void;
+
+  // Sprint 12 (v1.6.0) — 20-Year Experimenter Custom Per-Pulse Recipe Override
+  onSetCustomPourPulses?(pulses: readonly CustomPourPulseInput[] | null): void;
 }
 
 export interface UiShellController {

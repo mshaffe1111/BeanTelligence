@@ -235,6 +235,48 @@ export function formatProcessLabel(process: ProcessMethod): string {
   }
 }
 
+/**
+ * BT-150: Rich disambiguating saved-coffee subtitle (`Roaster · Origin · Roast · Process · Weight · $Price`).
+ * Cleanly omits `'unknown'`/`'Roast N/A'`/blank tokens while ALWAYS surfacing Weight & $Price when known.
+ */
+export function formatCoffeeSubtitleMeta(coffee: CoffeeBag): string {
+  const parts: string[] = [];
+  const cleanText = (val?: string): string => {
+    const trimmed = (val ?? '').replace(/\s+/g, ' ').trim();
+    if (!trimmed) return '';
+    const low = trimmed.toLowerCase();
+    if (low === 'unknown' || low === 'n/a' || low === 'none') return '';
+    return trimmed;
+  };
+
+  const roaster = cleanText(coffee.roaster);
+  if (roaster) parts.push(roaster);
+
+  const origin = cleanText(coffee.origin);
+  if (origin) parts.push(origin);
+
+  if (coffee.roastLevel && coffee.roastLevel !== 'unknown') {
+    const roast = formatRoastLabel(coffee.roastLevel);
+    if (roast && roast !== 'Roast N/A') parts.push(roast);
+  }
+
+  if (coffee.process && coffee.process !== 'unknown') {
+    const proc = formatProcessLabel(coffee.process);
+    if (proc) parts.push(proc);
+  }
+
+  if (typeof coffee.bagWeightG === 'number' && Number.isFinite(coffee.bagWeightG) && coffee.bagWeightG > 0) {
+    parts.push(`${Math.round(coffee.bagWeightG)}g`);
+  }
+
+  if (typeof coffee.price === 'number' && Number.isFinite(coffee.price) && coffee.price > 0) {
+    const sym = coffee.currency && coffee.currency !== 'USD' ? `${coffee.currency} ` : '$';
+    parts.push(`${sym}${coffee.price % 1 === 0 ? coffee.price.toFixed(0) : coffee.price.toFixed(2)}`);
+  }
+
+  return parts.join(' · ');
+}
+
 export function formatTemp(tempF: number, tempC: number, unit: TempUnit): string {
   if (unit === 'C') {
     return `${Math.round(tempC)}°C`;

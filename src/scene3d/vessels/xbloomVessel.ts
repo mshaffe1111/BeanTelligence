@@ -1315,6 +1315,8 @@ export function createXBloomStudioVessel(): VesselRig {
         explicitState === 'DONE' ||
         (!explicitState && (p.phase === 'complete' || p.phase === 'cupping'));
       const isDrawdown = !explicitState && (p.phase === 'drawdown' || p.phase === 'steep');
+      const isLocalBloom = !explicitState && p.phase === 'bloom';
+      const isLocalPourPhase = !explicitState && p.phase === 'pour';
       const liveFlow01 =
         ro?.flowRateMlPerS !== undefined && Number.isFinite(ro.flowRateMlPerS)
           ? Math.max(0, Math.min(1, ro.flowRateMlPerS / 3.5))
@@ -1326,8 +1328,8 @@ export function createXBloomStudioVessel(): VesselRig {
         !isHeating &&
         !isDone &&
         (explicitState === 'POUR' ||
-          p.phase === 'bloom' ||
-          (p.phase === 'pour' && liveFlow01 > 0.06));
+          isLocalBloom ||
+          isLocalPourPhase);
       const hasBrew =
         !isIdle &&
         !isPrepGrind &&
@@ -1335,7 +1337,9 @@ export function createXBloomStudioVessel(): VesselRig {
         (explicitState === 'POUR' ||
           explicitState === 'PAUSED' ||
           explicitState === 'DONE' ||
-          (p.phase !== 'idle' && p.phase !== 'prep' && p.waterLevel01 > 0.005));
+          (p.phase !== 'idle' &&
+            p.phase !== 'prep' &&
+            (p.waterLevel01 > 0.005 || isLocalBloom || isLocalPourPhase || isDrawdown || isDone)));
 
       // 1. Resolve canonical xBloom BLE (`FFE2`) / Bench Simulator / NFC telemetry
       const rawGrindInput =
@@ -1378,7 +1382,7 @@ export function createXBloomStudioVessel(): VesselRig {
             ? 'CIRCULAR'
             : 'SPIRAL';
 
-      // Machine state badge (`IDLE / GRINDING / HEATING / POUR 1/4 / PAUSED / DONE`)
+      // Machine state badge (`IDLE / GRINDING / HEATING / BLOOM / POUR k/N / DRAIN / PAUSED / DONE` — BT-143B!)
       const resolvedTotalSteps = ro?.pourTotal ?? ro?.totalSteps;
       const resolvedPourNum =
         ro?.pourNumber && ro.pourNumber > 0
@@ -1392,10 +1396,15 @@ export function createXBloomStudioVessel(): VesselRig {
                 ),
               )
             : undefined;
+      const localStepNum = Math.max(1, Math.min(4, Math.ceil(Math.max(0.01, p.progress01) * 4)));
       const pourBadge =
         resolvedPourNum && resolvedTotalSteps && resolvedTotalSteps > 0
           ? `POUR ${resolvedPourNum}/${Math.round(resolvedTotalSteps)}`
-          : normPattern;
+          : isLocalBloom
+            ? 'BLOOM'
+            : isLocalPourPhase
+              ? `POUR ${localStepNum}/4`
+              : normPattern;
       const statusBadge = isPrepGrind
         ? 'GRINDING'
         : isHeating
@@ -1407,15 +1416,22 @@ export function createXBloomStudioVessel(): VesselRig {
               : activePour
                 ? pourBadge
                 : isDrawdown
-                  ? 'DRAWDOWN'
+                  ? 'DRAIN'
                   : 'IDLE';
 
       const topLeft = grindStep === 0 ? 'PRE-GRND' : `GRIND ${grindStep} · ${rpm}R`;
+      const effectiveLiveG =
+        liveWeightG > 0.1
+          ? liveWeightG
+          : hasBrew && !ro
+            ? Math.round(Math.max(p.waterLevel01, p.progress01) * 240)
+            : 0;
+      const effectiveWaterMl = totalWaterMl > 0 ? totalWaterMl : !ro && hasBrew ? 240 : 0;
       const weightText =
-        hasBrew && (liveWeightG > 0.1 || totalWaterMl > 0)
-          ? totalWaterMl > 0
-            ? `${Math.round(liveWeightG)}/${totalWaterMl}mL`
-            : `${liveWeightG.toFixed(1)}g`
+        hasBrew && (effectiveLiveG > 0.1 || effectiveWaterMl > 0)
+          ? effectiveWaterMl > 0
+            ? `${Math.round(effectiveLiveG)}/${effectiveWaterMl}mL`
+            : `${effectiveLiveG.toFixed(1)}g`
           : `${doseG.toFixed(0)}g`;
       const accentHex = isPrepGrind
         ? '#f2be6b'

@@ -218,7 +218,11 @@ describe('Zero-Placebo Physics Audit — Every Essential Field Actively Drives A
       expect(degas2d.grindUm).toBeGreaterThan(prime18d.grindUm);
       expect(prime18d.grindUm).toBeGreaterThan(aged75d.grindUm);
 
-      if (methodId !== 'cold' && methodId !== 'espresso') {
+      if (
+        methodId !== 'cold' &&
+        methodId !== 'espresso' &&
+        methodId !== 'flair_58'
+      ) {
         expect(degas2d.bloomTimeS).toBeGreaterThan(prime18d.bloomTimeS);
         expect(prime18d.bloomTimeS).toBeGreaterThan(aged75d.bloomTimeS);
         expect(degas2d.bloomWaterG).toBeGreaterThan(aged75d.bloomWaterG);
@@ -244,7 +248,7 @@ describe('Zero-Placebo Physics Audit — Every Essential Field Actively Drives A
       });
 
       expect(decaf.ratio).toBeLessThan(regular.ratio);
-      if (methodId === 'espresso') {
+      if (methodId === 'espresso' || methodId === 'flair_58') {
         expect(decaf.grindUm).toBeLessThan(regular.grindUm);
       } else {
         expect(decaf.grindUm).toBeGreaterThan(regular.grindUm);

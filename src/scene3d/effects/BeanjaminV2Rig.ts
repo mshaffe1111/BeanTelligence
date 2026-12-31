@@ -33,11 +33,21 @@ export interface BeanjaminV2UpdateParams {
   readonly phase: Scene3DPhase;
   readonly barIntentFocus: BarIntentFocus;
   readonly reducedMotion: boolean;
-  /** World anchor on the toasted-oak barista counter (`y = 0`). */
+  /** World anchor on the oiled American walnut barista counter (`y = 0`). */
   readonly anchorX: number;
   readonly anchorY: number;
   readonly anchorZ: number;
   readonly baseRotY: number;
+  /** True when brew timer is paused or drawdown stalled (triggers compassionate head-tilt). */
+  readonly isPaused?: boolean;
+  /** Increments on Start Pour or step advance (triggers Pixar anticipation-crouch celebration hop). */
+  readonly stepTriggerNonce?: number;
+  /** Normalized canvas pointer horizontal offset `[-1..+1]` for subtle curious gaze tracking. */
+  readonly pointerNormX?: number;
+  /** Normalized canvas pointer vertical offset `[-1..+1]` for subtle curious pitch nod. */
+  readonly pointerNormY?: number;
+  /** World X of the active brewer so Beanjamin genuinely watches the pour stream. */
+  readonly activeBrewerX?: number;
   /** Smoothly hides figurine during tight macro Scale / Solo Pour close-ups so he is never half-sliced at edge (`S7-M4-3D-POLISH`). */
   readonly hideForMacro?: boolean;
 }
@@ -107,12 +117,17 @@ export class BeanjaminV2Rig {
   private _shadowGeo: PlaneGeometry | null = null;
   private _shadowMat: FlatMaterial | null = null;
   private _shadowTex: Texture | null = null;
+  private _shadowMesh: Mesh3D | null = null;
 
   private _loaded = false;
   private _disposed = false;
   private _appear01 = 0;
-  private _tapHop01 = 0;
+  private _hopClock = -1;
+  private _lastStepNonce = 0;
   private _focusLean = 0;
+  private _gazeYaw = 0;
+  private _gazePitch = 0;
+  private _pauseTilt = 0;
   private _baseModelScale = 1;
   private _lastIsBrewMode = false;
 
@@ -139,7 +154,7 @@ export class BeanjaminV2Rig {
         alpha: 0.85,
         fog: false,
       });
-      new Mesh3D({
+      this._shadowMesh = new Mesh3D({
         label: 'beanjaminV2ContactShadow',
         geometry: this._shadowGeo,
         material: this._shadowMat,
@@ -175,13 +190,13 @@ export class BeanjaminV2Rig {
     return true;
   }
 
-  /** Triggers a joyful little barista figurine hop when tapped or celebrated. */
+  /** Triggers a joyful Pixar anticipation-crouch -> parabolic hop -> landing squash celebration! */
   triggerJoyHop(): void {
     if (!this._loaded) return;
-    this._tapHop01 = 1;
+    this._hopClock = 0;
   }
 
-  /** Steps gentle Pixar/Nintendo idle breathing, door hover lean, and brew phase choreography. */
+  /** Steps all 6 Nintendo/Pixar procedural secondary-motion channels while keeping warm matte clay PBR. */
   update(p: BeanjaminV2UpdateParams): void {
     if (this._disposed) return;
 
@@ -194,6 +209,18 @@ export class BeanjaminV2Rig {
     }
 
     this._lastIsBrewMode = p.isBrewMode;
+
+    // Trigger celebration hop cleanly on Start Pour or brew step advance (`stepTriggerNonce`)
+    if (
+      typeof p.stepTriggerNonce === 'number' &&
+      p.stepTriggerNonce > 0 &&
+      p.stepTriggerNonce !== this._lastStepNonce
+    ) {
+      this._lastStepNonce = p.stepTriggerNonce;
+      if (!p.reducedMotion) {
+        this._hopClock = 0;
+      }
+    }
 
     // Smoothly ease figurine in/out (zero abrupt pop, zero half-sliced left edge during tight macro close-ups!)
     const targetAppear = p.hideForMacro ? 0 : 1;
@@ -218,7 +245,7 @@ export class BeanjaminV2Rig {
       ? BREW_STUDIO_HEIGHT / FRONT_DOOR_HEIGHT
       : 1.0;
 
-    // Front Door intent hover lean (warms toward kettle on Make Coffee or coral cup on Shop!)
+    // 1. Front Door intent hover lean (warms toward kettle on Make Coffee or coral cup on Shop)
     const targetLean = !p.isBrewMode
       ? p.barIntentFocus === 'home-brew'
         ? 1
@@ -226,36 +253,100 @@ export class BeanjaminV2Rig {
           ? 0.45
           : 0
       : 0;
-    const leanK = p.reducedMotion ? 1 : 1 - Math.exp(-6.5 * p.dtSec);
-    this._focusLean += (targetLean - this._focusLean) * leanK;
+    const springK = p.reducedMotion ? 1 : 1 - Math.exp(-5.8 * p.dtSec);
+    this._focusLean += (targetLean - this._focusLean) * springK;
 
-    // Decay pointer-tap joy hop smoothly
-    if (this._tapHop01 > 0) {
-      this._tapHop01 = Math.max(0, this._tapHop01 - p.dtSec * 2.4);
+    // 2. Empathetic head-tilt on pause / drawdown stall (`isPaused`)
+    const isPausedState = Boolean(p.isBrewMode && p.isPaused);
+    const targetPauseTilt = isPausedState ? 1 : 0;
+    this._pauseTilt += (targetPauseTilt - this._pauseTilt) * springK;
+
+    // 3. Critically damped spring gaze tracking (active brewer in Brew Studio, pointer on Front Door)
+    const isActiveBrew = p.isBrewMode && !isPausedState && (p.phase === 'bloom' || p.phase === 'pour');
+    const isCelebrating = p.isBrewMode && !isPausedState && (p.phase === 'complete' || p.phase === 'cupping');
+    const ptrX = Math.max(-1, Math.min(1, p.pointerNormX ?? 0));
+    const ptrY = Math.max(-1, Math.min(1, p.pointerNormY ?? 0));
+    const brewerDirYaw = p.isBrewMode
+      ? Math.max(-0.26, Math.min(0.28, Math.atan2((p.activeBrewerX ?? 0) - p.anchorX, 0.55 - p.anchorZ) * 0.28))
+      : 0;
+    const targetGazeYaw = p.reducedMotion
+      ? 0
+      : isActiveBrew
+        ? brewerDirYaw + ptrX * 0.05
+        : this._focusLean * 0.18 + ptrX * 0.16;
+    const targetGazePitch = p.reducedMotion
+      ? 0
+      : isPausedState
+        ? 0.055
+        : isActiveBrew
+          ? 0.045
+          : ptrY * 0.07;
+    this._gazeYaw += (targetGazeYaw - this._gazeYaw) * springK;
+    this._gazePitch += (targetGazePitch - this._gazePitch) * springK;
+
+    // 4. Dual-harmonic organic breathing + aperiodic curious head-tilt impulse (every ~6.2s!)
+    const breathSpeed = isPausedState ? 1.25 : isActiveBrew ? 3.2 : 1.85;
+    const breathWave = p.reducedMotion
+      ? 0
+      : Math.sin(p.timeSec * breathSpeed) * 0.78 +
+        Math.sin(p.timeSec * breathSpeed * 2.0 + 0.6) * 0.22;
+    const swayWave = p.reducedMotion ? 0 : Math.sin(p.timeSec * 1.38);
+
+    // Deterministic aperiodic curious head-tilt pulse (`~0.9s` duration every `6.4s`, silent during pause/celebrate)
+    const tiltCycle = p.timeSec % 6.4;
+    const curiousPulse =
+      !p.reducedMotion && !isPausedState && !isCelebrating && tiltCycle < 0.95
+        ? Math.sin((tiltCycle / 0.95) * Math.PI)
+        : 0;
+    const curiousDir = Math.floor(p.timeSec / 6.4) % 2 === 0 ? 1 : -1;
+
+    // 5. Pixar 2-stage anticipation crouch -> parabolic hop -> landing squash (Start Pour / step / tap)
+    let impulseHopY = 0;
+    let impulseSquashY = 0;
+    let impulseWiggleZ = 0;
+    if (this._hopClock >= 0 && !p.reducedMotion) {
+      this._hopClock += p.dtSec;
+      const t = this._hopClock;
+      if (t < 0.09) {
+        // Anticipatory crouch (`90ms`)
+        const u = Math.sin((t / 0.09) * Math.PI * 0.5);
+        impulseSquashY = -0.11 * u;
+      } else if (t < 0.45) {
+        // Crisp parabolic joy hop (`360ms`)
+        const u = (t - 0.09) / 0.36;
+        const arc = Math.sin(u * Math.PI);
+        impulseHopY = arc * 0.15;
+        impulseSquashY = arc * 0.10;
+        impulseWiggleZ = Math.sin(u * Math.PI * 2) * 0.085;
+      } else if (t < 0.60) {
+        // Soft damped landing squash (`150ms`)
+        const u = (t - 0.45) / 0.15;
+        impulseSquashY = -0.07 * Math.sin(u * Math.PI);
+      } else {
+        this._hopClock = -1;
+      }
+    } else if (p.reducedMotion) {
+      this._hopClock = -1;
     }
-
-    // Expressive organic breathing, focused pour gaze & joyful completion hop (`BT-080`)
-    const isActiveBrew = p.isBrewMode && (p.phase === 'bloom' || p.phase === 'pour');
-    const isCelebrating = p.isBrewMode && (p.phase === 'complete' || p.phase === 'cupping');
-    const breathSpeed = isActiveBrew ? 3.5 : 1.9;
-    const breathWave = p.reducedMotion ? 0 : Math.sin(p.timeSec * breathSpeed);
-    const swayWave = p.reducedMotion ? 0 : Math.sin(p.timeSec * 1.45);
 
     const activeCheerBob =
       !p.reducedMotion && isActiveBrew
-        ? Math.abs(Math.sin(p.timeSec * 2.8)) * 0.028
+        ? Math.abs(Math.sin(p.timeSec * 2.8)) * 0.026
         : 0;
-    const celebrateHop =
-      !p.reducedMotion && isCelebrating
-        ? Math.abs(Math.sin(p.timeSec * 4.6)) * 0.095
-        : 0;
-    const tapHop = p.reducedMotion
-      ? 0
-      : Math.sin(this._tapHop01 * Math.PI) * 0.14;
-    const hopY = Math.max(celebrateHop, tapHop, activeCheerBob);
+    // Celebratory double-hop cadence on brew completion (`complete` / `cupping`)
+    let celebrateHop = 0;
+    if (!p.reducedMotion && isCelebrating) {
+      const cyc = p.timeSec % 1.45;
+      if (cyc < 0.38) {
+        celebrateHop = Math.sin((cyc / 0.38) * Math.PI) * 0.115;
+      } else if (cyc >= 0.44 && cyc < 0.78) {
+        celebrateHop = Math.sin(((cyc - 0.44) / 0.34) * Math.PI) * 0.085;
+      }
+    }
+    const hopY = Math.max(celebrateHop, impulseHopY, activeCheerBob);
 
-    const stretchY = 1 + breathWave * 0.02 + hopY * 0.45;
-    const squashXZ = 1 - breathWave * 0.01 - hopY * 0.22;
+    const stretchY = 1 + breathWave * 0.024 + impulseSquashY + (celebrateHop > 0 ? celebrateHop * 0.45 : 0);
+    const squashXZ = 1 - (stretchY - 1) * 0.48;
 
     const finalScale = modeScale * appearEase;
     this._bodyPivot.scale.set(
@@ -265,15 +356,22 @@ export class BeanjaminV2Rig {
     );
     this._bodyPivot.position.y = hopY;
 
-    // During active pour/bloom, Beanjamin turns slightly toward the brewer intently!
-    const pourGaze = isActiveBrew ? 0.15 : 0;
-    const rotY = p.baseRotY + this._focusLean * 0.18 + pourGaze + swayWave * 0.045;
+    // 6. Dynamic contact-shadow scaling & softening when airborne!
+    if (this._shadowMesh && this._shadowMat) {
+      const shadowScale = Math.max(0.58, 1 - hopY * 1.4) * appearEase;
+      this._shadowMesh.scale.set(shadowScale, shadowScale, 1);
+      this._shadowMat.alpha = Math.max(0.32, 0.85 - hopY * 2.2) * appearEase;
+    }
+
+    const rotY = p.baseRotY + this._gazeYaw + swayWave * 0.04 + curiousPulse * 0.06 * curiousDir;
     const tiltZ =
-      swayWave * (isActiveBrew ? 0.06 : 0.025) -
-      this._focusLean * 0.045 -
-      (isActiveBrew ? 0.04 : 0) +
-      (this._tapHop01 > 0 ? Math.sin(this._tapHop01 * Math.PI * 2) * 0.07 : 0);
-    this._bodyPivot.rotation.set(0, rotY, tiltZ);
+      swayWave * (isActiveBrew ? 0.055 : 0.022) -
+      this._focusLean * 0.042 -
+      (isActiveBrew ? 0.036 : 0) +
+      this._pauseTilt * 0.135 +
+      curiousPulse * 0.11 * curiousDir +
+      impulseWiggleZ;
+    this._bodyPivot.rotation.set(this._gazePitch, rotY, tiltZ);
   }
 
   dispose(): void {
@@ -295,6 +393,7 @@ export class BeanjaminV2Rig {
     this._shadowGeo = null;
     this._shadowMat = null;
     this._shadowTex = null;
+    this._shadowMesh = null;
   }
 
   private _attachSource(source: Scene3DSource): void {

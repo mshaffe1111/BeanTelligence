@@ -169,8 +169,8 @@ export function createCoffeeLabScreen(actions: UiActions): ScreenController {
         <article class="bt-lab-bezel" aria-label="Sensory taste profile radar">
           <div class="bt-lab-bezel__head">
             <div class="bt-lab-bezel__titles">
-              <span class="bt-lab-kicker">INSTRUMENT 01 &middot; SENSORY SPECTRUM</span>
-              <h2 class="bt-lab-bezel__title">Taste Profile Radar</h2>
+              <span class="bt-lab-kicker">YOUR PALATE &middot; FLAVOR RADAR</span>
+              <h2 class="bt-lab-bezel__title">What Your Palate Loves</h2>
             </div>
             <div class="bt-lab-mode-switch" role="group" aria-label="Radar perspective">
               <button type="button" class="bt-lab-mode-btn" data-lab-radar-mode="cva7" aria-pressed="true">7-Axis Cup</button>
@@ -204,8 +204,8 @@ export function createCoffeeLabScreen(actions: UiActions): ScreenController {
 
       <article class="bt-lab-card" aria-label="Nine-family flavor calipers">
         <div class="bt-lab-card__head">
-          <span class="bt-lab-kicker bt-lab-kicker--ink">INSTRUMENT 02 &middot; FLAVOR ARCHITECTURE</span>
-          <h2>9-Family Flavor Calipers</h2>
+          <span class="bt-lab-kicker bt-lab-kicker--ink">FLAVOR FAMILIES</span>
+          <h2>Notes You Love vs. On the Bag</h2>
         </div>
         <div data-lab-calipers-body="1"></div>
       </article>
@@ -214,8 +214,8 @@ export function createCoffeeLabScreen(actions: UiActions): ScreenController {
     <article class="bt-lab-bezel bt-lab-bezel--wide" aria-label="Balance scatter and extraction control chart">
       <div class="bt-lab-bezel__head">
         <div class="bt-lab-bezel__titles">
-          <span class="bt-lab-kicker">INSTRUMENT 03 &middot; EXTRACTION TELEMETRY</span>
-          <h2 class="bt-lab-bezel__title" data-lab-scope-title="1">2D Taste Balance Map</h2>
+          <span class="bt-lab-kicker">TASTE &amp; EXTRACTION MAP</span>
+          <h2 class="bt-lab-bezel__title" data-lab-scope-title="1">Your Sweet-Spot Balance &amp; Extraction</h2>
         </div>
         <div class="bt-lab-mode-switch" role="group" aria-label="Analytical plot mode">
           <button type="button" class="bt-lab-mode-btn" data-lab-scope-mode="balance" aria-pressed="true">Taste Balance</button>
@@ -236,8 +236,8 @@ export function createCoffeeLabScreen(actions: UiActions): ScreenController {
       <article class="bt-lab-bezel" aria-label="Roast-age peak enjoyment curve">
         <div class="bt-lab-bezel__head">
           <div class="bt-lab-bezel__titles">
-            <span class="bt-lab-kicker">INSTRUMENT 04 &middot; DEGASSING &amp; REST</span>
-            <h2 class="bt-lab-bezel__title">Roast-Age Peak Curve</h2>
+            <span class="bt-lab-kicker">FRESHNESS WINDOW</span>
+            <h2 class="bt-lab-bezel__title">How Rest Days Shape Your Cup</h2>
           </div>
           <span class="bt-lab-peak-readout bt-tnum" data-lab-peak-badge="1">Peak pending</span>
         </div>
@@ -247,8 +247,8 @@ export function createCoffeeLabScreen(actions: UiActions): ScreenController {
 
       <article class="bt-lab-card" aria-label="Per-coffee dial-in convergence sparklines">
         <div class="bt-lab-card__head">
-          <span class="bt-lab-kicker bt-lab-kicker--ink">INSTRUMENT 04B &middot; CONVERGENCE</span>
-          <h2>Try #1 &rarr; #N Dial-In Sparklines</h2>
+          <span class="bt-lab-kicker bt-lab-kicker--ink">DIAL-IN PROGRESS</span>
+          <h2>Try #1 &rarr; #N Cup Improvements</h2>
         </div>
         <div class="bt-lab-spark-list" data-lab-spark-list="1"></div>
       </article>
@@ -258,8 +258,8 @@ export function createCoffeeLabScreen(actions: UiActions): ScreenController {
       <article class="bt-lab-card" aria-label="Bayesian win-rate leaderboards">
         <div class="bt-lab-card__head bt-lab-card__head--split">
           <div>
-            <span class="bt-lab-kicker bt-lab-kicker--ink">INSTRUMENT 05A &middot; BAYESIAN RANKING</span>
-            <h2>Top Performers</h2>
+            <span class="bt-lab-kicker bt-lab-kicker--ink">YOUR TOP WINNERS</span>
+            <h2>Favorite Origins &amp; Brewers</h2>
           </div>
           <div class="bt-sliding-track" role="group" aria-label="Leaderboard dimension">
             <button type="button" class="bt-sliding-track__opt" data-lab-lb-tab="origins" aria-pressed="true">Origins</button>
@@ -273,8 +273,8 @@ export function createCoffeeLabScreen(actions: UiActions): ScreenController {
       <article class="bt-lab-card" aria-label="Café passport analytics">
         <div class="bt-lab-card__head bt-lab-card__head--split">
           <div>
-            <span class="bt-lab-kicker bt-lab-kicker--ink">INSTRUMENT 05B &middot; CAF&Eacute; LEDGER</span>
-            <h2>Caf&eacute; Passport</h2>
+            <span class="bt-lab-kicker bt-lab-kicker--ink">COFFEE SHOP PASSPORT</span>
+            <h2>Your Caf&eacute; Visits</h2>
           </div>
           <button type="button" class="bt-quiet-link" data-lab-open-shop="1">Open Shop &rarr;</button>
         </div>
@@ -630,8 +630,8 @@ export function createCoffeeLabScreen(actions: UiActions): ScreenController {
     });
 
     scopeTitleEl.textContent = isBalance
-      ? '2D Taste Balance Map'
-      : 'SCA & Liang Extraction Control Chart';
+      ? 'Your Sweet-Spot Balance'
+      : 'Strength & Extraction Map';
 
     const availableIds = isBalance
       ? balanceAndControl.balancePoints.map((p) => p.tastingId)

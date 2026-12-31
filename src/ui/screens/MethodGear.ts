@@ -23,7 +23,9 @@ import {
   type Pulse46Options,
   type WaterProfileKey,
 } from '../../core/index.ts';
+import { createCoffeeLearningDrawer } from '../components/CoffeeLearningDrawer.ts';
 import { createCoffeePickerDropdown } from '../components/CoffeePickerDropdown.ts';
+import { createCustomPourPulseEditor } from '../components/CustomPourPulseEditor.ts';
 import { createXBloomCockpit } from '../components/XBloomCockpit.ts';
 import { renderBrewMethodIcon, renderUiIcon } from '../icons/customIcons.ts';
 import type { KettleFillInfo, ScreenController, UiActions, UiViewModel } from '../types.ts';
@@ -35,6 +37,7 @@ import {
 import {
   buildRecipeCoaching,
   formatBrewDuration,
+  formatGrindTextureAnalogy,
   renderTechniquePourSparkline,
 } from '../utils/uiCraftHelpers.ts';
 import {
@@ -93,8 +96,18 @@ const FILTER_MEDIUM_OPTIONS: ReadonlyArray<{ id: FilterMedium | ''; label: strin
 ];
 
 const TECH_SHORT_NAMES: Record<BrewTechniqueId, string> = {
-  standard: 'Standard',
-  pulse: '4:6 Pulse',
+  standard: 'Balanced Classic',
+  hoffmann: 'Hoffmann 5-Pulse',
+  pulse: 'Kasuya 4:6',
+  hedrick_121: 'Hedrick 1-2-1',
+  rao_two_pour: 'Scott Rao 2-Pour',
+  osmotic_flow: 'Osmotic Flow',
+  april_50_50: 'Patrik Rolf 50/50',
+  gagne_zero_bypass: 'Gagné Zero-Bypass',
+  aeropress_inverted: 'Inverted Steep',
+  aeropress_prismo: 'Fellow Prismo',
+  espresso_turbo: '6-Bar Turbo Shot',
+  espresso_blooming: '30s Blooming Lever',
   flash: 'Flash Iced',
   iceafter: 'Iced After',
 };
@@ -228,20 +241,31 @@ export function createMethodGearScreen(
           </button>
         </div>
         <div data-gear-picker-slot="1"></div>
+        <div class="bt-bag-palette-strip kp-hidden" data-gear-bag-palette="1"></div>
 
         <div class="kp-panel bt-stack">
           <div class="bt-row bt-row--between">
             <h2>1. Brew Method</h2>
             <div class="bt-underline-index" style="width:auto;" role="group" aria-label="Filter brew methods">
-              <button type="button" class="bt-underline-index__tab" data-method-cat="all" aria-pressed="true" data-method-cat-all-label="1">All 15</button>
+              <button type="button" class="bt-underline-index__tab" data-method-cat="all" aria-pressed="true" data-method-cat-all-label="1">All 25</button>
               <button type="button" class="bt-underline-index__tab" data-method-cat="pourover" aria-pressed="false">Pour-over</button>
               <button type="button" class="bt-underline-index__tab" data-method-cat="hybrid_immersion" aria-pressed="false">Steep</button>
-              <button type="button" class="bt-underline-index__tab" data-method-cat="pressure_cold" aria-pressed="false">Pressure</button>
+              <button type="button" class="bt-underline-index__tab" data-method-cat="pressure_cold" aria-pressed="false">Espresso</button>
             </div>
           </div>
           <div class="bt-method-grid" data-method-grid="1"></div>
+          <div id="bt-shape-shifter-paper" class="bt-shape-paper-card kp-hidden" data-shape-paper-card="1" role="region" aria-label="Cone vs Flat Wave paper geometry">
+            <div class="bt-shape-paper-card__head">
+              <strong data-shape-paper-title="1">Filter Paper Geometry</strong>
+              <span class="kp-hint">Shifts brightness vs. round sweetness</span>
+            </div>
+            <div class="bt-sliding-track bt-sliding-track--full" role="group" aria-label="Choose Cone or Flat Wave paper">
+              <button type="button" class="bt-sliding-track__opt" data-shape-paper="paper_cone" aria-pressed="false">Cone Paper (Bright &amp; Floral)</button>
+              <button type="button" class="bt-sliding-track__opt" data-shape-paper="paper_flat" aria-pressed="false">Flat Wave (Round &amp; Sweet)</button>
+            </div>
+          </div>
           <button type="button" class="bt-btn bt-btn--mist bt-btn--compact kp-hidden" data-toggle-all-methods="1" aria-expanded="false">
-            <span data-all-methods-label="1">Show all 15 brewers</span>
+            <span data-all-methods-label="1">Show all 25 brewers</span>
             ${renderUiIcon('chevronDown', { size: 15 })}
           </button>
           <div class="kp-hidden" data-legacy-philips="1"></div>
@@ -251,10 +275,10 @@ export function createMethodGearScreen(
 
         <div class="kp-panel bt-stack">
           <div class="bt-row bt-row--between">
-            <h2>2. Pour Technique</h2>
-            <span class="kp-hint">4 extraction styles</span>
+            <h2>2. Recipe Style</h2>
+            <span class="kp-hint bt-tnum" data-tech-count-label="1">Champion styles</span>
           </div>
-          <div class="bt-tech-rocker" role="group" aria-label="Pour technique" data-technique-stations="1"></div>
+          <div class="bt-tech-rocker" role="group" aria-label="World-champion recipe style" data-technique-stations="1"></div>
           <p class="bt-tech-summary-line" data-tech-summary="1"></p>
           <div class="kp-hidden" data-pulse46-panel="1"></div>
           <div class="kp-hidden" data-ice-panel="1"></div>
@@ -312,6 +336,9 @@ export function createMethodGearScreen(
             </div>
           </div>
         </div>
+
+        <div data-custom-pulse-slot="1"></div>
+        <div data-gear-learning-slot="1"></div>
 
         <div class="bt-stack bt-stack--sm kp-hidden" data-science-wrap="1">
           <button type="button" class="bt-science-summary-toggle" data-science-drawer-toggle="1" aria-expanded="false">
@@ -371,18 +398,21 @@ export function createMethodGearScreen(
       <aside class="bt-gear-sticky-col" aria-label="Live tailored recipe and grinder deck">
         <div class="bt-hardware-deck">
           <div class="bt-hardware-deck__head">
+            <div class="bt-hardware-deck__top">
+              <span class="bt-hardware-deck__grinder-name" data-active-grinder-name="1">Calibrated grinder</span>
+              <button type="button" class="bt-btn bt-btn--compact bt-btn--clay" data-toggle-grinder-sheet="1" aria-expanded="false">
+                <span data-grinder-toggle-label="1">Grinder</span>
+                ${renderUiIcon('chevronDown', { size: 15 })}
+              </button>
+            </div>
             <div class="bt-hardware-deck__dial-row">
               <div class="bt-rotary-dial" data-rotary-dial="1">${renderRotaryGrinderDialSvg(600)}</div>
-              <div style="min-width:0;display:flex;flex-direction:column;gap:2px;">
-                <span class="bt-hardware-deck__grinder-name" data-active-grinder-name="1">Calibrated grinder</span>
+              <div class="bt-hardware-deck__readout">
                 <span class="bt-hardware-deck__grinder-val" data-active-grinder-setting="1">Medium</span>
+                <span class="bt-hardware-deck__analogy" data-active-grinder-analogy="1">Medium-fine, like table salt</span>
                 <span class="kp-hint bt-tnum kp-hidden" style="color:var(--ink-on-forest-muted);font-size:0.75rem;" data-gear-omni-badge="1"></span>
               </div>
             </div>
-            <button type="button" class="bt-btn bt-btn--compact bt-btn--clay" data-toggle-grinder-sheet="1" aria-expanded="false">
-              <span data-grinder-toggle-label="1">Grinder</span>
-              ${renderUiIcon('chevronDown', { size: 15 })}
-            </button>
           </div>
 
           <div class="bt-grinder-sheet kp-hidden" data-grinder-sheet="1">
@@ -423,11 +453,23 @@ export function createMethodGearScreen(
   const xbloomCockpitSlot = root.querySelector('[data-xbloom-cockpit-slot]') as HTMLElement;
   xbloomCockpitSlot.appendChild(xbloomCockpit.element);
 
+  const customPulseEditor = createCustomPourPulseEditor(actions);
+  const customPulseSlot = root.querySelector('[data-custom-pulse-slot]') as HTMLElement;
+  customPulseSlot.appendChild(customPulseEditor.element);
+
+  const learningDrawer = createCoffeeLearningDrawer({ idPrefix: 'gear' });
+  const learningSlot = root.querySelector('[data-gear-learning-slot]') as HTMLElement;
+  learningSlot.appendChild(learningDrawer.element);
+
+  const bagPaletteEl = root.querySelector('[data-gear-bag-palette]') as HTMLElement;
   const methodGridEl = root.querySelector('[data-method-grid]') as HTMLElement;
+  const shapePaperCardEl = root.querySelector('[data-shape-paper-card]') as HTMLElement;
+  const shapePaperTitleEl = root.querySelector('[data-shape-paper-title]') as HTMLElement;
   const methodCatAllLabelEl = root.querySelector('[data-method-cat-all-label]') as HTMLElement;
   const toggleAllMethodsBtn = root.querySelector('[data-toggle-all-methods]') as HTMLButtonElement;
   const allMethodsLabelEl = root.querySelector('[data-all-methods-label]') as HTMLElement;
   const legacyPhilipsEl = root.querySelector('[data-legacy-philips]') as HTMLElement;
+  const techCountLabelEl = root.querySelector('[data-tech-count-label]') as HTMLElement;
   const techStationsEl = root.querySelector('[data-technique-stations]') as HTMLElement;
   const techSummaryEl = root.querySelector('[data-tech-summary]') as HTMLElement;
   const pulse46PanelEl = root.querySelector('[data-pulse46-panel]') as HTMLElement;
@@ -436,6 +478,7 @@ export function createMethodGearScreen(
   const rotaryDialEl = root.querySelector('[data-rotary-dial]') as HTMLElement;
   const grinderNameEl = root.querySelector('[data-active-grinder-name]') as HTMLElement;
   const grinderSettingEl = root.querySelector('[data-active-grinder-setting]') as HTMLElement;
+  const grinderAnalogyEl = root.querySelector('[data-active-grinder-analogy]') as HTMLElement;
   const gearOmniBadgeEl = root.querySelector('[data-gear-omni-badge]') as HTMLElement;
   const grinderToggleBtn = root.querySelector('[data-toggle-grinder-sheet]') as HTMLButtonElement;
   const grinderToggleLabel = root.querySelector('[data-grinder-toggle-label]') as HTMLElement;
@@ -492,18 +535,17 @@ export function createMethodGearScreen(
 
   const CORE_METHOD_IDS = new Set<string>([
     'v60',
-    'xbloom',
-    'chemex',
-    'kalita',
+    'origami',
+    'orea_v4',
     'aeropress',
-    'press',
     'espresso',
+    'xbloom',
   ]);
 
   const renderMethods = (vm: UiViewModel): void => {
     methodCatAllLabelEl.textContent = `All ${vm.brewMethods.length}`;
     const filtered = vm.brewMethods.filter((m) => matchesCategory(m.category, categoryFilter));
-    const canCollapse = categoryFilter === 'all' && filtered.length > 7;
+    const canCollapse = categoryFilter === 'all' && filtered.length > 6;
     const visible =
       canCollapse && !showAllMethods
         ? filtered.filter((m) => CORE_METHOD_IDS.has(String(m.id)) || m.id === vm.activeMethodId)
@@ -513,7 +555,7 @@ export function createMethodGearScreen(
     if (canCollapse) {
       toggleAllMethodsBtn.setAttribute('aria-expanded', showAllMethods ? 'true' : 'false');
       allMethodsLabelEl.textContent = showAllMethods
-        ? 'Show top brewers'
+        ? 'Show popular brewers'
         : `Show all ${filtered.length} brewers`;
     }
 
@@ -532,6 +574,21 @@ export function createMethodGearScreen(
       })
       .join('');
 
+    // 1-Tap Cone vs Flat Wave Paper switcher on shape-shifter drippers (Origami & Orea V4)
+    const isShapeShifter = vm.activeMethodId === 'origami' || vm.activeMethodId === 'orea_v4';
+    shapePaperCardEl.classList.toggle('kp-hidden', !isShapeShifter);
+    if (isShapeShifter) {
+      shapePaperTitleEl.textContent =
+        vm.activeMethodId === 'origami'
+          ? 'Origami Paper Shape'
+          : 'Orea V4 Filter Geometry';
+      const activePaper =
+        vm.activeFilterMedium ?? vm.activeRecipe?.effectiveFilterMedium ?? 'paper_flat';
+      shapePaperCardEl.querySelectorAll<HTMLElement>('[data-shape-paper]').forEach((btn) => {
+        btn.setAttribute('aria-pressed', btn.dataset.shapePaper === activePaper ? 'true' : 'false');
+      });
+    }
+
     const hasPhilips = (vm.ownedBrewers ?? []).includes('philips5500');
     if (hasPhilips) {
       legacyPhilipsEl.classList.remove('kp-hidden');
@@ -547,12 +604,21 @@ export function createMethodGearScreen(
   };
 
   const renderTechniques = (vm: UiViewModel): void => {
-    techStationsEl.innerHTML = vm.techniques
+    const activeMethod = vm.brewMethods.find((m) => m.id === vm.activeMethodId);
+    const compatible = vm.techniques.filter((t) => {
+      if (activeMethod?.supportsTechniques?.length) {
+        return activeMethod.supportsTechniques.includes(t.id);
+      }
+      return t.compatibleMethods.includes(vm.activeMethodId);
+    });
+    const list = compatible.length > 0 ? compatible : vm.techniques;
+    techCountLabelEl.textContent = `${list.length} ${list.length === 1 ? 'style' : 'champion styles'}`;
+
+    techStationsEl.innerHTML = list
       .map((t) => {
         const active = t.id === vm.activeTechniqueId;
-        const supported = t.compatibleMethods.includes(vm.activeMethodId);
         return `
-          <button type="button" class="bt-tech-rocker__key" data-select-technique="${t.id}" aria-pressed="${active ? 'true' : 'false'}" ${supported ? '' : 'disabled'}>
+          <button type="button" class="bt-tech-rocker__key" data-select-technique="${t.id}" aria-pressed="${active ? 'true' : 'false'}">
             <span class="bt-tech-rocker__svg">${renderTechniquePourSparkline(t.id)}</span>
             <span class="bt-tech-rocker__title">${escapeHtml(TECH_SHORT_NAMES[t.id] ?? t.name)}</span>
           </button>
@@ -560,7 +626,7 @@ export function createMethodGearScreen(
       })
       .join('');
 
-    const activeTech = vm.techniques.find((t) => t.id === vm.activeTechniqueId) ?? vm.techniques[0];
+    const activeTech = list.find((t) => t.id === vm.activeTechniqueId) ?? list[0];
     techSummaryEl.textContent = activeTech
       ? `${activeTech.name}: ${activeTech.description}`
       : '';
@@ -635,6 +701,9 @@ export function createMethodGearScreen(
         ? `${activeRecipe.grinderSettingLabel} · ${effectiveDisplayUm} ${umUnit}`
         : activeRecipe.grinderSettingLabel
       : 'Calibrated';
+    grinderAnalogyEl.textContent = activeRecipe
+      ? formatGrindTextureAnalogy(effectiveDisplayUm, activeRecipe.grindTextureAnalogy)
+      : 'Medium-fine, like table salt';
 
     const omni = vm.omniCalibration;
     const anchorD50 = omni?.d50Um;
@@ -896,8 +965,9 @@ export function createMethodGearScreen(
     if (document.activeElement !== directDoseInput) {
       directDoseInput.value = activeDoseG.toFixed(1);
     }
-    directWaterLabelEl.textContent =
-      vm.activeMethodId === 'espresso' ? 'Target Yield' : 'Brew Water';
+    const isEspressoMethod =
+      vm.activeMethodId === 'espresso' || vm.activeMethodId === 'flair_58';
+    directWaterLabelEl.textContent = isEspressoMethod ? 'Target Yield' : 'Brew Water';
     directWaterInput.min = String(bounds.minG);
     directWaterInput.max = String(bounds.maxG);
     if (document.activeElement !== directWaterInput) {
@@ -912,7 +982,7 @@ export function createMethodGearScreen(
       maxG: bounds.maxG,
       doseG: activeDoseG,
       ratio: activeRatio,
-      isEspresso: vm.activeMethodId === 'espresso',
+      isEspresso: isEspressoMethod,
       iceG: vm.activeRecipe?.iceG ?? 0,
     });
     waterReadoutEl.textContent = `${Math.round(vm.targetWaterG)} g`;
@@ -922,9 +992,26 @@ export function createMethodGearScreen(
       btn.setAttribute('aria-pressed', active ? 'true' : 'false');
     });
 
+    const pal = vm.activeBagPalette;
+    if (pal && vm.activeCoffeeId) {
+      bagPaletteEl.classList.remove('kp-hidden');
+      bagPaletteEl.style.backgroundColor = pal.cardSurfaceHex;
+      bagPaletteEl.style.color = pal.inkHex;
+      bagPaletteEl.style.boxShadow = `inset 0 0 0 1px ${pal.spineAccentHex}`;
+      bagPaletteEl.innerHTML = `
+        <span class="bt-bag-palette-strip__swatch" style="background-color:${escapeHtml(pal.spineAccentHex)};" aria-hidden="true"></span>
+        <strong class="bt-bag-palette-strip__label">${escapeHtml(pal.label)}</strong>
+        <span class="bt-bag-palette-strip__mood">${escapeHtml(pal.tastingMoodLine)}</span>
+      `;
+    } else {
+      bagPaletteEl.classList.add('kp-hidden');
+    }
+
     coffeePicker.update(vm.coffees, vm.tastings, vm.activeCoffeeId);
     renderMethods(vm);
     xbloomCockpit.update(vm);
+    customPulseEditor.update(vm);
+    learningDrawer.update(vm.learningCards);
     renderTechniques(vm);
     renderGrinders(vm);
     renderScienceControls(vm);
@@ -1091,6 +1178,12 @@ export function createMethodGearScreen(
       return;
     }
 
+    const shapePaperBtn = target.closest<HTMLElement>('[data-shape-paper]');
+    if (shapePaperBtn?.dataset.shapePaper) {
+      actions.onSelectFilterMedium?.(shapePaperBtn.dataset.shapePaper as FilterMedium);
+      return;
+    }
+
     const filterBtn = target.closest<HTMLElement>('[data-select-filter-medium]');
     if (filterBtn && filterBtn.dataset.selectFilterMedium !== undefined) {
       const val = filterBtn.dataset.selectFilterMedium;
@@ -1187,6 +1280,8 @@ export function createMethodGearScreen(
       if (dockPulseTimer !== null) clearTimeout(dockPulseTimer);
       coffeePicker.dispose();
       xbloomCockpit.dispose();
+      customPulseEditor.dispose();
+      learningDrawer.dispose();
       grinderSearchInput.removeEventListener('input', onGrinderSearch);
       directDoseInput.removeEventListener('input', onDirectDoseInput);
       directDoseInput.removeEventListener('blur', onDirectDoseBlur);

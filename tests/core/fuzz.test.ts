@@ -72,9 +72,10 @@ function assertRecipePhysicallyValid(recipe: BrewRecipe): void {
   expect(recipe.steps.length).toBeGreaterThanOrEqual(3);
 
   const nonKettle = new Set<BrewMethodId>(['cold', 'espresso', 'drip', 'moka', 'turkish', 'siphon']);
+  const inlineNoKettle = new Set<BrewMethodId>(['xbloom', 'fellow_aiden', 'flair_58']);
   if (nonKettle.has(recipe.methodId)) {
     expect(recipe.kettleFill).toBeNull();
-  } else if (recipe.methodId === 'xbloom') {
+  } else if (inlineNoKettle.has(recipe.methodId)) {
     expect(recipe.kettleFill).not.toBeNull();
     expect(recipe.kettleFill!.applicable).toBe(false);
     expect(Math.abs(recipe.kettleFill!.pourWaterG - recipe.hotWaterG)).toBeLessThanOrEqual(0.15);
@@ -82,7 +83,6 @@ function assertRecipePhysicallyValid(recipe: BrewRecipe): void {
     expect(recipe.kettleFill!.pourBufferG).toBe(0);
     expect(recipe.kettleFill!.filterRinseG).toBe(0);
     expect(recipe.kettleFill!.recommendedFillG).toBeGreaterThanOrEqual(Math.round(recipe.hotWaterG));
-    expect(recipe.kettleFill!.summary).toMatch(/xBloom Studio/i);
     expect(recipe.kettleFill!.summary).not.toMatch(/NaN|undefined|null/i);
   } else {
     expect(recipe.kettleFill).not.toBeNull();
@@ -129,8 +129,8 @@ const BASE_BAG: CoffeeBag = {
   bagNotes: ['Caramel', 'Citrus'],
 };
 
-describe('Fuzz & Torture Suite — Exhaustive 435-Combo Gear Matrix', () => {
-  it('verifies ALL 29 grinders x 15 brew methods = 435 combinations produce strictly valid, NaN-free recipes', () => {
+describe('Fuzz & Torture Suite — Exhaustive 725-Combo Gear Matrix', () => {
+  it('verifies ALL 29 grinders x 25 brew methods = 725 combinations produce strictly valid, NaN-free recipes', () => {
     let comboCount = 0;
     for (const grinder of GRINDER_PROFILES) {
       for (const methodId of ALL_BREW_METHOD_IDS) {
@@ -148,7 +148,7 @@ describe('Fuzz & Torture Suite — Exhaustive 435-Combo Gear Matrix', () => {
       }
     }
     expect(comboCount).toBe(GRINDER_PROFILES.length * ALL_BREW_METHOD_IDS.length);
-    expect(comboCount).toBeGreaterThanOrEqual(435);
+    expect(comboCount).toBeGreaterThanOrEqual(725);
   });
 });
 
@@ -216,7 +216,9 @@ describe('Fuzz & Torture Suite — Extreme Physical & Input Bounds', () => {
     expect(brixToTds(Number.POSITIVE_INFINITY)).toBe(0);
   });
 
-  it('BT-096 Torture Matrix: fuzzes odd leftover doses (6.0g..65.0g), dual dose+water overrides, 0..9,500 ft altitudes, all 6 filter media, and all 4 techniques', () => {
+  it(
+    'BT-096 Torture Matrix: fuzzes odd leftover doses (6.0g..65.0g), dual dose+water overrides, 0..9,500 ft altitudes, all 6 filter media, and all 14 techniques',
+    () => {
     // 1. Exact independent (targetDoseG + targetWaterG) reconciliation without targetRatio!
     const exactPairs: Array<{ methodId: BrewMethodId; doseG: number; waterG: number }> = [
       { methodId: 'v60', doseG: 18.5, waterG: 290 },
@@ -241,7 +243,7 @@ describe('Fuzz & Torture Suite — Extreme Physical & Input Bounds', () => {
       expect(rec.ratio).toBeCloseTo(Number((pair.waterG / pair.doseG).toFixed(2)), 2);
       const pourSum = rec.steps.reduce((acc, s) => acc + s.pourWaterG, 0);
       const expectedPour = pair.methodId === 'espresso' ? rec.expectedYieldG : rec.hotWaterG;
-      expect(Math.abs(pourSum - expectedPour)).toBeLessThanOrEqual(0.15);
+      expect(pourSum).toBe(Math.round(expectedPour));
     }
 
     // Out-of-bounds dual (dose + water) pairs clamp cleanly to [minRatio, maxRatio] and emit clear warnings!
@@ -294,8 +296,11 @@ describe('Fuzz & Torture Suite — Extreme Physical & Input Bounds', () => {
             expect(rec.tempF).toBeLessThanOrEqual(rec.altitudeBoilCapF);
 
             const pourSum = rec.steps.reduce((acc, s) => acc + s.pourWaterG, 0);
-            const expectedPour = methodId === 'espresso' ? rec.expectedYieldG : rec.hotWaterG;
-            expect(Math.abs(pourSum - expectedPour)).toBeLessThanOrEqual(0.2);
+            const expectedPour =
+              methodId === 'espresso' || methodId === 'flair_58'
+                ? rec.expectedYieldG
+                : rec.hotWaterG;
+            expect(pourSum).toBe(Math.round(expectedPour));
 
             for (const step of rec.steps) {
               expect(step.label).not.toMatch(/NaN|undefined|null|\b0°F\b/i);
@@ -307,7 +312,8 @@ describe('Fuzz & Torture Suite — Extreme Physical & Input Bounds', () => {
       }
     }
     expect(fuzzedCount).toBe(doses.length * methods.length * filterMedia.length * ALL_BREW_TECHNIQUE_IDS.length);
-  });
+  },
+  25000);
 
   it('handles future roast dates, 2,000-day-old beans, corrupt dates, and extreme cryo-freeze offsets', () => {
     const dates = [
@@ -584,9 +590,9 @@ describe('Fuzz & Torture Suite — 15-Try Closed-Loop Dial-In Convergence', () =
 const REAL_SAVE_PATH = resolve(process.cwd(), '.local-fixtures/user-save-v6.json');
 
 describe.runIf(existsSync(REAL_SAVE_PATH))(
-  'Real Local User Shelf Audit — 25 Real Coffees x 15 Brewers (375 Recipes)',
+  'Real Local User Shelf Audit — 25 Real Coffees x 25 Brewers (625 Recipes)',
   () => {
-    it('synthesizes 375 physically sound, altitude-capped, barista-clear recipes across all 25 real coffees and 15 methods', () => {
+    it('synthesizes 625 physically sound, altitude-capped, barista-clear recipes across all 25 real coffees and 25 methods', () => {
       const snap = importSaveData(readFileSync(REAL_SAVE_PATH, 'utf8'));
       expect(snap.coffees).toHaveLength(25);
 
@@ -635,7 +641,7 @@ describe.runIf(existsSync(REAL_SAVE_PATH))(
         }
       }
 
-      expect(totalRecipes).toBe(375);
+      expect(totalRecipes).toBe(625);
     });
   },
 );

@@ -33,6 +33,10 @@ import type {
   XBloomReadoutTelemetry,
 } from '../sceneTypes.ts';
 import { createXBloomStudioVessel } from './xbloomVessel.ts';
+import {
+  createModernSpecialtyVessel,
+  isModernSpecialtyMethod,
+} from './modernSpecialtyVessels.ts';
 
 export interface VesselUpdateParams {
   readonly timeSec: number;
@@ -128,7 +132,7 @@ function computeCoffeeBedColor(
  * Dual WGSL + GLSL `@pixi/3d` `ShaderBit` generating living swirling tiger-stripe hazelnut
  * & dark-mahogany espresso crema marbling inside the rising demitasse meniscus!
  */
-const espressoTigerCremaBit: ShaderBit = {
+export const espressoTigerCremaBit: ShaderBit = {
   name: 'beantelligenceEspressoTigerCrema',
   bindings: {
     material: {
@@ -801,7 +805,10 @@ function buildV60(): VesselRig {
     update(p) {
       updateStandardSlurryAndLiquid(slurry, slurryMesh, slurryMat, 0.62, 0.22, 0.8, 0.65, liquidMesh, liquidMat, p);
     },
-    dispose: () => bag.dispose(),
+    dispose: () => {
+      root.removeFromParent();
+      bag.dispose();
+    },
   };
 }
 
@@ -937,7 +944,10 @@ function buildKalita(): VesselRig {
     update(p) {
       updateStandardSlurryAndLiquid(slurry, slurryMesh, slurryMat, 0.48, 0.22, 0.84, 0.4, liquidMesh, liquidMat, p);
     },
-    dispose: () => bag.dispose(),
+    dispose: () => {
+      root.removeFromParent();
+      bag.dispose();
+    },
   };
 }
 
@@ -1122,7 +1132,10 @@ function buildChemex(): VesselRig {
     update(p) {
       updateStandardSlurryAndLiquid(slurry, slurryMesh, slurryMat, 1.8, 0.22, 0.8, 0.65, liquidMesh, liquidMat, p);
     },
-    dispose: () => bag.dispose(),
+    dispose: () => {
+      root.removeFromParent();
+      bag.dispose();
+    },
   };
 }
 
@@ -1307,7 +1320,10 @@ function buildSwitch(): VesselRig {
         p,
       );
     },
-    dispose: () => bag.dispose(),
+    dispose: () => {
+      root.removeFromParent();
+      bag.dispose();
+    },
   };
 }
 
@@ -1524,7 +1540,10 @@ function buildClever(): VesselRig {
       lidPivot.rotation.z += (targetAngle - lidPivot.rotation.z) * 0.12;
       updateStandardSlurryAndLiquid(slurry, slurryMesh, slurryMat, 0.68, 0.26, 0.82, 0.52, liquidMesh, liquidMat, p);
     },
-    dispose: () => bag.dispose(),
+    dispose: () => {
+      root.removeFromParent();
+      bag.dispose();
+    },
   };
 }
 
@@ -1871,7 +1890,10 @@ function buildSiphon(): VesselRig {
         p,
       );
     },
-    dispose: () => bag.dispose(),
+    dispose: () => {
+      root.removeFromParent();
+      bag.dispose();
+    },
   };
 }
 
@@ -2055,7 +2077,10 @@ function buildAeroPress(): VesselRig {
         true,
       );
     },
-    dispose: () => bag.dispose(),
+    dispose: () => {
+      root.removeFromParent();
+      bag.dispose();
+    },
   };
 }
 
@@ -2316,7 +2341,10 @@ function buildFrenchPress(): VesselRig {
       const crustY = Math.min(1.22, plungerGroup.position.y - 0.04);
       updateStandardSlurryAndLiquid(slurry, slurryMesh, slurryMat, crustY, 0.08, 0.96, 0, liquidMesh, liquidMat, p);
     },
-    dispose: () => bag.dispose(),
+    dispose: () => {
+      root.removeFromParent();
+      bag.dispose();
+    },
   };
 }
 
@@ -2584,7 +2612,10 @@ function buildMoka(): VesselRig {
         p.phase !== 'idle' && p.phase !== 'prep' && p.waterLevel01 > 0.005;
       brewMesh.scale.set(1, Math.max(0.05, Math.min(1, p.waterLevel01)), 1);
     },
-    dispose: () => bag.dispose(),
+    dispose: () => {
+      root.removeFromParent();
+      bag.dispose();
+    },
   };
 }
 
@@ -2722,7 +2753,10 @@ function buildTurkish(): VesselRig {
         });
       }
     },
-    dispose: () => bag.dispose(),
+    dispose: () => {
+      root.removeFromParent();
+      bag.dispose();
+    },
   };
 }
 
@@ -2905,7 +2939,10 @@ function buildPhin(): VesselRig {
         true,
       );
     },
-    dispose: () => bag.dispose(),
+    dispose: () => {
+      root.removeFromParent();
+      bag.dispose();
+    },
   };
 }
 
@@ -3402,7 +3439,10 @@ function buildEspresso(): VesselRig {
         });
       }
     },
-    dispose: () => bag.dispose(),
+    dispose: () => {
+      root.removeFromParent();
+      bag.dispose();
+    },
   };
 }
 
@@ -3607,7 +3647,10 @@ function buildDrip(): VesselRig {
         liquidMat.emissive.strength = 0.32 * (1 - Math.min(1, p.progress01) * 0.5);
       }
     },
-    dispose: () => bag.dispose(),
+    dispose: () => {
+      root.removeFromParent();
+      bag.dispose();
+    },
   };
 }
 
@@ -3845,15 +3888,21 @@ function buildColdBrew(): VesselRig {
         }
       }
     },
-    dispose: () => bag.dispose(),
+    dispose: () => {
+      root.removeFromParent();
+      bag.dispose();
+    },
   };
 }
 
 /**
- * Factory creating the sculpted custom 3D vessel rig for any of the 15 canonical
- * `BrewMethodId` values (including the live 15th brewer `'xbloom'` Studio tower).
+ * Factory creating the sculpted custom 3D vessel rig for any of the 25 canonical
+ * `BrewMethodId` values (14 classic + live `'xbloom'` + 10 modern specialty brewers).
  */
 export function createVesselRig(methodId: BrewMethodId): VesselRig {
+  if (isModernSpecialtyMethod(methodId)) {
+    return createModernSpecialtyVessel(methodId, espressoTigerCremaBit);
+  }
   switch (methodId) {
     case 'xbloom':
       return createXBloomStudioVessel();

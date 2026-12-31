@@ -90,8 +90,8 @@ export function createLabBaristaToolsPanel(actions: UiActions): LabSubPanelContr
       <div class="bt-lab-bezel">
         <div class="bt-lab-bezel__head">
           <div class="bt-lab-bezel__titles">
-            <span class="bt-lab-kicker">TOOL 01 &middot; OPTICAL PARTICLE RULER</span>
-            <h2 class="bt-lab-bezel__title">DiFluid Omni PSD Bench</h2>
+            <span class="bt-lab-kicker">GRIND SIZE CALIBRATOR</span>
+            <h2 class="bt-lab-bezel__title">Calibrate Your Grinder (DiFluid Omni)</h2>
           </div>
           <span class="bt-lab-peak-readout bt-tnum" data-t1-grade="1">Balanced</span>
         </div>
@@ -145,8 +145,8 @@ export function createLabBaristaToolsPanel(actions: UiActions): LabSubPanelContr
       <div class="bt-lab-bezel">
         <div class="bt-lab-bezel__head">
           <div class="bt-lab-bezel__titles">
-            <span class="bt-lab-kicker">TOOL 02 &middot; SMRKE DEGASSING &amp; ARRHENIUS CRYO</span>
-            <h2 class="bt-lab-bezel__title">CO<sub>2</sub> Rest &amp; Freezer Planner</h2>
+            <span class="bt-lab-kicker">FRESHNESS WINDOW &amp; FREEZER PLANNER</span>
+            <h2 class="bt-lab-bezel__title">When Is This Bag at Peak Flavor?</h2>
           </div>
           <div class="bt-lab-mode-switch" role="group" aria-label="Brew style">
             <button type="button" class="bt-lab-mode-btn" data-t2-style="filter" aria-pressed="true">Filter</button>
@@ -225,8 +225,8 @@ export function createLabBaristaToolsPanel(actions: UiActions): LabSubPanelContr
       <div class="bt-lab-bezel">
         <div class="bt-lab-bezel__head">
           <div class="bt-lab-bezel__titles">
-            <span class="bt-lab-kicker">TOOL 03 &middot; RAYLEIGH-PLATEAU STREAM PACER</span>
-            <h2 class="bt-lab-bezel__title">Gooseneck g/s Flow Pacer</h2>
+            <span class="bt-lab-kicker">POUR SPEED TRAINER &middot; STEADY STREAM</span>
+            <h2 class="bt-lab-bezel__title">Practice Your Steady Pour</h2>
           </div>
           <span class="bt-lab-peak-readout bt-tnum" data-t3-pace="1">Ready</span>
         </div>

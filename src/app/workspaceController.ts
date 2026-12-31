@@ -278,6 +278,7 @@ function parseSessionMetaFromExtra(extraKeys: Record<string, string | null>): Pe
       activeMethodId?: BrewMethodId;
       activeTechniqueId?: BrewTechniqueId;
       activeGrinderId?: string;
+      lastStandaloneGrinderId?: string;
       activeFilterMedium?: ActiveFilterMedium | null;
       targetWaterG?: number;
       manualRatio?: number | null;
@@ -293,10 +294,16 @@ function parseSessionMetaFromExtra(extraKeys: Record<string, string | null>): Pe
       out.activeMethodId = rec.activeMethodId as BrewMethodId;
     }
     if (typeof rec.activeTechniqueId === "string" && validTechniques.has(rec.activeTechniqueId)) {
-      out.activeTechniqueId = rec.activeTechniqueId as BrewTechniqueId;
+      const candidateTech = rec.activeTechniqueId as BrewTechniqueId;
+      const spec = out.activeMethodId ? BREW_METHODS[out.activeMethodId] : undefined;
+      out.activeTechniqueId =
+        spec && !spec.supportsTechniques.includes(candidateTech) ? "standard" : candidateTech;
     }
     if (typeof rec.activeGrinderId === "string" && rec.activeGrinderId.trim()) {
       out.activeGrinderId = rec.activeGrinderId;
+    }
+    if (typeof rec.lastStandaloneGrinderId === "string" && rec.lastStandaloneGrinderId.trim()) {
+      out.lastStandaloneGrinderId = rec.lastStandaloneGrinderId;
     }
     if (typeof rec.activeFilterMedium === "string" || rec.activeFilterMedium === null) {
       out.activeFilterMedium = rec.activeFilterMedium as ActiveFilterMedium | null;

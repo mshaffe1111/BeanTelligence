@@ -9,7 +9,11 @@
  * Pure TypeScript — zero DOM, zero UI, zero PixiJS imports.
  */
 
-import type { CoffeeBag } from '../contracts';
+import type {
+  BagFlavorPalette,
+  BagFlavorPaletteId,
+  CoffeeBag,
+} from '../contracts';
 
 export const ALL_BOTANICAL_FLAVOR_FAMILIES = [
   'floral',
@@ -416,4 +420,105 @@ export function classifyCoffeeFlavorFamily(
   }
 
   return BOTANICAL_FLAVOR_META[bestFamily];
+}
+
+/**
+ * Editorial 60-30-10 specialty roaster bag-card color palettes (inspired by DAK, Onyx,
+ * La Cabra, and April tactile cardstock packaging — warm sunlit paper surfaces, cohesive
+ * botanical spine accents, deep readable espresso ink, and zero neon/purple clashing).
+ */
+export const BAG_FLAVOR_PALETTES: Record<BagFlavorPaletteId, BagFlavorPalette> = {
+  berry_rose: {
+    familyId: 'berry_rose',
+    paletteId: 'berry_rose',
+    label: 'Berry & Hibiscus Rose',
+    cardSurfaceHex: '#FDF4F5',
+    spineAccentHex: '#B8335A',
+    inkHex: '#2B161D',
+    foilBadgeHex: '#FCE3E9',
+    tastingMoodLine: 'Jammy berry brightness with lively floral sparkle',
+  },
+  citrus_apricot: {
+    familyId: 'citrus_apricot',
+    paletteId: 'citrus_apricot',
+    label: 'Citrus & Sunlit Apricot',
+    cardSurfaceHex: '#FEF7EE',
+    spineAccentHex: '#D86327',
+    inkHex: '#2C1B11',
+    foilBadgeHex: '#FDE8D3',
+    tastingMoodLine: 'Zesty orchard citrus balanced by honeyed apricot sweetness',
+  },
+  floral_sage: {
+    familyId: 'floral_sage',
+    paletteId: 'floral_sage',
+    label: 'Jasmine & Botanical Tea',
+    cardSurfaceHex: '#F4F9F5',
+    spineAccentHex: '#1F7A5C',
+    inkHex: '#152821',
+    foilBadgeHex: '#DCF0E7',
+    tastingMoodLine: 'Silky tea-like clarity with fragrant blossom lift',
+  },
+  cacao_hazelnut: {
+    familyId: 'cacao_hazelnut',
+    paletteId: 'cacao_hazelnut',
+    label: 'Cacao & Toasted Hazelnut',
+    cardSurfaceHex: '#FAF5EE',
+    spineAccentHex: '#6E4730',
+    inkHex: '#261A13',
+    foilBadgeHex: '#EFE2D2',
+    tastingMoodLine: 'Cozy chocolate praline depth with velvety caramel finish',
+  },
+  spiced_terracotta: {
+    familyId: 'spiced_terracotta',
+    paletteId: 'spiced_terracotta',
+    label: 'Warm Spice & Terracotta Wine',
+    cardSurfaceHex: '#FCF4F0',
+    spineAccentHex: '#9A3B2E',
+    inkHex: '#2A1714',
+    foilBadgeHex: '#F7DFD8',
+    tastingMoodLine: 'Aromatic cardamom spice and plush fermented fruit warmth',
+  },
+  tropical_coral: {
+    familyId: 'tropical_coral',
+    paletteId: 'tropical_coral',
+    label: 'Tropical Nectar & Coral Peach',
+    cardSurfaceHex: '#FFF5F1',
+    spineAccentHex: '#D95B48',
+    inkHex: '#2B1815',
+    foilBadgeHex: '#FDE2DC',
+    tastingMoodLine: 'Juicy mango, ripe white peach, and lush cane-sugar body',
+  },
+};
+
+const BOTANICAL_TO_PALETTE_ID: Record<BotanicalFlavorFamily, BagFlavorPaletteId> = {
+  berry: 'berry_rose',
+  citrus: 'citrus_apricot',
+  floral: 'floral_sage',
+  herbal: 'floral_sage',
+  chocolate: 'cacao_hazelnut',
+  boozy: 'spiced_terracotta',
+  stonefruit: 'tropical_coral',
+};
+
+/**
+ * Classify any CoffeeBag (even partial or uncupped bags) into a cohesive 60-30-10
+ * DAK/Onyx-inspired `BagFlavorPalette` for `#/gear`, `#/shelf`, and `#/entry`.
+ */
+export function classifyBagFlavorPalette(
+  bag?: Partial<CoffeeBag> | null,
+): BagFlavorPalette {
+  if (!bag) {
+    return BAG_FLAVOR_PALETTES.cacao_hazelnut;
+  }
+  const botanical = classifyCoffeeFlavorFamily({
+    name: bag.name ?? '',
+    bagNotes: bag.bagNotes ?? [],
+    bagNotesRaw: bag.bagNotesRaw,
+    process: bag.process ?? 'unknown',
+    roastLevel: bag.roastLevel ?? 'unknown',
+    origin: bag.origin ?? '',
+    varietal: bag.varietal,
+  });
+  const paletteId = BOTANICAL_TO_PALETTE_ID[botanical.family];
+  return BAG_FLAVOR_PALETTES[paletteId];
 }

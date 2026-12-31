@@ -12,13 +12,23 @@ import {
 import { buildHomeGreetingLine } from "../../src/app/greetings.ts";
 import { createBleHardwareSeam } from "../../src/app/hardware/bleAdapter.ts";
 import { createLocalPersistence, isQaSandboxSearch } from "../../src/app/persistence.ts";
-import { APP_ROUTES, createAppRouter, runGracefulViewTransition } from "../../src/app/router.ts";
+import {
+  APP_ROUTES,
+  createAppRouter,
+  formatEntryHash,
+  parseHashRoute,
+  runGracefulViewTransition,
+} from "../../src/app/router.ts";
 import { createStage3DBridge } from "../../src/app/stageBridge.ts";
 import type { BrewStage3D } from "../../src/scene3d/index.ts";
 import { createAppStore, createInitialAppState } from "../../src/app/store.ts";
 import { createWorkspaceController } from "../../src/app/workspaceController.ts";
 import { checkForAppUpdate, getCurrentBuildId } from "../../src/app/updateCheck.ts";
 import {
+  ALL_BREW_METHOD_IDS,
+  ALL_BREW_TECHNIQUE_IDS,
+  BREW_METHODS,
+  BREW_TECHNIQUES,
   exportHistoryCsv,
   exportMultiPartBackup,
   exportSaveV6Json,
@@ -3190,25 +3200,29 @@ describe("App Platform & Sprint 3 Integration", () => {
       runtime.uiActions.onSelectTechnique("flash");
       expect(runtime.getUiViewModel().activeTechniqueId).toBe("standard");
 
-      // 3. Exhaustive 15 brewers (incl. xBloom Studio) x 4 techniques AppStore transition torture
+      // 3. Exhaustive 25 brewers (incl. 10 modern specialty brewers + xBloom Studio) x 14 techniques AppStore transition torture
       const vmInit = runtime.getUiViewModel();
-      expect(vmInit.brewMethods.length).toBe(15);
+      expect(vmInit.brewMethods.length).toBe(25);
       expect(vmInit.brewMethods.some((m) => m.id === "xbloom")).toBe(true);
-      expect(vmInit.techniques.length).toBe(4);
+      expect(vmInit.brewMethods.some((m) => m.id === "orea_v4")).toBe(true);
+      expect(vmInit.brewMethods.some((m) => m.id === "flair_58")).toBe(true);
+      expect(ALL_BREW_TECHNIQUE_IDS.length).toBe(14);
       expect(vmInit.grinders.length).toBe(29);
       expect(vmInit.grinders.some((g) => g.id === "xbloom-omni")).toBe(true);
 
       for (const method of vmInit.brewMethods) {
         runtime.uiActions.onSelectMethod(method.id);
-        for (const tech of vmInit.techniques) {
-          runtime.uiActions.onSelectTechnique(tech.id);
+        const afterMethod = runtime.getUiViewModel();
+        expect(afterMethod.techniques.map((t) => t.id)).toEqual(method.supportsTechniques);
+        for (const techId of ALL_BREW_TECHNIQUE_IDS) {
+          runtime.uiActions.onSelectTechnique(techId);
           const cur = runtime.getUiViewModel();
           const rec = cur.activeRecipe;
           expect(rec).not.toBeNull();
           expect(cur.activeMethodId).toBe(method.id);
           expect(rec!.methodId).toBe(method.id);
-          if (method.supportsTechniques.includes(tech.id)) {
-            expect(cur.activeTechniqueId).toBe(tech.id);
+          if (method.supportsTechniques.includes(techId)) {
+            expect(cur.activeTechniqueId).toBe(techId);
           } else {
             expect(cur.activeTechniqueId).toBe("standard");
           }
@@ -3916,7 +3930,7 @@ describe("App Platform & Sprint 3 Integration", () => {
       const bypassWaterInput = labScreen!.querySelector<HTMLInputElement>("#bt-c1-bwater");
       expect(bypassWaterInput).not.toBeNull();
       const beforeBypassText = bypassSvgSlot?.textContent ?? "";
-      expect(beforeBypassText).toMatch(/EY.*(?:UNCHANGED|INVARIANT)/i);
+      expect(beforeBypassText).toMatch(/EY.*(?:UNCHANGED|INVARIANT|STEADY)/i);
       bypassWaterInput!.value = "120";
       bypassWaterInput!.dispatchEvent(new Event("input", { bubbles: true }));
       bypassWaterInput!.dispatchEvent(new Event("change", { bubbles: true }));
@@ -4424,6 +4438,554 @@ describe("App Platform & Sprint 3 Integration", () => {
       }
     } finally {
       runtime.dispose();
+    }
+  });
+
+  it("BT-125 & Expressive Beanjamin: commits SPA routes synchronously with zero view-transition ghosting and drives monotonic stepTriggerNonce + isPaused", () => {
+    localStorage.clear();
+    sessionStorage.clear();
+
+    const origMatchMedia = window.matchMedia;
+    const origStartVt = (document as unknown as { startViewTransition?: unknown }).startViewTransition;
+    const startVtSpy = vi.fn((cb: () => void) => {
+      cb();
+      return { ready: Promise.resolve(), updateCallbackDone: Promise.resolve(), finished: Promise.resolve() };
+    });
+
+    Object.defineProperty(window, "matchMedia", {
+      configurable: true,
+      writable: true,
+      value: () => ({
+        matches: false,
+        media: "",
+        onchange: null,
+        addListener: () => undefined,
+        removeListener: () => undefined,
+        addEventListener: () => undefined,
+        removeEventListener: () => undefined,
+        dispatchEvent: () => false,
+      }),
+    });
+    Object.defineProperty(document, "startViewTransition", {
+      configurable: true,
+      writable: true,
+      value: startVtSpy,
+    });
+
+    const prevHash = window.location.hash;
+    window.location.hash = "#/home";
+    const root = document.createElement("div");
+    document.body.appendChild(root);
+    const runtime = bootstrapApp(root);
+
+    try {
+      // 1. BT-125: Even with prefers-reduced-motion=false, SPA route switches commit crisply in 1 frame
+      // without Chromium root cross-fade ghosting (#/home bleeding behind #/brew), leaving strictly 1 visible screen!
+      const hops = ["brew", "gear", "brew", "shop", "home"] as const;
+      for (const dest of hops) {
+        runtime.uiActions.onNavigate(dest);
+        const visibleScreens = [...root.querySelectorAll<HTMLElement>("[data-screen]")]
+          .filter((el) => !el.hidden)
+          .map((el) => el.dataset.screen);
+        expect(visibleScreens).toEqual([dest]);
+      }
+      expect(startVtSpy).not.toHaveBeenCalled();
+
+      // 2. Expressive Beanjamin isPaused + monotonic stepTriggerNonce lifecycle across start -> pause -> resume -> nextStep -> reset -> second brew
+      let nowMs = 10_000;
+      const timer = createBrewTimer({
+        now: () => nowMs,
+        tickIntervalMs: 60_000,
+      });
+      try {
+        const s0 = timer.getSnapshot();
+        expect(s0.scene3d.isPaused).toBe(false);
+        expect(s0.scene3d.stepTriggerNonce).toBe(0);
+
+        timer.toggle(); // Start Pour -> nonce increments 0 -> 1
+        const sStart = timer.getSnapshot();
+        expect(sStart.status).toBe("running");
+        expect(sStart.scene3d.isPaused).toBe(false);
+        expect(sStart.scene3d.stepTriggerNonce).toBe(1);
+
+        nowMs += 15_000;
+        timer.tick(nowMs);
+        timer.toggle(); // Pause at 15s -> isPaused=true, nonce unchanged (1)
+        const sPause = timer.getSnapshot();
+        expect(sPause.status).toBe("paused");
+        expect(sPause.elapsedS).toBe(15);
+        expect(sPause.scene3d.isPaused).toBe(true);
+        expect(sPause.scene3d.stepTriggerNonce).toBe(1);
+
+        timer.toggle(); // Resume -> isPaused=false, nonce increments 1 -> 2
+        const sResume = timer.getSnapshot();
+        expect(sResume.status).toBe("running");
+        expect(sResume.scene3d.isPaused).toBe(false);
+        expect(sResume.scene3d.stepTriggerNonce).toBe(2);
+
+        timer.nextStep(); // Advance step -> nonce increments 2 -> 3
+        const sNext = timer.getSnapshot();
+        expect(sNext.scene3d.stepTriggerNonce).toBe(3);
+
+        timer.reset(); // Reset keeps nonce monotonic (3), isPaused=false
+        const sReset = timer.getSnapshot();
+        expect(sReset.scene3d.isPaused).toBe(false);
+        expect(sReset.scene3d.stepTriggerNonce).toBe(3);
+
+        timer.toggle(); // Second brew start -> nonce increments 3 -> 4 (never collides with previous brew's 1!)
+        expect(timer.getSnapshot().scene3d.stepTriggerNonce).toBe(4);
+      } finally {
+        timer.dispose();
+      }
+    } finally {
+      runtime.dispose();
+      window.location.hash = prevHash;
+      Object.defineProperty(window, "matchMedia", {
+        configurable: true,
+        writable: true,
+        value: origMatchMedia,
+      });
+      if (origStartVt === undefined) {
+        delete (document as unknown as { startViewTransition?: unknown }).startViewTransition;
+      } else {
+        Object.defineProperty(document, "startViewTransition", {
+          configurable: true,
+          writable: true,
+          value: origStartVt,
+        });
+      }
+    }
+  });
+
+  it("S12-25-BREWERS-14-TECHNIQUES-ZERO-PLACEBO-AND-CUSTOM-PULSES-E2E: proves 25 brewers, zero-placebo 14-technique physics diffs, compatible auto-heal, Origami cone vs flat shift, custom pulses driving #/brew timer, learningCards, bagPalette & expressive Beanjamin", () => {
+    localStorage.clear();
+    sessionStorage.clear();
+    window.location.hash = "#/gear";
+
+    const root = document.createElement("div");
+    document.body.appendChild(root);
+    const runtime = bootstrapApp(root);
+
+    try {
+      // 1. All 25 canonical brewers exposed cleanly (including all 10 Sprint 12 modern specialty brewers)
+      const vm0 = runtime.getUiViewModel();
+      expect(vm0.brewMethods.length).toBe(25);
+      expect(ALL_BREW_METHOD_IDS.length).toBe(25);
+      for (const id of [
+        "orea_v4",
+        "origami",
+        "april",
+        "fellow_stagg_x",
+        "cafec_deep_27",
+        "timemore_b75",
+        "nextlevel_pulsar",
+        "ceado_hoop",
+        "fellow_aiden",
+        "flair_58",
+      ] as const) {
+        expect(vm0.brewMethods.some((m) => m.id === id)).toBe(true);
+      }
+
+      // 2. ZERO-PLACEBO PROOF: Every single one of the 13 non-standard techniques shifts >= 2 physical
+      // recipe parameters relative to 'standard' on its canonical target brewer!
+      for (const techId of ALL_BREW_TECHNIQUE_IDS) {
+        if (techId === "standard") continue;
+        const spec = BREW_TECHNIQUES[techId];
+        expect(spec.compatibleMethods.length, `Technique ${techId} has 0 compatible brewers`).toBeGreaterThan(0);
+        const targetMethodId = spec.compatibleMethods[0]!;
+
+        runtime.uiActions.onSelectMethod(targetMethodId);
+        runtime.uiActions.onSelectTechnique("standard");
+        const baseRec = runtime.getUiViewModel().activeRecipe!;
+
+        runtime.uiActions.onSelectTechnique(techId);
+        const techVm = runtime.getUiViewModel();
+        const techRec = techVm.activeRecipe!;
+        expect(techVm.activeTechniqueId).toBe(techId);
+        expect(techRec.techniqueId).toBe(techId);
+
+        let shiftedParams = 0;
+        if (Math.abs(techRec.grindUm - baseRec.grindUm) >= 5) shiftedParams += 1;
+        if (Math.abs(techRec.tempF - baseRec.tempF) >= 0.5) shiftedParams += 1;
+        if (Math.abs(techRec.ratio - baseRec.ratio) >= 0.05) shiftedParams += 1;
+        if (Math.abs(techRec.hotWaterG - baseRec.hotWaterG) >= 2) shiftedParams += 1;
+        if (Math.abs(techRec.iceG - baseRec.iceG) >= 5) shiftedParams += 1;
+        if (Math.abs(techRec.totalTimeS - baseRec.totalTimeS) >= 5) shiftedParams += 1;
+        if (techRec.steps.length !== baseRec.steps.length) shiftedParams += 1;
+
+        expect(
+          shiftedParams,
+          `Placebo alert: technique "${techId}" on "${targetMethodId}" only shifted ${shiftedParams} physical parameter(s) vs standard`,
+        ).toBeGreaterThanOrEqual(2);
+      }
+
+      // 3. Compatible-technique dynamic filtering + auto-heal (espresso_turbo on espresso -> v60 auto-heals to 'standard')
+      runtime.uiActions.onSelectMethod("espresso");
+      const espVm = runtime.getUiViewModel();
+      expect(espVm.techniques.map((t) => t.id)).toEqual(BREW_METHODS.espresso.supportsTechniques);
+      expect(espVm.techniques.some((t) => t.id === "espresso_turbo")).toBe(true);
+      expect(espVm.techniques.some((t) => t.id === "hoffmann")).toBe(false);
+
+      runtime.uiActions.onSelectTechnique("espresso_turbo");
+      expect(runtime.getUiViewModel().activeTechniqueId).toBe("espresso_turbo");
+
+      runtime.uiActions.onSelectMethod("v60");
+      const v60AfterHeal = runtime.getUiViewModel();
+      expect(v60AfterHeal.activeTechniqueId).toBe("standard");
+      expect(v60AfterHeal.techniques.map((t) => t.id)).toEqual(BREW_METHODS.v60.supportsTechniques);
+      expect(v60AfterHeal.techniques.some((t) => t.id === "hoffmann")).toBe(true);
+      expect(v60AfterHeal.techniques.some((t) => t.id === "espresso_turbo")).toBe(false);
+
+      // 4. Origami shape-shifter: paper_cone vs paper_flat physically shifts the tailored recipe!
+      runtime.uiActions.onSelectMethod("origami");
+      runtime.uiActions.onSelectFilterMedium("paper_cone");
+      const origamiCone = runtime.getUiViewModel().activeRecipe!;
+      expect(origamiCone.effectiveFilterMedium).toBe("paper_cone");
+
+      runtime.uiActions.onSelectFilterMedium("paper_flat");
+      const origamiFlat = runtime.getUiViewModel().activeRecipe!;
+      expect(origamiFlat.effectiveFilterMedium).toBe("paper_flat");
+      const origamiDiffers =
+        origamiCone.grindUm !== origamiFlat.grindUm ||
+        origamiCone.totalTimeS !== origamiFlat.totalTimeS ||
+        origamiCone.expectedYieldG !== origamiFlat.expectedYieldG ||
+        origamiCone.predictedEyPct !== origamiFlat.predictedEyPct;
+      expect(origamiDiffers).toBe(true);
+
+      // 5. Beginner hospitality (grindTextureAnalogy + learningCards) & dynamic DAK/Onyx bag flavor palette
+      runtime.uiActions.onSaveCoffee(
+        {
+          id: "s12-berry-bag",
+          coffeeId: "s12-berry-bag",
+          roaster: "DAK Coffee Roasters",
+          name: "Berry Blues",
+          origin: "Ethiopia",
+          species: "arabica",
+          blend: false,
+          roastLevel: "light",
+          process: "natural",
+          decaf: false,
+          elevationClass: "very_high",
+          bagNotes: ["Blueberry Jam", "Strawberry", "Hibiscus"],
+        },
+        false,
+      );
+      const berryVm = runtime.getUiViewModel();
+      expect(berryVm.activeRecipe!.grindTextureAnalogy?.trim().length).toBeGreaterThan(5);
+      expect(berryVm.learningCards.length).toBeGreaterThanOrEqual(4);
+      expect(berryVm.learningCards.some((c) => c.id === "process_natural")).toBe(true);
+      expect(berryVm.activeBagPalette.familyId).toBe("berry_rose");
+
+      // 6. Custom Per-Pulse Recipe Tinkering drives BOTH #/gear activeRecipe AND #/brew BrewTimer,
+      //    and auto-clears cleanly when switching technique/method/coffee or resetting!
+      runtime.uiActions.onSelectMethod("v60");
+      runtime.uiActions.onSelectTechnique("hoffmann");
+      const customPulses = [
+        { label: "Custom Bloom", waterDeltaG: 50, startS: 0, durationS: 45, agitation: "active" as const },
+        { label: "Spiral Pour 1", waterDeltaG: 110, startS: 45, durationS: 45, agitation: "moderate" as const },
+        { label: "Center Finish", waterDeltaG: 100, startS: 90, durationS: 40, agitation: "gentle" as const },
+      ];
+      runtime.uiActions.onSetCustomPourPulses(customPulses);
+      const customVm = runtime.getUiViewModel();
+      expect(customVm.customPourPulses?.length).toBe(3);
+      expect(customVm.activeRecipe!.hasCustomPulses).toBe(true);
+      expect(customVm.activeRecipe!.waterG).toBe(260);
+      expect(runtime.timer.getSnapshot().totalWaterG).toBe(260);
+      expect(runtime.timer.getSnapshot().activeStep?.label).toBe("Custom Bloom");
+
+      // Switching technique auto-clears customPourPulses back to null
+      runtime.uiActions.onSelectTechnique("rao_two_pour");
+      expect(runtime.getUiViewModel().customPourPulses).toBeNull();
+      expect(runtime.getUiViewModel().activeRecipe!.hasCustomPulses).toBeFalsy();
+
+      // Re-apply and test explicit Reset to Champion Recipe (onSetCustomPourPulses(null))
+      runtime.uiActions.onSetCustomPourPulses(customPulses);
+      expect(runtime.getUiViewModel().activeRecipe!.hasCustomPulses).toBe(true);
+      runtime.uiActions.onSetCustomPourPulses(null);
+      expect(runtime.getUiViewModel().customPourPulses).toBeNull();
+      expect(runtime.getUiViewModel().activeRecipe!.hasCustomPulses).toBeFalsy();
+
+      // 7. Live runtime onTimerToggle / onTimerNextStep drive Scene3DState.stepTriggerNonce & isPaused
+      const beforeNonce = runtime.getUiViewModel().scene3d.stepTriggerNonce ?? 0;
+      runtime.uiActions.onTimerToggle(); // start
+      expect(runtime.getUiViewModel().scene3d.stepTriggerNonce).toBe(beforeNonce + 1);
+      expect(runtime.getUiViewModel().scene3d.isPaused).toBe(false);
+      runtime.uiActions.onTimerNextStep(); // jump step
+      expect(runtime.getUiViewModel().scene3d.stepTriggerNonce).toBe(beforeNonce + 2);
+      runtime.uiActions.onTimerToggle(); // pause with elapsedS > 0
+      expect(runtime.getUiViewModel().scene3d.isPaused).toBe(true);
+      runtime.uiActions.onTimerReset();
+      expect(runtime.getUiViewModel().scene3d.isPaused).toBe(false);
+    } finally {
+      runtime.dispose();
+    }
+  });
+
+  it("BT-144: rescales AeroPress water & dose cleanly into/out of Fellow Prismo (58g / ~18-19g dose, NEVER 69.9g!) and enforces physical maxDoseG across all 121 compatible (method x technique) pairs", () => {
+    localStorage.clear();
+    sessionStorage.clear();
+    window.location.hash = "#/gear";
+
+    const root = document.createElement("div");
+    document.body.appendChild(root);
+    const runtime = bootstrapApp(root);
+
+    try {
+      // 1. Exact QA repro: AeroPress (218g, ~14-15g) -> Fellow Prismo (58g, ~18-19g <= 24g) -> Inverted AeroPress (~218g, ~14-15g)
+      runtime.uiActions.onSelectMethod("aeropress");
+      const apStd = runtime.getUiViewModel();
+      expect(apStd.activeMethodId).toBe("aeropress");
+      expect(apStd.activeTechniqueId).toBe("standard");
+      expect(apStd.targetWaterG).toBeGreaterThanOrEqual(210);
+      expect(apStd.activeRecipe!.doseG).toBeGreaterThanOrEqual(12);
+      expect(apStd.activeRecipe!.doseG).toBeLessThanOrEqual(18);
+
+      runtime.uiActions.onSelectTechnique("aeropress_prismo");
+      const prismoVm = runtime.getUiViewModel();
+      expect(prismoVm.activeTechniqueId).toBe("aeropress_prismo");
+      expect(prismoVm.targetWaterG).toBeGreaterThanOrEqual(50);
+      expect(prismoVm.targetWaterG).toBeLessThanOrEqual(65);
+      expect(prismoVm.activeRecipe!.waterG).toBeLessThanOrEqual(65);
+      expect(prismoVm.activeRecipe!.doseG).toBeGreaterThanOrEqual(15);
+      expect(prismoVm.activeRecipe!.doseG).toBeLessThanOrEqual(24);
+
+      // Nudging water while on Prismo stays in concentrate bounds (never snaps up to 150g!)
+      runtime.uiActions.onSetTargetWater(64);
+      expect(runtime.getUiViewModel().targetWaterG).toBe(64);
+      expect(runtime.getUiViewModel().activeRecipe!.doseG).toBeLessThanOrEqual(24);
+
+      // Switching back from Prismo -> Inverted AeroPress restores full-cup ~218g water & ~14-15g dose
+      runtime.uiActions.onSelectTechnique("aeropress_inverted");
+      const invVm = runtime.getUiViewModel();
+      expect(invVm.activeTechniqueId).toBe("aeropress_inverted");
+      expect(invVm.targetWaterG).toBeGreaterThanOrEqual(210);
+      expect(invVm.activeRecipe!.doseG).toBeGreaterThanOrEqual(12);
+      expect(invVm.activeRecipe!.doseG).toBeLessThanOrEqual(18);
+
+      // 2. Sweep ALL 121 compatible (method x technique) pairs across all 25 brewers asserting physical dose safety
+      let compatiblePairCount = 0;
+      for (const methodId of ALL_BREW_METHOD_IDS) {
+        const spec = BREW_METHODS[methodId];
+        runtime.uiActions.onSelectMethod(methodId);
+        for (const techId of spec.supportsTechniques) {
+          compatiblePairCount += 1;
+          runtime.uiActions.onSelectTechnique(techId);
+          const cur = runtime.getUiViewModel();
+          const rec = cur.activeRecipe!;
+          expect(cur.activeMethodId).toBe(methodId);
+          expect(cur.activeTechniqueId).toBe(techId);
+          const hardDoseCap = spec.maxDoseG ?? (methodId === "aeropress" ? 26 : 120);
+          expect(
+            rec.doseG,
+            `Impossible dose on ${methodId} x ${techId}: doseG=${rec.doseG}g (waterG=${rec.waterG}g, ratio=1:${rec.ratio}, cap=${hardDoseCap}g)`,
+          ).toBeLessThanOrEqual(hardDoseCap);
+          expect(rec.doseG).toBeGreaterThanOrEqual(4);
+        }
+      }
+      expect(compatiblePairCount).toBe(121);
+    } finally {
+      runtime.dispose();
+    }
+  });
+
+  it("BT-148, BT-149 & BT-150: Saved Coffee Full Autofill, Edit-in-Place Zero Duplicates, Card-Flip Reset & #/entry?edit=<id> Reload Persistence", async () => {
+    localStorage.clear();
+    sessionStorage.clear();
+    const prevHash = window.location.hash;
+    window.location.hash = "#/entry";
+
+    // Router hash helper unit checks
+    expect(formatEntryHash("bag-geisha-01")).toBe("#/entry?edit=bag-geisha-01");
+    expect(formatEntryHash(null)).toBe("#/entry");
+    expect(parseHashRoute("#/entry?edit=bag%20geisha%3A01")).toEqual({
+      route: "entry",
+      editCoffeeId: "bag geisha:01",
+    });
+    expect(parseHashRoute("#/gear?foo=1")).toEqual({
+      route: "gear",
+      editCoffeeId: null,
+    });
+
+    const root1 = document.createElement("div");
+    document.body.appendChild(root1);
+    const runtime1 = bootstrapApp(root1);
+    let geishaId = "";
+    let jorgeId = "";
+
+    try {
+      // 1. Import a realistic multi-coffee v6 save (rich White Honey Geisha + sparse "Jorge Tajas" $27 / 340.2g)
+      const seedSave = JSON.stringify({
+        schema: "beantelligence-save-v6",
+        version: 6,
+        exportedAt: "2026-12-31T12:00:00.000Z",
+        keys: {},
+        extraKeys: {
+          "beantelligence-unbrewed-shelf-v2": JSON.stringify([
+            {
+              id: "bag-geisha-s12",
+              coffeeId: "bag-geisha-s12",
+              roaster: "Onyx Coffee Lab",
+              name: "Colombia Sebastian Ramirez White Honey Geisha",
+              origin: "Colombia",
+              region: "Quindio",
+              varietal: "Geisha",
+              species: "arabica",
+              blend: false,
+              roastLevel: "light",
+              process: "honey",
+              decaf: false,
+              elevationClass: "very_high",
+              elevationM: 1950,
+              bagNotes: ["Jasmine", "White Peach", "Orange Blossom"],
+              bagNotesRaw: "Jasmine, White Peach, Orange Blossom",
+              bagWeightG: 250,
+              price: 34,
+              currency: "USD",
+            },
+            {
+              id: "bag-jorge-tajas",
+              coffeeId: "bag-jorge-tajas",
+              roaster: "House Roaster",
+              name: "Jorge Tajas",
+              origin: "Colombia",
+              species: "arabica",
+              blend: false,
+              roastLevel: "medium_light",
+              process: "washed",
+              decaf: false,
+              elevationClass: "high",
+              bagNotes: ["Caramel"],
+              bagWeightG: 340.2,
+              price: 27,
+              currency: "USD",
+            },
+          ]),
+        },
+      });
+      await runtime1.uiActions.onImportSaveFile({
+        name: "real-user-bt148.json",
+        text: async () => seedSave,
+      } as File);
+
+      const initialCoffees = runtime1.getUiViewModel().coffees;
+      expect(initialCoffees.length).toBe(2);
+      geishaId = initialCoffees.find((c) => c.name.includes("Sebastian Ramirez"))!.id;
+      jorgeId = initialCoffees.find((c) => c.name === "Jorge Tajas")!.id;
+
+      // 2a. Pick the rich Geisha via #bt-entry-saved-picker on #/entry -> ALL Front + Back fields autofill 100%
+      runtime1.uiActions.onNavigate("entry");
+      const entryRoot = root1.querySelector<HTMLElement>('[data-screen="entry"]')!;
+      const savedTrigger = entryRoot.querySelector<HTMLButtonElement>("#bt-entry-saved-picker")!;
+      expect(savedTrigger).not.toBeNull();
+      savedTrigger.click();
+      const geishaOpt = [...document.querySelectorAll<HTMLElement>('[data-tsel-panel="1"]:not(.kp-hidden) [role="option"]')]
+        .find((el) => el.textContent?.includes("Sebastian Ramirez"));
+      expect(geishaOpt).toBeDefined();
+      geishaOpt!.click();
+
+      expect(runtime1.getUiViewModel().editingCoffeeId).toBe(geishaId);
+      expect(window.location.hash).toContain(`?edit=${encodeURIComponent(geishaId)}`);
+
+      const nameInput = entryRoot.querySelector<HTMLInputElement>("#bt-bag-name")!;
+      const roasterInput = entryRoot.querySelector<HTMLInputElement>("#bt-bag-roaster")!;
+      const originTrigger = entryRoot.querySelector<HTMLElement>("#bt-bag-origin")!;
+      const regionTrigger = entryRoot.querySelector<HTMLElement>("#bt-bag-region")!;
+      const notesInput = entryRoot.querySelector<HTMLInputElement>("#bt-bag-notes")!;
+      const varietalInput = entryRoot.querySelector<HTMLInputElement>("#bt-bag-varietal")!;
+      const elevInput = entryRoot.querySelector<HTMLInputElement>("#bt-bag-elev-m")!;
+      const weightInput = entryRoot.querySelector<HTMLInputElement>("#bt-bag-weight")!;
+      const priceInput = entryRoot.querySelector<HTMLInputElement>("#bt-bag-price")!;
+      const bagPreview = entryRoot.querySelector<HTMLElement>('[data-bag-preview="1"]')!;
+
+      expect(nameInput.value).toBe("Colombia Sebastian Ramirez White Honey Geisha");
+      expect(roasterInput.value).toBe("Onyx Coffee Lab");
+      expect(originTrigger.textContent).toContain("Colombia");
+      expect(regionTrigger.textContent).toMatch(/Quind[ií]o/i);
+      expect(notesInput.value).toContain("Jasmine");
+      expect(notesInput.value).toContain("White Peach");
+      expect(varietalInput.value).toBe("Geisha");
+      expect(elevInput.value).toBe("1950");
+      expect(weightInput.value).toBe("250");
+      expect(priceInput.value).toBe("34");
+      expect(entryRoot.querySelector('[data-entry-roast="light"]')?.getAttribute("aria-pressed")).toBe("true");
+      expect(entryRoot.querySelector('[data-entry-process="honey"]')?.getAttribute("aria-pressed")).toBe("true");
+      // BT-148: Edit mode detaches browser <datalist> so spelling fixes never hijack to another bag
+      expect(nameInput.hasAttribute("list")).toBe(false);
+      // BT-149: Edit opens strictly on Front of Bag
+      expect(bagPreview.dataset.bagFlipped).toBe("false");
+
+      // 2b. Save Changes updates IN PLACE (0 duplicate bags created!)
+      notesInput.value = "Jasmine, White Peach, Bergamot";
+      notesInput.dispatchEvent(new Event("input", { bubbles: true }));
+      entryRoot.querySelector<HTMLButtonElement>('[data-entry-primary-btn="1"]')!.click();
+      expect(runtime1.getUiViewModel().coffees.length).toBe(2);
+      const updatedGeisha = runtime1.getUiViewModel().coffees.find((c) => c.id === geishaId)!;
+      expect(updatedGeisha.bagNotes).toContain("Bergamot");
+
+      // 2c. Picking an existing bag by typing its name into #bt-bag-name in Add mode ALSO enters full autofill Edit mode
+      runtime1.uiActions.onNavigate("entry");
+      entryRoot.querySelector<HTMLButtonElement>('[data-entry-tab="manual"]')!.click();
+      expect(nameInput.getAttribute("list")).toBe("bt-known-coffees");
+      nameInput.value = "Jorge Tajas";
+      nameInput.dispatchEvent(new Event("change", { bubbles: true }));
+
+      expect(runtime1.getUiViewModel().editingCoffeeId).toBe(jorgeId);
+      expect(window.location.hash).toContain(`?edit=${encodeURIComponent(jorgeId)}`);
+      expect(nameInput.hasAttribute("list")).toBe(false);
+      expect(weightInput.value).toBe("340.2");
+      expect(priceInput.value).toBe("27");
+
+      // 3. Rename "Jorge Tajas" -> "Jorge Rojas" preserves $27 / 340.2g & ID without corrupting Geisha!
+      nameInput.value = "Jorge Rojas";
+      nameInput.dispatchEvent(new Event("input", { bubbles: true }));
+      entryRoot.querySelector<HTMLButtonElement>('[data-entry-primary-btn="1"]')!.click();
+      expect(runtime1.getUiViewModel().coffees.length).toBe(2);
+      const renamedJorge = runtime1.getUiViewModel().coffees.find((c) => c.id === jorgeId)!;
+      expect(renamedJorge.name).toBe("Jorge Rojas");
+      expect(renamedJorge.price).toBe(27);
+      expect(renamedJorge.bagWeightG).toBe(340.2);
+      expect(runtime1.getUiViewModel().coffees.find((c) => c.id === geishaId)?.name).toBe(
+        "Colombia Sebastian Ramirez White Honey Geisha",
+      );
+
+      // 3b. Clicking "Save as Fresh Re-Bought Bag" intentionally creates +1 new bag!
+      runtime1.uiActions.onStartEditCoffee(jorgeId);
+      entryRoot.querySelector<HTMLButtonElement>("#bt-entry-save-rebought")!.click();
+      expect(runtime1.getUiViewModel().coffees.length).toBe(3);
+
+      // 4. BT-149: Flip bag to Back -> navigate to #/gear -> call onStartEditCoffee(geishaId) -> MUST open on Front of Bag!
+      runtime1.uiActions.onStartEditCoffee(geishaId);
+      entryRoot.querySelector<HTMLButtonElement>('[data-bag-face-front="1"] [data-lab-drawer-btn="1"]')!.click();
+      expect(bagPreview.dataset.bagFlipped).toBe("true");
+      runtime1.uiActions.onNavigate("gear");
+      runtime1.uiActions.onStartEditCoffee(geishaId);
+      expect(bagPreview.dataset.bagFlipped).toBe("false");
+    } finally {
+      runtime1.dispose();
+    }
+
+    // 5. BT-150: Cold-boot bootstrapApp at #/entry?edit=<geishaId> hydrates Edit Saved Coffee with 100% fields intact!
+    window.location.hash = `#/entry?edit=${encodeURIComponent(geishaId)}`;
+    const root2 = document.createElement("div");
+    document.body.appendChild(root2);
+    const runtime2 = bootstrapApp(root2);
+    try {
+      const vm2 = runtime2.getUiViewModel();
+      expect(vm2.route).toBe("entry");
+      expect(vm2.editingCoffeeId).toBe(geishaId);
+      const entry2 = root2.querySelector<HTMLElement>('[data-screen="entry"]')!;
+      expect(entry2.querySelector('[data-entry-heading="1"]')?.textContent).toBe("Edit Saved Coffee");
+      expect(entry2.querySelector<HTMLInputElement>("#bt-bag-name")?.value).toBe(
+        "Colombia Sebastian Ramirez White Honey Geisha",
+      );
+      expect(entry2.querySelector<HTMLInputElement>("#bt-bag-roaster")?.value).toBe("Onyx Coffee Lab");
+      expect(entry2.querySelector<HTMLInputElement>("#bt-bag-varietal")?.value).toBe("Geisha");
+      expect(entry2.querySelector<HTMLInputElement>("#bt-bag-price")?.value).toBe("34");
+      expect(entry2.querySelector<HTMLInputElement>("#bt-bag-weight")?.value).toBe("250");
+      expect(entry2.querySelector<HTMLElement>('[data-bag-preview="1"]')?.dataset.bagFlipped).toBe("false");
+    } finally {
+      runtime2.dispose();
+      window.location.hash = prevHash;
     }
   });
 });

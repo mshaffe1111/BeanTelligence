@@ -130,6 +130,18 @@ textarea,
   height: 100%;
 }
 
+/* Crisp instant SPA route transitions — zero cross-fade bleed or ghosted old-screen bleed */
+::view-transition-old(root),
+::view-transition-new(root) {
+  animation-duration: 90ms;
+  mix-blend-mode: normal;
+}
+
+::view-transition-old(root) {
+  animation-duration: 0.01ms;
+  opacity: 0;
+}
+
 @media (prefers-reduced-motion: reduce) {
   *,
   *::before,

@@ -181,6 +181,13 @@
 
 .bt-topbar,
 .bt-nav {
+  --ico-porcelain: #f6f0e4;
+  --ico-brass: #f5be4f;
+  --ico-terracotta: #e6683c;
+  --ico-coffee: #9b4520;
+  --ico-sage: #6cc293;
+  --ico-glass: #cde5ef;
+  --ico-sheen: #ffffff;
   --color-surface: transparent;
   --color-surface-subtle: rgba(255, 255, 255, 0.14);
   --color-cobalt-tint: rgba(255, 255, 255, 0.16);
@@ -197,6 +204,11 @@
   color: var(--ink-white);
   font-weight: 700;
   box-shadow: 0 2px 8px rgba(200, 75, 40, 0.35);
+  --ico-porcelain: #fffaf0;
+  --ico-brass: #ffd778;
+  --ico-terracotta: #8e280d;
+  --ico-coffee: #5c220c;
+  --ico-sage: #a8e6c1;
   --color-cherry: #ffffff;
   --color-cobalt-tint: rgba(255, 255, 255, 0.24);
   --color-yuzu-tint: rgba(255, 255, 255, 0.24);

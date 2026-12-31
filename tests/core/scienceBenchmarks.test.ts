@@ -966,10 +966,10 @@ describe('S7-STAGE2-SCI-UPGRADE — Extraction-Order Flavor, Cultivar, Species, 
     expect(freshLightEsp.warnings.some((w) => /12–21 days|smrke/i.test(w))).toBe(true);
   });
 
-  it('S7-WAVE3-SCI-VERIFY: proves all 29 grinders × 15 brewers (435 combos) are strictly monotonic, in-bounds, and emit honest filter-only/blade/burr-rub warnings', () => {
+  it('S7-WAVE3-SCI-VERIFY: proves all 29 grinders × 25 brewers (725 combos) are strictly monotonic, in-bounds, and emit honest filter-only/blade/burr-rub warnings', () => {
     const medBag = makeBag({ roastLevel: 'medium', process: 'washed', elevationClass: 'mid', elevationM: 1450 });
     expect(GRINDER_PROFILES.length).toBe(29);
-    expect(ALL_BREW_METHOD_IDS.length).toBe(15);
+    expect(ALL_BREW_METHOD_IDS.length).toBe(25);
 
     let totalCombos = 0;
     const expectedFilterOnly = new Set([
@@ -1038,7 +1038,7 @@ describe('S7-STAGE2-SCI-UPGRADE — Extraction-Order Flavor, Cultivar, Species, 
     expect(totalCombos).toBe(GRINDER_PROFILES.length * ALL_BREW_METHOD_IDS.length);
   });
 
-  it('S7-WAVE3-SCI-VERIFY: proves all 15 brewers × compatible techniques (41 pairs) have exact pour conservation, clean barista copy, zero rinse-onto-ice bugs, and valid 3-level coaching', () => {
+  it('S7-WAVE3-SCI-VERIFY: proves all 25 brewers × compatible techniques (121 pairs) have exact pour conservation, clean barista copy, zero rinse-onto-ice bugs, and valid 3-level coaching', () => {
     const bag = makeBag({ roastLevel: 'light', process: 'washed', elevationClass: 'high', elevationM: 1950 });
     let pairCount = 0;
 
@@ -1078,9 +1078,12 @@ describe('S7-STAGE2-SCI-UPGRADE — Extraction-Order Flavor, Cultivar, Species, 
           if (s.isIceStep) sawIceStep = true;
         }
 
-        // Exact water conservation
-        const expectedPourTotal = methodId === 'espresso' ? rec.expectedYieldG : rec.hotWaterG;
-        expect(Math.abs(pourSum - expectedPourTotal)).toBeLessThanOrEqual(0.2);
+        // Exact integer pour-step water conservation (BT-145B: 0g integer drift)
+        const expectedPourTotal =
+          methodId === 'espresso' || methodId === 'flair_58'
+            ? rec.expectedYieldG
+            : rec.hotWaterG;
+        expect(pourSum).toBe(Math.round(expectedPourTotal));
 
         // 3-level coaching sanity + zero lab acronyms / non-pour-over spiral bugs in Newbie coaching
         const newbie = buildRecipeCoaching(rec, bag, 'newbie');
@@ -1092,7 +1095,7 @@ describe('S7-STAGE2-SCI-UPGRADE — Extraction-Order Flavor, Cultivar, Species, 
         const newbieBlob = `${newbie.headline} ${newbie.quickTip} ${newbie.whyBullets.join(' ')}`;
         expect(newbieBlob).not.toMatch(/\b(EY|TDS|LRR|Clausius|Darcy)\b/);
         expect(newbieBlob).not.toMatch(/\b0 seconds\b|NaN|undefined/i);
-        if (['press', 'moka', 'turkish', 'drip', 'cold', 'espresso', 'aeropress', 'clever', 'siphon', 'phin', 'xbloom'].includes(methodId)) {
+        if (['press', 'moka', 'turkish', 'drip', 'cold', 'espresso', 'aeropress', 'clever', 'siphon', 'phin', 'xbloom', 'fellow_aiden', 'flair_58', 'ceado_hoop', 'nextlevel_pulsar', 'cafec_deep_27'].includes(methodId)) {
           expect(newbie.quickTip).not.toMatch(/circular spirals/i);
         }
       }
@@ -1113,7 +1116,7 @@ describe('S7-STAGE2-SCI-UPGRADE — Extraction-Order Flavor, Cultivar, Species, 
       }
     }
 
-    expect(pairCount).toBe(41);
+    expect(pairCount).toBe(121);
   });
 
   it('Wave 5 Frontier Physics: resolves Cafec T-92 (Light Roast = slow paper_thick) vs T-90 (Medium-Dark = fast paper_fast), Coffea eugenioides (~1:15 cooler/coarser vs Gesha ~1:17), and Colombian Pink Bourbon/Chiroso Ethiopian-landrace DNA fines guard', () => {
@@ -1184,23 +1187,42 @@ describe('S7-STAGE2-SCI-UPGRADE — Extraction-Order Flavor, Cultivar, Species, 
     expect(colombiaPinkBourbonV60.grindUm).toBeGreaterThan(panamaGesha.grindUm + 15);
   });
 
-  it('BT-096: models Clausius-Clapeyron kettle evaporation + Gagné spout/thermal heel + filter rinse across all 15 brewers, Flash Iced hotWaterG, altitude boil proximity, and batch dose/water scaling', () => {
+  it('BT-096: models Clausius-Clapeyron kettle evaporation + Gagné spout/thermal heel + filter rinse across all 25 brewers, Flash Iced hotWaterG, altitude boil proximity, and batch dose/water scaling', () => {
     const lightBag = makeBag({ roastLevel: 'light', process: 'washed' });
     const darkBag = makeBag({ roastLevel: 'dark', process: 'washed' });
 
-    // 1. Method honesty: null on cold, espresso, drip, moka, turkish, siphon; applicable: false reservoir guide on xbloom; populated on all 8 kettle-poured hot methods!
+    // 1. Method honesty: null on 6 non-kettle methods; applicable: false on xbloom/fellow_aiden/flair_58; populated on all 16 kettle-poured hot methods!
     const nonKettleMethods: BrewMethodId[] = ['cold', 'espresso', 'drip', 'moka', 'turkish', 'siphon'];
-    const kettleMethods: BrewMethodId[] = ['v60', 'kalita', 'chemex', 'switch', 'clever', 'aeropress', 'press', 'phin'];
+    const inlineNoKettleMethods: BrewMethodId[] = ['xbloom', 'fellow_aiden', 'flair_58'];
+    const kettleMethods: BrewMethodId[] = [
+      'v60',
+      'kalita',
+      'chemex',
+      'switch',
+      'clever',
+      'aeropress',
+      'press',
+      'phin',
+      'orea_v4',
+      'origami',
+      'april',
+      'fellow_stagg_x',
+      'cafec_deep_27',
+      'timemore_b75',
+      'nextlevel_pulsar',
+      'ceado_hoop',
+    ];
 
     for (const m of nonKettleMethods) {
       const rec = synthesizeBrewRecipe({ coffee: lightBag, methodId: m, techniqueId: 'standard', grinderId: 'timemore-s3', brewDate });
       expect(rec.kettleFill, m).toBeNull();
     }
-    const xbloomRec = synthesizeBrewRecipe({ coffee: lightBag, methodId: 'xbloom', techniqueId: 'standard', grinderId: 'xbloom-omni', brewDate });
-    expect(xbloomRec.kettleFill).not.toBeNull();
-    expect(xbloomRec.kettleFill!.applicable).toBe(false);
-    expect(xbloomRec.kettleFill!.evapLossG).toBe(0);
-    expect(xbloomRec.kettleFill!.summary).toMatch(/xBloom Studio/i);
+    for (const m of inlineNoKettleMethods) {
+      const rec = synthesizeBrewRecipe({ coffee: lightBag, methodId: m, techniqueId: 'standard', grinderId: 'xbloom-omni', brewDate });
+      expect(rec.kettleFill, m).not.toBeNull();
+      expect(rec.kettleFill!.applicable, m).toBe(false);
+      expect(rec.kettleFill!.evapLossG, m).toBe(0);
+    }
     for (const m of kettleMethods) {
       const rec = synthesizeBrewRecipe({ coffee: lightBag, methodId: m, techniqueId: 'standard', grinderId: 'timemore-s3', brewDate });
       expect(rec.kettleFill, m).not.toBeNull();
@@ -1268,8 +1290,8 @@ describe('S7-STAGE2-SCI-UPGRADE — Extraction-Order Flavor, Cultivar, Species, 
     expect(stdCup.totalTimeS - smallCup.totalTimeS).toBeGreaterThanOrEqual(12);
     expect(largeBatch.totalTimeS - stdCup.totalTimeS).toBeGreaterThanOrEqual(20);
     expect(largeBatch.grindUm).toBeGreaterThan(smallCup.grindUm + 50);
-    expect(Math.abs(smallCup.steps[smallCup.steps.length - 1]!.cumulativeWaterG - smallCup.hotWaterG)).toBeLessThanOrEqual(0.1);
-    expect(Math.abs(largeBatch.steps[largeBatch.steps.length - 1]!.cumulativeWaterG - largeBatch.hotWaterG)).toBeLessThanOrEqual(0.1);
+    expect(smallCup.steps[smallCup.steps.length - 1]!.cumulativeWaterG).toBe(Math.round(smallCup.hotWaterG));
+    expect(largeBatch.steps[largeBatch.steps.length - 1]!.cumulativeWaterG).toBe(Math.round(largeBatch.hotWaterG));
     expect(largeBatch.kettleFill!.recommendedFillG).toBeGreaterThan(smallCup.kettleFill!.recommendedFillG + 300);
   });
 

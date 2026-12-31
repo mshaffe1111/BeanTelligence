@@ -84,7 +84,7 @@ export function mountBeanTelligenceUI(
   nav.innerHTML = SUBSCREEN_TABS.map(
     (tab) => `
       <button type="button" class="bt-nav__item" data-nav-route="${tab.route}" aria-current="false">
-        ${renderUiIcon(tab.icon, { size: 20 })}
+        ${renderUiIcon(tab.icon, { size: 23 })}
         <span class="bt-nav__label">${tab.label}</span>
       </button>
     `,
@@ -104,10 +104,10 @@ export function mountBeanTelligenceUI(
 
     <div class="bt-topbar__actions">
       <button type="button" class="bt-icon-action" data-open-lab="1" aria-label="Coffee Lab charts and taste profiles" aria-current="false">
-        ${renderUiIcon('labCompass', { size: 21 })}
+        ${renderUiIcon('labCompass', { size: 24 })}
       </button>
       <button type="button" class="bt-icon-action" data-open-settings="1" aria-label="Settings and backup vault" aria-expanded="false">
-        ${renderUiIcon('settingsGear', { size: 21 })}
+        ${renderUiIcon('settingsGear', { size: 24 })}
       </button>
     </div>
   `;
@@ -118,8 +118,12 @@ export function mountBeanTelligenceUI(
   const homeScreen = createHomeShelfScreen(actions, triggerRestorePicker);
   const entryScreen = createCoffeeEntryScreen(actions);
   const startEditCoffee = (bag: CoffeeBag): void => {
+    if (actions.onStartEditCoffee) {
+      actions.onStartEditCoffee(bag.id);
+    } else {
+      actions.onNavigate('entry');
+    }
     entryScreen.startEditing(bag);
-    actions.onNavigate('entry');
   };
   const gearScreen = createMethodGearScreen(actions, startEditCoffee);
   const brewScreen = createBrewStudioScreen(actions, startEditCoffee);

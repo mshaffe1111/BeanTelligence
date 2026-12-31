@@ -43,6 +43,7 @@ import type { ScreenController, UiActions, UiViewModel } from '../types.ts';
 import {
   createCoffeeId,
   escapeHtml,
+  formatCoffeeSubtitleMeta,
   formatProcessLabel,
   formatRoastLabel,
   normalizeBagNotes,
@@ -576,6 +577,7 @@ export function createCoffeeEntryScreen(actions: UiActions): CoffeeEntryControll
   let labDrawerOpen = false;
   let moreProcessOpen = false;
   let editAiOpen = false;
+  let xbloomBarOpen: boolean | null = null;
   let xbloomDrawerOpen = false;
   let decodedXBloomCard: XBloomRecipeCard | null = null;
   let lastParseResult: AiCoffeeParseResult | null = null;
@@ -585,6 +587,7 @@ export function createCoffeeEntryScreen(actions: UiActions): CoffeeEntryControll
   let savedRegions: string[] = [];
   let savedVarietals: string[] = [];
   let savedNotes: string[] = [];
+  let lastSyncedEditingId: string | null = null;
   let undoSnapshot: EntryUndoSnapshot | null = null;
 
   root.innerHTML = `
@@ -605,44 +608,62 @@ export function createCoffeeEntryScreen(actions: UiActions): CoffeeEntryControll
       </div>
     </div>
 
-    <section class="bt-entry-xbloom-strip" aria-label="xBloom NFC card and share link import">
-      <div class="bt-entry-xbloom-strip__actions">
-        <button type="button" id="bt-entry-scan-nfc" class="bt-btn bt-btn--compact bt-btn--clay" data-entry-scan-nfc="1">
-          ${renderUiIcon('nfcCard', { size: 17 })}
-          <span>Scan xBloom NFC Card</span>
-        </button>
-        <button type="button" id="bt-entry-xbloom-toggle" class="bt-btn bt-btn--compact bt-btn--mist" data-entry-xbloom-toggle="1" aria-expanded="false">
-          ${renderUiIcon('brewerXbloom', { size: 17 })}
-          <span>Import xBloom Card</span>
-          ${renderUiIcon('chevronDown', { size: 15 })}
-        </button>
+    <div class="bt-entry-saved-bar kp-hidden" data-entry-saved-wrap="1">
+      <div class="bt-entry-saved-bar__label">
+        ${renderUiIcon('shelf', { size: 17 })}
+        <span>Edit or Re-Bag a Saved Coffee</span>
       </div>
-      <p class="bt-entry-xbloom-cap" data-entry-nfc-cap="1">Desktop / iOS: Paste xBloom Share Link, JSON, or Pick Reference Card</p>
+      <div class="bt-entry-saved-bar__slot" data-entry-saved-picker-slot="1"></div>
+    </div>
 
-      <div class="bt-entry-xbloom-drawer kp-hidden" data-entry-xbloom-drawer="1">
-        <div class="kp-field">
-          <label class="kp-label" for="bt-entry-xbloom-input">xBloom Share Link, Card JSON, or NDEF Hex</label>
-          <textarea id="bt-entry-xbloom-input" class="kp-textarea bt-entry-xbloom-input" rows="2" placeholder="Paste xBloom share link, JSON, or NDEF hex..."></textarea>
-        </div>
-        <div class="bt-row" style="gap:8px;">
-          <button type="button" id="bt-entry-xbloom-apply" class="bt-btn bt-btn--compact bt-btn--terracotta" data-entry-xbloom-apply="1">
-            ${renderUiIcon('paste', { size: 16 })}
-            <span>Decode &amp; Populate Bag</span>
+    <section class="bt-entry-xbloom-strip" aria-label="xBloom NFC card and share link import">
+      <button type="button" id="bt-entry-xbloom-bar" class="bt-entry-xbloom-bar" data-entry-xbloom-bar="1" aria-expanded="false">
+        <span class="bt-entry-xbloom-bar__title">
+          ${renderUiIcon('brewerXbloom', { size: 17 })}
+          <span>xBloom NFC Card or Share Link</span>
+        </span>
+        <span class="bt-entry-xbloom-bar__chev" aria-hidden="true">${renderUiIcon('chevronDown', { size: 16 })}</span>
+      </button>
+
+      <div class="bt-entry-xbloom-body kp-hidden" data-entry-xbloom-body="1">
+        <div class="bt-entry-xbloom-strip__actions">
+          <button type="button" id="bt-entry-scan-nfc" class="bt-btn bt-btn--compact bt-btn--clay" data-entry-scan-nfc="1">
+            ${renderUiIcon('nfcCard', { size: 17 })}
+            <span>Scan xBloom NFC Card</span>
+          </button>
+          <button type="button" id="bt-entry-xbloom-toggle" class="bt-btn bt-btn--compact bt-btn--mist" data-entry-xbloom-toggle="1" aria-expanded="false">
+            ${renderUiIcon('brewerXbloom', { size: 17 })}
+            <span>Import xBloom Card</span>
+            ${renderUiIcon('chevronDown', { size: 15 })}
           </button>
         </div>
-        <div class="kp-field">
-          <span class="kp-label">Quick Reference xBloom Cards (1-Tap Offline Test)</span>
-          <div class="bt-entry-xbloom-presets" data-entry-xbloom-presets="1"></div>
+        <p class="bt-entry-xbloom-cap" data-entry-nfc-cap="1">Desktop / iOS: Paste xBloom Share Link, JSON, or Pick Reference Card</p>
+
+        <div class="bt-entry-xbloom-drawer kp-hidden" data-entry-xbloom-drawer="1">
+          <div class="kp-field">
+            <label class="kp-label" for="bt-entry-xbloom-input">xBloom Share Link, Card JSON, or NDEF Hex</label>
+            <textarea id="bt-entry-xbloom-input" class="kp-textarea bt-entry-xbloom-input" rows="2" placeholder="Paste xBloom share link, JSON, or NDEF hex..."></textarea>
+          </div>
+          <div class="bt-row" style="gap:8px;">
+            <button type="button" id="bt-entry-xbloom-apply" class="bt-btn bt-btn--compact bt-btn--terracotta" data-entry-xbloom-apply="1">
+              ${renderUiIcon('paste', { size: 16 })}
+              <span>Decode &amp; Populate Bag</span>
+            </button>
+          </div>
+          <div class="kp-field">
+            <span class="kp-label">Quick Reference xBloom Cards (1-Tap Offline Test)</span>
+            <div class="bt-entry-xbloom-presets" data-entry-xbloom-presets="1"></div>
+          </div>
+          <div class="bt-entry-xbloom-summary kp-hidden" data-entry-xbloom-summary="1" role="status">
+            <p class="bt-entry-xbloom-summary__spec bt-tnum" data-entry-xbloom-spec="1"></p>
+            <button type="button" id="bt-entry-xbloom-brew" class="bt-btn bt-btn--compact bt-btn--terracotta" data-entry-xbloom-brew="1">
+              ${renderUiIcon('brewerXbloom', { size: 16 })}
+              <span>Save &amp; Open in xBloom Studio</span>
+              ${renderUiIcon('chevronRight', { size: 15 })}
+            </button>
+          </div>
+          <p class="kp-hint kp-hidden" data-entry-xbloom-feedback="1" role="status"></p>
         </div>
-        <div class="bt-entry-xbloom-summary kp-hidden" data-entry-xbloom-summary="1" role="status">
-          <p class="bt-entry-xbloom-summary__spec bt-tnum" data-entry-xbloom-spec="1"></p>
-          <button type="button" id="bt-entry-xbloom-brew" class="bt-btn bt-btn--compact bt-btn--terracotta" data-entry-xbloom-brew="1">
-            ${renderUiIcon('brewerXbloom', { size: 16 })}
-            <span>Save &amp; Open in xBloom Studio</span>
-            ${renderUiIcon('chevronRight', { size: 15 })}
-          </button>
-        </div>
-        <p class="kp-hint kp-hidden" data-entry-xbloom-feedback="1" role="status"></p>
       </div>
     </section>
 
@@ -947,6 +968,10 @@ export function createCoffeeEntryScreen(actions: UiActions): CoffeeEntryControll
           ${renderUiIcon('check', { size: 18 })}
           <span>Save to My Coffees</span>
         </button>
+        <button type="button" id="bt-entry-save-rebought" class="bt-btn bt-btn--clay kp-btn--lg kp-hidden" data-save-rebought="1">
+          ${renderUiIcon('addBag', { size: 18 })}
+          <span>Save as Fresh Re-Bought Bag</span>
+        </button>
         <button type="button" class="bt-btn bt-btn--text kp-hidden" data-cancel-edit="1">Cancel Edit</button>
       </div>
     </form>
@@ -955,6 +980,8 @@ export function createCoffeeEntryScreen(actions: UiActions): CoffeeEntryControll
   const headingEl = root.querySelector('[data-entry-heading]') as HTMLElement;
   const subEl = root.querySelector('[data-entry-sub]') as HTMLElement;
   const modeTrackEl = root.querySelector('[data-entry-mode-track]') as HTMLElement;
+  const savedWrapEl = root.querySelector('[data-entry-saved-wrap]') as HTMLElement;
+  const savedPickerSlot = root.querySelector('[data-entry-saved-picker-slot]') as HTMLElement;
 
   const aiPaneEl = root.querySelector('[data-entry-ai-pane]') as HTMLElement;
   const entryBeanjaminEl = root.querySelector('[data-entry-beanjamin]') as HTMLImageElement;
@@ -1002,6 +1029,7 @@ export function createCoffeeEntryScreen(actions: UiActions): CoffeeEntryControll
   const drawerEl = root.querySelector('[data-lab-drawer]') as HTMLElement;
   const primaryLabelEl = root.querySelector('[data-entry-primary-label]') as HTMLElement;
   const saveOnlyBtn = root.querySelector('[data-save-only]') as HTMLButtonElement;
+  const saveReboughtBtn = root.querySelector('[data-save-rebought]') as HTMLButtonElement;
   const cancelEditBtn = root.querySelector('[data-cancel-edit]') as HTMLButtonElement;
   const undoBannerEl = root.querySelector('[data-entry-undo-banner]') as HTMLElement;
 
@@ -1182,6 +1210,47 @@ export function createCoffeeEntryScreen(actions: UiActions): CoffeeEntryControll
     },
   });
 
+  const buildSavedCoffeeGroups = (coffees: readonly CoffeeBag[]): TactileSelectGroup[] => {
+    const active = coffees.filter((c) => !c.finished);
+    const finished = coffees.filter((c) => c.finished);
+    const toOpt = (c: CoffeeBag) => ({
+      value: c.id,
+      label: c.name || 'Untitled coffee',
+      hint: formatCoffeeSubtitleMeta(c) || 'Saved coffee bag',
+    });
+    const groups: TactileSelectGroup[] = [];
+    if (active.length > 0) {
+      groups.push({ heading: 'Active Saved Coffees', options: active.map(toOpt) });
+    }
+    if (finished.length > 0) {
+      groups.push({ heading: 'Finished / Archived Bags', options: finished.map(toOpt) });
+    }
+    return groups;
+  };
+
+  const savedCoffeePicker = createTactileSelectDropdown({
+    id: 'bt-entry-saved-picker',
+    label: 'Pick a Saved Coffee to Edit or Re-Bag',
+    placeholder: 'Pick a Saved Coffee to Edit or Re-Bag',
+    searchPlaceholder: 'Search coffee, roaster, origin...',
+    allowCustom: false,
+    groups: [],
+    onChange: (vals) => {
+      const pickedId = vals[0] ?? '';
+      if (!pickedId) {
+        resetForm(false, true);
+        return;
+      }
+      const match = latestEntryVm?.coffees.find(
+        (c) => c.id === pickedId || c.coffeeId === pickedId,
+      );
+      if (match) {
+        startEditing(match, true);
+      }
+    },
+  });
+
+  savedPickerSlot.appendChild(savedCoffeePicker.element);
   roasterDropdownSlot.appendChild(roasterDropdown.element);
   originDropdownSlot.appendChild(originDropdown.element);
   regionDropdownSlot.appendChild(regionDropdown.element);
@@ -1330,7 +1399,7 @@ export function createCoffeeEntryScreen(actions: UiActions): CoffeeEntryControll
 
   const syncTabUi = (forceShowForm = false): void => {
     const isEditing = editingBag !== null;
-    headingEl.textContent = isEditing ? 'Edit Coffee' : 'Add a Coffee';
+    headingEl.textContent = isEditing ? 'Edit Saved Coffee' : 'Add a Coffee';
     subEl.textContent = isEditing
       ? `Updating ${editingBag?.roaster ? `${editingBag.roaster} · ` : ''}${editingBag?.name ?? ''}`
       : '';
@@ -1338,7 +1407,16 @@ export function createCoffeeEntryScreen(actions: UiActions): CoffeeEntryControll
     modeTrackEl.classList.toggle('kp-hidden', isEditing);
     primaryLabelEl.textContent = isEditing ? 'Save Changes' : 'Save & Pick Brewer';
     saveOnlyBtn.classList.toggle('kp-hidden', isEditing);
+    saveReboughtBtn.classList.toggle('kp-hidden', !isEditing);
     cancelEditBtn.classList.toggle('kp-hidden', !isEditing);
+
+    // BT-148: Detach browser <datalist> while editing a saved coffee so spelling fixes
+    // never hijack the current bag's name into another coffee on the shelf!
+    if (isEditing) {
+      nameEl.removeAttribute('list');
+    } else {
+      nameEl.setAttribute('list', 'bt-known-coffees');
+    }
 
     root.querySelectorAll<HTMLElement>('[data-entry-tab]').forEach((b) => {
       b.setAttribute('aria-pressed', b.dataset.entryTab === entryTab ? 'true' : 'false');
@@ -1481,8 +1559,23 @@ export function createCoffeeEntryScreen(actions: UiActions): CoffeeEntryControll
     }
 
     let touchedLab = false;
-    if (typeof bag.elevationM === 'number' && Number.isFinite(bag.elevationM)) {
-      elevMEl.value = String(Math.round(bag.elevationM));
+    const rawExt = bag as Partial<CoffeeBag> & {
+      elevationFt?: number;
+      decafMethod?: DecafProcess;
+      pricePaid?: number;
+      cryo?: boolean;
+      storedFrozen?: boolean;
+    };
+    const resolvedElevM =
+      typeof bag.elevationM === 'number' && Number.isFinite(bag.elevationM) && bag.elevationM > 0
+        ? bag.elevationM
+        : typeof rawExt.elevationFt === 'number' &&
+            Number.isFinite(rawExt.elevationFt) &&
+            rawExt.elevationFt > 0
+          ? Math.round(rawExt.elevationFt * 0.3048)
+          : undefined;
+    if (resolvedElevM !== undefined) {
+      elevMEl.value = String(Math.round(resolvedElevM));
       touchedLab = true;
     }
     if (bag.elevationClass && bag.elevationClass !== 'unknown') {
@@ -1502,20 +1595,33 @@ export function createCoffeeEntryScreen(actions: UiActions): CoffeeEntryControll
       touchedLab = true;
     }
     if (bag.species) selectedSpecies = bag.species;
-    if (bag.decaf) {
-      selectedDecaf = bag.decafProcess && bag.decafProcess !== 'none' ? bag.decafProcess : 'unknown';
+    const resolvedDecafProc = bag.decafProcess ?? rawExt.decafMethod;
+    if (bag.decaf || (resolvedDecafProc && resolvedDecafProc !== 'none')) {
+      selectedDecaf = resolvedDecafProc && resolvedDecafProc !== 'none' ? resolvedDecafProc : 'unknown';
       touchedLab = true;
     } else if (bag.decaf === false) {
       selectedDecaf = 'none';
     }
     if (typeof bag.blend === 'boolean') isBlend = bag.blend;
-    if (typeof bag.isFrozen === 'boolean') isFrozen = bag.isFrozen;
+    if (typeof bag.isFrozen === 'boolean') {
+      isFrozen = bag.isFrozen;
+    } else if (typeof rawExt.cryo === 'boolean') {
+      isFrozen = rawExt.cryo;
+    } else if (typeof rawExt.storedFrozen === 'boolean') {
+      isFrozen = rawExt.storedFrozen;
+    }
     if (typeof bag.bagWeightG === 'number' && Number.isFinite(bag.bagWeightG)) {
       weightEl.value = String(bag.bagWeightG);
       touchedLab = true;
     }
-    if (typeof bag.price === 'number' && Number.isFinite(bag.price)) {
-      priceEl.value = String(bag.price);
+    const resolvedPrice =
+      typeof bag.price === 'number' && Number.isFinite(bag.price)
+        ? bag.price
+        : typeof rawExt.pricePaid === 'number' && Number.isFinite(rawExt.pricePaid)
+          ? rawExt.pricePaid
+          : undefined;
+    if (resolvedPrice !== undefined) {
+      priceEl.value = String(resolvedPrice);
       touchedLab = true;
     }
     syncExtraControlsUi();
@@ -1632,7 +1738,7 @@ export function createCoffeeEntryScreen(actions: UiActions): CoffeeEntryControll
     }
   };
 
-  const buildBagFromForm = (): CoffeeBag | null => {
+  const buildBagFromForm = (asFreshRebought = false): CoffeeBag | null => {
     clearInvalidHighlights();
     const check = validateCoffeeEntryInputs({
       nameEl,
@@ -1668,7 +1774,7 @@ export function createCoffeeEntryScreen(actions: UiActions): CoffeeEntryControll
     errorEl.classList.add('kp-hidden');
 
     const nowIso = new Date().toISOString();
-    const base = editingBag;
+    const base = asFreshRebought ? null : editingBag;
     const id = base ? base.id : createCoffeeId();
     const coffeeId = base ? base.coffeeId : id;
     const isDecaf = selectedDecaf !== 'none';
@@ -1698,8 +1804,14 @@ export function createCoffeeEntryScreen(actions: UiActions): CoffeeEntryControll
       bagNotes: normalizeBagNotes(undefined, notesRaw, 10),
       bagNotesRaw: notesRaw || undefined,
       bagWeightG: Number.isFinite(weightNum) ? weightNum : undefined,
+      remainingG: asFreshRebought
+        ? Number.isFinite(weightNum)
+          ? weightNum
+          : undefined
+        : base?.remainingG,
+      finished: asFreshRebought ? false : base?.finished,
       price: Number.isFinite(priceNum) ? priceNum : undefined,
-      currency: base?.currency ?? 'USD',
+      currency: base?.currency ?? editingBag?.currency ?? 'USD',
       isFrozen,
       createdAt: base?.createdAt ?? nowIso,
       updatedAt: nowIso,
@@ -1816,6 +1928,8 @@ export function createCoffeeEntryScreen(actions: UiActions): CoffeeEntryControll
     undoBannerEl.classList.add('kp-hidden');
     entryTab = snap.entryTab;
     editingBag = snap.editingBag;
+    lastSyncedEditingId = snap.editingBag?.id ?? null;
+    savedCoffeePicker.setSelected(snap.editingBag ? [snap.editingBag.id] : []);
     lastParseResult = snap.lastParseResult;
     aiPasteEl.value = snap.aiPaste;
     nameEl.value = snap.name;
@@ -1855,10 +1969,13 @@ export function createCoffeeEntryScreen(actions: UiActions): CoffeeEntryControll
     updateBagPreview();
   };
 
-  const resetForm = (allowUndo = false): void => {
+  const resetForm = (allowUndo = false, notifyClearEdit = false): void => {
     const captured = allowUndo ? captureUndoSnapshot() : null;
+    const wasEditing = editingBag !== null;
     editingBag = null;
+    lastSyncedEditingId = null;
     lastParseResult = null;
+    savedCoffeePicker.setSelected([]);
     aiPasteEl.value = '';
     aiFeedbackEl.innerHTML = '';
     editAiPasteEl.value = '';
@@ -1872,6 +1989,9 @@ export function createCoffeeEntryScreen(actions: UiActions): CoffeeEntryControll
     setLabDrawer(false);
     syncTabUi(false);
     refreshPromptPreview();
+    if (notifyClearEdit && (wasEditing || latestEntryVm?.editingCoffeeId)) {
+      actions.onStartEditCoffee?.(null);
+    }
     if (captured) {
       undoSnapshot = captured;
       undoBannerEl.classList.remove('kp-hidden');
@@ -1880,7 +2000,7 @@ export function createCoffeeEntryScreen(actions: UiActions): CoffeeEntryControll
     }
   };
 
-  const startEditing = (bag: CoffeeBag): void => {
+  const startEditing = (bag: CoffeeBag, notifyAction = false): void => {
     lastParseResult = null;
     aiPasteEl.value = '';
     aiFeedbackEl.innerHTML = '';
@@ -1893,31 +2013,39 @@ export function createCoffeeEntryScreen(actions: UiActions): CoffeeEntryControll
     entryBeanjaminEl.src = './art/beanjamin/wave.png';
     resetManualFieldsOnly();
     editingBag = bag;
+    lastSyncedEditingId = bag.id;
     entryTab = 'manual';
-    const touchedLab = populateFormFromBag(bag);
-    setLabDrawer(touchedLab);
+    populateFormFromBag(bag);
+    // BT-149: ALWAYS open Edit Saved Coffee on the Front of Bag (cardFlipped = false)!
+    setLabDrawer(false);
+    savedCoffeePicker.setSelected([bag.id]);
     syncTabUi(true);
+    if (notifyAction && latestEntryVm?.editingCoffeeId !== bag.id) {
+      actions.onStartEditCoffee?.(bag.id);
+    }
     nameEl.focus();
   };
 
   const clearEditing = (): void => {
+    // BT-149: Always reset cardFlipped = false whenever leaving #/entry so returning starts on Front of Bag!
+    setLabDrawer(false);
     if (editingBag) {
-      resetForm();
+      resetForm(false, false);
     }
   };
 
   const onSubmit = (ev: Event): void => {
     ev.preventDefault();
-    const bag = buildBagFromForm();
+    const bag = buildBagFromForm(false);
     if (!bag) return;
     if (editingBag && actions.onUpdateCoffee) {
       actions.onUpdateCoffee(bag);
-      resetForm();
+      resetForm(false, true);
       actions.onNavigate('gear');
       return;
     }
     actions.onSaveCoffee(bag, true);
-    resetForm();
+    resetForm(false, false);
   };
 
   const onClick = (ev: Event): void => {
@@ -1932,7 +2060,7 @@ export function createCoffeeEntryScreen(actions: UiActions): CoffeeEntryControll
     }
 
     if (target.closest('[data-cancel-edit]')) {
-      resetForm();
+      resetForm(false, true);
       actions.onNavigate('gear');
       return;
     }
@@ -2127,10 +2255,18 @@ export function createCoffeeEntryScreen(actions: UiActions): CoffeeEntryControll
     }
 
     if (target.closest('[data-save-only]')) {
-      const bag = buildBagFromForm();
+      const bag = buildBagFromForm(false);
       if (!bag) return;
       actions.onSaveCoffee(bag, false);
-      resetForm();
+      resetForm(false, false);
+      return;
+    }
+
+    if (target.closest('[data-save-rebought]')) {
+      const freshBag = buildBagFromForm(true);
+      if (!freshBag) return;
+      actions.onSaveCoffee(freshBag, true);
+      resetForm(false, true);
       return;
     }
 
@@ -2145,20 +2281,29 @@ export function createCoffeeEntryScreen(actions: UiActions): CoffeeEntryControll
     }
 
     if (target.closest('[data-entry-clear-all]')) {
-      resetForm(true);
+      resetForm(true, true);
       aiCopyStatus.textContent = '';
       decodedXBloomCard = null;
       syncXBloomEntrySummary();
       return;
     }
 
+    if (target.closest('[data-entry-xbloom-bar]')) {
+      const currentlyOpen = xbloomBarOpen ?? latestEntryVm?.activeMethodId === 'xbloom';
+      xbloomBarOpen = !currentlyOpen;
+      syncXBloomEntryUi();
+      return;
+    }
+
     if (target.closest('[data-entry-xbloom-toggle]')) {
+      xbloomBarOpen = true;
       xbloomDrawerOpen = !xbloomDrawerOpen;
       syncXBloomEntryUi();
       return;
     }
 
     if (target.closest('[data-entry-scan-nfc]')) {
+      xbloomBarOpen = true;
       xbloomDrawerOpen = true;
       syncXBloomEntryUi();
       if (actions.onScanXBloomNfc) {
@@ -2259,12 +2404,37 @@ export function createCoffeeEntryScreen(actions: UiActions): CoffeeEntryControll
     root.querySelector<HTMLElement>(`[data-entry-roast="${selectedRoast}"]`)?.focus();
   };
 
+  const tryHydrateSavedCoffeeByName = (trigger: 'input' | 'change'): boolean => {
+    if (editingBag !== null) return false;
+    const coffees = latestEntryVm?.coffees ?? [];
+    if (coffees.length === 0) return false;
+    const typedName = nameEl.value.trim().toLowerCase();
+    if (!typedName) return false;
+
+    const exactMatches = coffees.filter((c) => c.name.trim().toLowerCase() === typedName);
+    if (exactMatches.length === 0) return false;
+
+    const typedRoaster = roasterEl.value.trim().toLowerCase();
+    const roasterMatch = typedRoaster
+      ? exactMatches.find((c) => c.roaster.trim().toLowerCase() === typedRoaster)
+      : undefined;
+    const chosen =
+      roasterMatch ?? (exactMatches.length === 1 || trigger === 'change' ? exactMatches[0] : undefined);
+    if (!chosen) return false;
+
+    startEditing(chosen, true);
+    return true;
+  };
+
   const onFormFieldInput = (ev: Event): void => {
     hideUndoBanner();
     const target = ev.target as HTMLElement | null;
     if (target?.classList.contains('kp-input--invalid')) {
       target.classList.remove('kp-input--invalid');
       target.removeAttribute('aria-invalid');
+    }
+    if (target === nameEl && tryHydrateSavedCoffeeByName('input')) {
+      return;
     }
     if (target === roasterEl) {
       const v = roasterEl.value.trim();
@@ -2284,12 +2454,18 @@ export function createCoffeeEntryScreen(actions: UiActions): CoffeeEntryControll
     updateBagPreview();
   };
 
+  const onNameFieldChange = (): void => {
+    tryHydrateSavedCoffeeByName('change');
+  };
+
   const onAiPasteInput = (): void => {
     hideUndoBanner();
     aiParseBtn.classList.add('bt-btn--terracotta');
     aiParseBtn.classList.remove('bt-btn--clay');
   };
 
+  const xbloomBarBtn = root.querySelector('#bt-entry-xbloom-bar') as HTMLButtonElement;
+  const xbloomBodyEl = root.querySelector('[data-entry-xbloom-body]') as HTMLElement;
   const xbloomToggleBtn = root.querySelector('#bt-entry-xbloom-toggle') as HTMLButtonElement;
   const xbloomCapEl = root.querySelector('[data-entry-nfc-cap]') as HTMLElement;
   const xbloomDrawerEl = root.querySelector('[data-entry-xbloom-drawer]') as HTMLElement;
@@ -2316,6 +2492,10 @@ export function createCoffeeEntryScreen(actions: UiActions): CoffeeEntryControll
   };
 
   const syncXBloomEntryUi = (): void => {
+    const isBarOpen =
+      xbloomBarOpen ?? (latestEntryVm?.activeMethodId === 'xbloom' || xbloomDrawerOpen);
+    xbloomBarBtn.setAttribute('aria-expanded', isBarOpen ? 'true' : 'false');
+    xbloomBodyEl.classList.toggle('kp-hidden', !isBarOpen);
     xbloomToggleBtn.setAttribute('aria-expanded', xbloomDrawerOpen ? 'true' : 'false');
     xbloomDrawerEl.classList.toggle('kp-hidden', !xbloomDrawerOpen);
     const hw = latestEntryVm?.hardware;
@@ -2359,6 +2539,7 @@ export function createCoffeeEntryScreen(actions: UiActions): CoffeeEntryControll
   updateBagPreview();
 
   aiPasteEl.addEventListener('input', onAiPasteInput);
+  nameEl.addEventListener('change', onNameFieldChange);
   form.addEventListener('input', onFormFieldInput);
   form.addEventListener('submit', onSubmit);
   root.addEventListener('click', onClick);
@@ -2366,11 +2547,40 @@ export function createCoffeeEntryScreen(actions: UiActions): CoffeeEntryControll
 
   let lastRoasterListKey = '';
   let lastCoffeeListKey = '';
+  let lastSavedPickerKey = '';
   let lastSavedCatalogKey = '';
 
   const update = (vm: UiViewModel): void => {
     latestEntryVm = vm;
     syncXBloomEntryUi();
+
+    // BT-148 & BT-150: Keep top-of-screen Saved Coffee Picker synced with rich metadata
+    savedWrapEl.classList.toggle('kp-hidden', vm.coffees.length === 0);
+    const savedKey = vm.coffees
+      .map(
+        (c) =>
+          `${c.id}:${c.name}:${c.roaster}:${c.origin}:${c.roastLevel}:${c.process}:${c.bagWeightG ?? ''}:${c.price ?? ''}:${c.finished ? 1 : 0}`,
+      )
+      .join('|');
+    if (savedKey !== lastSavedPickerKey) {
+      lastSavedPickerKey = savedKey;
+      savedCoffeePicker.setGroups(buildSavedCoffeeGroups(vm.coffees));
+    }
+
+    // BT-148 & BT-149: Sync external #/entry?edit=<id> (vm.editingCoffeeId) cleanly into Edit mode on Front of Bag
+    if ('editingCoffeeId' in vm) {
+      const targetEditId = vm.editingCoffeeId ?? null;
+      if (targetEditId && targetEditId !== editingBag?.id && targetEditId !== lastSyncedEditingId) {
+        const targetBag = vm.coffees.find(
+          (c) => c.id === targetEditId || c.coffeeId === targetEditId,
+        );
+        if (targetBag) {
+          startEditing(targetBag, false);
+        }
+      } else if (targetEditId === null && editingBag !== null && lastSyncedEditingId !== null) {
+        resetForm(false, false);
+      }
+    }
     const roasters = buildNormalizedSavedRoasters(vm.coffees);
     const rKey = roasters.join('|');
     if (rKey !== lastRoasterListKey) {
@@ -2437,12 +2647,14 @@ export function createCoffeeEntryScreen(actions: UiActions): CoffeeEntryControll
     startEditing,
     clearEditing,
     dispose(): void {
+      savedCoffeePicker.dispose();
       roasterDropdown.dispose();
       originDropdown.dispose();
       regionDropdown.dispose();
       notesDropdown.dispose();
       varietalDropdown.dispose();
       aiPasteEl.removeEventListener('input', onAiPasteInput);
+      nameEl.removeEventListener('change', onNameFieldChange);
       form.removeEventListener('input', onFormFieldInput);
       form.removeEventListener('submit', onSubmit);
       root.removeEventListener('click', onClick);

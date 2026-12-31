@@ -81,6 +81,10 @@ import type {
 import { createVesselRig } from './vessels/vesselFactory.ts';
 import type { VesselRig } from './vessels/vesselFactory.ts';
 import { XBLOOM_STUDIO_CAMERA_BOUNDS } from './vessels/xbloomVessel.ts';
+import {
+  FELLOW_AIDEN_CAMERA_BOUNDS,
+  FLAIR_58_CAMERA_BOUNDS,
+} from './vessels/modernSpecialtyVessels.ts';
 
 export interface BrewStage3DOptions {
   /** Optional `QualityGovernor` tuning overrides. */
@@ -114,7 +118,9 @@ function resolveBrewPlatformMode(methodId: BrewMethodId): 'scale' | 'trivet' | '
     methodId === 'drip' ||
     methodId === 'espresso' ||
     methodId === 'cold' ||
-    methodId === 'xbloom'
+    methodId === 'xbloom' ||
+    methodId === 'fellow_aiden' ||
+    methodId === 'flair_58'
   ) {
     return 'none';
   }
@@ -137,13 +143,34 @@ const VALID_QA_VESSELS: ReadonlySet<string> = new Set([
   'drip',
   'cold',
   'xbloom',
+  'orea_v4',
+  'origami',
+  'april',
+  'fellow_stagg_x',
+  'cafec_deep_27',
+  'timemore_b75',
+  'nextlevel_pulsar',
+  'ceado_hoop',
+  'fellow_aiden',
+  'flair_58',
 ]);
 
-/** Optional QA-only preview overrides (`?qa=1&previewVessel=xbloom&previewState=...&previewTemp=...`). */
+/** Dynamic Canvas2D display vessels evicted immediately on switch-away for zero GPU texture leaks. */
+const DYNAMIC_DISPLAY_VESSELS: ReadonlySet<BrewMethodId> = new Set([
+  'xbloom',
+  'fellow_aiden',
+  'flair_58',
+]);
+
+/** Maximum concurrently cached static vessels (LRU eviction caps VRAM across all 25 brewers!). */
+const MAX_CACHED_VESSELS = 4;
+
+/** Optional QA-only preview overrides (`?qa=1&previewVessel=...&previewPhase=...&previewPaused=1`). */
 function resolveQaPreviewOverrides(): {
   readonly vessel?: BrewMethodId;
   readonly phase?: Scene3DPhase;
   readonly progress01?: number;
+  readonly isPaused?: boolean;
   readonly readout?: XBloomReadoutTelemetry;
 } | null {
   if (typeof window === 'undefined') return null;
@@ -154,6 +181,7 @@ function resolveQaPreviewOverrides(): {
   const stateRaw = params.get('previewState');
   const patternRaw = params.get('previewPattern');
   const progressRaw = params.get('previewProgress');
+  const pausedRaw = params.get('previewPaused');
   const tempRaw = params.get('previewTemp');
   const grindRaw = params.get('previewGrind');
   const rpmRaw = params.get('previewRpm');
@@ -164,7 +192,7 @@ function resolveQaPreviewOverrides(): {
   const totalStepsRaw = params.get('previewTotalSteps');
   const weightRaw = params.get('previewWeight');
   const waterMlRaw = params.get('previewWaterMl');
-  if (!vesselRaw && !phaseRaw && !stateRaw && !patternRaw && !progressRaw) return null;
+  if (!vesselRaw && !phaseRaw && !stateRaw && !patternRaw && !progressRaw && !pausedRaw) return null;
 
   const validPhases: ReadonlySet<string> = new Set([
     'idle',
@@ -223,6 +251,7 @@ function resolveQaPreviewOverrides(): {
     vessel: vesselRaw && VALID_QA_VESSELS.has(vesselRaw) ? (vesselRaw as BrewMethodId) : undefined,
     phase: phaseRaw && validPhases.has(phaseRaw) ? (phaseRaw as Scene3DPhase) : undefined,
     progress01: Number.isFinite(parsedProg) ? Math.max(0, Math.min(1, parsedProg)) : undefined,
+    isPaused: pausedRaw === '1' || pausedRaw === 'true' ? true : undefined,
     readout: hasReadout
       ? {
           machineState:
@@ -472,6 +501,8 @@ export class BrewStage3D {
   private _welcomeFittedDist = 7.9;
   private _lastObservedWidth = 0;
   private _lastObservedHeight = 0;
+  private _pointerNormX = 0;
+  private _pointerNormY = 0;
 
   /** Zero-allocation scratch objects for deterministic ticker loop. */
   private readonly _targetViewOffset = { x: 0, y: 0 };
@@ -483,6 +514,8 @@ export class BrewStage3D {
   private readonly _steamWorldScratch = { x: 0, y: 0, z: 0 };
 
   private _tickHandler: ((ticker: Ticker) => void) | null = null;
+  private _pointerMoveHandler: ((ev: PointerEvent) => void) | null = null;
+  private _pointerLeaveHandler: (() => void) | null = null;
   private _windowResizeHandler: (() => void) | null = null;
   private _windowBlurHandler: (() => void) | null = null;
   private _pointerCancelHandler: (() => void) | null = null;
@@ -731,6 +764,20 @@ export class BrewStage3D {
     };
     app.canvas.addEventListener('pointercancel', this._pointerCancelHandler, false);
     app.canvas.addEventListener('lostpointercapture', this._pointerCancelHandler, false);
+
+    // Subtle pointer gaze tracking for expressive 3D Beanjamin (`BT-125`)
+    this._pointerMoveHandler = (ev: PointerEvent): void => {
+      const rect = app.canvas.getBoundingClientRect();
+      if (rect.width < 1 || rect.height < 1) return;
+      this._pointerNormX = ((ev.clientX - rect.left) / rect.width) * 2 - 1;
+      this._pointerNormY = ((ev.clientY - rect.top) / rect.height) * 2 - 1;
+    };
+    this._pointerLeaveHandler = (): void => {
+      this._pointerNormX = 0;
+      this._pointerNormY = 0;
+    };
+    app.canvas.addEventListener('pointermove', this._pointerMoveHandler, { passive: true });
+    app.canvas.addEventListener('pointerleave', this._pointerLeaveHandler, { passive: true });
 
     this._bindHostResizeObserver(host);
     this._windowResizeHandler = (): void => {
@@ -1153,6 +1200,14 @@ export class BrewStage3D {
         this._app.canvas.removeEventListener('lostpointercapture', this._pointerCancelHandler, false);
         this._pointerCancelHandler = null;
       }
+      if (this._pointerMoveHandler) {
+        this._app.canvas.removeEventListener('pointermove', this._pointerMoveHandler);
+        this._pointerMoveHandler = null;
+      }
+      if (this._pointerLeaveHandler) {
+        this._app.canvas.removeEventListener('pointerleave', this._pointerLeaveHandler);
+        this._pointerLeaveHandler = null;
+      }
     }
 
     if (this._orbit) {
@@ -1461,6 +1516,26 @@ export class BrewStage3D {
           targetBiasX: 0.03,
           targetBiasY: compactXBloomPour ? 0.12 : 0.02,
         };
+      } else if (methodId === 'fellow_aiden') {
+        const compactAidenPour = width <= 520 || height <= 360;
+        dynamicPourBounds = FELLOW_AIDEN_CAMERA_BOUNDS.pour;
+        pourSpec = {
+          dirX: 0.12,
+          dirY: 0.44,
+          dirZ: 1.0,
+          margin: compactAidenPour ? 0.14 : 0.08,
+          targetBiasY: compactAidenPour ? 0.08 : 0.0,
+        };
+      } else if (methodId === 'flair_58') {
+        const compactFlairPour = width <= 520 || height <= 360;
+        dynamicPourBounds = FLAIR_58_CAMERA_BOUNDS.pour;
+        pourSpec = {
+          dirX: 0.18,
+          dirY: 0.36,
+          dirZ: 1.0,
+          margin: compactFlairPour ? 0.14 : 0.08,
+          targetBiasY: compactFlairPour ? 0.08 : 0.0,
+        };
       } else if (methodId === 'siphon') {
         // Upper vacuum glass brewing globe + slurry + stainless collar (`y = 1.12..2.48`)!
         dynamicPourBounds = {
@@ -1538,6 +1613,16 @@ export class BrewStage3D {
           macroBounds = XBLOOM_STUDIO_CAMERA_BOUNDS.scale;
           macroDirX = 0.03;
           macroDirY = 0.42;
+        } else if (methodId === 'fellow_aiden') {
+          // Front circular 256x256 TFT push-dial + matte-black thermal carafe bay macro
+          macroBounds = FELLOW_AIDEN_CAMERA_BOUNDS.scale;
+          macroDirX = 0.05;
+          macroDirY = 0.24;
+        } else if (methodId === 'flair_58') {
+          // Naked bottomless 58mm walnut portafilter + single tiger-stripe espresso stream + swirling crema demitasse
+          macroBounds = FLAIR_58_CAMERA_BOUNDS.scale;
+          macroDirX = 0.12;
+          macroDirY = 0.28;
         } else if (methodId === 'siphon') {
           // Full lower vacuum bulb + glowing halogen burner (`y = 0..1.38`)!
           macroBounds = {
@@ -1623,33 +1708,56 @@ export class BrewStage3D {
       return;
     }
 
-    // Default Brew Studio `'bar'` hero framing (`BT-080` / `Milestone 4` 42-View Audit):
+    // Default Brew Studio `'bar'` hero framing (`BT-080` / `BT-146` Elevated Gooseneck Pour Headroom):
+    const isPortraitMobileBrew = width <= 520;
     const compactMobileBrew = width <= 460 && height <= 360;
     const usesKettle = this._activeVessel?.usesGooseneckPour ?? true;
     const env = this._activeVessel?.pourEnvelope;
-    const isXBloom = this._activeVessel?.methodId === 'xbloom';
+    const activeId = this._activeVessel?.methodId;
+    const isTallSolo =
+      activeId === 'xbloom' || activeId === 'fellow_aiden' || activeId === 'flair_58';
     const soloTopY = Math.max(
       BREW_SOLO_BOUNDS.maxY,
-      this._activeVesselBaseY + (env?.topRimY ?? 2.2) + 0.36,
+      activeId === 'flair_58' ? 2.86 : this._activeVesselBaseY + (env?.topRimY ?? 2.2) + 0.36,
     );
-    const soloRightX = isXBloom
-      ? 1.24
-      : Math.max(
-          BREW_SOLO_BOUNDS.maxX,
-          (env?.rightExtentX ?? 1.1) + 0.24,
-        );
+    const soloRightX =
+      activeId === 'xbloom' || activeId === 'fellow_aiden' || activeId === 'flair_58'
+        ? 1.24
+        : Math.max(
+            BREW_SOLO_BOUNDS.maxX,
+            (env?.rightExtentX ?? 1.1) + 0.24,
+          );
+    // Exact upper AABB of the elevated pouring gooseneck kettle (lid knob + tilted walnut handle + lift arch):
+    // `computeKettlePourPivot` lifts pivot to `max(pourTargetY + 0.72, topRimWorldY + 0.725)`,
+    // and the tilted lid knob/handle reaches `+0.84` above pivot during active BLOOM / POUR (`BT-146`).
+    const pourTargetWorldY =
+      this._activeVesselBaseY + (this._activeVessel?.pourTargetLocal.y ?? env?.topRimY ?? 1.8);
+    const topRimWorldY = this._activeVesselBaseY + (env?.topRimY ?? 2.0);
+    const kettlePourPivotY = Math.max(pourTargetWorldY + 0.72, topRimWorldY + 0.725);
+    const kettlePourTopY = kettlePourPivotY + 0.84;
+
     const baseMaxY =
       usesKettle && env
-        ? Math.max(3.68, this._activeVesselBaseY + env.topRimY + 1.50)
+        ? Math.max(3.74, kettlePourTopY + 0.16)
         : usesKettle
-          ? BREW_BAR_BOUNDS.maxY + 0.44
+          ? BREW_BAR_BOUNDS.maxY + 0.64
           : soloTopY;
     const minY = -0.10;
-    const mobileHeadroomY = compactMobileBrew ? 0.24 : 0;
+    // Portrait phones (`390x844`, `360x780`) display the status pill + drag hint along the top ~23%
+    // of the stage canvas — reserve dedicated vertical headroom above the pouring kettle lid knob!
+    const mobileHeadroomY = isPortraitMobileBrew
+      ? usesKettle
+        ? 0.92
+        : isTallSolo
+          ? 0.56
+          : 0.22
+      : compactMobileBrew
+        ? 0.24
+        : 0;
 
     const hasBeanjamin = this._beanjaminV2?.isLoaded ?? false;
     const leftBoundX = hasBeanjamin
-      ? compactMobileBrew
+      ? isPortraitMobileBrew
         ? -1.78
         : -2.06
       : -1.36;
@@ -1667,10 +1775,10 @@ export class BrewStage3D {
         }
       : {
           ...BREW_SOLO_BOUNDS,
-          minX: hasBeanjamin ? (compactMobileBrew ? -1.68 : -1.96) : -1.38,
+          minX: hasBeanjamin ? (isPortraitMobileBrew ? -1.68 : -1.96) : -1.38,
           maxX: soloRightX,
           minY,
-          maxY: soloTopY + (compactMobileBrew ? (isXBloom ? 0.56 : 0.16) : 0),
+          maxY: soloTopY + mobileHeadroomY,
         };
 
     fitBoundsToViewport(
@@ -1679,9 +1787,15 @@ export class BrewStage3D {
         dirX: usesKettle ? 0.10 : 0.20,
         dirY: 0.32,
         dirZ: 1.0,
-        margin: compactMobileBrew ? (isXBloom ? 0.08 : 0.05) : 0.09,
-        targetBiasX: usesKettle ? (compactMobileBrew ? 0.06 : 0.04) : 0.0,
-        targetBiasY: compactMobileBrew ? (isXBloom ? 0.06 : -0.04) : -0.04,
+        margin: isPortraitMobileBrew ? (usesKettle ? 0.07 : isTallSolo ? 0.08 : 0.05) : 0.09,
+        targetBiasX: usesKettle ? (isPortraitMobileBrew ? 0.06 : 0.04) : 0.0,
+        targetBiasY: isPortraitMobileBrew
+          ? usesKettle
+            ? 0.16
+            : isTallSolo
+              ? 0.06
+              : -0.04
+          : -0.04,
       },
       width,
       height,
@@ -1799,6 +1913,9 @@ export class BrewStage3D {
     this._syncOrbitConstraintsForMode();
 
     this._diorama?.setMode(isWelcome ? 'bar-welcome' : 'brew');
+    this._diorama?.setHideBackdropProps(
+      isBrew && (this._cameraPreset === 'pour' || this._cameraPreset === 'scale'),
+    );
     if (this._vesselSlot) {
       this._vesselSlot.visible = isBrew;
     }
@@ -1832,18 +1949,27 @@ export class BrewStage3D {
     }
   }
 
-  /**
-   * Immediately disposes the xBloom Studio vessel rig + dynamic 512x160 Canvas2D OLED GPU texture
-   * when switching away to another brewer or clearing telemetry while inactive (zero VRAM leaks!).
-   */
-  private _disposeXBloomVessel(): void {
-    const xb = this._vesselCache.get('xbloom');
-    if (!xb) return;
-    if (this._activeVessel === xb) {
+  /** Immediately disposes a cached vessel rig and releases all GPU geometries, materials & Canvas2D textures. */
+  private _disposeCachedVessel(methodId: BrewMethodId): void {
+    const rig = this._vesselCache.get(methodId);
+    if (!rig) return;
+    if (this._activeVessel === rig) {
       this._activeVessel = null;
     }
-    this._vesselCache.delete('xbloom');
-    xb.dispose();
+    this._vesselCache.delete(methodId);
+    // Detach Container3D subtree BEFORE freeing Geometry3D buffers so ShadowRenderPassGl
+    // can never visit a detached/zombie Mesh3D after live 25-brewer LRU eviction!
+    rig.root.visible = false;
+    rig.root.removeFromParent();
+    rig.dispose();
+    if (!rig.root.destroyed) {
+      rig.root.destroy({ children: true });
+    }
+  }
+
+  /** Convenience helper disposing xBloom Studio's dynamic 512x160 Canvas2D OLED rig cleanly. */
+  private _disposeXBloomVessel(): void {
+    this._disposeCachedVessel('xbloom');
   }
 
   private _activateVessel(methodId: BrewMethodId): void {
@@ -1856,18 +1982,33 @@ export class BrewStage3D {
     }
 
     if (this._activeVessel) {
-      if (this._activeVessel.methodId === 'xbloom' && resolvedMethodId !== 'xbloom') {
-        this._disposeXBloomVessel();
+      const prevId = this._activeVessel.methodId;
+      if (DYNAMIC_DISPLAY_VESSELS.has(prevId) && resolvedMethodId !== prevId) {
+        this._disposeCachedVessel(prevId);
       } else {
         this._activeVessel.root.visible = false;
       }
     }
 
     let rig = this._vesselCache.get(resolvedMethodId);
-    if (!rig) {
+    if (rig) {
+      // Refresh LRU position by re-inserting at end of Map
+      this._vesselCache.delete(resolvedMethodId);
+      this._vesselCache.set(resolvedMethodId, rig);
+    } else {
       rig = createVesselRig(resolvedMethodId);
       this._vesselSlot.addChild(rig.root);
       this._vesselCache.set(resolvedMethodId, rig);
+    }
+
+    // Bounded LRU eviction (`MAX_CACHED_VESSELS = 4`) keeps VRAM flat across all 25 brewers!
+    if (this._vesselCache.size > MAX_CACHED_VESSELS) {
+      for (const cachedId of this._vesselCache.keys()) {
+        if (cachedId !== resolvedMethodId) {
+          this._disposeCachedVessel(cachedId);
+          if (this._vesselCache.size <= MAX_CACHED_VESSELS) break;
+        }
+      }
     }
 
     rig.root.visible = true;
@@ -2218,25 +2359,6 @@ export class BrewStage3D {
       this._steamWorldScratch.y = baseY + vessel.steamOriginLocal.y;
       this._steamWorldScratch.z = vessel.steamOriginLocal.z;
 
-      const impact = this._effects
-        ? this._effects.update({
-            ticker,
-            timeSec: this._timeSec,
-            phase: this._state.phase,
-            pourFlow01: this._smoothedPour01,
-            tempC: this._state.tempC,
-            particleBudget01: this._governor.particleBudget01,
-            reducedMotion: reduced,
-            isBrewMode: true,
-            barIntentFocus: 'none',
-            pourTargetWorld: this._pourWorldScratch,
-            pourClearanceWorld: this._pourClearanceScratch,
-            pourSpiralRadius: vessel.pourSpiralRadius,
-            steamOriginWorld: this._steamWorldScratch,
-            usesGooseneckPour: vessel.usesGooseneckPour,
-          })
-        : { localX: 0, localZ: 0 };
-
       const qaPreview = resolveQaPreviewOverrides();
       const effectivePhase = qaPreview?.phase ?? this._state.phase;
       const effectiveProgress = qaPreview?.progress01 ?? this._state.progress01;
@@ -2259,6 +2381,25 @@ export class BrewStage3D {
           ? { ...this._xbloomReadout, ...qaPreview.readout }
           : qaPreview.readout
         : (this._xbloomReadout ?? undefined);
+
+      const impact = this._effects
+        ? this._effects.update({
+            ticker,
+            timeSec: this._timeSec,
+            phase: effectivePhase,
+            pourFlow01: effectivePour,
+            tempC: this._state.tempC,
+            particleBudget01: this._governor.particleBudget01,
+            reducedMotion: reduced,
+            isBrewMode: true,
+            barIntentFocus: 'none',
+            pourTargetWorld: this._pourWorldScratch,
+            pourClearanceWorld: this._pourClearanceScratch,
+            pourSpiralRadius: vessel.pourSpiralRadius,
+            steamOriginWorld: this._steamWorldScratch,
+            usesGooseneckPour: vessel.usesGooseneckPour,
+          })
+        : { localX: 0, localZ: 0 };
 
       vessel.update({
         timeSec: this._timeSec,
@@ -2326,17 +2467,26 @@ export class BrewStage3D {
         (this._cameraPreset === 'scale' ||
           (this._cameraPreset === 'pour' && !(this._activeVessel?.usesGooseneckPour ?? true)));
 
+      const qaOverride = resolveQaPreviewOverrides();
+      const beanjaminPhase = qaOverride?.phase ?? this._state.phase;
+      const beanjaminPaused = qaOverride?.isPaused ?? this._state.isPaused;
+
       this._beanjaminV2.update({
         dtSec,
         timeSec: this._timeSec,
         isBrewMode,
-        phase: this._state.phase,
+        phase: beanjaminPhase,
         barIntentFocus: this._barIntentFocus,
         reducedMotion: reduced,
         anchorX: anchor.x,
         anchorY: anchor.y,
         anchorZ: anchor.z,
         baseRotY: anchor.rotY,
+        isPaused: beanjaminPaused,
+        stepTriggerNonce: this._state.stepTriggerNonce,
+        pointerNormX: this._pointerNormX,
+        pointerNormY: this._pointerNormY,
+        activeBrewerX: this._activeVessel?.pourTargetLocal.x ?? 0,
         hideForMacro: isTightMacroLens,
       });
     }

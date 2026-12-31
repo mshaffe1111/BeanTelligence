@@ -1,35 +1,42 @@
 import {
   ALL_BREW_METHOD_IDS,
+  applyCustomPourPulses,
   applyRecipeDialInDeltas,
   boilingPointAtAltitudeC,
   BREW_METHOD_LIST,
   BREW_METHODS,
-  BREW_TECHNIQUE_LIST,
   buildBrewRecipeFromXBloomCard,
   buildDialInTrail,
   BUILTIN_XBLOOM_REFERENCE_CARDS,
   clampXBloomCardToAltitude,
+  classifyBagFlavorPalette,
   computeCvaTotal,
   diagnoseBrew,
   encodeXBloomNfcPayload,
   findGrinderByNameOrId,
+  getContextualLearningCards,
   getMethodWaterBounds,
   getWaterProfile,
   GRINDER_PROFILES,
+  isTechniqueCompatible,
   snapXBloomRpm,
   splitVolumeIntoFirmwareSubPackets,
   synthesizeBrewRecipe,
   synthesizeXBloomCardFromRecipe,
+  techniquesForMethod,
   validateCoffeeBag,
   XBLOOM_CUP_DOSE_LIMITS_G,
 } from "../core/index.ts";
 import type {
   AiPromptOptions,
+  BagFlavorPalette,
   BrewMethodId,
   BrewRecipe,
   BrewRecipeRequest,
   BrewTechniqueId,
   CoffeeBag,
+  CoffeeLearningCard,
+  CustomPourPulseInput,
   DialInAdvice,
   DialInSymptomId,
   DialInTrailEntry,
@@ -68,6 +75,7 @@ import type {
   XBloomOrchestrator,
 } from "./hardware/xbloomOrchestrator.ts";
 import type { PersistenceAdapter } from "./persistence.ts";
+import { formatEntryHash } from "./router.ts";
 import type { AppRoute, AppRouter } from "./router.ts";
 import type { Stage3DBridge } from "./stageBridge.ts";
 import { clampMethodWaterG, setTasteAnalyticsFilter } from "./store.ts";
@@ -90,12 +98,16 @@ export interface ExtendedUiViewModel extends UiViewModel {
   readonly shopHomePlace: ShopHomePlace;
   readonly tasteAnalytics: WorkspaceTasteAnalytics;
   readonly tasteAnalyticsFilter: TasteAnalyticsFilter;
+  readonly editingCoffeeId: string | null;
   readonly activeFilterMedium: ActiveFilterMedium | null;
   readonly altitudeFt: number;
   readonly waterProfileKey: WaterProfileKey;
   readonly manualRatio: number | null;
   readonly manualDoseG: number | null;
   readonly ratioLocked: boolean;
+  readonly customPourPulses: readonly CustomPourPulseInput[] | null;
+  readonly learningCards: readonly CoffeeLearningCard[];
+  readonly activeBagPalette: BagFlavorPalette;
   readonly omniCalibration: OmniParticleCalibration | null;
   readonly hardware: UiHardwareSnapshot;
   readonly buildId: string;
@@ -104,6 +116,7 @@ export interface ExtendedUiViewModel extends UiViewModel {
 export interface ExtendedUiActions extends UiActions {
   onNavigate(route: AppRoute): void;
   onSelectCoffee(coffeeId: string, nextRoute?: AppRoute): void;
+  onStartEditCoffee(coffeeId: string | null): void;
   onUpdateCoffee(bag: CoffeeBag): void;
   onToggleBagFinished(coffeeId: string): void;
   onSelectFilterMedium(filterMedium: ActiveFilterMedium | null): void;
@@ -112,6 +125,9 @@ export interface ExtendedUiActions extends UiActions {
   onSetRatioOverride(ratio: number | null): void;
   onSetDoseOverride(doseG: number | null): void;
   onSetRatioLocked(locked: boolean): void;
+  onSetPulse46(options: Pulse46Options): void;
+  onSetIceShare(icePct: number): void;
+  onSetCustomPourPulses(pulses: readonly CustomPourPulseInput[] | null): void;
   onSaveOmniCalibration(calibration: OmniParticleCalibration | null): void;
   onPlayTapPacerTick(): void;
   onSetTasteAnalyticsFilter(filter: TasteAnalyticsFilter): void;
@@ -358,7 +374,10 @@ function computeRecipeForState(
 ): { coffee: CoffeeBag; rawRecipe: BrewRecipe; recipe: BrewRecipe } {
   const coffeeId = overrides?.coffeeId !== undefined ? overrides.coffeeId : state.activeCoffeeId;
   const methodId = overrides?.methodId ?? state.activeMethodId;
-  const techniqueId = overrides?.techniqueId ?? state.activeTechniqueId;
+  const requestedTech = overrides?.techniqueId ?? state.activeTechniqueId;
+  const techniqueId: BrewTechniqueId = isTechniqueCompatible(methodId, requestedTech)
+    ? requestedTech
+    : "standard";
   const grinderId = resolveGrinderId(overrides?.grinderId ?? state.activeGrinderId);
   const filterMedium =
     overrides?.filterMedium !== undefined ? overrides.filterMedium : state.activeFilterMedium;
@@ -651,9 +670,10 @@ export function buildUiViewModel(
     tastings: state.workspace.tastings,
     counts: state.workspace.counts,
     activeCoffeeId: state.activeCoffeeId,
+    editingCoffeeId: state.editingCoffeeId,
 
     brewMethods: BREW_METHOD_LIST,
-    techniques: BREW_TECHNIQUE_LIST,
+    techniques: techniquesForMethod(state.activeMethodId),
     grinders: GRINDER_PROFILES,
     ownedBrewers: state.workspace.prefs.gear.ownedBrewers,
 
@@ -668,6 +688,9 @@ export function buildUiViewModel(
     manualRatio: state.manualRatio,
     manualDoseG: state.manualDoseG,
     ratioLocked: state.ratioLocked,
+    customPourPulses: state.customPourPulses,
+    learningCards: getContextualLearningCards(activeCoffee, state.activeRecipe),
+    activeBagPalette: classifyBagFlavorPalette(activeCoffee),
     omniCalibration: state.workspace.prefs.gear.omniCalibration ?? null,
     buildId: getCurrentBuildId(),
     pulse46: state.pulse46,
@@ -707,6 +730,7 @@ export interface UiActionsBundle {
     manualDoseG?: number | null;
     pulse46?: Pulse46Options;
     iceSharePct?: number;
+    customPourPulses?: readonly CustomPourPulseInput[] | null;
     statusMessage?: string;
   }): void;
   clearToast(): void;
@@ -748,6 +772,7 @@ export function createUiActions(params: {
     tempC?: number | null,
     weightG?: number | null,
     pourStep?: number,
+    explicitMachineOverride = false,
   ): void => {
     if (!card) {
       stage3d.setXBloomReadout(null);
@@ -756,8 +781,12 @@ export function createUiActions(params: {
     const idx0 =
       pourStep && pourStep > 0 ? Math.min(card.pours.length - 1, pourStep - 1) : 0;
     const activePour = card.pours[idx0];
+    // BT-143B: Omit explicit machineState when neither real BLE nor Dry-Run is active
+    // so local #/brew timer phases drive the 3D xBloom OLED live instead of locking to "IDLE"!
+    const machineState =
+      explicitMachineOverride || phase !== "idle" ? mapPhaseTo3dState(phase) : undefined;
     stage3d.setXBloomReadout({
-      machineState: mapPhaseTo3dState(phase),
+      machineState,
       grindSize: card.useBuiltInGrinder ? card.grindSize : null,
       rpm: card.rpm,
       totalWaterMl: card.totalWaterMl,
@@ -767,7 +796,7 @@ export function createUiActions(params: {
       pattern: activePour?.pattern,
       agitation: activePour?.agitation,
       tempC: tempC !== undefined && tempC !== null ? tempC : activePour?.effectiveTempC,
-      ...(weightG !== undefined && weightG !== null ? { weightG } : {}),
+      weightG: weightG !== undefined && weightG !== null ? weightG : undefined,
     });
   };
 
@@ -928,6 +957,7 @@ export function createUiActions(params: {
         targetDoseG: card.doseG,
         manualDoseG: card.doseG,
         manualRatio: card.ratio,
+        customPourPulses: null,
         activeRecipe: recipe,
         timer: latestTimer,
         scene3d: latestTimer.scene3d,
@@ -996,6 +1026,15 @@ export function createUiActions(params: {
     });
     const coffee = computed.coffee;
     let recipe = computed.recipe;
+    const techniqueChanged = recipe.techniqueId !== prev.activeTechniqueId;
+    const nextCustomPulses: readonly CustomPourPulseInput[] | null =
+      overrides?.customPourPulses !== undefined
+        ? overrides.customPourPulses && overrides.customPourPulses.length > 0
+          ? overrides.customPourPulses.map((p) => ({ ...p }))
+          : null
+        : coffeeChanged || methodChanged || techniqueChanged || isXBloomMethodId(nextMethodId)
+          ? null
+          : prev.customPourPulses;
     let nextActiveCard = prev.hardwareUi.activeXBloomCard;
     let nextCardUserEdited = prev.hardwareUi.xbloomCardUserEdited;
 
@@ -1046,10 +1085,15 @@ export function createUiActions(params: {
           ? prev.hardwareUi.xbloomDryRunPhase
           : prev.hardwareUi.xbloomMachinePhase,
       );
-    } else if (methodChanged) {
-      stopXBloomDryRun(true);
-      nextCardUserEdited = false;
-      stage3d.setXBloomReadout(null);
+    } else {
+      if (methodChanged) {
+        stopXBloomDryRun(true);
+        nextCardUserEdited = false;
+        stage3d.setXBloomReadout(null);
+      }
+      if (nextCustomPulses && nextCustomPulses.length > 0) {
+        recipe = applyCustomPourPulses(recipe, nextCustomPulses, prev.tempUnit);
+      }
     }
 
     timer.setPlan(createPlanFromRecipe(recipe, coffee.roastLevel), prev.scene3d.reducedMotion);
@@ -1083,6 +1127,7 @@ export function createUiActions(params: {
         overrides?.manualDoseG !== undefined ? overrides.manualDoseG : prev.manualDoseG,
       pulse46: overrides?.pulse46 ?? prev.pulse46,
       iceSharePct: overrides?.iceSharePct ?? prev.iceSharePct,
+      customPourPulses: nextCustomPulses,
       selectedSymptom: persistedDialOverride ? restoredSymptom : prev.selectedSymptom,
       dialInAdvice: persistedDialOverride ? restoredAdvice : prev.dialInAdvice,
       activeRecipe: recipe,
@@ -1118,7 +1163,35 @@ export function createUiActions(params: {
   const actions: ExtendedUiActions = {
     onNavigate(route: AppRoute): void {
       clearToast();
+      if (route !== "entry" && store.getState().editingCoffeeId !== null) {
+        store.setState({ editingCoffeeId: null });
+      }
       router.navigate(route);
+    },
+    onStartEditCoffee(coffeeId: string | null): void {
+      clearToast();
+      const trimmed = coffeeId?.trim() || null;
+      if (!trimmed) {
+        store.setState({ editingCoffeeId: null });
+        router.navigate("entry", { editCoffeeId: null });
+        return;
+      }
+      const match = store.getState().workspace.coffees.find(
+        (c) =>
+          c.id === trimmed ||
+          c.coffeeId === trimmed ||
+          Boolean(c.legacyCoffeeIds?.includes(trimmed)),
+      );
+      if (!match) {
+        store.setState({ editingCoffeeId: null });
+        router.navigate("entry", { editCoffeeId: null });
+        return;
+      }
+      store.setState({
+        editingCoffeeId: match.id,
+        statusMessage: `Editing "${match.name}" (${formatEntryHash(match.id)}).`,
+      });
+      router.navigate("entry", { editCoffeeId: match.id });
     },
     onSetExperienceLevel(level: ExperienceLevel): void {
       workspace.updatePreferences({ experienceLevel: level });
@@ -1180,6 +1253,7 @@ export function createUiActions(params: {
         store.setState({
           workspace: nextSnapshot,
           activeCoffeeId: importedFirstCoffeeId,
+          editingCoffeeId: null,
           activeGrinderId: importedGrinderId,
           lastStandaloneGrinderId: nextStandaloneGrinder,
           altitudeFt: importedAltitude,
@@ -1265,6 +1339,7 @@ export function createUiActions(params: {
       store.setState({
         workspace: nextWorkspace,
         activeCoffeeId: savedId,
+        editingCoffeeId: null,
         selectedSymptom: "",
         dialInAdvice: null,
         nextRecipePreview: null,
@@ -1285,14 +1360,14 @@ export function createUiActions(params: {
         return;
       }
       const nextWorkspace = workspace.updateCoffeeBag(bag);
+      workspace.updateSessionMeta({ activeCoffeeId: bag.id });
       store.setState({
         workspace: nextWorkspace,
+        activeCoffeeId: bag.id,
         statusMessage: `Updated "${bag.name}".`,
         toast: pushToast("matcha", `Updated ${bag.name}`),
       });
-      if (store.getState().activeCoffeeId === bag.id || store.getState().activeCoffeeId === bag.coffeeId) {
-        recomputeActiveRecipe({ coffeeId: bag.id });
-      }
+      recomputeActiveRecipe({ coffeeId: bag.id });
     },
     onToggleBagFinished(coffeeId: string): void {
       const nextWorkspace = workspace.toggleBagFinished(coffeeId);
@@ -1310,12 +1385,22 @@ export function createUiActions(params: {
         store.getState().activeCoffeeId === coffeeId
           ? nextWorkspace.coffees[0]?.id ?? null
           : store.getState().activeCoffeeId;
+      const prevEditingId = store.getState().editingCoffeeId;
+      const wasEditingDeleted =
+        prevEditingId !== null &&
+        !nextWorkspace.coffees.some(
+          (c) => c.id === prevEditingId || c.coffeeId === prevEditingId,
+        );
       workspace.updateSessionMeta({ activeCoffeeId: nextActive });
       store.setState({
         workspace: nextWorkspace,
         activeCoffeeId: nextActive,
+        ...(wasEditingDeleted ? { editingCoffeeId: null } : {}),
         toast: pushToast("yuzu", "Removed coffee from saved list."),
       });
+      if (wasEditingDeleted && store.getState().route === "entry") {
+        router.navigate("entry", { editCoffeeId: null });
+      }
       recomputeActiveRecipe({ coffeeId: nextActive });
     },
     onGenerateAiPrompt(opts: AiPromptOptions): string {
@@ -1338,11 +1423,12 @@ export function createUiActions(params: {
       return parsed;
     },
     onSelectMethod(methodId: BrewMethodId): void {
-      const spec = BREW_METHODS[methodId];
       const bounds = getMethodWaterBounds(methodId);
       const state = store.getState();
       const currentTech = state.activeTechniqueId;
-      const validTech = spec.supportsTechniques.includes(currentTech) ? currentTech : "standard";
+      const validTech: BrewTechniqueId = isTechniqueCompatible(methodId, currentTech)
+        ? currentTech
+        : "standard";
       const choosingXBloom = isXBloomMethodId(methodId);
       let nextGrinderId = state.activeGrinderId;
       let nextStandaloneGrinderId = state.lastStandaloneGrinderId;
@@ -1432,12 +1518,55 @@ export function createUiActions(params: {
       });
     },
     onSelectTechnique(techniqueId: BrewTechniqueId): void {
-      const spec = BREW_METHODS[store.getState().activeMethodId];
-      const safeTech: BrewTechniqueId = spec.supportsTechniques.includes(techniqueId)
+      const state = store.getState();
+      const methodId = state.activeMethodId;
+      const prevTech = state.activeTechniqueId;
+      const safeTech: BrewTechniqueId = isTechniqueCompatible(methodId, techniqueId)
         ? techniqueId
         : "standard";
-      workspace.updateSessionMeta({ activeTechniqueId: safeTech });
-      recomputeActiveRecipe({ techniqueId: safeTech });
+
+      let nextTargetWaterG = state.targetWaterG;
+      let nextManualDoseG = state.manualDoseG;
+      let nextManualRatio = state.manualRatio;
+
+      if (safeTech === "aeropress_prismo" && prevTech !== "aeropress_prismo") {
+        // BT-144: Entering Fellow Prismo concentrate (1:3.1) from full-cup AeroPress rescales
+        // water down to 58g (~18.7g dry dose) instead of 218g / 3.1 = 69.9g!
+        if (nextTargetWaterG > 90) {
+          nextTargetWaterG = 58;
+        }
+        if (nextManualDoseG !== null && nextManualDoseG > 25) {
+          nextManualDoseG = null;
+        }
+        if (nextManualRatio !== null && nextManualRatio > 6) {
+          nextManualRatio = null;
+        }
+      } else if (
+        prevTech === "aeropress_prismo" &&
+        safeTech !== "aeropress_prismo" &&
+        methodId === "aeropress"
+      ) {
+        // BT-144: Leaving Fellow Prismo back to full-cup AeroPress restores default 218g water!
+        if (nextTargetWaterG <= 90) {
+          nextTargetWaterG = BREW_METHODS.aeropress.defaultWaterG;
+        }
+        if (nextManualRatio !== null && nextManualRatio <= 6) {
+          nextManualRatio = null;
+        }
+      }
+
+      workspace.updateSessionMeta({
+        activeTechniqueId: safeTech,
+        targetWaterG: nextTargetWaterG,
+        manualDoseG: nextManualDoseG,
+        manualRatio: nextManualRatio,
+      });
+      recomputeActiveRecipe({
+        techniqueId: safeTech,
+        targetWaterG: nextTargetWaterG,
+        manualDoseG: nextManualDoseG,
+        manualRatio: nextManualRatio,
+      });
     },
     onSelectGrinder(grinderId: string): void {
       const resolved = resolveGrinderId(grinderId);
@@ -1466,10 +1595,10 @@ export function createUiActions(params: {
     },
     onSetTargetWater(waterG: number): void {
       if (!Number.isFinite(waterG)) return;
-      // BT-047 & BT-096: Clamp against active method bounds (`1g` precision) and respect `ratioLocked`.
+      // BT-047, BT-096 & BT-144: Clamp against active (method, technique) bounds (`1g` precision) and respect `ratioLocked`.
       const state = store.getState();
       const methodId = state.activeMethodId;
-      const clamped = clampMethodWaterG(methodId, waterG);
+      const clamped = clampMethodWaterG(methodId, waterG, state.activeTechniqueId);
 
       if (state.ratioLocked) {
         // Ratio Locked: clear `manualDoseG` so brewEngine derives exact reactive `doseG = r1(water / ratio)`
@@ -1580,6 +1709,7 @@ export function createUiActions(params: {
         const scaledWater = clampMethodWaterG(
           state.activeMethodId,
           Math.round(nextDose * currentEffectiveRatio),
+          state.activeTechniqueId,
         );
         if (nextDose === state.manualDoseG && scaledWater === Math.round(state.targetWaterG)) {
           return;
@@ -1612,6 +1742,27 @@ export function createUiActions(params: {
     onSetIceShare(icePct: number): void {
       const clamped = Math.max(15, Math.min(60, Math.round(icePct)));
       recomputeActiveRecipe({ iceSharePct: clamped });
+    },
+    onSetCustomPourPulses(pulses: readonly CustomPourPulseInput[] | null): void {
+      if (!pulses || pulses.length === 0) {
+        recomputeActiveRecipe({
+          customPourPulses: null,
+          statusMessage: "Reset to champion pour schedule.",
+        });
+        store.setState({
+          toast: pushToast("cobalt", "Reset to champion pour schedule"),
+        });
+        return;
+      }
+      const cloned = pulses.map((p) => ({ ...p }));
+      recomputeActiveRecipe({
+        customPourPulses: cloned,
+        statusMessage: `Applied custom ${cloned.length}-pour schedule.`,
+      });
+      audio.playCue("step");
+      store.setState({
+        toast: pushToast("matcha", `Custom ${cloned.length}-pour schedule applied`),
+      });
     },
     async onScanXBloomNfc(): Promise<ParsedXBloomImport | null> {
       try {
