@@ -223,24 +223,28 @@ export class BeanjaminV2Rig {
       this._tapHop01 = Math.max(0, this._tapHop01 - p.dtSec * 2.4);
     }
 
-    // Subtle organic breathing & brew-phase cheerfulness
+    // Expressive organic breathing, focused pour gaze & joyful completion hop (`BT-080`)
     const isActiveBrew = p.isBrewMode && (p.phase === 'bloom' || p.phase === 'pour');
     const isCelebrating = p.isBrewMode && (p.phase === 'complete' || p.phase === 'cupping');
-    const breathSpeed = isActiveBrew ? 3.2 : 1.9;
+    const breathSpeed = isActiveBrew ? 3.5 : 1.9;
     const breathWave = p.reducedMotion ? 0 : Math.sin(p.timeSec * breathSpeed);
-    const swayWave = p.reducedMotion ? 0 : Math.sin(p.timeSec * 1.35);
+    const swayWave = p.reducedMotion ? 0 : Math.sin(p.timeSec * 1.45);
 
+    const activeCheerBob =
+      !p.reducedMotion && isActiveBrew
+        ? Math.abs(Math.sin(p.timeSec * 2.8)) * 0.028
+        : 0;
     const celebrateHop =
       !p.reducedMotion && isCelebrating
-        ? Math.abs(Math.sin(p.timeSec * 4.4)) * 0.085
+        ? Math.abs(Math.sin(p.timeSec * 4.6)) * 0.095
         : 0;
     const tapHop = p.reducedMotion
       ? 0
       : Math.sin(this._tapHop01 * Math.PI) * 0.14;
-    const hopY = Math.max(celebrateHop, tapHop);
+    const hopY = Math.max(celebrateHop, tapHop, activeCheerBob);
 
-    const stretchY = 1 + breathWave * 0.018 + hopY * 0.45;
-    const squashXZ = 1 - breathWave * 0.009 - hopY * 0.22;
+    const stretchY = 1 + breathWave * 0.02 + hopY * 0.45;
+    const squashXZ = 1 - breathWave * 0.01 - hopY * 0.22;
 
     const finalScale = modeScale * appearEase;
     this._bodyPivot.scale.set(
@@ -250,10 +254,13 @@ export class BeanjaminV2Rig {
     );
     this._bodyPivot.position.y = hopY;
 
-    const rotY = p.baseRotY + this._focusLean * 0.16 + swayWave * 0.04;
+    // During active pour/bloom, Beanjamin turns slightly toward the brewer intently!
+    const pourGaze = isActiveBrew ? 0.15 : 0;
+    const rotY = p.baseRotY + this._focusLean * 0.18 + pourGaze + swayWave * 0.045;
     const tiltZ =
-      swayWave * (isActiveBrew ? 0.055 : 0.025) -
-      this._focusLean * 0.045 +
+      swayWave * (isActiveBrew ? 0.06 : 0.025) -
+      this._focusLean * 0.045 -
+      (isActiveBrew ? 0.04 : 0) +
       (this._tapHop01 > 0 ? Math.sin(this._tapHop01 * Math.PI * 2) * 0.07 : 0);
     this._bodyPivot.rotation.set(0, rotY, tiltZ);
   }

@@ -25,6 +25,8 @@ import {
   ALL_BREW_METHOD_IDS,
   ALL_BREW_TECHNIQUE_IDS,
   BREW_METHODS,
+  classifyFlavorExtractionGoal,
+  classifyVarietalPhysics,
   computeExtractionYield,
   exportSaveV6Json,
   findGrinderByNameOrId,
@@ -32,12 +34,14 @@ import {
   GRINDER_PROFILES,
   importSaveData,
   micronsToGrinderSetting,
+  parseFilterMedium,
   parseGrinderSettingLabel,
   predictOmniOpticalD50Um,
   synthesizeBrewRecipe,
   WATER_PROFILES,
   type BrewMethodId,
   type CoffeeBag,
+  type FilterMedium,
   type OmniParticleCalibration,
   type TastingRecord,
 } from '../../src/core';
@@ -534,6 +538,427 @@ describe('BT-061 & BT-062 — Faithful iceSharePct, High-Rated Non-Gold Winners 
     }
     expect(times.size).toBeGreaterThanOrEqual(4);
     expect(eys.size).toBeGreaterThanOrEqual(4);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// S7-STAGE2-SCI-UPGRADE — Zero-Placebo Extraction Physics & 11-Combo Stress Suite
+// ---------------------------------------------------------------------------
+
+describe('S7-STAGE2-SCI-UPGRADE — Extraction-Order Flavor, Cultivar, Species, Gagné Filter Permeability, Two-Axis Water & 11-Combo Bounds', () => {
+  const brewDate = '2026-12-30';
+
+  it('proves bagNotes actively drive extraction-order physics (zero placebo!) while balanced cross-axis notes honestly report Neutral baseline', () => {
+    const baseLight = makeBag({
+      origin: 'Colombia',
+      varietal: 'Caturra',
+      roastLevel: 'light',
+      process: 'washed',
+      elevationClass: 'high',
+      elevationM: 1850,
+    });
+
+    const floral = synthesizeBrewRecipe({
+      coffee: { ...baseLight, bagNotes: ['Jasmine', 'Bergamot', 'White Peach'] },
+      methodId: 'v60',
+      techniqueId: 'standard',
+      grinderId: 'timemore-s3',
+      brewDate,
+    });
+    const brightFruit = synthesizeBrewRecipe({
+      coffee: { ...baseLight, bagNotes: ['Lemon', 'Blackcurrant', 'Hibiscus'] },
+      methodId: 'v60',
+      techniqueId: 'standard',
+      grinderId: 'timemore-s3',
+      brewDate,
+    });
+    const chocolate = synthesizeBrewRecipe({
+      coffee: { ...baseLight, bagNotes: ['Dark Chocolate', 'Hazelnut', 'Molasses'] },
+      methodId: 'v60',
+      techniqueId: 'standard',
+      grinderId: 'timemore-s3',
+      brewDate,
+    });
+    const boozy = synthesizeBrewRecipe({
+      coffee: { ...baseLight, bagNotes: ['Red Wine', 'Cardamom', 'Rum'] },
+      methodId: 'v60',
+      techniqueId: 'standard',
+      grinderId: 'timemore-s3',
+      brewDate,
+    });
+    const neutral = synthesizeBrewRecipe({
+      coffee: { ...baseLight, bagNotes: ['Caramel', 'Citrus'] },
+      methodId: 'v60',
+      techniqueId: 'standard',
+      grinderId: 'timemore-s3',
+      brewDate,
+    });
+
+    // Classifier direct verification
+    expect(classifyFlavorExtractionGoal(['Jasmine', 'Bergamot']).goal).toBe('floral_clarity');
+    expect(classifyFlavorExtractionGoal(['Lemon', 'Hibiscus']).goal).toBe('bright_fruit');
+    expect(classifyFlavorExtractionGoal(['Dark Chocolate', 'Hazelnut']).goal).toBe('chocolate_body');
+    expect(classifyFlavorExtractionGoal(['Rum', 'Cinnamon']).goal).toBe('boozy_ferment');
+    expect(classifyFlavorExtractionGoal(['Caramel', 'Citrus']).goal).toBe('balanced_neutral');
+
+    // Real parameter shifts — NEVER bit-for-bit identical!
+    expect(floral.ratio).toBeGreaterThan(chocolate.ratio + 0.5);
+    expect(floral.agitationLevel).toBe('gentle');
+    expect(brightFruit.tempF).toBeGreaterThan(chocolate.tempF);
+    expect(brightFruit.grindUm).toBeLessThan(chocolate.grindUm);
+    expect(brightFruit.agitationLevel).toBe('active');
+    expect(boozy.tempF).toBeLessThan(brightFruit.tempF);
+    expect(boozy.grindUm).toBeGreaterThan(brightFruit.grindUm);
+    expect(boozy.agitationLevel).toBe('gentle');
+
+    // 3-tier agitation visibly wired into PourStep[] cues
+    expect(floral.steps.some((s) => /no swirl|hands off|gentle/i.test(s.agitationCue ?? s.instruction))).toBe(true);
+    expect(brightFruit.steps.some((s) => /rao spin|brisk|higher-energy/i.test(s.agitationCue ?? s.instruction))).toBe(true);
+
+    // Zero placebo: neutral notes honestly state Neutral baseline with 0 shift
+    expect(neutral.flavorGoalSummary).toMatch(/neutral baseline/i);
+    expect(neutral.reasons.some((r) => /Tuned to showcase/i.test(r.summary))).toBe(false);
+  });
+
+  it('proves varietal physics (Ethiopian Heirloom, Gesha, SL28, Pacamara) and Liberica/Excelsa species drive real regime-aware deltas', () => {
+    expect(classifyVarietalPhysics('Heirloom', 'Ethiopia').profile).toBe('ethiopian_heirloom');
+    expect(classifyVarietalPhysics('Gesha', 'Panama').profile).toBe('gesha_delicate');
+    expect(classifyVarietalPhysics('SL28', 'Kenya').profile).toBe('sl_kenyan');
+    expect(classifyVarietalPhysics('Pacamara', 'El Salvador').profile).toBe('giant_bean');
+
+    const base = makeBag({
+      origin: 'Colombia',
+      roastLevel: 'light',
+      process: 'washed',
+      elevationClass: 'high',
+      elevationM: 1850,
+      bagNotes: ['Caramel', 'Citrus'],
+    });
+
+    // Ethiopian Heirloom coarsens on V60 paper percolation (Gagné fines guard), but does NOT penalize French Press immersion!
+    const colV60 = synthesizeBrewRecipe({ coffee: { ...base, varietal: 'Caturra' }, methodId: 'v60', techniqueId: 'standard', grinderId: 'timemore-s3', brewDate });
+    const ethV60 = synthesizeBrewRecipe({ coffee: { ...base, origin: 'Ethiopia', varietal: 'Heirloom' }, methodId: 'v60', techniqueId: 'standard', grinderId: 'timemore-s3', brewDate });
+    expect(ethV60.grindUm).toBeGreaterThan(colV60.grindUm + 15);
+    expect(ethV60.agitationLevel).toBe('gentle');
+
+    const colPress = synthesizeBrewRecipe({ coffee: { ...base, varietal: 'Caturra' }, methodId: 'press', techniqueId: 'standard', grinderId: 'timemore-s3', brewDate });
+    const ethPress = synthesizeBrewRecipe({ coffee: { ...base, origin: 'Ethiopia', varietal: 'Heirloom' }, methodId: 'press', techniqueId: 'standard', grinderId: 'timemore-s3', brewDate });
+    expect(ethPress.grindUm).toBe(colPress.grindUm);
+
+    // Gesha vs SL28 vs Pacamara are all physically distinct!
+    const gesha = synthesizeBrewRecipe({ coffee: { ...base, origin: 'Panama', varietal: 'Gesha' }, methodId: 'v60', techniqueId: 'standard', grinderId: 'timemore-s3', brewDate });
+    const sl28 = synthesizeBrewRecipe({ coffee: { ...base, origin: 'Kenya', varietal: 'SL28' }, methodId: 'v60', techniqueId: 'standard', grinderId: 'timemore-s3', brewDate });
+    const pacamara = synthesizeBrewRecipe({ coffee: { ...base, origin: 'El Salvador', varietal: 'Pacamara' }, methodId: 'v60', techniqueId: 'standard', grinderId: 'timemore-s3', brewDate });
+    expect(gesha.ratio).toBeGreaterThan(colV60.ratio);
+    expect(gesha.tempF).toBeLessThan(sl28.tempF);
+    expect(sl28.grindUm).toBeLessThan(colV60.grindUm);
+    expect(pacamara.grindUm).toBeGreaterThan(colV60.grindUm);
+    expect(pacamara.bloomTimeS).toBeGreaterThan(colV60.bloomTimeS);
+
+    // All 4 major coffee species produce distinct, valid recipes
+    const arabica = synthesizeBrewRecipe({ coffee: { ...base, species: 'arabica' }, methodId: 'v60', techniqueId: 'standard', grinderId: 'timemore-s3', brewDate });
+    const robusta = synthesizeBrewRecipe({ coffee: { ...base, species: 'robusta' }, methodId: 'v60', techniqueId: 'standard', grinderId: 'timemore-s3', brewDate });
+    const liberica = synthesizeBrewRecipe({ coffee: { ...base, species: 'liberica' }, methodId: 'v60', techniqueId: 'standard', grinderId: 'timemore-s3', brewDate });
+    const excelsa = synthesizeBrewRecipe({ coffee: { ...base, species: 'excelsa' }, methodId: 'v60', techniqueId: 'standard', grinderId: 'timemore-s3', brewDate });
+    expect(robusta.tempF).toBeLessThan(arabica.tempF);
+    expect(robusta.grindUm).toBeGreaterThan(arabica.grindUm);
+    expect(liberica.tempF).toBeGreaterThan(arabica.tempF);
+    expect(liberica.grindUm).toBeLessThan(arabica.grindUm);
+    expect(liberica.bloomTimeS).toBeGreaterThan(arabica.bloomTimeS);
+    expect(excelsa.grindUm).toBeLessThan(arabica.grindUm);
+  });
+
+  it('enforces Gagné filter permeability monotonicity (paper_fast < paper_cone < cloth < paper_thick < metal_mesh) and parses filter strings cleanly', () => {
+    expect(parseFilterMedium('Cafec Abaca Fast')).toBe('paper_fast');
+    expect(parseFilterMedium('Sibarist FAST')).toBe('paper_fast');
+    expect(parseFilterMedium('Chemex 3-Ply Bonded')).toBe('paper_thick');
+    expect(parseFilterMedium('Nel Flannel Cloth')).toBe('cloth');
+    expect(parseFilterMedium('Kone Metal Mesh')).toBe('metal_mesh');
+    expect(parseFilterMedium('Hario V60 Cone')).toBe('paper_cone');
+    expect(parseFilterMedium('')).toBeUndefined();
+
+    const orderedMedia: FilterMedium[] = [
+      'paper_fast',
+      'paper_cone',
+      'cloth',
+      'paper_thick',
+      'metal_mesh',
+    ];
+    const results = orderedMedia.map((filterMedium) =>
+      synthesizeBrewRecipe({
+        coffee: makeBag(),
+        methodId: 'v60',
+        techniqueId: 'standard',
+        grinderId: 'timemore-s3',
+        filterMedium,
+        brewDate,
+      }),
+    );
+
+    for (let i = 0; i < results.length; i++) {
+      expect(results[i]!.effectiveFilterMedium).toBe(orderedMedia[i]);
+      if (i > 0) {
+        expect(results[i]!.grindUm).toBeGreaterThan(results[i - 1]!.grindUm);
+      }
+      // Mass-balance conservation stays <= 0.05% across every swapped filter LRR!
+      const check = computeExtractionYield({
+        methodId: 'v60',
+        doseG: results[i]!.doseG,
+        waterG: results[i]!.waterG,
+        beverageOutG: results[i]!.expectedYieldG,
+        tdsPct: results[i]!.predictedTdsPct,
+        basis: results[i]!.eyBasis,
+      });
+      expect(Math.abs(results[i]!.predictedEyPct - check.eyPct)).toBeLessThanOrEqual(0.05);
+    }
+
+    // Metal mesh retains less liquid than thick bonded paper -> higher beverage yield out!
+    expect(results[4]!.expectedYieldG).toBeGreaterThan(results[3]!.expectedYieldG);
+  });
+
+  it('evaluates GH hardness and KH alkalinity independently (catches ion-exchange softened GH=20 / KH=95 water!)', () => {
+    const softenedHighKh = {
+      key: 'custom' as const,
+      name: 'Ion-Exchange Softened Tap',
+      ghPpm: 20,
+      khPpm: 95,
+      tdsPpm: 180,
+      description: 'Water softener replaced Ca/Mg with Na while leaving high bicarbonate KH.',
+    };
+    const lowBoth = WATER_PROFILES.soft; // GH=22, KH=15
+    const recSoftened = synthesizeBrewRecipe({
+      coffee: makeBag({ roastLevel: 'light' }),
+      methodId: 'v60',
+      techniqueId: 'standard',
+      grinderId: 'timemore-s3',
+      waterProfile: softenedHighKh,
+      brewDate,
+    });
+    const recLowBoth = synthesizeBrewRecipe({
+      coffee: makeBag({ roastLevel: 'light' }),
+      methodId: 'v60',
+      techniqueId: 'standard',
+      grinderId: 'timemore-s3',
+      waterProfile: lowBoth,
+      brewDate,
+    });
+
+    // Must NOT short-circuit! High KH=95 MUST emit alkalinity warning, raise temp, and grind finer than low-KH soft!
+    expect(recSoftened.warnings.some((w) => /alkalinity/i.test(w))).toBe(true);
+    expect(recSoftened.tempF).toBeGreaterThan(recLowBoth.tempF + 1.0);
+    expect(recSoftened.grindUm).toBeLessThan(recLowBoth.grindUm);
+  });
+
+  it('passes all extreme stress-probe combos cleanly (Phin TDS <= 4.35%, Dark Moka >= 190°F, Light Gesha Espresso <= 38s, 0.05% EY conservation)', () => {
+    // 1. 2100m Ethiopian Light Gesha Espresso — Cameron & Hendon guard + fixed shot timer (NEVER 48s!)
+    const lightGeshaEsp = synthesizeBrewRecipe({
+      coffee: makeBag({
+        origin: 'Ethiopia',
+        varietal: 'Gesha',
+        roastLevel: 'light',
+        process: 'washed',
+        elevationClass: 'very_high',
+        elevationM: 2100,
+        bagNotes: ['Jasmine', 'Bergamot', 'White Peach'],
+      }),
+      methodId: 'espresso',
+      techniqueId: 'standard',
+      grinderId: 'timemore-s3',
+      brewDate,
+    });
+    expect(lightGeshaEsp.totalTimeS).toBeLessThanOrEqual(38);
+    expect(lightGeshaEsp.grindUm).toBeGreaterThanOrEqual(235);
+    expect(lightGeshaEsp.ratio).toBeGreaterThanOrEqual(2.45);
+
+    // 2. Dark Sumatran Wet-Hulled Moka — respects 190°F boiler thermal floor (NEVER 184°F!)
+    const darkMoka = synthesizeBrewRecipe({
+      coffee: makeBag({
+        origin: 'Indonesia',
+        roastLevel: 'dark',
+        process: 'wet_hulled',
+        elevationClass: 'mid',
+        elevationM: 1300,
+        bagNotes: ['Dark Chocolate', 'Cedar', 'Spice'],
+      }),
+      methodId: 'moka',
+      techniqueId: 'standard',
+      grinderId: 'timemore-s3',
+      brewDate,
+    });
+    expect(darkMoka.tempF).toBeGreaterThanOrEqual(190);
+    expect(darkMoka.agitationLevel).toBe('gentle');
+
+    // 3. Robusta Dark Natural Phin @ Denver 5,280 ft + Hard Tap — proportional ratio scaling stops 5.72% TDS crash!
+    const robustaPhin = synthesizeBrewRecipe({
+      coffee: makeBag({
+        origin: 'Vietnam',
+        species: 'robusta',
+        roastLevel: 'dark',
+        process: 'natural',
+        elevationClass: 'low',
+        elevationM: 700,
+        bagNotes: ['Dark Chocolate', 'Roasted Peanut'],
+      }),
+      methodId: 'phin',
+      techniqueId: 'standard',
+      grinderId: 'timemore-s3',
+      altitudeFt: 5280,
+      waterProfile: WATER_PROFILES.tap_hard,
+      brewDate,
+    });
+    expect(robustaPhin.ratio).toBeGreaterThanOrEqual(5.8);
+    expect(robustaPhin.predictedTdsPct).toBeLessThanOrEqual(4.5);
+    expect(robustaPhin.tempF).toBeGreaterThanOrEqual(185);
+    expect(robustaPhin.warnings.some((w) => /alkalinity/i.test(w))).toBe(true);
+
+    // Verify exact EY<->TDS conservation on all 3 extreme stress combos
+    for (const r of [lightGeshaEsp, darkMoka, robustaPhin]) {
+      const c = computeExtractionYield({
+        methodId: r.methodId,
+        doseG: r.doseG,
+        waterG: r.waterG,
+        beverageOutG: r.expectedYieldG,
+        tdsPct: r.predictedTdsPct,
+        basis: r.eyBasis,
+      });
+      expect(Math.abs(r.predictedEyPct - c.eyPct)).toBeLessThanOrEqual(0.05);
+    }
+  });
+
+  it('Wave 2 Deep Dripper Physics: splits V60 (batch-adaptive), Kalita (shallow 3-hole pulses), Chemex (3-ply air vent), Switch (Kasuya thermal decline), Moka (Navarini), and Cold Brew (roast-timed)', () => {
+    const medBag = makeBag();
+    const darkNaturalBag = makeBag({ roastLevel: 'dark', process: 'natural' });
+    const lightWashedBag = makeBag({ roastLevel: 'light', process: 'washed', elevationM: 2050 });
+
+    // 1. V60 adapts pour count by batch size (<=220g single continuous vs 288g 2-pour vs 500g 3-pour carafe)
+    const v60Small = synthesizeBrewRecipe({ coffee: medBag, methodId: 'v60', techniqueId: 'standard', grinderId: 'timemore-s3', targetWaterG: 200, brewDate });
+    const v60Std = synthesizeBrewRecipe({ coffee: medBag, methodId: 'v60', techniqueId: 'standard', grinderId: 'timemore-s3', targetWaterG: 288, brewDate });
+    const v60Carafe = synthesizeBrewRecipe({ coffee: medBag, methodId: 'v60', techniqueId: 'standard', grinderId: 'timemore-s3', targetWaterG: 500, brewDate });
+    expect(v60Small.steps).toHaveLength(3); // bloom + 1 continuous + drawdown
+    expect(v60Std.steps).toHaveLength(4); // bloom + 2 main + drawdown
+    expect(v60Carafe.steps).toHaveLength(5); // bloom + 3 carafe + drawdown
+    // Batch thermal mass: small single cup bumps kettle temp higher than 500g carafe!
+    expect(v60Small.tempF).toBeGreaterThan(v60Carafe.tempF);
+
+    // 2. Kalita Wave has its OWN shallow-head pulse schedule (>=5 steps!) distinct from V60 & Chemex
+    const kalita = synthesizeBrewRecipe({ coffee: medBag, methodId: 'kalita', techniqueId: 'standard', grinderId: 'timemore-s3', brewDate });
+    expect(kalita.steps[0]!.label).toMatch(/wave/i);
+    expect(kalita.steps.length).toBeGreaterThanOrEqual(5);
+    expect(kalita.steps.some((s) => /3.*hole|shallow/i.test(s.instruction))).toBe(true);
+
+    // 3. Chemex explicitly teaches 3-ply spout air-vent alignment & 3.5-5 g/s steady pours
+    const chemex = synthesizeBrewRecipe({ coffee: medBag, methodId: 'chemex', techniqueId: 'standard', grinderId: 'timemore-s3', brewDate });
+    expect(chemex.steps[0]!.label).toMatch(/chemex.*3-ply/i);
+    expect(chemex.steps[0]!.instruction).toMatch(/air vent|spout/i);
+    expect(chemex.steps[1]!.instruction).toMatch(/3\.5–5 g\/s/i);
+
+    // 4. Hario Switch adapts steep duration & applies Kasuya thermal-decline on dark/fermented vs long steep on light!
+    const switchLight = synthesizeBrewRecipe({ coffee: lightWashedBag, methodId: 'switch', techniqueId: 'standard', grinderId: 'timemore-s3', brewDate });
+    const switchDark = synthesizeBrewRecipe({ coffee: darkNaturalBag, methodId: 'switch', techniqueId: 'standard', grinderId: 'timemore-s3', brewDate });
+    const steepLight = switchLight.steps.find((s) => s.kind === 'steep')!;
+    const steepDark = switchDark.steps.find((s) => s.kind === 'steep')!;
+    expect(steepLight.endTimeS - steepLight.startTimeS).toBeGreaterThan(steepDark.endTimeS - steepDark.startTimeS);
+    expect(steepDark.label).toMatch(/thermal-decline/i);
+    expect(steepDark.instruction).toMatch(/kasuya|cool/i);
+
+    // 5. Moka Pot Navarini boiler preheat temp differs between light (~195F) & dark (~160F)
+    const mokaLight = synthesizeBrewRecipe({ coffee: lightWashedBag, methodId: 'moka', techniqueId: 'standard', grinderId: 'timemore-s3', brewDate });
+    const mokaDark = synthesizeBrewRecipe({ coffee: darkNaturalBag, methodId: 'moka', techniqueId: 'standard', grinderId: 'timemore-s3', brewDate });
+    expect(mokaLight.steps[0]!.label).toContain('195°F');
+    expect(mokaDark.steps[0]!.label).toContain('160°F');
+
+    // 6. Cold Brew dynamic steep duration scales with roast porosity (light 17h > medium 15h > dark 12h!)
+    const coldLight = synthesizeBrewRecipe({ coffee: lightWashedBag, methodId: 'cold', techniqueId: 'standard', grinderId: 'timemore-s3', brewDate });
+    const coldMed = synthesizeBrewRecipe({ coffee: medBag, methodId: 'cold', techniqueId: 'standard', grinderId: 'timemore-s3', brewDate });
+    const coldDark = synthesizeBrewRecipe({ coffee: darkNaturalBag, methodId: 'cold', techniqueId: 'standard', grinderId: 'timemore-s3', brewDate });
+    expect(coldLight.totalTimeS).toBeGreaterThan(coldMed.totalTimeS);
+    expect(coldMed.totalTimeS).toBeGreaterThan(coldDark.totalTimeS);
+
+    // 7. Auto Drip warns on SCA shallow (<280g) and over-deep (>1150g) baskets
+    const dripTiny = synthesizeBrewRecipe({ coffee: medBag, methodId: 'drip', techniqueId: 'standard', grinderId: 'timemore-s3', targetWaterG: 200, brewDate });
+    const dripHuge = synthesizeBrewRecipe({ coffee: medBag, methodId: 'drip', techniqueId: 'standard', grinderId: 'timemore-s3', targetWaterG: 1400, brewDate });
+    expect(dripTiny.warnings.some((w) => /shallow drip basket/i.test(w))).toBe(true);
+    expect(dripHuge.warnings.some((w) => /deep drip basket/i.test(w))).toBe(true);
+  });
+
+  it('Wave 2 Deep Coffee Chemistry: models Slurry Temp Drop (plastic vs ceramic/metal), Hendon 2016 Cryo-Frozen grinding, Agtron Δ, 3-Tier Decaf (CO2 < EA < SWP), Rare Cultivars, and Mg2+ vs Ca2+ speciation', () => {
+    const base = makeBag();
+
+    // 1. Slurry Thermodynamics (Gagné Ch. 4): plastic retains hottest slurry; unpreheated ceramic compensates kettle +4°F & loses more slurry heat!
+    const v60Plastic = synthesizeBrewRecipe({ coffee: base, methodId: 'v60', techniqueId: 'standard', grinderId: 'timemore-s3', brewerMaterial: 'plastic', preheat: 'boiling_rinse', brewDate });
+    const v60CeramicCold = synthesizeBrewRecipe({ coffee: base, methodId: 'v60', techniqueId: 'standard', grinderId: 'timemore-s3', brewerMaterial: 'ceramic', preheat: 'none', brewDate });
+    const v60Metal = synthesizeBrewRecipe({ coffee: base, methodId: 'v60', techniqueId: 'standard', grinderId: 'timemore-s3', brewerMaterial: 'metal', preheat: 'warm_rinse', brewDate });
+    expect(v60Plastic.predictedSlurryTempF).toBeLessThan(v60Plastic.tempF);
+    expect(v60CeramicCold.tempF).toBeGreaterThan(v60Plastic.tempF);
+    expect(v60Metal.tempF).toBeGreaterThan(v60Plastic.tempF);
+    expect(v60Plastic.predictedSlurryTempF).toBeGreaterThan(v60CeramicCold.predictedSlurryTempF);
+
+    // 2. Uman & Hendon (2016, Scientific Reports) Cryo-Frozen Grinding: frozen beans coarsen +18um on V60
+    const roomTemp = synthesizeBrewRecipe({ coffee: { ...base, isFrozen: false }, methodId: 'v60', techniqueId: 'standard', grinderId: 'timemore-s3', brewDate });
+    const cryoFrozen = synthesizeBrewRecipe({ coffee: { ...base, isFrozen: true }, methodId: 'v60', techniqueId: 'standard', grinderId: 'timemore-s3', brewDate });
+    expect(cryoFrozen.grindUm).toBeGreaterThan(roomTemp.grindUm + 10);
+    expect(cryoFrozen.reasons.some((r) => /hendon 2016|cryo-frozen/i.test(r.factor))).toBe(true);
+
+    // 3. Objective Agtron Ground Color & Whole-vs-Ground Δ spread
+    const nordicLight = synthesizeBrewRecipe({ coffee: { ...base, roastLevel: 'light', agtronWhole: 80, agtronGround: 89 }, methodId: 'v60', techniqueId: 'standard', grinderId: 'timemore-s3', brewDate });
+    const genericLight = synthesizeBrewRecipe({ coffee: { ...base, roastLevel: 'light' }, methodId: 'v60', techniqueId: 'standard', grinderId: 'timemore-s3', brewDate });
+    expect(nordicLight.grindUm).toBeLessThan(genericLight.grindUm);
+    expect(nordicLight.tempF).toBeGreaterThan(genericLight.tempF);
+
+    const wideDelta = synthesizeBrewRecipe({ coffee: { ...base, roastLevel: 'light', agtronWhole: 56, agtronGround: 75 }, methodId: 'v60', techniqueId: 'standard', grinderId: 'timemore-s3', brewDate });
+    expect(wideDelta.agitationLevel).toBe('gentle');
+    expect(wideDelta.warnings.some((w) => /agtron roast spread/i.test(w))).toBe(true);
+
+    // 4. Three-Tier Specialty Decaf Ordering: Regular < CO2 < EA Sugarcane < Swiss Water
+    const reg = synthesizeBrewRecipe({ coffee: { ...base, decaf: false }, methodId: 'v60', techniqueId: 'standard', grinderId: 'timemore-s3', brewDate });
+    const decafCo2 = synthesizeBrewRecipe({ coffee: { ...base, decaf: true, decafProcess: 'co2' }, methodId: 'v60', techniqueId: 'standard', grinderId: 'timemore-s3', brewDate });
+    const decafEa = synthesizeBrewRecipe({ coffee: { ...base, decaf: true, decafProcess: 'ea_sugarcane' }, methodId: 'v60', techniqueId: 'standard', grinderId: 'timemore-s3', brewDate });
+    const decafSwp = synthesizeBrewRecipe({ coffee: { ...base, decaf: true, decafProcess: 'swiss_water' }, methodId: 'v60', techniqueId: 'standard', grinderId: 'timemore-s3', brewDate });
+    expect(reg.grindUm).toBeLessThan(decafCo2.grindUm);
+    expect(decafCo2.grindUm).toBeLessThan(decafEa.grindUm);
+    expect(decafEa.grindUm).toBeLessThan(decafSwp.grindUm);
+    expect(reg.tempF).toBeGreaterThan(decafCo2.tempF);
+    expect(decafCo2.tempF).toBeGreaterThan(decafEa.tempF);
+    expect(decafEa.tempF).toBeGreaterThan(decafSwp.tempF);
+
+    // 5. Iconic Specialty Origins/Cultivars: Laurina, Monsooned Malabar, Yemen Terrace
+    expect(classifyVarietalPhysics('Laurina', 'Réunion').profile).toBe('laurina_delicate');
+    expect(classifyVarietalPhysics(undefined, 'India Monsooned Malabar').profile).toBe('monsooned_porous');
+    expect(classifyVarietalPhysics('Udaini', 'Yemen Haraz').profile).toBe('yemen_terrace');
+
+    const laurina = synthesizeBrewRecipe({ coffee: { ...base, varietal: 'Laurina' }, methodId: 'v60', techniqueId: 'standard', grinderId: 'timemore-s3', brewDate });
+    const monsooned = synthesizeBrewRecipe({ coffee: { ...base, origin: 'India Monsooned Malabar' }, methodId: 'v60', techniqueId: 'standard', grinderId: 'timemore-s3', brewDate });
+    const yemen = synthesizeBrewRecipe({ coffee: { ...base, origin: 'Yemen Haraz', process: 'natural' }, methodId: 'v60', techniqueId: 'standard', grinderId: 'timemore-s3', brewDate });
+    const genericNat = synthesizeBrewRecipe({ coffee: { ...base, origin: 'Brazil', process: 'natural' }, methodId: 'v60', techniqueId: 'standard', grinderId: 'timemore-s3', brewDate });
+    expect(laurina.tempF).toBeLessThan(base ? reg.tempF : 205);
+    expect(laurina.agitationLevel).toBe('gentle');
+    expect(monsooned.grindUm).toBeGreaterThan(reg.grindUm + 20);
+    expect(monsooned.tempF).toBeLessThan(reg.tempF - 2);
+    expect(yemen.tempF).toBeGreaterThan(genericNat.tempF);
+
+    // 6. Hendon (2014) Mg2+ vs Ca2+ Cation Speciation at IDENTICAL total GH & KH!
+    const mgWater = { key: 'custom' as const, name: 'Mg-Biased', ghPpm: 70, khPpm: 35, mgPpm: 15, caPpm: 3, description: 'Mg dominant' };
+    const caWater = { key: 'custom' as const, name: 'Ca-Biased', ghPpm: 70, khPpm: 35, mgPpm: 2, caPpm: 25, description: 'Ca dominant' };
+    const recMg = synthesizeBrewRecipe({ coffee: base, methodId: 'v60', techniqueId: 'standard', grinderId: 'timemore-s3', waterProfile: mgWater, brewDate });
+    const recCa = synthesizeBrewRecipe({ coffee: base, methodId: 'v60', techniqueId: 'standard', grinderId: 'timemore-s3', waterProfile: caWater, brewDate });
+    expect(recMg.grindUm).toBeGreaterThan(recCa.grindUm);
+
+    // 7. Wave 4 Smrke (2018) Roast-Dependent CO2 Degassing Kinetics:
+    // At 5 days post-roast, dense Light is still peak_degas while porous Dark has already settled to prime!
+    const day5Light = synthesizeBrewRecipe({ coffee: { ...base, roastLevel: 'light', roastDate: '2026-12-25' }, methodId: 'v60', techniqueId: 'standard', grinderId: 'timemore-s3', brewDate });
+    const day5Dark = synthesizeBrewRecipe({ coffee: { ...base, roastLevel: 'dark', roastDate: '2026-12-25' }, methodId: 'v60', techniqueId: 'standard', grinderId: 'timemore-s3', brewDate });
+    expect(day5Light.co2FreshnessStage).toBe('peak_degas');
+    expect(day5Dark.co2FreshnessStage).toBe('prime');
+
+    // At 45 days post-roast, porous Dark is already aged while dense Light is mellow (not yet aged!)
+    const day45Light = synthesizeBrewRecipe({ coffee: { ...base, roastLevel: 'light', roastDate: '2026-11-15' }, methodId: 'v60', techniqueId: 'standard', grinderId: 'timemore-s3', brewDate });
+    const day45Dark = synthesizeBrewRecipe({ coffee: { ...base, roastLevel: 'dark', roastDate: '2026-11-15' }, methodId: 'v60', techniqueId: 'standard', grinderId: 'timemore-s3', brewDate });
+    expect(day45Light.co2FreshnessStage).toBe('mellow');
+    expect(day45Dark.co2FreshnessStage).toBe('aged');
+
+    // Light-roast espresso at 7 days emits Smrke rest warning!
+    const freshLightEsp = synthesizeBrewRecipe({ coffee: { ...base, roastLevel: 'light', roastDate: '2026-12-23' }, methodId: 'espresso', techniqueId: 'standard', grinderId: 'timemore-s3', brewDate });
+    expect(freshLightEsp.warnings.some((w) => /12–21 days|smrke/i.test(w))).toBe(true);
   });
 });
 

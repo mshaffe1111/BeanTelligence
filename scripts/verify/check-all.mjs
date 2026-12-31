@@ -127,11 +127,13 @@ function checkDistAssets() {
     "art/beanjamin/think.png",
     "art/beanjamin/celebrate.png",
     "art/beanjamin/avatar.png",
+    "models/kettle.glb",
+    "models/beanjamin_v2.glb",
   ];
   for (const rel of requiredArt) {
     const abs = path.join(distDir, rel);
     if (!fs.existsSync(abs) || fs.statSync(abs).size < 100) {
-      throw new Error(`Missing or corrupt built art asset: '${rel}' -> ${abs}`);
+      throw new Error(`Missing or corrupt built art/model asset: '${rel}' -> ${abs}`);
     }
     checked += 1;
   }
@@ -147,7 +149,7 @@ function checkDistAssets() {
   checked += 1;
 
   console.log(
-    `[verify:dist] PASS — ${checked} built asset paths verified in dist/ (incl. 14 brewer + 16 sensory + 5 Beanjamin PNGs + version.json).`,
+    `[verify:dist] PASS — ${checked} built asset paths verified in dist/ (incl. 14 brewer + 16 sensory + 5 Beanjamin PNGs + 2 GLB models + version.json).`,
   );
   return { label: "dist/ Asset Integrity", elapsed: Date.now() - started };
 }
@@ -156,9 +158,11 @@ function main() {
   const scopeArg = process.argv.find((arg) => arg.startsWith("--scope="));
   const auditArgs = ["--disable-warning=ExperimentalWarning", "scripts/verify/dead-export-audit.mjs"];
   const slopArgs = ["scripts/verify/anti-slop-audit.mjs"];
+  const flagshipArgs = ["scripts/verify/phase2-flagship-audit.mjs"];
   if (scopeArg) {
     auditArgs.push(scopeArg);
     slopArgs.push(scopeArg);
+    flagshipArgs.push(scopeArg);
   }
 
   const results = [];
@@ -167,6 +171,7 @@ function main() {
   results.push(runStep("TypeScript Strict Check (tsc --noEmit)", NPM_BIN, ["run", "typecheck"]));
   results.push(runStep("Vitest Suite", NPM_BIN, ["run", "test"]));
   results.push(runStep("Anti-Slop & Zero-Pill Audit", process.execPath, slopArgs));
+  results.push(runStep("Phase 2 Flagship Visual & UX Audit", process.execPath, flagshipArgs));
   results.push(runStep("Dead-Export & Unwired-Control Audit", process.execPath, auditArgs));
   results.push(runStep("Production Build (vite build)", NPM_BIN, ["run", "build"]));
   results.push(checkDistAssets());

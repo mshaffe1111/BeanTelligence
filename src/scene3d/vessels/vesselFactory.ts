@@ -14,7 +14,7 @@ import {
   SphereGeometry,
   TorusGeometry,
 } from '@pixi/3d';
-import { Color } from 'pixi.js';
+import { Color, Texture } from 'pixi.js';
 import {
   createDeformableDiscGeometry,
   createLatheGeometry,
@@ -128,31 +128,62 @@ function computeLiquidColor(progress01: number, darkConcentrate = false): number
  * clearcoat highlights instead of opaque-backbuffer refraction of the dark scale pad below —
  * so empty `0.0g` V60, Chemex, and Kalita carafes look unmistakably bright, sparkling EMPTY glass!
  */
-function makeBorosilicateGlass(bag: VesselResourceBag, tint = 0xb4d2cf, factor = 0.94): Material3D {
-  // Optical laboratory borosilicate glass tuned for sunlit travertine daylight (`BT-005` / `BT-067`):
-  // crisp specular white Fresnel highlights + subtle cool optical sea-crystal wall density so
-  // empty `0.0g` carafes & glass cones NEVER vanish into `#EDE4D5` travertine linen!
+let sharedBrushedMetalNormal: Texture | null = null;
+
+/** Cached 256×256 procedural horizontal brushed-metal tangent-space normal map (`BT-080`). */
+function getBrushedMetalNormalTexture(): Texture | null {
+  if (sharedBrushedMetalNormal) return sharedBrushedMetalNormal;
+  if (typeof document === 'undefined') return null;
+  const W = 256;
+  const H = 256;
+  const canvas = document.createElement('canvas');
+  canvas.width = W;
+  canvas.height = H;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return null;
+  ctx.fillStyle = 'rgb(128, 128, 255)';
+  ctx.fillRect(0, 0, W, H);
+  let seed = 41923;
+  const rand = (): number => {
+    seed = (seed * 1664525 + 1013904223) >>> 0;
+    return seed / 4294967296;
+  };
+  for (let y = 0; y < H; y++) {
+    const shade = 120 + Math.floor(rand() * 16);
+    ctx.fillStyle = `rgb(128, ${shade}, 252)`;
+    ctx.fillRect(0, y, W, 1);
+  }
+  const tex = Texture.from(canvas);
+  tex.source.style.addressMode = 'repeat';
+  tex.source.style.update();
+  sharedBrushedMetalNormal = tex;
+  return tex;
+}
+
+function makeBorosilicateGlass(bag: VesselResourceBag, tint = 0x9ab8ba, factor = 0.94): Material3D {
+  // Optical laboratory borosilicate glass calibrated for Fellow/Acaia studio lighting (`BT-080`):
+  // IOR 1.47, mirror-polish roughness 0.025, full clearcoat + crisp optical quartz wall density
+  // catching both white side-strip softboxes and dark negative-fill edges cleanly on `#F9F7F3`!
   const base = new Color(tint);
-  // Gently anchor ultra-pale white tints toward cool optical sea-glass so glass walls read cleanly
-  const isPaleWhite = base.red > 0.85 && base.green > 0.88 && base.blue > 0.88;
+  const isPaleWhite = base.red > 0.80 && base.green > 0.82 && base.blue > 0.82;
   const resolvedTint = isPaleWhite
     ? new Color([
-        base.red * 0.78 + 0.14,
-        base.green * 0.84 + 0.11,
-        base.blue * 0.85 + 0.10,
+        base.red * 0.62 + 0.16,
+        base.green * 0.70 + 0.15,
+        base.blue * 0.72 + 0.15,
       ]).toNumber()
     : tint;
-  const alpha = Math.max(0.28, Math.min(0.58, 1.0 - factor * 0.70));
+  const alpha = Math.max(0.30, Math.min(0.58, 1.0 - factor * 0.67));
   return bag.trackMat(
     new Material3D({
       baseColor: resolvedTint,
-      roughness: 0.03,
-      metallic: 0.08,
-      ior: 1.5,
+      roughness: 0.025,
+      metallic: 0.10,
+      ior: 1.47,
       alphaMode: 'blend',
       alpha,
       specular: { factor: 1.0, color: 0xffffff },
-      clearcoat: { factor: 1.0, roughness: 0.02 },
+      clearcoat: { factor: 1.0, roughness: 0.015 },
     }),
   );
 }
@@ -161,9 +192,9 @@ function makeGlazedCeramic(bag: VesselResourceBag, color: number): Material3D {
   return bag.trackMat(
     new Material3D({
       baseColor: color,
-      roughness: 0.22,
+      roughness: 0.18,
       metallic: 0,
-      clearcoat: { factor: 0.86, roughness: 0.07 },
+      clearcoat: { factor: 0.88, roughness: 0.05 },
     }),
   );
 }
@@ -171,16 +202,19 @@ function makeGlazedCeramic(bag: VesselResourceBag, color: number): Material3D {
 function makeBrushedMetal(
   bag: VesselResourceBag,
   color: number,
-  roughness = 0.26,
-  metallic = 0.92,
+  roughness = 0.28,
+  metallic = 0.95,
   flatShading = false,
 ): Material3D {
+  const normalTex = flatShading ? undefined : (getBrushedMetalNormalTexture() ?? undefined);
   return bag.trackMat(
     new Material3D({
       baseColor: color,
       roughness,
       metallic,
       flatShading,
+      normalTexture: normalTex,
+      normalScale: normalTex ? 0.22 : undefined,
     }),
   );
 }
@@ -272,7 +306,7 @@ function addRangeServer(
   });
   serverMesh.renderOrder = 6;
 
-  // Delicate bright glass rim accent so crystal-clear empty carafe edges read crisply against `#F4F8F8`
+  // Delicate bright glass rim accent so crystal-clear empty carafe edges read crisply against `#F9F7F3`
   const serverRimGeo = bag.trackGeo(
     new TorusGeometry({ radius: 0.53, tube: 0.012, radialSegments: 10, tubularSegments: 48 }),
   );
@@ -461,20 +495,31 @@ function updateStandardSlurryAndLiquid(
 
   slurryMesh.visible = hasBrew;
   if (hasBrew) {
+    const isBlooming = p.phase === 'bloom' || p.bloom01 > 0.25;
+    const bloomLift = isBlooming ? maxRiseY * 0.52 * Math.max(0.35, p.bloom01) : 0;
     const y =
       baseSlurryY +
-      Math.min(maxRiseY, p.pourFlow01 * maxRiseY * 0.65 + p.bloom01 * maxRiseY * 0.45);
+      Math.min(maxRiseY * 1.15, p.pourFlow01 * maxRiseY * 0.65 + bloomLift);
     const rScale = baseRadiusScale + (y - baseSlurryY) * radiusGrowthPerY;
     slurryMesh.position.y = y;
     slurryMesh.scale.set(rScale, 1, rScale);
 
-    const wetness = Math.min(1, 0.2 + p.progress01 * 0.7 + p.pourFlow01 * 0.35);
-    slurryMat.baseColor = computeCoffeeBedColor(p.roastLevel, wetness);
-    slurryMat.roughness = 0.78 - wetness * 0.55;
+    const wetness = Math.min(1, 0.25 + p.progress01 * 0.68 + p.pourFlow01 * 0.35);
+    const bedHex = computeCoffeeBedColor(p.roastLevel, wetness);
+    // Warm golden-hazelnut CO₂ bloom micro-foam tint swelling on top during bloom/pour (`BT-080`)!
+    const frothMix = isBlooming ? Math.min(0.58, p.bloom01 * 0.55 + p.pourFlow01 * 0.22) : 0.12 * p.pourFlow01;
+    const bedC = new Color(bedHex);
+    const cremaC = new Color(0x9a5d2e);
+    slurryMat.baseColor = new Color([
+      bedC.red + (cremaC.red - bedC.red) * frothMix,
+      bedC.green + (cremaC.green - bedC.green) * frothMix,
+      bedC.blue + (cremaC.blue - bedC.blue) * frothMix,
+    ]).toNumber();
+    slurryMat.roughness = Math.max(0.20, 0.72 - wetness * 0.44 - frothMix * 0.14);
 
     updateDeformableSlurryDisc(slurryDisc, {
       timeSec: p.timeSec,
-      bloom01: p.bloom01,
+      bloom01: Math.max(p.bloom01, isBlooming ? 0.62 : 0),
       pourFlow01: p.pourFlow01,
       pourX: p.pourLocalX,
       pourZ: p.pourLocalZ,
@@ -577,7 +622,7 @@ function buildV60(): VesselRig {
   });
   v60ConeMesh.renderOrder = 6;
 
-  // Crisp subtle sea-jade tinted rim ring along upper glass lip for silhouette definition against `#F4F8F8`
+  // Crisp subtle sea-jade tinted rim ring along upper glass lip for silhouette definition against `#F9F7F3`
   const lipRingGeo = bag.trackGeo(
     new TorusGeometry({ radius: 0.89, tube: 0.014, radialSegments: 10, tubularSegments: 64 }),
   );
@@ -847,7 +892,7 @@ function buildChemex(): VesselRig {
   });
   chemexGlassMesh.renderOrder = 6;
 
-  // Crisp subtle crystal rim ring around Chemex upper mouth & base edge for clean glass definition on `#F4F8F8`
+  // Crisp subtle crystal rim ring around Chemex upper mouth & base edge for clean glass definition on `#F9F7F3`
   const chemexRimMat = bag.trackMat(
     new Material3D({
       baseColor: 0xcbe2e6,
@@ -1058,7 +1103,7 @@ function buildSwitch(): VesselRig {
   });
   switchGlassMesh.renderOrder = 6;
 
-  // Botanical Sea-Jade rim accent on Switch glass lip for crisp contrast against `#F4F8F8`
+  // Botanical Sea-Jade rim accent on Switch glass lip for crisp contrast against `#F9F7F3`
   const switchRimGeo = bag.trackGeo(
     new TorusGeometry({ radius: 0.9, tube: 0.014, radialSegments: 10, tubularSegments: 56 }),
   );
@@ -1188,7 +1233,7 @@ function buildClever(): VesselRig {
   });
 
   // BT-067: Clearly readable warm smoky-amber translucent Eastman Tritan cone, handle & lid
-  // (never vanishes against `#EDE4D5`!) while keeping interior coffee strictly hidden at `0.0g IDLE`.
+  // (never vanishes against `#F9F7F3`!) while keeping interior coffee strictly hidden at `0.0g IDLE`.
   const tritanMat = bag.trackMat(
     new Material3D({
       baseColor: 0xd9a874,
@@ -1401,7 +1446,7 @@ function buildSiphon(): VesselRig {
   const root = new Container3D({ label: 'vessel_siphon' });
 
   // BT-073: Clearly visible lab-grade cool-smoky borosilicate glass chambers + antique-brass
-  // silhouette rings so the iconic twin-globe hourglass pops unmistakably against `#EDE4D5`!
+  // silhouette rings so the iconic twin-globe hourglass pops unmistakably against `#F9F7F3`!
   const glassMat = bag.trackMat(
     new Material3D({
       baseColor: 0x8fb5b0,
@@ -1528,7 +1573,7 @@ function buildSiphon(): VesselRig {
   });
   lowerBulbMesh.renderOrder = 6;
 
-  // Brushed-brass equatorial band framing the lower spherical bulb cleanly against `#EDE4D5`
+  // Brushed-brass equatorial band framing the lower spherical bulb cleanly against `#F9F7F3`
   const lowerBandGeo = bag.trackGeo(
     new TorusGeometry({ radius: 0.582, tube: 0.013, radialSegments: 10, tubularSegments: 48 }),
   );

@@ -1,7 +1,7 @@
 /**
  * BeanTelligence — Complete Sculptural Meshy Gooseneck Kettle + Calibrated Pour Stream + Steam (`@pixi/3d@0.2.1`)
  *
- * ZERO floating severed spouts, ZERO creepy mascot!
+ * ZERO floating severed spouts!
  * - Preloads & mounts our optimized 131 KB Meshy sculptural Matte-Charcoal,
  *   Walnut & Brass Gooseneck Pour-Over Kettle (`public/models/kettle.glb`).
  * - Dual-Mode Choreography:
@@ -18,9 +18,11 @@
 
 import {
   Container3D,
+  FlatMaterial,
   Material3D,
   Mesh3D,
   Model3D,
+  PlaneGeometry,
   TorusGeometry,
   Vector3,
 } from '@pixi/3d';
@@ -136,7 +138,7 @@ export function preloadKettleModel(url = resolveKettleModelUrl()): Promise<void>
   return cachedKettlePromise.then(() => undefined);
 }
 
-/** Soft backlit warm sunlit steam wisp radial cloud texture. */
+/** Soft curling sunlit steam cloud texture (crisp against luminous `#F9F7F3` cyclorama). */
 function createSteamWispTexture(): Texture | null {
   if (typeof document === 'undefined') {
     return null;
@@ -150,10 +152,30 @@ function createSteamWispTexture(): Texture | null {
 
   const half = size * 0.5;
   const grad = ctx.createRadialGradient(half, half, 2, half, half, half);
-  grad.addColorStop(0, 'rgba(255, 255, 255, 0.72)');
-  grad.addColorStop(0.42, 'rgba(244, 249, 250, 0.36)');
-  grad.addColorStop(0.76, 'rgba(220, 234, 238, 0.08)');
-  grad.addColorStop(1, 'rgba(220, 234, 238, 0)');
+  grad.addColorStop(0, 'rgba(218, 210, 200, 0.44)');
+  grad.addColorStop(0.45, 'rgba(230, 224, 216, 0.22)');
+  grad.addColorStop(0.78, 'rgba(242, 238, 232, 0.06)');
+  grad.addColorStop(1, 'rgba(249, 247, 243, 0)');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, size, size);
+  return Texture.from(canvas);
+}
+
+/** Grounded radial AO contact shadow disc under the Brew Studio kettle coaster (`BT-080`). */
+function createCoasterShadowTexture(): Texture | null {
+  if (typeof document === 'undefined') return null;
+  const size = 96;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return null;
+  const half = size * 0.5;
+  const grad = ctx.createRadialGradient(half, half, 4, half, half, half);
+  grad.addColorStop(0, 'rgba(28, 22, 16, 0.48)');
+  grad.addColorStop(0.5, 'rgba(34, 28, 20, 0.22)');
+  grad.addColorStop(0.84, 'rgba(42, 34, 26, 0.05)');
+  grad.addColorStop(1, 'rgba(42, 34, 26, 0)');
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, size, size);
   return Texture.from(canvas);
@@ -182,8 +204,13 @@ export class BrewEffects {
   private readonly _streamMat: Material3D;
   private readonly _streamPoints = new Float32Array(STREAM_POINT_COUNT * 3);
 
+  /** Expanding concentric ripple ring right where the pour stream hits the coffee slurry! */
+  private readonly _rippleMesh: Mesh3D;
+  private readonly _rippleMat: Material3D;
+
   private readonly _steamSystem: ParticleSystem3D | null;
   private readonly _steamTexture: Texture | null;
+  private readonly _coasterShadowTexture: Texture | null;
 
   private readonly _disposableGeos: Array<{ destroy(destroyBuffers?: boolean): void }> = [];
   private readonly _disposableMats: Array<{ destroy(): void }> = [];
@@ -224,10 +251,10 @@ export class BrewEffects {
       radialSegments: 44,
     });
     const slateCoasterMat = new Material3D({
-      baseColor: SUNLIT_PALETTE.ceramicCream,
-      roughness: 0.44,
-      metallic: 0,
-      clearcoat: { factor: 0.42, roughness: 0.24 },
+      baseColor: 0x2b2724, // Honed dark espresso-basalt coaster contrasting crisply on travertine
+      roughness: 0.62,
+      metallic: 0.08,
+      clearcoat: { factor: 0.24, roughness: 0.28 },
     });
     const brassRingGeo = new TorusGeometry({
       radius: 0.47,
@@ -237,13 +264,36 @@ export class BrewEffects {
     });
     const brassMat = new Material3D({
       baseColor: SUNLIT_PALETTE.brushedBrass,
-      metallic: 0.92,
+      metallic: 0.94,
       roughness: 0.22,
     });
     this._disposableGeos.push(coasterGeo, brassRingGeo);
     this._disposableMats.push(slateCoasterMat, brassMat);
 
-    new Mesh3D({ label: 'kettleSlateCoaster', geometry: coasterGeo, material: slateCoasterMat, receiveShadow: true, parent: this._coasterGroup });
+    this._coasterShadowTexture = createCoasterShadowTexture();
+    if (this._coasterShadowTexture) {
+      const cShadowGeo = new PlaneGeometry({ width: 1.24, height: 1.24 });
+      const cShadowMat = new FlatMaterial({
+        baseColorTexture: this._coasterShadowTexture,
+        alphaMode: 'blend',
+        alpha: 0.88,
+        fog: false,
+      });
+      this._disposableGeos.push(cShadowGeo);
+      this._disposableMats.push(cShadowMat);
+      new Mesh3D({
+        label: 'kettleCoasterContactShadow',
+        geometry: cShadowGeo,
+        material: cShadowMat,
+        rotation: { x: -Math.PI / 2, y: 0, z: 0 },
+        position: { x: 0, y: 0.001, z: 0 },
+        castShadow: false,
+        receiveShadow: false,
+        parent: this._coasterGroup,
+      });
+    }
+
+    new Mesh3D({ label: 'kettleSlateCoaster', geometry: coasterGeo, material: slateCoasterMat, castShadow: true, receiveShadow: true, parent: this._coasterGroup });
     new Mesh3D({
       label: 'kettleCoasterBrassRim',
       geometry: brassRingGeo,
@@ -261,10 +311,6 @@ export class BrewEffects {
       parent: this._kettleGroup,
     });
 
-    if (cachedKettleSource) {
-      this._attachKettleSource(cachedKettleSource);
-    }
-
     // 3. Dynamic Ballistic Parabolic Pour Stream (`RibbonGeometry`, zero alloc per frame)
     const widths = new Float32Array(STREAM_POINT_COUNT);
     for (let i = 0; i < STREAM_POINT_COUNT; i++) {
@@ -279,13 +325,14 @@ export class BrewEffects {
       dynamic: true,
     });
     this._streamMat = new Material3D({
-      baseColor: 0x72c5ec,
-      roughness: 0.04,
-      metallic: 0,
+      baseColor: 0x8fd4f2,
+      roughness: 0.02,
+      metallic: 0.06,
       alphaMode: 'blend',
       alpha: 0.88,
-      clearcoat: { factor: 0.96, roughness: 0.03 },
-      emissive: { color: 0xdaf4ff, strength: 0.38 },
+      specular: { factor: 1.0, color: 0xffffff },
+      clearcoat: { factor: 1.0, roughness: 0.015 },
+      emissive: { color: 0xe6f8ff, strength: 0.26 },
     });
     this._disposableGeos.push(this._streamRibbon);
     this._disposableMats.push(this._streamMat);
@@ -300,7 +347,36 @@ export class BrewEffects {
       parent: this.root,
     });
 
-    // 4. GPU Vertex-Simulated Sunlit Steam Wisps (`ParticleSystem3D`, `autoUpdate: false`)
+    // 3b. Expanding Concentric Surface Ripple Ring where pouring water strikes the coffee bed!
+    const rippleGeo = new TorusGeometry({
+      radius: 0.16,
+      tube: 0.012,
+      radialSegments: 10,
+      tubularSegments: 32,
+    });
+    this._rippleMat = new Material3D({
+      baseColor: 0xf4e3cc,
+      roughness: 0.08,
+      alphaMode: 'blend',
+      alpha: 0.65,
+      clearcoat: { factor: 0.9, roughness: 0.04 },
+      emissive: { color: 0xfff5e4, strength: 0.22 },
+    });
+    this._disposableGeos.push(rippleGeo);
+    this._disposableMats.push(this._rippleMat);
+
+    this._rippleMesh = new Mesh3D({
+      label: 'pourImpactRipple',
+      geometry: rippleGeo,
+      material: this._rippleMat,
+      visible: false,
+      castShadow: false,
+      receiveShadow: false,
+      parent: this.root,
+    });
+    this._rippleMesh.renderOrder = 8;
+
+    // 4. GPU Vertex-Simulated Curling Sunlit Steam Wisps (`ParticleSystem3D`, `autoUpdate: false`)
     this._steamTexture = createSteamWispTexture();
     if (this._steamTexture) {
       this._steamSystem = new ParticleSystem3D({
@@ -310,18 +386,18 @@ export class BrewEffects {
         billboard: 'spherical',
         capacity: 120,
         emitRate: 0,
-        shape: new ConeShape({ angle: 15, radius: 0.15 }),
-        life: [1.9, 3.2],
-        speed: [0.3, 0.58],
-        size: [0.16, 0.28],
-        sizeEnd: [0.7, 1.12],
+        shape: new ConeShape({ angle: 16, radius: 0.12 }),
+        life: [1.3, 2.2],
+        speed: [0.22, 0.40],
+        size: [0.14, 0.24],
+        sizeEnd: [0.46, 0.74],
         alpha: [0.28, 0.42],
         alphaEnd: 0,
-        color: 0xfff6e8,
-        colorEnd: 0xd6f0eb,
-        gravity: -0.05,
-        drag: 0.55,
-        spin: [-0.28, 0.28],
+        color: 0xeee8df,
+        colorEnd: 0xf9f7f3,
+        gravity: -0.02,
+        drag: 0.65,
+        spin: [-0.45, 0.45],
         startRotation: [0, Math.PI * 2],
         autoUpdate: false,
         position: { x: 0, y: 1.5, z: 0 },
@@ -330,6 +406,12 @@ export class BrewEffects {
       this._steamSystem.renderOrder = 12;
     } else {
       this._steamSystem = null;
+    }
+
+    // Attach cached Meshy kettle strictly AFTER `_streamMesh`, `_rippleMesh`, & `_steamSystem`
+    // are constructed so `snapToRestPose()` inside `_attachKettleSource()` never sees undefined fields!
+    if (cachedKettleSource) {
+      this._attachKettleSource(cachedKettleSource);
     }
   }
 
@@ -353,11 +435,12 @@ export class BrewEffects {
     this._lastRightExtentX = rightExtentX;
 
     this._pourPose01 = 0;
-    this._streamMesh.visible = false;
+    if (this._streamMesh) this._streamMesh.visible = false;
+    if (this._rippleMesh) this._rippleMesh.visible = false;
 
     const showKettle = !isBrewMode || usesGooseneckPour;
-    this._kettleGroup.visible = showKettle;
-    this._coasterGroup.visible = isBrewMode && usesGooseneckPour;
+    if (this._kettleGroup) this._kettleGroup.visible = showKettle;
+    if (this._coasterGroup) this._coasterGroup.visible = isBrewMode && usesGooseneckPour;
 
     if (!isBrewMode) {
       const s = WELCOME_KETTLE_SCALE;
@@ -425,6 +508,7 @@ export class BrewEffects {
       // Front Door (`bar-welcome`): Meshy Gooseneck Kettle docked center-right on brushed-brass coaster!
       this._pourPose01 = 0;
       this._streamMesh.visible = false;
+      this._rippleMesh.visible = false;
 
       const focusGoal = params.barIntentFocus === 'home-brew' ? 1 : 0;
       const fk = params.reducedMotion ? 1 : 1 - Math.exp(-6.5 * dt);
@@ -501,6 +585,7 @@ export class BrewEffects {
       // Compute exact world position of rotated spout lip for `< 2mm` zero-gap water ribbon!
       const showStream = isPouring && this._pourPose01 > 0.56 && this._kettleLoaded;
       this._streamMesh.visible = showStream;
+      this._rippleMesh.visible = showStream;
 
       if (showStream) {
         this._kettlePivot.toGlobal(this._spoutTipLocal, this._spoutTipWorld);
@@ -517,7 +602,7 @@ export class BrewEffects {
           const vCurve = Math.pow(u, 1.72);
           const shimmer = params.reducedMotion
             ? 0
-            : Math.sin(u * 14 - params.timeSec * 22) * 0.0035 * u;
+            : Math.sin(u * 14 - params.timeSec * 22) * 0.0038 * u;
 
           this._streamPoints[i * 3] = startX + dx * hCurve + shimmer;
           this._streamPoints[i * 3 + 1] = startY + dy * vCurve;
@@ -525,7 +610,14 @@ export class BrewEffects {
         }
 
         this._streamRibbon.setPoints(this._streamPoints);
-        this._streamMat.alpha = Math.min(0.9, 0.48 + params.pourFlow01 * 0.42);
+        this._streamMat.alpha = Math.min(0.92, 0.52 + params.pourFlow01 * 0.40);
+
+        // Animate concentric water impact ripple expanding outward across the coffee bed!
+        const ripplePhase = params.reducedMotion ? 0.45 : (params.timeSec * 2.1) % 1;
+        const rippleScale = 0.28 + ripplePhase * 1.15;
+        this._rippleMesh.position.set(hitX, hitY + 0.012, hitZ);
+        this._rippleMesh.scale.set(rippleScale, 0.6, rippleScale);
+        this._rippleMat.alpha = Math.max(0, (1 - ripplePhase) * 0.72);
       }
     }
 
@@ -576,6 +668,9 @@ export class BrewEffects {
     }
     if (this._steamTexture) {
       this._steamTexture.destroy(true);
+    }
+    if (this._coasterShadowTexture) {
+      this._coasterShadowTexture.destroy(true);
     }
     for (const g of this._disposableGeos) g.destroy(true);
     for (const m of this._disposableMats) m.destroy();

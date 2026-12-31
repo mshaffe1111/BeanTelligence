@@ -1,26 +1,27 @@
 /**
- * BeanTelligence — "Botanical Daylight Craft" 3D Environment, Refined Scandinavian
- * Micro-Terrazzo PBR Maps, 6-Face Daylight Studio IBL `CubeTexture`, Barista Scale
- * (`ContainerTexture`), & Sleek 3-Piece Front Door Coffee Craft Props
+ * BeanTelligence — Fellow × Apple Luminous Product Studio (`#F9F7F3`), Honed Roman
+ * Travertine Plinth PBR Maps, 6-Face Side-Strip Softbox Studio IBL `CubeTexture`,
+ * Live 3D OLED Barista Scale (`ContainerTexture`), & Front Door Coffee Craft Props
  *
- * ZERO creepy mascot, ZERO gray ACES wall box seam, ZERO chunky pastel confetti!
- * - No opaque backdrop wall plane: leaving `view.background` unset lets Pixi's
- *   `app.init({ backgroundColor: 0xf4f8f8 })` match `--surface-canvas: #F4F8F8`
- *   pixel-for-pixel with 0px seam!
- * - Pale Scandinavian honed micro-terrazzo counter (`#E6EEF0`) with refined fine
- *   quartz, fjord slate, misty sea-glass, and whisper brass flecks + micro-relief
- *   normal map + slim brushed-brass front bevel (`#C8943E`).
- * - Screen 1 (`bar-welcome`) 3-piece sculptural composition:
- *     1. Center-left: Glossy Coffee-Cherry Coral-Tangerine (`#D94B22`) cup & saucer + steam
- *     2. Center-right: Sleek brushed-brass coaster docking our Meshy Gooseneck Kettle
- *     3. Back-right: Porcelain & Botanical Sea-Jade (`#0B7268`) bud vase w/ 3-leaf coffee sprig
- * - Brew Studio (`brew`) live Acaia/Fellow-inspired 3D Digital Barista Scale (`ContainerTexture`).
+ * ZERO wooden dowel picket fence, ZERO gray ACES wall box seam, ZERO chunky confetti!
+ * - Seamless luminous `#F9F7F3` studio cyclorama: leaving `view.background` unset lets
+ *   Pixi's `app.init({ backgroundColor: 0xf9f7f3 })` match `--surface-canvas: #F9F7F3`
+ *   pixel-for-pixel across all 4 borders with `0px` seam!
+ * - Sculpted honed Roman travertine ceramic-stone tasting plinth (`#EAE3D7`) with
+ *   delicate limestone veining, recessed American walnut reveal (`#6E4226`), and slim
+ *   brushed antique-brass inlay band (`#C8943E`).
+ * - Screen 1 (`bar-welcome`) sculptural composition:
+ *     1. Left: Lovable 3D Beanjamin 2.0 ceramic barista figurine (`beanjamin_v2.glb`)
+ *     2. Center-left: Glossy Coffee-Cherry Coral-Tangerine (`#D94B22`) cup & saucer + steam
+ *     3. Center-right: Honed basalt & brass coaster docking our Meshy Gooseneck Kettle
+ *     4. Back-right: Porcelain & Botanical Sea-Jade (`#0B7268`) bud vase w/ 3-leaf sprig
+ * - Brew Studio (`brew`) live Acaia/Fellow-inspired 3D Digital Barista Scale (`ContainerTexture`),
+ *   stovetop cast-iron trivet (`moka`/`turkish`), and bare travertine plinth (`siphon`/`drip`/`espresso`).
  */
 
 import {
   Container3D,
   ContainerTexture,
-  CubeGeometry,
   FlatMaterial,
   Geometry3D,
   Material3D,
@@ -45,20 +46,20 @@ import {
 } from '../geometry/lathe.ts';
 import { SUNLIT_PALETTE } from '../sceneTypes.ts';
 
-/** Height of the top surface of the pale Nordic honed micro-terrazzo studio counter. */
+/** Height of the top surface of the honed Roman travertine tasting plinth. */
 export const COUNTER_TOP_Y = 0;
 
 /** Top deck height of the 3D Barista Scale where brew vessels sit in `'brew'` mode. */
 export const SCALE_DECK_Y = 0.095;
 
 /** Single-source-of-truth world anchor for Front Door's Beanjamin 2.0 figurine. */
-export const WELCOME_BEANJAMIN_ANCHOR = { x: -1.16, y: COUNTER_TOP_Y, z: 0.14 } as const;
+export const WELCOME_BEANJAMIN_ANCHOR = { x: -1.04, y: COUNTER_TOP_Y, z: 0.14 } as const;
 
 /** Single-source-of-truth world anchor for Screen 1's steaming Terracotta cup. */
-export const WELCOME_CUP_ANCHOR = { x: -0.26, y: COUNTER_TOP_Y, z: 0.34 } as const;
+export const WELCOME_CUP_ANCHOR = { x: -0.22, y: COUNTER_TOP_Y, z: 0.30 } as const;
 
 /** Single-source-of-truth world anchor for Screen 1's Meshy Gooseneck Kettle coaster. */
-export const WELCOME_KETTLE_ANCHOR = { x: 0.92, y: COUNTER_TOP_Y, z: 0.04 } as const;
+export const WELCOME_KETTLE_ANCHOR = { x: 0.84, y: COUNTER_TOP_Y, z: 0.04 } as const;
 
 // ---------------------------------------------------------------------------
 // 1. 6-Face Procedural Botanical Daylight Studio IBL `CubeTexture`
@@ -79,17 +80,17 @@ function makeFaceCanvas(
 }
 
 /**
- * Generates a 6-face Botanical Daylight Studio IBL `CubeTexture` in memory
+ * Generates a 6-face Fellow/Acaia Product Studio IBL `CubeTexture` in memory
  * (zero network fetch, zero external HDR bloat).
  *
- * - `+X` (`right`): Crisp bright sunlit sky-white window softbox with slim slate mullions
- * - `-X` (`left`): Airy sky-mint studio wall + soft warm gold studio accent lamp
- * - `+Y` (`top`): Bright open daylight skylight ceiling
- * - `-Y` (`bottom`): Pale Nordic honed micro-terrazzo stone bounce (`#DCE6E8`)
- * - `+Z` (`front`): Deep midnight-teal contrast panel (`#17353C`) giving clear borosilicate
- *   glass V60 ribs, glass carafe, matte-charcoal Meshy `kettle.glb`, and brushed brass
- *   razor-sharp editorial Fresnel edge contrast against `#F4F8F8`!
- * - `-Z` (`back`): Airy morning sky-mint fading cleanly into `#F4F8F8`
+ * - `+X` (`right`): Tall vertical white strip softbox tightly bracketed by charcoal negative-fill cards (`#181A1C`)
+ * - `-X` (`left`): Secondary warm-white vertical strip softbox + opposing charcoal negative-fill flag
+ * - `+Y` (`top`): Wide overhead studio silk diffuser ("cloud") kissing glass rims & glossy ceramics
+ * - `-Y` (`bottom`): Warm honed Roman travertine stone & walnut bounce
+ * - `+Z` (`front`): Deep charcoal negative-fill center card framed by twin crisp vertical white
+ *   strip softboxes giving clear borosilicate glass, matte-charcoal `kettle.glb`, and brushed
+ *   metal razor-sharp gallery Fresnel contrast against `#F9F7F3`!
+ * - `-Z` (`back`): Clean luminous warm-alabaster studio cyclorama fading into `#F9F7F3`
  */
 export function createSunlitCafeEnvironmentCube(): {
   readonly cube: CubeTexture;
@@ -100,109 +101,107 @@ export function createSunlitCafeEnvironmentCube(): {
   }
   const S = 128;
 
-  // +X: Bright golden-hour sunlit café window (`3000K`) with warm walnut architectural mullions
+  // +X: Fellow/Acaia studio flank — razor-crisp vertical white strip softbox tightly framed by
+  // deep charcoal negative-fill flag cards (#16181A) -> draws sculptural bright rims & dark glass edges!
   const right = makeFaceCanvas(S, (ctx, s) => {
     const bg = ctx.createLinearGradient(0, 0, 0, s);
-    bg.addColorStop(0, '#f6efe2');
-    bg.addColorStop(0.62, '#e4d6be');
-    bg.addColorStop(1, '#a9845c');
+    bg.addColorStop(0, '#eef0f2');
+    bg.addColorStop(0.55, '#d5d2cc');
+    bg.addColorStop(1, '#8c8378');
     ctx.fillStyle = bg;
     ctx.fillRect(0, 0, s, s);
 
-    // Sun-drenched morning café window softbox pane (casts crisp specular strip on glass & kettle!)
-    const winGrad = ctx.createLinearGradient(s * 0.16, s * 0.06, s * 0.86, s * 0.78);
-    winGrad.addColorStop(0, '#ffffff');
-    winGrad.addColorStop(0.55, '#fff6df');
-    winGrad.addColorStop(1, '#ffe2ad');
-    ctx.fillStyle = winGrad;
-    ctx.fillRect(s * 0.18, s * 0.06, s * 0.64, s * 0.68);
+    // Charcoal studio negative-fill card flanking the strip softbox
+    ctx.fillStyle = '#181a1c';
+    ctx.fillRect(s * 0.06, s * 0.08, s * 0.18, s * 0.78);
+    ctx.fillRect(s * 0.76, s * 0.08, s * 0.16, s * 0.78);
 
-    // Warm toasted-walnut architectural window mullions
-    ctx.fillStyle = '#4e311d';
-    ctx.fillRect(s * 0.485, s * 0.06, s * 0.038, s * 0.68);
-    ctx.fillRect(s * 0.18, s * 0.38, s * 0.64, s * 0.038);
+    // Tall vertical studio strip softbox (casts sweeping Apple/Fellow highlight streak!)
+    const strip = ctx.createLinearGradient(s * 0.28, s * 0.04, s * 0.72, s * 0.80);
+    strip.addColorStop(0, '#ffffff');
+    strip.addColorStop(0.65, '#fffaf0');
+    strip.addColorStop(1, '#f4e6cf');
+    ctx.fillStyle = strip;
+    ctx.fillRect(s * 0.28, s * 0.04, s * 0.42, s * 0.76);
   });
 
-  // -X: Warm sun-baked travertine plaster wall + soft amber café pendant & subtle terracotta bounce
+  // -X: Opposite studio flank — secondary vertical warm-cream strip softbox + negative-fill card
   const left = makeFaceCanvas(S, (ctx, s) => {
     const bg = ctx.createLinearGradient(0, 0, 0, s);
-    bg.addColorStop(0, '#f2e8d8');
-    bg.addColorStop(0.64, '#dfd0b8');
-    bg.addColorStop(1, '#9d7650');
+    bg.addColorStop(0, '#f4f0e8');
+    bg.addColorStop(0.58, '#dbd4c8');
+    bg.addColorStop(1, '#8e8478');
     ctx.fillStyle = bg;
     ctx.fillRect(0, 0, s, s);
 
-    const lamp = ctx.createRadialGradient(s * 0.52, s * 0.28, 3, s * 0.52, s * 0.28, s * 0.42);
-    lamp.addColorStop(0, '#fffdf5');
-    lamp.addColorStop(0.4, '#ffe1a4');
-    lamp.addColorStop(0.75, 'rgba(194, 78, 45, 0.18)');
-    lamp.addColorStop(1, 'rgba(223, 208, 184, 0)');
-    ctx.fillStyle = lamp;
-    ctx.fillRect(0, 0, s, s);
+    // Negative-fill dark card for crisp opposing rim contrast on glass & brushed metal
+    ctx.fillStyle = '#1a1d20';
+    ctx.fillRect(s * 0.08, s * 0.10, s * 0.20, s * 0.76);
+
+    // Warm-white secondary strip softbox
+    const strip = ctx.createLinearGradient(s * 0.36, s * 0.06, s * 0.76, s * 0.74);
+    strip.addColorStop(0, '#ffffff');
+    strip.addColorStop(0.55, '#fff4df');
+    strip.addColorStop(1, '#f5dec0');
+    ctx.fillStyle = strip;
+    ctx.fillRect(s * 0.36, s * 0.06, s * 0.34, s * 0.70);
   });
 
-  // +Y: Bright warm sunlit linen ceiling skylight
+  // +Y: Wide overhead studio silk diffuser ("cloud") kissing glass rims & glossy ceramic tops
   const top = makeFaceCanvas(S, (ctx, s) => {
-    ctx.fillStyle = '#f5ecdc';
+    ctx.fillStyle = '#e8e2d8';
     ctx.fillRect(0, 0, s, s);
-    const sky = ctx.createRadialGradient(s * 0.58, s * 0.44, 6, s * 0.5, s * 0.5, s * 0.68);
-    sky.addColorStop(0, '#ffffff');
-    sky.addColorStop(0.55, '#fbf4e6');
-    sky.addColorStop(1, '#e6d8c0');
-    ctx.fillStyle = sky;
+    const cloud = ctx.createRadialGradient(s * 0.52, s * 0.48, 8, s * 0.5, s * 0.5, s * 0.56);
+    cloud.addColorStop(0, '#ffffff');
+    cloud.addColorStop(0.65, '#fcf8f2');
+    cloud.addColorStop(1, '#d8d0c4');
+    ctx.fillStyle = cloud;
     ctx.fillRect(0, 0, s, s);
   });
 
-  // -Y: Warm toasted American Oak barista countertop bounce
+  // -Y: Warm honed Roman travertine stone & subtle walnut bounce
   const bottom = makeFaceCanvas(S, (ctx, s) => {
     const grad = ctx.createRadialGradient(s * 0.5, s * 0.5, 4, s * 0.5, s * 0.5, s * 0.72);
-    grad.addColorStop(0, '#b58052');
-    grad.addColorStop(0.65, '#8c5a36');
-    grad.addColorStop(1, '#5d391f');
+    grad.addColorStop(0, '#dcd4c6');
+    grad.addColorStop(0.62, '#b9ae9e');
+    grad.addColorStop(1, '#7a6c5d');
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, s, s);
   });
 
-  // +Z: Rich warm walnut & botanical-pine studio reflection panel w/ TWO bright daylight softbox strips
-  // (studio glassware photography trick: dark-warm contrast + bright white window strips makes clear
-  // empty borosilicate glass & brushed steel POP crisply against warm `#EDE4D5` travertine!)
+  // +Z: Camera-side studio reflection panel — deep charcoal negative-fill center card (#1D2024)
+  // framed by TWO razor-sharp vertical white strip softboxes -> authentic Fellow/Acaia glass depth!
   const front = makeFaceCanvas(S, (ctx, s) => {
     const grad = ctx.createLinearGradient(0, 0, 0, s);
-    grad.addColorStop(0, '#5a4a3c');
-    grad.addColorStop(0.5, '#3b4a42');
-    grad.addColorStop(1, '#2b241e');
+    grad.addColorStop(0, '#363a3e');
+    grad.addColorStop(0.45, '#1d2024');
+    grad.addColorStop(1, '#141618');
     ctx.fillStyle = grad;
     ctx.fillRect(0, 0, s, s);
 
-    // Crisp bright daylight window reflection strips for sparkling glass & kettle highlights
-    ctx.fillStyle = 'rgba(255, 253, 245, 0.94)';
-    ctx.fillRect(s * 0.70, s * 0.05, s * 0.18, s * 0.66);
-    ctx.fillStyle = 'rgba(255, 248, 232, 0.72)';
-    ctx.fillRect(s * 0.12, s * 0.08, s * 0.14, s * 0.56);
-    ctx.fillStyle = 'rgba(244, 210, 146, 0.44)';
-    ctx.fillRect(s * 0.42, s * 0.12, s * 0.12, s * 0.40);
+    // Twin razor-crisp vertical strip softboxes defining borosilicate edges & brushed metal grain
+    ctx.fillStyle = 'rgba(255, 255, 255, 0.98)';
+    ctx.fillRect(s * 0.74, s * 0.04, s * 0.16, s * 0.76);
+    ctx.fillStyle = 'rgba(255, 252, 245, 0.86)';
+    ctx.fillRect(s * 0.10, s * 0.06, s * 0.13, s * 0.68);
+    // Subtle warm golden center kicker catchlight
+    ctx.fillStyle = 'rgba(255, 232, 188, 0.42)';
+    ctx.fillRect(s * 0.45, s * 0.08, s * 0.10, s * 0.36);
   });
 
-  // -Z: Warm sunlit travertine linen café back wall fading cleanly into `#EDE4D5`
+  // -Z: Clean luminous warm-alabaster studio cyclorama fading seamlessly into `#F9F7F3`
   const back = makeFaceCanvas(S, (ctx, s) => {
     const grad = ctx.createLinearGradient(0, 0, 0, s);
-    grad.addColorStop(0, '#f4ebd9');
-    grad.addColorStop(0.55, '#ede4d5');
-    grad.addColorStop(1, '#dfd1ba');
+    grad.addColorStop(0, '#ffffff');
+    grad.addColorStop(0.55, '#f9f7f3');
+    grad.addColorStop(1, '#ede6da');
     ctx.fillStyle = grad;
-    ctx.fillRect(0, 0, s, s);
-
-    const beam = ctx.createRadialGradient(s * 0.72, s * 0.28, 4, s * 0.62, s * 0.36, s * 0.56);
-    beam.addColorStop(0, 'rgba(255, 246, 218, 0.85)');
-    beam.addColorStop(0.5, 'rgba(242, 206, 138, 0.32)');
-    beam.addColorStop(1, 'rgba(237, 228, 213, 0)');
-    ctx.fillStyle = beam;
     ctx.fillRect(0, 0, s, s);
   });
 
   const cube = CubeTexture.from({
     faces: { right, left, top, bottom, front, back },
-    label: 'terracottaLinenRoasteryIBL',
+    label: 'fellowAppleStudioCycloramaIBL',
   });
 
   return {
@@ -220,7 +219,7 @@ export function createSunlitCafeEnvironmentCube(): {
 }
 
 // ---------------------------------------------------------------------------
-// 2. Refined 512px Scandinavian Architectural Micro-Terrazzo PBR Maps
+// 2. Honed 512px Roman Travertine Ceramic-Stone PBR Maps
 // ---------------------------------------------------------------------------
 
 function seededRand(seed: number): () => number {
@@ -234,8 +233,8 @@ function seededRand(seed: number): () => number {
 }
 
 /**
- * Generates paired 512×512 tactile **Toasted American Oak / Warm Walnut** butcher-block
- * wood-grain albedo + micro-relief tangent-space normal maps for our sunlit café bar counter!
+ * Generates paired 512×512 museum-grade **Honed Roman Travertine Ceramic-Stone**
+ * tasting plinth albedo + delicate limestone micro-vein tangent normal maps (`BT-080`).
  */
 function createNordicTerrazzoTextures(): {
   albedo: Texture;
@@ -258,8 +257,8 @@ function createNordicTerrazzoTextures(): {
 
   if (!aCtx || !nCtx) return null;
 
-  // Base warm honey-toasted American Oak `#9C6A42`
-  aCtx.fillStyle = '#9c6a42';
+  // Base sculpted honed Roman travertine stone `#EAE3D7`
+  aCtx.fillStyle = '#eae3d7';
   aCtx.fillRect(0, 0, W, H);
 
   // Neutral tangent-space normal `(128, 128, 255)`
@@ -268,36 +267,33 @@ function createNordicTerrazzoTextures(): {
 
   const rand = seededRand(84109);
 
-  // 1. Subtle architectural butcher-block oak stave bands (8 staves per tile)
-  const staves = 8;
-  const staveH = H / staves;
-  for (let s = 0; s < staves; s++) {
-    const y0 = s * staveH;
-    const toneShift = (rand() - 0.5) * 18;
-    const r = Math.round(156 + toneShift);
-    const g = Math.round(106 + toneShift * 0.72);
-    const b = Math.round(66 + toneShift * 0.48);
-    aCtx.fillStyle = `rgb(${r}, ${g}, ${b})`;
-    aCtx.fillRect(0, y0, W, staveH);
-
-    // Delicate stave seam bevel
-    aCtx.fillStyle = 'rgba(72, 42, 22, 0.22)';
-    aCtx.fillRect(0, y0, W, 1.5);
-    nCtx.fillStyle = 'rgb(128, 108, 246)';
-    nCtx.fillRect(0, y0, W, 1.5);
+  // 1. Soft horizontal Roman travertine sedimentary mineral strata (seamless wrap!)
+  for (let i = 0; i < 36; i++) {
+    const y0 = rand() * H;
+    const bandH = 8 + rand() * 26;
+    const warm = rand() > 0.45;
+    const grad = aCtx.createLinearGradient(0, y0, 0, y0 + bandH);
+    grad.addColorStop(0, 'rgba(234, 227, 215, 0)');
+    grad.addColorStop(
+      0.5,
+      warm ? 'rgba(208, 195, 176, 0.28)' : 'rgba(255, 252, 246, 0.34)',
+    );
+    grad.addColorStop(1, 'rgba(234, 227, 215, 0)');
+    aCtx.fillStyle = grad;
+    aCtx.fillRect(0, y0, W, bandH);
   }
 
-  // 2. Smooth organic wood-grain fibers & gentle golden-oak medullary sheen
-  for (let i = 0; i < 420; i++) {
+  // 2. Delicate wavy limestone veining + gentle tactile surface relief
+  for (let i = 0; i < 160; i++) {
     const yBase = rand() * H;
-    const amp = 1.4 + rand() * 3.8;
+    const amp = 1.2 + rand() * 3.4;
     const freq = 1 + Math.floor(rand() * 2);
     const phase = rand() * Math.PI * 2;
-    const dark = rand() > 0.36;
+    const dark = rand() > 0.42;
     aCtx.strokeStyle = dark
-      ? `rgba(88, 52, 26, ${(0.08 + rand() * 0.14).toFixed(3)})`
-      : `rgba(218, 168, 118, ${(0.08 + rand() * 0.12).toFixed(3)})`;
-    aCtx.lineWidth = 0.8 + rand() * 1.9;
+      ? `rgba(170, 154, 134, ${(0.07 + rand() * 0.11).toFixed(3)})`
+      : `rgba(255, 252, 247, ${(0.12 + rand() * 0.14).toFixed(3)})`;
+    aCtx.lineWidth = 0.7 + rand() * 1.8;
     aCtx.beginPath();
     for (let x = 0; x <= W; x += 16) {
       const y = yBase + Math.sin((x / W) * Math.PI * 2 * freq + phase) * amp;
@@ -306,9 +302,9 @@ function createNordicTerrazzoTextures(): {
     }
     aCtx.stroke();
 
-    if (i % 3 === 0) {
-      nCtx.strokeStyle = dark ? 'rgb(128, 118, 250)' : 'rgb(128, 138, 250)';
-      nCtx.lineWidth = 1.0;
+    if (i % 4 === 0) {
+      nCtx.strokeStyle = dark ? 'rgb(128, 121, 252)' : 'rgb(128, 135, 252)';
+      nCtx.lineWidth = 0.9;
       nCtx.beginPath();
       for (let x = 0; x <= W; x += 16) {
         const y = yBase + Math.sin((x / W) * Math.PI * 2 * freq + phase) * amp;
@@ -319,13 +315,15 @@ function createNordicTerrazzoTextures(): {
     }
   }
 
-  // 3. Fine natural open-pore oak flecks for tactile craft close-up realism
-  for (let i = 0; i < 900; i++) {
+  // 3. Subtle honed mineral pores & fine stone dust flecks
+  for (let i = 0; i < 1100; i++) {
     const x = rand() * W;
     const y = rand() * H;
-    const len = 4 + rand() * 14;
-    aCtx.fillStyle = 'rgba(72, 40, 20, 0.16)';
-    aCtx.fillRect(x, y, len, 1);
+    const w = 1.2 + rand() * 4.5;
+    const h = 0.8 + rand() * 1.4;
+    aCtx.fillStyle =
+      rand() > 0.35 ? 'rgba(156, 140, 120, 0.16)' : 'rgba(255, 254, 250, 0.28)';
+    aCtx.fillRect(x, y, w, h);
   }
 
   const albedo = Texture.from(aCanvas);
@@ -338,7 +336,7 @@ function createNordicTerrazzoTextures(): {
   return { albedo, normal };
 }
 
-/** Warm espresso-umber radial AO contact shadow decal grounding vessels onto toasted oak. */
+/** Tight warm-charcoal radial AO contact shadow decal grounding every object solidly onto travertine. */
 function createContactShadowTexture(): Texture | null {
   if (typeof document === 'undefined') return null;
   const size = 128;
@@ -349,19 +347,21 @@ function createContactShadowTexture(): Texture | null {
   if (!ctx) return null;
   const half = size * 0.5;
   const grad = ctx.createRadialGradient(half, half, 4, half, half, half);
-  grad.addColorStop(0, 'rgba(42, 24, 12, 0.44)');
-  grad.addColorStop(0.46, 'rgba(54, 32, 16, 0.22)');
-  grad.addColorStop(0.78, 'rgba(64, 40, 22, 0.06)');
-  grad.addColorStop(1, 'rgba(64, 40, 22, 0)');
+  grad.addColorStop(0, 'rgba(30, 24, 18, 0.50)');
+  grad.addColorStop(0.42, 'rgba(38, 30, 22, 0.26)');
+  grad.addColorStop(0.76, 'rgba(46, 38, 28, 0.07)');
+  grad.addColorStop(1, 'rgba(46, 38, 28, 0)');
   ctx.fillStyle = grad;
   ctx.fillRect(0, 0, size, size);
   return Texture.from(canvas);
 }
 
 /**
- * Generates a warm **Sunlit Travertine & Terracotta-Kissed Plaster Café Wall** texture
- * with diagonal `3000K` morning window sun-dapples, feathered cleanly with a true elliptical
- * alpha mask (`radius = 0.485 < 0.50` -> `alpha === 0` on ALL 4 edges!) directly into `#EDE4D5`!
+ * Generates a whisper-soft Apple/Fellow **Infinite Studio Cyclorama Halo** (`BT-080`):
+ * Pure luminous warm-daylight gallery lift centered strictly behind the tasting plinth
+ * and feathered to exact `alpha === 0` well inside the viewport (`radius = 0.44`),
+ * guaranteeing ALL FOUR canvas borders stay 100.0% pixel-exact `#F9F7F3` with ZERO
+ * vertical split seam against UI panels — and ZERO wooden dowel fence!
  */
 function createSunlitCafeWallTexture(): Texture | null {
   if (typeof document === 'undefined') return null;
@@ -373,59 +373,20 @@ function createSunlitCafeWallTexture(): Texture | null {
   const ctx = canvas.getContext('2d');
   if (!ctx) return null;
 
-  // 1. Warm Sun-Baked Travertine Linen Plaster base (soft tonal warmth behind oak slats)
-  const baseGrad = ctx.createLinearGradient(0, 0, 0, H);
-  baseGrad.addColorStop(0, '#eadfcb');
-  baseGrad.addColorStop(0.55, '#e2d3bc');
-  baseGrad.addColorStop(1, '#d8c5aa');
-  ctx.fillStyle = baseGrad;
-  ctx.fillRect(0, 0, W, H);
+  ctx.clearRect(0, 0, W, H);
 
-  // 2. Soft terracotta-apricot Mediterranean plaster warmth glow on upper-right wall
-  const warmGlow = ctx.createRadialGradient(W * 0.72, H * 0.24, 12, W * 0.64, H * 0.34, W * 0.52);
-  warmGlow.addColorStop(0, 'rgba(255, 249, 234, 0.62)');
-  warmGlow.addColorStop(0.38, 'rgba(242, 206, 146, 0.32)');
-  warmGlow.addColorStop(0.72, 'rgba(206, 128, 86, 0.12)');
-  warmGlow.addColorStop(1, 'rgba(226, 211, 188, 0)');
-  ctx.fillStyle = warmGlow;
-  ctx.fillRect(0, 0, W, H);
-
-  // 3. Soft diagonal `3000K` morning window sunbeams streaming across the travertine plaster
+  // Soft elliptical sunlit cyclorama pool strictly fading to alpha 0 before any border!
   ctx.save();
-  ctx.translate(W * 0.64, H * 0.28);
-  ctx.rotate(-0.46);
-  const beam1 = ctx.createLinearGradient(-W * 0.44, 0, W * 0.44, 0);
-  beam1.addColorStop(0, 'rgba(255, 252, 242, 0)');
-  beam1.addColorStop(0.34, 'rgba(255, 248, 228, 0.24)');
-  beam1.addColorStop(0.52, 'rgba(255, 252, 240, 0.52)');
-  beam1.addColorStop(0.68, 'rgba(248, 222, 168, 0.22)');
-  beam1.addColorStop(1, 'rgba(248, 222, 168, 0)');
-  ctx.fillStyle = beam1;
-  ctx.fillRect(-W * 0.44, -H * 0.55, W * 0.88, H * 1.15);
-
-  const beam2 = ctx.createLinearGradient(-W * 0.20, 0, W * 0.20, 0);
-  beam2.addColorStop(0, 'rgba(255, 252, 242, 0)');
-  beam2.addColorStop(0.5, 'rgba(255, 250, 236, 0.36)');
-  beam2.addColorStop(1, 'rgba(255, 252, 242, 0)');
-  ctx.fillStyle = beam2;
-  ctx.fillRect(-W * 0.20 + 96, -H * 0.55, W * 0.40, H * 1.15);
-  ctx.restore();
-
-  // 4. True elliptical alpha mask (`scale(1, H/W)`, outer radius `0.485 < 0.50`) so ALL FOUR
-  //    canvas edges (top, bottom, left, right) hit exact `alpha === 0` — ZERO hard rectangle seam!
-  ctx.globalCompositeOperation = 'destination-in';
-  ctx.save();
-  ctx.translate(W * 0.5, H * 0.5);
+  ctx.translate(W * 0.5, H * 0.48);
   ctx.scale(1, H / W);
-  const mask = ctx.createRadialGradient(0, 0, W * 0.16, 0, 0, W * 0.485);
-  mask.addColorStop(0, 'rgba(255, 255, 255, 1)');
-  mask.addColorStop(0.58, 'rgba(255, 255, 255, 0.86)');
-  mask.addColorStop(0.82, 'rgba(255, 255, 255, 0.32)');
-  mask.addColorStop(1, 'rgba(255, 255, 255, 0)');
-  ctx.fillStyle = mask;
-  ctx.fillRect(-W * 0.55, -W * 0.55, W * 1.1, W * 1.1);
+  const keyPool = ctx.createRadialGradient(0, 0, W * 0.04, 0, 0, W * 0.44);
+  keyPool.addColorStop(0, 'rgba(255, 255, 255, 0.78)');
+  keyPool.addColorStop(0.45, 'rgba(255, 254, 251, 0.36)');
+  keyPool.addColorStop(0.78, 'rgba(252, 250, 246, 0.08)');
+  keyPool.addColorStop(1, 'rgba(249, 247, 243, 0)');
+  ctx.fillStyle = keyPool;
+  ctx.fillRect(-W * 0.5, -W * 0.5, W, W);
   ctx.restore();
-  ctx.globalCompositeOperation = 'source-over';
 
   return Texture.from(canvas);
 }
@@ -507,14 +468,14 @@ export class SunlitBarDiorama {
    * Switches Brew Studio base between:
    * - `'scale'`: Digital OLED barista scale (`v60`, `kalita`, `chemex`, `switch`, `clever`, `aeropress`, `press`, `phin`, `cold`)
    * - `'trivet'`: Matte cast-iron & brass stovetop trivet (`moka`, `turkish`)
-   * - `'none'`: Bare micro-terrazzo plinth w/ grounded AO shadow (`siphon`, `drip`, `espresso`) (`BT-055`)
+   * - `'none'`: Bare Roman travertine plinth w/ grounded AO shadow (`siphon`, `drip`, `espresso`) (`BT-055`)
    */
   setBrewPlatformMode(platform: 'scale' | 'trivet' | 'none'): void {
     this._brewPlatformMode = platform;
     this._syncBrewPlatforms();
   }
 
-  /** Symmetrically switches Brew Studio's floating micro-terrazzo tray between kettle-paired & solo brewers! */
+  /** Symmetrically switches Brew Studio's floating honed travertine plinth between kettle-paired & solo brewers! */
   setBrewPlinthUsesKettle(usesKettle: boolean): void {
     this._brewUsesKettle = usesKettle;
     if (this._brewPlinthGroup) this._brewPlinthGroup.visible = this._isBrewMode && usesKettle;
@@ -587,9 +548,9 @@ export class SunlitBarDiorama {
   }
 
   /**
-   * Builds sculpted floating Scandinavian honed micro-terrazzo & brushed-brass gallery
-   * tasting plinths (squircle silhouette with slim 0.068 beveled edge + soft drop shadow)
-   * — ZERO abrupt vertical canvas-edge chop on Desktop and ZERO heavy gray apron bar on Mobile!
+   * Builds sculpted floating honed Roman travertine, recessed American walnut, & brushed-brass
+   * tasting plinths (squircle silhouette with slim beveled edge + soft drop shadow)
+   * — ZERO abrupt vertical canvas-edge chop on Desktop and ZERO heavy apron bar on Mobile!
    */
   private _buildTerrazzoCounter(shadowTex: Texture | null): void {
     const terrazzoMaps = createNordicTerrazzoTextures();
@@ -601,18 +562,24 @@ export class SunlitBarDiorama {
       baseColor: terrazzoMaps ? 0xffffff : SUNLIT_PALETTE.terrazzoCounter,
       baseColorTexture: terrazzoMaps?.albedo,
       normalTexture: terrazzoMaps?.normal,
-      normalScale: 0.34,
-      uvTransform: new Matrix().scale(2.1, 1.4),
-      roughness: 0.44,
+      normalScale: 0.24,
+      uvTransform: new Matrix().scale(2.2, 1.5),
+      roughness: 0.48,
       metallic: 0,
-      clearcoat: { factor: 0.24, roughness: 0.28 },
+      clearcoat: { factor: 0.16, roughness: 0.32 },
+    });
+    const walnutRevealMat = new Material3D({
+      baseColor: SUNLIT_PALETTE.walnut,
+      roughness: 0.52,
+      metallic: 0,
+      clearcoat: { factor: 0.22, roughness: 0.34 },
     });
     const brassMat = new Material3D({
       baseColor: SUNLIT_PALETTE.brushedBrass,
-      metallic: 0.92,
+      metallic: 0.94,
       roughness: 0.22,
     });
-    this._disposableMats.push(terrazzoMat, brassMat);
+    this._disposableMats.push(terrazzoMat, walnutRevealMat, brassMat);
 
     const buildFloatingPlinth = (
       label: string,
@@ -691,22 +658,42 @@ export class SunlitBarDiorama {
 
       const brassRimGeo = createLatheGeometry({
         points: [
-          { r: 0.996, y: -0.036 },
-          { r: 1.008, y: -0.034 },
-          { r: 1.008, y: -0.018 },
-          { r: 0.996, y: -0.016 },
+          { r: 0.996, y: -0.044 },
+          { r: 1.006, y: -0.042 },
+          { r: 1.006, y: -0.028 },
+          { r: 0.996, y: -0.026 },
         ],
         radialSegments: 80,
         modulateRadius: (theta, _v, _y, baseR) => squircle(theta, baseR),
       });
-      this._disposableGeos.push(skirtGeo, topCapGeo, brassRimGeo);
+      // Recessed warm American Walnut shadow-gap sub-base grounding the honed travertine slab!
+      const walnutBaseGeo = createLatheGeometry({
+        points: [
+          { r: 0, y: -0.094 },
+          { r: 0.93, y: -0.094 },
+          { r: 0.95, y: -0.068 },
+          { r: 0, y: -0.068 },
+        ],
+        radialSegments: 80,
+        modulateRadius: (theta, _v, _y, baseR) => squircle(theta, baseR),
+      });
+      this._disposableGeos.push(skirtGeo, topCapGeo, brassRimGeo, walnutBaseGeo);
 
+      new Mesh3D({
+        label: `${label}_walnutReveal`,
+        geometry: walnutBaseGeo,
+        material: walnutRevealMat,
+        scale: { x: halfX, y: 1, z: halfZ },
+        castShadow: true,
+        receiveShadow: true,
+        parent: group,
+      });
       new Mesh3D({
         label: `${label}_skirt`,
         geometry: skirtGeo,
         material: terrazzoMat,
         scale: { x: halfX, y: 1, z: halfZ },
-        castShadow: false,
+        castShadow: true,
         receiveShadow: true,
         parent: group,
       });
@@ -730,11 +717,11 @@ export class SunlitBarDiorama {
       });
 
       if (shadowTex) {
-        const dropGeo = new PlaneGeometry({ width: halfX * 2.28, height: halfZ * 2.28 });
+        const dropGeo = new PlaneGeometry({ width: halfX * 2.26, height: halfZ * 2.26 });
         const dropMat = new FlatMaterial({
           baseColorTexture: shadowTex,
           alphaMode: 'blend',
-          alpha: 0.42,
+          alpha: 0.44,
           fog: false,
         });
         this._disposableGeos.push(dropGeo);
@@ -744,7 +731,7 @@ export class SunlitBarDiorama {
           geometry: dropGeo,
           material: dropMat,
           rotation: { x: -Math.PI / 2, y: 0, z: 0 },
-          position: { x: 0, y: -0.072, z: 0.04 },
+          position: { x: 0, y: -0.098, z: 0.05 },
           castShadow: false,
           receiveShadow: false,
           parent: group,
@@ -754,12 +741,12 @@ export class SunlitBarDiorama {
       return group;
     };
 
-    // Front Door (`bar-welcome`): warm toasted-oak tasting bar cradling Beanjamin 2.0 + Cup + Kettle + Bud Vase
-    this._welcomePlinthGroup = buildFloatingPlinth('welcomeTerrazzoPlinth', 2.08, 0.98, 0.16, 0.04);
-    // Brew Studio (`brew` + kettle): wide toasted-oak workstation cradling Beanjamin 2.0 + Scale + Brewer + Kettle
-    this._brewPlinthGroup = buildFloatingPlinth('brewTerrazzoPlinth', 2.66, 1.24, 0.42, 0.02);
-    // Brew Studio (`brew` solo): warm oak plinth cradling Beanjamin 2.0 + Espresso / Moka / Turkish / Cold / Siphon / Drip
-    this._soloPlinthGroup = buildFloatingPlinth('soloTerrazzoPlinth', 1.98, 1.24, -0.18, 0.02);
+    // Front Door (`bar-welcome`): sculpted honed travertine & walnut tasting slab (compact & heroic!)
+    this._welcomePlinthGroup = buildFloatingPlinth('welcomeTerrazzoPlinth', 1.92, 0.92, 0.08, 0.04);
+    // Brew Studio (`brew` + kettle): tailored travertine tasting slab cradling Beanjamin 2.0 + Brewer + Kettle
+    this._brewPlinthGroup = buildFloatingPlinth('brewTerrazzoPlinth', 2.44, 1.18, 0.34, 0.02);
+    // Brew Studio (`brew` solo): centered travertine plinth cradling Beanjamin 2.0 + Solo Brewer
+    this._soloPlinthGroup = buildFloatingPlinth('soloTerrazzoPlinth', 1.82, 1.16, -0.14, 0.02);
     this._soloPlinthGroup.visible = false;
   }
 
@@ -807,10 +794,10 @@ export class SunlitBarDiorama {
       clearcoat: { factor: 0.26, roughness: 0.3 },
     });
     const coasterSlateMat = new Material3D({
-      baseColor: SUNLIT_PALETTE.ceramicCream,
-      roughness: 0.44,
-      metallic: 0,
-      clearcoat: { factor: 0.42, roughness: 0.24 },
+      baseColor: 0x2b2724, // Honed dark espresso-basalt coaster contrasting cleanly on light travertine!
+      roughness: 0.62,
+      metallic: 0.08,
+      clearcoat: { factor: 0.24, roughness: 0.28 },
     });
     const brassMat = new Material3D({
       baseColor: SUNLIT_PALETTE.brushedBrass,
@@ -974,7 +961,7 @@ export class SunlitBarDiorama {
     // 3. Back-Right Glazed Stoneware & Botanical-Pine Bud Vase + Sculpted 3-Leaf Coffee Sprig
     const vaseGroup = new Container3D({
       label: 'botanicalBudVase',
-      position: { x: 1.72, y: COUNTER_TOP_Y, z: -0.46 },
+      position: { x: 1.56, y: COUNTER_TOP_Y, z: -0.44 },
       parent: this.welcomePropsGroup,
     });
 
@@ -1076,7 +1063,7 @@ export class SunlitBarDiorama {
       });
     }
 
-    // 4. Trio of crisp dark roasted Arabica beans contrasting cleanly on pale micro-terrazzo
+    // 4. Trio of crisp dark roasted Arabica beans contrasting cleanly on honed travertine
     const beanGeo = createLatheGeometry({
       points: [
         { r: 0, y: -0.048 },
@@ -1428,271 +1415,40 @@ export class SunlitBarDiorama {
   }
 
   /**
-   * Builds the atmospheric Sunlit Mediterranean Emerald Café Bar architectural backdrop (`BT-032`):
-   * - Feathered sunlit emerald plaster mural w/ diagonal golden-hour morning sunbeams (melts into `#0D272B`)
-   * - Sculpted vertical fluted emerald-teal ceramic architectural wainscot ribs catching raking gold sun
-   * - Slim brushed-brass gallery inlay rail + warm turned-walnut floating café back shelf
-   * - 2 colorful matte-ceramic café shelf vessels (Terracotta-Coral tumbler + Saffron-Gold canister)
-   *   tucked cleanly outside the center pour corridor so our hero brewers stay 100% center stage!
+   * Builds the clean Apple/Fellow **Infinite Studio Cyclorama Halo** (`BT-080`):
+   * PERMANENTLY deletes the old 19-stick wooden dowel picket fence & back shelf!
+   * Renders only a whisper-soft luminous warm gallery gradient feathered to `alpha === 0`
+   * on all 4 edges so every glass carafe, ceramic dripper, brushed metal vessel, and
+   * Beanjamin 2.0 stand out cleanly with zero visual noise behind them.
    */
   private _buildMediterraneanCafeBackdrop(): void {
     const wallGroup = new Container3D({
-      label: 'mediterraneanCafeBackdrop',
+      label: 'studioCycloramaBackdrop',
       parent: this.root,
     });
 
-    // 1. Feathered Sunlit Emerald Plaster & Golden-Hour Sunbeam Mural (zero rectangular border!)
     const wallTex = createSunlitCafeWallTexture();
     if (wallTex) {
       this._disposableTextures.push(wallTex);
-      const muralGeo = new PlaneGeometry({ width: 15.2, height: 9.4, flipV: true });
+      const muralGeo = new PlaneGeometry({ width: 5.2, height: 3.4, flipV: true });
       const muralMat = new FlatMaterial({
         baseColorTexture: wallTex,
         alphaMode: 'blend',
-        alpha: 0.96,
+        alpha: 0.72,
         fog: false,
       });
       this._disposableGeos.push(muralGeo);
       this._disposableMats.push(muralMat);
       const muralMesh = new Mesh3D({
-        label: 'cafeSunbeamBackdrop',
+        label: 'studioCycloramaSweep',
         geometry: muralGeo,
         material: muralMat,
-        position: { x: 0.25, y: 1.85, z: -2.18 },
+        position: { x: 0.10, y: 1.05, z: -2.28 },
         castShadow: false,
         receiveShadow: false,
         parent: wallGroup,
       });
       muralMesh.renderOrder = -10;
     }
-
-    // 2. Sculpted Vertical Warm-Oak Architectural Café Wall Slats (z = -1.94)
-    const fluteMat = new Material3D({
-      baseColor: 0xb6865c,
-      roughness: 0.52,
-      metallic: 0.0,
-      clearcoat: { factor: 0.16, roughness: 0.36 },
-    });
-    const brassMat = new Material3D({
-      baseColor: SUNLIT_PALETTE.brushedBrass,
-      metallic: 0.92,
-      roughness: 0.24,
-    });
-    const walnutMat = new Material3D({
-      baseColor: SUNLIT_PALETTE.walnut,
-      roughness: 0.54,
-      metallic: 0,
-      clearcoat: { factor: 0.24, roughness: 0.34 },
-    });
-    const coralTumblerMat = new Material3D({
-      baseColor: SUNLIT_PALETTE.coralTangerine,
-      roughness: 0.38,
-      metallic: 0,
-      clearcoat: { factor: 0.36, roughness: 0.24 },
-    });
-    const saffronCanisterMat = new Material3D({
-      baseColor: 0x2a4a3a, // Botanical Canopy Pine specialty coffee tin
-      roughness: 0.34,
-      metallic: 0.12,
-      clearcoat: { factor: 0.38, roughness: 0.22 },
-    });
-    const creamCupMat = new Material3D({
-      baseColor: SUNLIT_PALETTE.ceramicCream,
-      roughness: 0.28,
-      clearcoat: { factor: 0.58, roughness: 0.16 },
-    });
-    this._disposableMats.push(
-      fluteMat,
-      brassMat,
-      walnutMat,
-      coralTumblerMat,
-      saffronCanisterMat,
-      creamCupMat,
-    );
-
-    const fluteGeo = createTubeAlongCurveGeometry({
-      path: [
-        { x: 0, y: 0.0, z: 0 },
-        { x: 0, y: 1.0, z: 0 },
-      ],
-      radius: 0.068,
-      ovalScale: 0.48,
-      radialSegments: 14,
-    });
-    this._disposableGeos.push(fluteGeo);
-
-    const ribCount = 19;
-    for (let i = 0; i < ribCount; i++) {
-      const t = i / (ribCount - 1); // 0..1
-      const x = -2.45 + t * 5.2;
-      // Gentle arched gallery height tapering slightly at outer wings
-      const arch = 1 - Math.pow((t - 0.5) * 2, 2) * 0.24;
-      const ribH = 2.82 * arch;
-      new Mesh3D({
-        label: `cafeWallFlute_${i}`,
-        geometry: fluteGeo,
-        material: fluteMat,
-        position: { x, y: -0.22, z: -1.94 },
-        scale: { x: 1, y: ribH, z: 1 },
-        castShadow: false,
-        receiveShadow: true,
-        parent: wallGroup,
-      });
-    }
-
-    // 3. Slim Brushed-Brass Architectural Inlay Rail + Floating Walnut Back Shelf (z = -1.78)
-    const railGeo = createTubeAlongCurveGeometry({
-      path: [
-        { x: -2.6, y: 1.54, z: -1.86 },
-        { x: 2.85, y: 1.54, z: -1.86 },
-      ],
-      radius: 0.016,
-      radialSegments: 12,
-    });
-    const shelfGeo = new CubeGeometry({ width: 5.15, height: 0.068, depth: 0.30 });
-    const shelfBrassFrontGeo = new CubeGeometry({ width: 5.16, height: 0.018, depth: 0.016 });
-    this._disposableGeos.push(railGeo, shelfGeo, shelfBrassFrontGeo);
-
-    new Mesh3D({
-      label: 'cafeBrassWallRail',
-      geometry: railGeo,
-      material: brassMat,
-      castShadow: false,
-      receiveShadow: false,
-      parent: wallGroup,
-    });
-    new Mesh3D({
-      label: 'cafeWalnutBackShelf',
-      geometry: shelfGeo,
-      material: walnutMat,
-      position: { x: 0.14, y: 1.46, z: -1.76 },
-      castShadow: false,
-      receiveShadow: true,
-      parent: wallGroup,
-    });
-    new Mesh3D({
-      label: 'cafeShelfBrassEdge',
-      geometry: shelfBrassFrontGeo,
-      material: brassMat,
-      position: { x: 0.14, y: 1.46, z: -1.608 },
-      castShadow: false,
-      receiveShadow: false,
-      parent: wallGroup,
-    });
-
-    // 4. Far-Left Shelf Vessel: Matte Terracotta-Coral Ribbed Café Tumbler + Cream Demitasse
-    const tumblerGeo = createLatheGeometry({
-      points: [
-        { r: 0, y: 0 },
-        { r: 0.13, y: 0 },
-        { r: 0.16, y: 0.06 },
-        { r: 0.185, y: 0.36 },
-        { r: 0.19, y: 0.44 },
-        { r: 0.165, y: 0.44 },
-        { r: 0.15, y: 0.06 },
-        { r: 0, y: 0.06 },
-      ],
-      radialSegments: 36,
-      modulateRadius: (theta, _v, y, baseR) =>
-        y > 0.07 && y < 0.39 ? baseR + Math.sin(theta * 14) * 0.006 : baseR,
-    });
-    const tumblerRimGeo = new TorusGeometry({
-      radius: 0.152,
-      tube: 0.008,
-      radialSegments: 8,
-      tubularSegments: 32,
-    });
-    const miniCupGeo = createLatheGeometry({
-      points: [
-        { r: 0, y: 0 },
-        { r: 0.095, y: 0 },
-        { r: 0.125, y: 0.09 },
-        { r: 0.135, y: 0.24 },
-        { r: 0.115, y: 0.24 },
-        { r: 0.105, y: 0.05 },
-        { r: 0, y: 0.05 },
-      ],
-      radialSegments: 28,
-    });
-    this._disposableGeos.push(tumblerGeo, tumblerRimGeo, miniCupGeo);
-
-    new Mesh3D({
-      label: 'shelfCoralTumbler',
-      geometry: tumblerGeo,
-      material: coralTumblerMat,
-      position: { x: -1.98, y: 1.494, z: -1.73 },
-      castShadow: false,
-      receiveShadow: true,
-      parent: wallGroup,
-    });
-    new Mesh3D({
-      label: 'shelfCoralTumblerBrassRing',
-      geometry: tumblerRimGeo,
-      material: brassMat,
-      position: { x: -1.98, y: 1.54, z: -1.73 },
-      parent: wallGroup,
-    });
-    new Mesh3D({
-      label: 'shelfCreamDemitasse',
-      geometry: miniCupGeo,
-      material: creamCupMat,
-      position: { x: -1.58, y: 1.494, z: -1.72 },
-      castShadow: false,
-      receiveShadow: true,
-      parent: wallGroup,
-    });
-
-    // 5. Far-Right Shelf Vessel: Saffron-Gold Specialty Bean Canister w/ Turned Walnut Lid & Brass Knob
-    const canisterGeo = createLatheGeometry({
-      points: [
-        { r: 0, y: 0 },
-        { r: 0.15, y: 0 },
-        { r: 0.185, y: 0.08 },
-        { r: 0.195, y: 0.42 },
-        { r: 0.17, y: 0.50 },
-        { r: 0, y: 0.50 },
-      ],
-      radialSegments: 36,
-    });
-    const canisterLidGeo = createLatheGeometry({
-      points: [
-        { r: 0, y: 0.50 },
-        { r: 0.178, y: 0.50 },
-        { r: 0.182, y: 0.55 },
-        { r: 0.165, y: 0.57 },
-        { r: 0, y: 0.57 },
-      ],
-      radialSegments: 32,
-    });
-    const canisterKnobGeo = new SphereGeometry({ radius: 0.032, widthSegments: 14, heightSegments: 10 });
-    this._disposableGeos.push(canisterGeo, canisterLidGeo, canisterKnobGeo);
-
-    new Mesh3D({
-      label: 'shelfSaffronCanister',
-      geometry: canisterGeo,
-      material: saffronCanisterMat,
-      position: { x: 2.18, y: 1.494, z: -1.73 },
-      castShadow: false,
-      receiveShadow: true,
-      parent: wallGroup,
-    });
-    new Mesh3D({
-      label: 'shelfCanisterWalnutLid',
-      geometry: canisterLidGeo,
-      material: walnutMat,
-      position: { x: 2.18, y: 1.494, z: -1.73 },
-      castShadow: false,
-      receiveShadow: true,
-      parent: wallGroup,
-    });
-    new Mesh3D({
-      label: 'shelfCanisterBrassKnob',
-      geometry: canisterKnobGeo,
-      material: brassMat,
-      position: { x: 2.18, y: 2.09, z: -1.73 },
-      castShadow: false,
-      receiveShadow: false,
-      parent: wallGroup,
-    });
   }
 }

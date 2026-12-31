@@ -48,16 +48,6 @@ const FALLBACK_QUICK_FLAVORS = [
   'Black Tea',
 ];
 
-function flavorChipToneClass(note: string): string {
-  const n = note.toLowerCase();
-  if (/berry|cherry|currant|hibiscus|grape|wine|plum|jam/.test(n)) return 'bt-flavor-chip--berry';
-  if (/citrus|lemon|lime|orange|yuzu|bergamot|grapefruit/.test(n)) return 'bt-flavor-chip--citrus';
-  if (/jasmine|floral|rose|blossom|peach|apricot|tropical|mango/.test(n)) return 'bt-flavor-chip--floral';
-  if (/honey|caramel|sugar|maple|vanilla|toffee|syrup/.test(n)) return 'bt-flavor-chip--sweet';
-  if (/chocolate|cocoa|cacao|nut|almond|hazelnut|roast|malt/.test(n)) return 'bt-flavor-chip--cocoa';
-  return 'bt-flavor-chip--tea';
-}
-
 export function createCuppingReviewScreen(
   actions: UiActions,
   onEditCoffee?: (bag: CoffeeBag) => void,
@@ -138,7 +128,7 @@ export function createCuppingReviewScreen(
             <span class="kp-label">Overall Cup Rating</span>
             <div class="bt-row" style="gap:6px;">
               <button type="button" class="bt-btn bt-btn--compact bt-btn--mist bt-tnum" data-star-step="-0.5" aria-label="Decrease rating by half a star">-0.5</button>
-              <span class="kp-ticket kp-ticket--yuzu kp-tnum" data-star-readout="1">4.0 / 5.0</span>
+              <span class="kp-ticket kp-tnum" data-star-readout="1">4.0 / 5.0</span>
               <button type="button" class="bt-btn bt-btn--compact bt-btn--mist bt-tnum" data-star-step="0.5" aria-label="Increase rating by half a star">+0.5</button>
             </div>
           </div>
@@ -367,8 +357,7 @@ export function createCuppingReviewScreen(
     quickFlavorsEl.innerHTML = availableQuickFlavors
       .map((note) => {
         const picked = selectedFlavors.includes(note);
-        const toneCls = flavorChipToneClass(note);
-        return `<button type="button" class="kp-ticket kp-ticket--btn ${toneCls} ${picked ? 'kp-ticket--selected' : ''}" data-quick-flavor="${escapeHtml(note)}" aria-pressed="${picked ? 'true' : 'false'}">${escapeHtml(note)}</button>`;
+        return `<button type="button" class="kp-ticket kp-ticket--btn bt-flavor-chip ${picked ? 'kp-ticket--selected' : ''}" data-quick-flavor="${escapeHtml(note)}" aria-pressed="${picked ? 'true' : 'false'}">${escapeHtml(note)}</button>`;
       })
       .join('');
   };
@@ -660,7 +649,7 @@ export function createCuppingReviewScreen(
             <div class="bt-row">
               ${
                 typeof t.quick.ratingStars === 'number' && t.quick.ratingStars > 0
-                  ? `<span class="kp-ticket kp-ticket--yuzu bt-tnum">${renderUiIcon('starFilled', { size: 13 })} ${t.quick.ratingStars.toFixed(1)} / 5</span>`
+                  ? `<span class="kp-ticket bt-tnum">${renderUiIcon('starFilled', { size: 13 })} ${t.quick.ratingStars.toFixed(1)} / 5</span>`
                   : ''
               }
               ${
@@ -668,7 +657,7 @@ export function createCuppingReviewScreen(
                   ? `<span class="kp-ticket kp-ticket--matcha bt-tnum">CVA ${t.cva.totalScore.toFixed(1)}</span>`
                   : ''
               }
-              ${t.dialIn.symptom ? `<span class="kp-ticket kp-ticket--cherry">${escapeHtml(t.dialIn.symptom)}</span>` : ''}
+              ${t.dialIn.symptom ? `<span class="kp-ticket">${escapeHtml(t.dialIn.symptom)}</span>` : ''}
             </div>
             ${flavors.length > 0 ? `<div class="kp-hint">Flavors: ${escapeHtml(flavors.join(', '))}</div>` : ''}
             ${noteText ? `<p class="bt-shop-entry__notes">${escapeHtml(noteText)}</p>` : ''}

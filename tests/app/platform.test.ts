@@ -619,12 +619,14 @@ describe("App Platform & Sprint 3 Integration", () => {
     const adjustedGrindUm = runtime1.getUiViewModel().activeRecipe!.grindUm;
     expect(adjustedGrindUm).toBeLessThan(beforeGrindUm);
 
-    // BT-023: Edit bagA name/notes & mark bagB finished
+    // BT-023: Edit bagA name/notes & mark bagB finished (updated bagNotes also recomputes extraction-order physics!)
     runtime1.uiActions.onUpdateCoffee({
       ...bagA,
       name: "Alpha Colombia Reserve",
       bagNotes: ["Dark Chocolate", "Cherry"],
     });
+    const postEditDialedGrindUm = runtime1.getUiViewModel().activeRecipe!.grindUm;
+    expect(postEditDialedGrindUm).toBeLessThan(beforeGrindUm);
     runtime1.uiActions.onToggleBagFinished(bagB.id);
     expect(runtime1.getUiViewModel().coffees.find((c) => c.id === bagB.id)?.finished).toBe(true);
     runtime1.dispose();
@@ -636,7 +638,7 @@ describe("App Platform & Sprint 3 Integration", () => {
     const vm2 = runtime2.getUiViewModel();
     expect(vm2.activeCoffeeId).toBe(bagA.id);
     expect(vm2.selectedSymptom).toBe("sour");
-    expect(vm2.activeRecipe?.grindUm).toBe(adjustedGrindUm);
+    expect(vm2.activeRecipe?.grindUm).toBe(postEditDialedGrindUm);
     expect(vm2.coffees.find((c) => c.id === bagA.id)?.name).toBe("Alpha Colombia Reserve");
     expect(vm2.coffees.find((c) => c.id === bagB.id)?.finished).toBe(true);
 
@@ -1349,6 +1351,170 @@ describe("App Platform & Sprint 3 Integration", () => {
     const reimported = importSaveData(exportedV6);
     expect(reimported.counts.shopsColumnCount).toBeGreaterThanOrEqual(26);
     expect(reimported.shopDrinks.some((d) => d.drink === "Gibraltar" && d.price === 5.75)).toBe(true);
+    runtime2.dispose();
+  });
+
+  it("Sprint 7 Marathon Stage3D Resilience & activeFilterMedium Persistence: 50 hops + resize gating + webglcontextlost recovery + self-healing disposed stage + lossless filterMedium", async () => {
+    vi.useFakeTimers();
+    try {
+      let createdStages = 0;
+      let disposeCalls = 0;
+      let resizeCalls = 0;
+      let stageMarkedDisposed = false;
+
+      const makeSizedHost = (): HTMLDivElement => {
+        const el = document.createElement("div");
+        el.getBoundingClientRect = () =>
+          ({
+            width: 390,
+            height: 300,
+            top: 0,
+            left: 0,
+            bottom: 300,
+            right: 390,
+            x: 0,
+            y: 0,
+            toJSON: () => ({}),
+          }) as DOMRect;
+        document.body.appendChild(el);
+        return el;
+      };
+
+      const homeHost = makeSizedHost();
+      const brewHost = makeSizedHost();
+      const canvas = document.createElement("canvas");
+      const sceneState = createBrewTimer().getSnapshot().scene3d;
+
+      const bridge = createStage3DBridge({
+        initialDisplayMode: "bar-welcome",
+        createStage: () => {
+          createdStages += 1;
+          stageMarkedDisposed = false;
+          return {
+            attachToHost: vi.fn(async (host: HTMLElement) => {
+              host.appendChild(canvas);
+            }),
+            reparent: vi.fn((host: HTMLElement) => {
+              host.appendChild(canvas);
+            }),
+            setPaused: vi.fn(),
+            setDisplayMode: vi.fn(),
+            updateState: vi.fn(),
+            setScaleReadout: vi.fn(),
+            setBarIntentFocus: vi.fn(),
+            setCameraPreset: vi.fn(),
+            resizeToHost: vi.fn(() => {
+              resizeCalls += 1;
+            }),
+            resetCamera: vi.fn(),
+            getDiagnostics: () => ({
+              initialized: !stageMarkedDisposed,
+              disposed: stageMarkedDisposed,
+              backend: "webgl2",
+              viewportMode: "mobile-portrait",
+              displayMode: "bar-welcome",
+              cameraPreset: "bar",
+              barIntentFocus: "none",
+              canvasWidth: 390,
+              canvasHeight: 300,
+              quality: {
+                tier: "high",
+                fpsEma: 60,
+                frameMsEma: 16.6,
+                viewResolution: 2,
+                shadowQuality: "medium",
+                shadowFilter: "pcf",
+                shadowsEnabled: true,
+                particleBudget01: 1,
+                reducedMotion: false,
+                supportsFloatColorBuffer: true,
+              },
+              activeMethodId: "v60",
+              activePhase: "idle",
+              cameraFocal: { x: 0.5, y: 0.5 },
+              beanjaminGlbLoaded: false,
+              beanjaminClip: "removed",
+              kettleGlbLoaded: true,
+              iblActive: true,
+              cachedVesselCount: 1,
+            }),
+            dispose: vi.fn(() => {
+              disposeCalls += 1;
+              stageMarkedDisposed = true;
+            }),
+          } as unknown as BrewStage3D;
+        },
+      });
+
+      // 1. 50 route hops with interleaved desktop <-> mobile resizes
+      await bridge.attach(homeHost, sceneState, "bar-welcome");
+      for (let i = 0; i < 25; i += 1) {
+        bridge.detachToSleep();
+        window.dispatchEvent(new Event("resize"));
+        await bridge.attach(i % 2 === 0 ? brewHost : homeHost, sceneState, i % 2 === 0 ? "brew" : "bar-welcome");
+        window.dispatchEvent(new Event("resize"));
+      }
+      await vi.advanceTimersByTimeAsync(400);
+      expect(createdStages).toBe(1);
+      expect(disposeCalls).toBe(0);
+      expect(resizeCalls).toBeGreaterThan(25);
+
+      // Sleeping window resizes MUST NOT thrash resizeToHost
+      bridge.detachToSleep();
+      const resizesWhileAsleepBefore = resizeCalls;
+      window.dispatchEvent(new Event("resize"));
+      window.dispatchEvent(new Event("orientationchange"));
+      await vi.advanceTimersByTimeAsync(400);
+      expect(resizeCalls).toBe(resizesWhileAsleepBefore);
+
+      // 2. WebGL context lost + restored on active canvas preserves single stage & calls preventDefault()
+      await bridge.attach(brewHost, sceneState, "brew");
+      const lostEvent = new Event("webglcontextlost", { cancelable: true });
+      canvas.dispatchEvent(lostEvent);
+      expect(lostEvent.defaultPrevented).toBe(true);
+      expect(brewHost.dataset.stageStatus).toBe("recovering");
+
+      canvas.dispatchEvent(new Event("webglcontextrestored"));
+      expect(brewHost.dataset.stageStatus).toBe("ready");
+      expect(createdStages).toBe(1);
+
+      // 3. Self-healing: if marathon GPU pressure marks stage disposed, next attach cleanly rebuilds 1 fresh stage
+      stageMarkedDisposed = true;
+      await bridge.attach(homeHost, sceneState, "bar-welcome");
+      expect(createdStages).toBe(2);
+      expect(homeHost.dataset.stageStatus).toBe("ready");
+      expect(homeHost.querySelector("[data-stage-svg-fallback]")).toBeNull();
+
+      bridge.dispose();
+    } finally {
+      vi.useRealTimers();
+    }
+
+    // 4. activeFilterMedium ('paper_fast' | FilterMedium | null) persists across reload & resets on method change
+    const root1 = document.createElement("div");
+    document.body.appendChild(root1);
+    const runtime1 = bootstrapApp(root1);
+    runtime1.uiActions.onSelectMethod("v60");
+    expect(runtime1.getUiViewModel().activeFilterMedium).toBeNull();
+
+    runtime1.uiActions.onSelectFilterMedium("paper_fast");
+    expect(runtime1.getUiViewModel().activeFilterMedium).toBe("paper_fast");
+    runtime1.dispose();
+
+    const root2 = document.createElement("div");
+    document.body.appendChild(root2);
+    const runtime2 = bootstrapApp(root2);
+    expect(runtime2.getUiViewModel().activeMethodId).toBe("v60");
+    expect(runtime2.getUiViewModel().activeFilterMedium).toBe("paper_fast");
+
+    // Export/re-import remains 100% lossless with activeFilterMedium saved in session meta
+    const savedV6 = exportSaveV6Json(runtime2.workspace.getWorkspace(), { pretty: false });
+    const roundTripped = importSaveData(savedV6);
+    expect(roundTripped.preservedExtraKeys["beantelligence-session-v1"]).toContain("paper_fast");
+
+    // Switching brew method resets filter medium back to method default (null)
+    runtime2.uiActions.onSelectMethod("espresso");
+    expect(runtime2.getUiViewModel().activeFilterMedium).toBeNull();
     runtime2.dispose();
   });
 });

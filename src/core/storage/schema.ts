@@ -449,7 +449,13 @@ export function normalizeProcessMethod(raw?: string | null): ProcessMethod {
   if (!s || s === 'unknown' || s === 'not sure' || s === 'unsure' || s === 'n/a')
     return 'unknown';
   if (s.includes('thermal') && s.includes('shock')) return 'thermal_shock';
-  if (s.includes('co-ferment') || s.includes('coferment') || s.includes('infused'))
+  if (
+    s.includes('co-ferment') ||
+    s.includes('coferment') ||
+    s.includes('infused') ||
+    s.includes('koji') ||
+    s.includes('aspergillus')
+  )
     return 'co_ferment';
   if (s.includes('carbonic')) return 'carbonic';
   if (s.includes('anaerobic') || s.includes('yeast') || s.includes('lactic') || s.includes('ferment'))

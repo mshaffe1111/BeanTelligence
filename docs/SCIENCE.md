@@ -251,5 +251,124 @@ Read-only backtest against the local 32-brew refractometer + particle-analyzer f
 5. **Unsupported Legacy Brewer Guard (`cupping`, `philips5500`):**
    - Backtest also caught that calling `synthesizeBrewRecipe()` with a legacy non-brewer `methodId` (e.g. `'philips5500'` or `'cupping'`) threw inside `isTechniqueCompatible()`. Phase B will safely normalize/fallback via `isSupportedBrewMethodId()` inside `synthesizeBrewRecipe()` so no legacy row can ever crash recipe synthesis.
 
+---
+
+## 7. Sprint 7 Peer-Reviewed Multi-Factor Physics Overhaul (`S7-STAGE2-SCI-UPGRADE`)
+
+Grounded in direct literature cross-checks against **Jonathan Gagné** (*The Physics of Filter Coffee*, *Coffee Ad Astra*), **Michael I. Cameron, Jamie M. Foster & Christopher H. Hendon** (2020, *Matter* — *"Systematically Improving Espresso"*), **Maxwell Colonna-Dashwood & Christopher H. Hendon** (*Water for Coffee* / *J. Agric. Food Chem.* 2014), **Liang, Chan & Ristenpart** (2021, *Scientific Reports*), **Samo Smrke et al.** (2018/2024), and **Batali et al.** (UC Davis Coffee Center), Sprint 7 eliminates every cosmetic placebo and stacked-extreme failure mode in `synthesizeBrewRecipe()`:
+
+1. **Extraction-Order Flavor Physics (`classifyFlavorExtractionGoal` — Zero Placebo):**
+   - Coffee compounds dissolve sequentially: volatile florals/monoterpenes & organic acids first → Maillard sugars/caramels mid-stage → heavy bitter phenylindanes/chlorogenic lactones late at high heat/turbulence.
+   - `bagNotes` now actively drive real recipe parameters and `BrewRecipe.flavorGoalSummary`:
+     - **`floral_clarity`** (*jasmine, bergamot, white peach, tea, blossom*): `-2°F`, `+8 µm` gravity (`+4 µm` pressure/immersion), wider ratio (`+0.35 × ratioScale`, `+0.10` esp), `gentle` agitation.
+     - **`boozy_ferment`** (*wine, rum, whiskey, ferment, cardamom, cinnamon, chai, spice*): `-2.5°F`, `+18 µm` (`+6 µm` esp), `gentle` agitation.
+     - **`bright_fruit`** (*lemon, lime, citrus, blackcurrant, berry, hibiscus, passionfruit*): `+1.5°F`, `-12 µm` (`-4 µm` esp), `+0.20 × ratioScale` (`+0.10` esp), `active` agitation candidate.
+     - **`chocolate_body`** (*chocolate, cocoa, hazelnut, almond, caramel, molasses, praline, toffee*): `-1.5°F`, `+6 µm` (`+3 µm` esp), `-0.40 × ratioScale` (`-0.10` esp).
+     - **`balanced_neutral`** (cross-axis ties e.g. `["Caramel", "Citrus"]` or unmatched): `0` shift, explicitly labeled `"Neutral baseline"`.
+2. **Cultivar & Seed-Fracture Physics (`classifyVarietalPhysics` — Zero Placebo):**
+   - **`ethiopian_heirloom`** (*Heirloom, 74110/74112, Kurume, Wolisho, Dega, JARC*, or Ethiopian origin): Gagné brittle-fines guard (`+22 µm, +10s, gentle` on paper percolation; `+12 µm, +6s, gentle` on gravity-drain Switch/Clever; `0 µm` on immersion & pressurized brewers where fines cannot stall gravity paper!).
+   - **`gesha_delicate`** (*Gesha/Geisha, Sidra, Pink Bourbon, Wush Wush, Chiroso, Eugenioides*): `-1.5°F`, `+0.30 × ratioScale` (`+0.10` esp), `gentle` agitation (+ Ethiopian fines guard when Ethiopian-grown).
+   - **`sl_kenyan`** (*SL28, SL34, SL14, Ruiru 11, Batian*): `+1°F`, `-12 µm` (`-4 µm` esp), `+0.20 × ratioScale`, `active` agitation candidate.
+   - **`giant_bean`** (*Pacamara, Maragogype, Maracaturra*): `+16 µm` paper percolation (`+8 µm` gravity hybrid), `+5s` bloom hydration, `gentle` agitation.
+3. **Full Species Coverage (`Arabica`, `Robusta`, `Blend`, `Liberica`, `Excelsa`):**
+   - Added **`liberica` & `excelsa`** (*Coffea liberica / var. dewevrei*): `+2°F`, `-24 µm` (`-8 µm` esp), `+15s` bloom & contact hydration, `active` agitation candidate for thick fibrous cell walls.
+   - Added chlorogenic bitterness EY moderation on `robusta` (`-1.25%`) and damped redundant dark-roast process EY stacking.
+4. **Gagné Filter Medium Permeability & LRR (`FilterMedium` + `parseFilterMedium`):**
+   - Added `'paper_fast'` (Cafec Abaca / Sibarist Fast) and wired `request.filterMedium` → `recipe.effectiveFilterMedium` using relative deltas from each brewer's native filter:
+     - `paper_fast` (`-35 µm, -15s, LRR -0.05`) < `paper_cone` / `paper_flat` (`0`) < `cloth` (`+20 µm, -10s, LRR -0.15`) < `paper_thick` (`+35 µm, +20s, LRR +0.08`) < `metal_mesh` (`+45 µm, -18s, LRR -0.25`).
+   - Adjusts `expectedYieldG` via `effectiveRetentionRatio = clamp(method.retentionRatio + filterLrrDelta, 1.4, 2.35)` while preserving exact `0.00%` EY↔TDS conservation.
+5. **Cameron & Hendon (2020, *Matter*) Light-Roast Espresso Guard & Shot Timer Fix:**
+   - Restrained light-roast espresso grind shift (`-8 µm` vs `-15 µm`) and widened pull ratio (`+0.35` base → `1:2.35–2.55`) to avoid fine-puck clumping/channeling.
+   - Fixed double-counted Espresso `buildPourSteps` timer (`0–5s` lock-in prep, `5–11s` 6s pre-infusion, `11–(5 + shotTime)` 9-bar pull → total `29–38s`, eliminating the old `48s` bug).
+6. **First-Principles Beverage-Yield Ratio Scaling (`dR_bev / R_bev = const`):**
+   - Non-espresso ratio deltas scale by `ratioScale = clamp((method.defaultRatio - method.retentionRatio) / 14.0, 0.28, 1.0)` so concentrated brewers (`Phin 1:6.5`, `Moka 1:8.5`, `Cold 1:8.0`) never collapse into extreme over-concentration (fixes `Robusta Phin @ Denver` crashing from `1:6.5` to `1:5.2 / 5.72% TDS` → authentic `1:5.95 / 4.42% TDS`).
+7. **Smooth Thermal Saturation Damping & Per-Method Thermal Floors:**
+   - Hyperbolic-tangent `softCompress(ΔT, knee=10°F, maxAbs=14°F)` stays 1:1 linear for normal single-factor shifts while smoothly compressing extreme multi-factor stacks, paired with physical thermal floors (`siphon ≥ 192°F`, `moka ≥ 190°F`, `espresso ≥ 188°F`, `turkish ≥ 186°F`, other hot `≥ 185°F`, always `≤ local boil cap`). Fixes `Dark Sumatran Wet-Hulled Moka` dropping to `184°F` → `190.0°F`.
+8. **Independent Two-Axis Water Chemistry (`GH` Binding + `KH` Alkalinity Buffering):**
+   - Removed the old `if (gh <= 30) ... else if (kh > 40)` short-circuit. Axis 1 (`GH`: `≤ 30` finer `-20 µm` / `-6 µm` esp / `-28 µm` cold; `≥ 130` gentle `+4 µm`) and Axis 2 (`KH`: `> 40` continuous `-1..-20 µm` & `+0.2..+2.0°F` + `+0.4°F` light-roast acidity interaction + alkalinity warning at `KH ≥ 80`; `< 40` cleaner `+1..+8 µm`) always evaluate independently—catching ion-exchange softened high-alkalinity water (`GH 20 / KH 95`).
+9. **Regime-Scaled Fines Sensitivity & 3-Tier Hydraulic Agitation (`gentle` / `moderate` / `active`):**
+   - Process and decaf fines-clogging grind offsets scale cleanly by filtration regime (`1.0×` paper percolation, `0.75×` metal/cloth percolation, `0.70×` hybrid, `0.65×` moka, `0.45×` immersion) while maintaining strict monotonicity across all 14 brewers.
+   - `BrewRecipe.agitationLevel` (`'gentle' | 'moderate' | 'active'`) drives concrete pour-height, flow-rate, and swirl/Rao-spin instructions inside `buildPourSteps()`.
+
+---
+
+## 8. Master Dripper, Thermodynamics & Specialty Coffee Physics Encyclopedia (Wave 2 Deep Overhaul)
+
+Grounded in additional primary literature research across **Jonathan Gagné** (*The Physics of Filter Coffee*, Ch. 2–4), **Erol Uman, Christopher H. Hendon, Matthew Perger & Maxwell Colonna-Dashwood** (2016, *Nature Scientific Reports* — *"The effect of bean origin and temperature on grinding roasted coffee"*), **Christopher H. Hendon et al.** (2014, *J. Agric. Food Chem.* — $\text{Mg}^{2+}$ vs. $\text{Ca}^{2+}$ DFT binding energies), **Luciano Navarini et al.** (2009, *Applied Thermal Engineering*) & **Concetto Gianino** (2007, *Am. J. Phys.*) (Moka pot thermodynamics), **Megan Fuller & Niny Z. Rao** (2017, *Nature Scientific Reports*) (Cold brew kinetics), **Tetsu Kasuya** (Switch Devil/God thermal-decline hybrid), **James Hoffmann** (Clever water-first & French Press 4+5 min gravity settling), **World Cezve/Ibrik Championship** (`140°F` warm-start *köpük* emulsion), and **SCA Golden Cup / Agtron Gourmet Spectrophotometry**:
+
+### 8.1 Complete 14-Brewer Physics & Pour-Architecture Matrix
+
+| # | Brewer | Geometry & Hydraulic Regime | Bypass & Filter Mechanics | Authentic Pour / Thermal Schedule Wired in `buildPourSteps()` |
+| :-: | :--- | :--- | :--- | :--- |
+| 1 | **Hario V60** | 60° spiral-ribbed cone (percolation) | ~25–35% side-wall bypass; thin cone paper (`paper_cone`, LRR `2.0`) | **Batch-adaptive:** `≤220g` single-cup 1 continuous pour (preserves slurry heat); `221–399g` Bloom + 2 low-height (`~2–3 cm`) concentric spirals (`~5 g/s`) + Rao/Gagné horizontal spin; `≥400g` Bloom + 3 carafe pulses |
+| 2 | **Kalita Wave** | Flat-bottom cylindrical plug, 3 small exit holes (percolation) | Minimal wall bypass; pleated wave paper insulates walls (`paper_flat`, LRR `2.0`); **notorious for wet-paper 3-hole vacuum stalling** | **Dedicated 4–5 shallow-head pulse pours:** Bloom + 3–4 nickel-sized center pulses (`~4–5 g/s`), maintaining shallow `~1–1.5 cm` water head so hydrostatic pressure ($P = \rho g h$) never packs fines over the 3 exit holes |
+| 3 | **Chemex** | Smooth ribless 60° glass cone + single front air-channel spout | Low wall bypass; **3-ply bonded paper (`paper_thick`, LRR `2.1`)** traps 99%+ diterpenes & fines; heavy glass thermal sink | **Dedicated 3-ply air-channel schedule:** 3-ply fold aligned over spout air vent + heavy boiling preheat rinse; `8–10 g/s` bloom → `3.5–5 g/s` intermittent pours held `~1.5 cm` below glass rim |
+| 4 | **Hario Switch** | Glass cone + steel-ball immersion valve (hybrid) | Combines open percolation clarity + zero-bypass closed immersion (`paper_cone`, LRR `2.0`) | **Roast/process-adaptive + Kasuya Devil thermal decline:** Dense light/washed → `40s` open + `90s` full-heat closed steep; Dark/natural/ferment/decaf → open hot bloom/perc (`35s`) + **closed `~20°F` cooler steep (`55s`)** to brake late bitter phenolics! |
+| 5 | **Clever Dripper** | Trapezoidal flat-bottom weight-valve steep-and-release (hybrid) | Zero bypass during steep; trapezoidal paper (`paper_flat`, LRR `2.0`) | **Hoffmann Water-First anti-fines method** with roast-calibrated steep (`light 135s`, `medium 115s`, `dark/ferment/decaf 90s`) → crust break & 25s settle → valve release |
+| 6 | **Vacuum Siphon** | Dual-chamber vapor-pressure immersion + vacuum cloth drawdown (hybrid) | Zero bypass; cloth filter (`cloth`, LRR `1.95`) passes silky aromatics without silt | Vapor ascent holds steady `~92–94°C` upper-chamber equilibrium → roast-timed bamboo paddle fold (`90–115s`) → heat cut & contracting-vapor vacuum drawdown |
+| 7 | **AeroPress** | Sealed cylindrical immersion + ~0.5–0.7 bar pneumatic press (hybrid) | Zero bypass; micro-paper (`paper_flat`, LRR `1.8` under light press) | Vacuum-seal plunger insertion → calm immersion steep → 3-tier agitation swirl/settle → slow 30s press stopping right at the air hiss |
+| 8 | **French Press** | Full-immersion carafe + stainless mesh (`immersion`) | Zero bypass; metal mesh (`metal_mesh`, LRR `2.1`) passes rich oils; Liang Eq. 4 equilibrium | **Hoffmann 4+5 min settling method** with roast-timed steep (`light 4.5m`, `medium 4m`, `dark 3.5m`) → crust break & foam skim → 5-min gravity settling + surface-rest gentle pour |
+| 9 | **Moka Pot** | Autoclave stovetop boiler (~1.5 bar, `pressure`) | Expanding headspace air ($PV=nRT$) + Clausius-Clapeyron vapor pressure drives flow starting at **~70°C / 158°F** (Navarini 2009 / Gianino 2007) | Roast-calibrated preheated boiler start (`160°F` dark / `180°F` med / `195°F` light to avoid dry-grounds stove baking) → low flame → **cut heat & chill base right before superheated steam sputtering!** |
+| 10 | **Turkish / Cezve** | Unfiltered tapered copper/brass decoction (`immersion`) | Sub-200 µm powder (`none`, LRR `1.5`); tri-phasic *köpük* foam emulsion ($\text{CO}_2$ + oils + melanoidins) | **World Cezve/Ibrik `140°F` warm-water start** (cuts over-extraction time to ~2 min) → slow low-flame narrow-neck foam rise → pull at exact `tempF` before boiling ruptures foam |
+| 11 | **Vietnamese Phin** | Gravity-weighted metal filter chamber (`percolation`) | Perforated gravity plate (`metal_mesh`, LRR `1.95`) slows Darcy flow to ~1 drop/sec | Chamber bloom (45s) → top-up & lid cap to retain heat → slow 4–5 min gravity drip (`1:5.95–6.5` concentrate) |
+| 12 | **Espresso (9-Bar)** | Pressurized compacted puck (`pressure`, ~9 bar) | Darcy puck resistance + Cameron & Hendon (2020, *Matter*) fine-puck channeling cliff | 5s puck lock-in → 6s low-pressure pre-infusion → 9-bar pull (`29–38s` total); light roasts use restrained grind (`-8 µm`) + wider clarity ratio (`1:2.35–2.55`) |
+| 13 | **Auto Drip** | Multi-hole showerhead batch percolation (`percolation`) | SCA Golden Cup `195–205°F`, **1–2 in (`2.5–5.0 cm`) optimal bed depth** (`paper_flat`, LRR `2.0`) | Showerhead bloom + batch percolation + carafe swirl; automatic shallow (`<280g`) and over-deep (`>1150g`) bed-depth warnings |
+| 14 | **Cold Brew** | Low-temperature diffusion full immersion (`immersion`) | Fuller & Rao (2017, *Sci. Rep.*): 3-CGA & caffeine equilibrate by ~6–7h; full coarse sensory maturity scales by porosity (`metal_mesh`/paper strain, LRR `2.1`) | **Roast/species-dynamic steep (`11h–18h`):** Dark/decaf/wet-hulled `12–13h`, Medium `15h`, Light/Liberica `16–18h` (cool counter `65–68°F`; `+2h` in `40°F` fridge) |
+
+### 8.2 Deep Multi-Variable Physics Added in Wave 2
+1. **Slurry Thermodynamics (`predictedSlurryTempF` / `predictedSlurryTempC` — Gagné Ch. 4 & Scott Rao):**
+   - Kettle temperature $\neq$ slurry temperature! Modeled explicitly from `method.thermalLossF` + stream/grounds initial drop (`~3.5°F` on open filter brews) + brewer material/preheat sink (`plastic` `0°F` lowest $c_p/k$, `metal` `+1.5–2.0°F` conductive air-radiation, `glass` `+0.5–3.0°F`, `ceramic` `+1.0–4.0°F` highest heat sink) + batch-size $A/V$ thermal mass (`≤210g` small cup `+1.5°F` kettle boost; `≥460g` carafe `-1.5°F`).
+2. **Cryo-Frozen Bean Grinding (`coffee.isFrozen` — Uman, Hendon, Perger & Colonna-Dashwood 2016, *Scientific Reports*):**
+   - Chilled/frozen beans shatter into a **narrower PSD and smaller mean particle diameter**, requiring **`+18 µm` coarser filter (`+6 µm` espresso)** to match drawdown time while enabling higher uniform extraction clarity.
+3. **Agtron Optical Spectrophotometry (`coffee.agtronWhole`, `coffee.agtronGround`, $\Delta = \text{Ground} - \text{Whole}$):**
+   - Relative-to-roast-label `agtronGround` calibration detects Nordic ultra-light (`Agtron ≥ 85`) or mislabeled dark beans (`|offset| ≥ 6` shifts temp & grind proportionally).
+   - Wide Roast Delta ($\Delta \ge 15$: dark scorched exterior + dense underdeveloped core) triggers `-1.5°F`, `gentle` agitation, and an explicit bimodal-extraction warning.
+4. **Three-Tier Specialty Decaf Physics (`CO₂` vs. `EA Sugarcane` vs. `Swiss/Mountain Water`):**
+   - Monotonically differentiates cellular damage: **Supercritical $\text{CO}_2$** (`-2°F, +20 µm` paper perc, `-0.3` ratioScale, preserves cell walls best) < **EA Sugarcane** (`-3°F, +40 µm`, `-0.5` ratioScale, `gentle`) < **Swiss/Mountain Water** (`-4°F, +58 µm`, `-0.6` ratioScale, `gentle`).
+5. **Water Cation Speciation (`mgPpm` vs. `caPpm` — Hendon et al. 2014, *J. Agric. Food Chem.*):**
+   - Stoichiometric $\text{Mg}^{2+}$ (`4.116 ppm GH per mg/L`) vs. $\text{Ca}^{2+}$ (`2.497 ppm GH per mg/L`) speciation on `WATER_PROFILES`: $\text{Mg}^{2+}$-dominant water (`≥72%` GH share) binds oxygenated fruit/floral aromatics more tightly (`+2 µm` cleaner clarity); $\text{Ca}^{2+}$-dominant water (`≥72%`) rounds creamy body (`-2 µm` sparkle compensation).
+6. **Rare Specialty Cultivars & Terroirs:**
+   - Added **`Laurina / Bourbon Pointu`** (naturally low-caffeine fragile aromatics: `-3°F, gentle`), **`Monsooned Malabar`** (monsoon-swollen ultra-porous low-acid beans: `-4°F, +32 µm × finesScale, -0.3 × ratioScale, gentle`), and **`Yemen / Mokha`** (dense dry-farmed mountain terrace naturals: `+1.5°F`).
+
+### 8.3 Brewer-Specific Closed-Loop Dial-In Physics (`src/core/cupping/dialIn.ts` — Wave 3 Audit)
+1. **Zero Nonsense Cold-Brew Temperature Advice:** Eliminated every `"0°F cooler"` / `"+0°F hotter"` / `"-45s"` bug across all 16 symptoms on `cold` brew; cold brew now prescribes real **Fuller & Rao (2017) hour-scale steep shifts (`±1.5h` to `±3h` = `±5,400–10,800s`)**, counter-vs-fridge guidance, and wet-paper double filtration.
+2. **Dripper-Specific Hydraulic & Thermal Diagnostics:**
+   - `choked`: **Kalita Wave** → 3-hole wet-paper sag/vacuum stall (shallower `1.5 cm` pulses, zero swirl); **Chemex** → verify 3-ply fold aligned over front pouring spout air vent; **Clever** → switch to Hoffmann Water-First filling; **Espresso** → 9-bar puck hydraulic lock + basket headspace/WDT check.
+   - `bitter` / `burnt`: **Moka Pot** → Navarini et al. (2009) preheated boiler (~160°F) + cut flame & quench base BEFORE superheated steam sputtering; **Turkish** → pull before boiling ruptures the *köpük* foam crown.
+   - `uneven` (Sour + Bitter Together): **Espresso** → Cameron & Hendon (2020) / Rao puck-channeling protocol (*DO NOT grind finer* — coarsen slightly, WDT clumps, 6–10s pre-infusion, 6-bar/longer ratio).
+   - `muddy`: **French Press** → Hoffmann 5-min gravity settling + foam skim + surface-rest pour (`+180s`); **AeroPress** → stop pressing before the air hiss (or double paper); **Cold Brew** → double-filter through wet paper.
+   - `papery`: Non-paper brewers (`press`, `moka`, `turkish`, `phin`, `espresso`) diagnose **lipid oxidation / bean staling** instead of telling users to rinse a non-existent paper filter; **Chemex** explicitly calls for a `150g` boiling 3-ply flush.
+   - `gassy`: **Espresso** prescribes `7–14` day degas rest + `8–12s` pre-infusion (not pour-over bloom water!).
+3. **Proportional Beverage-Yield Ratio Deltas:** `diagnoseBrew()` scales non-espresso `ratioDelta` by `clamp((defaultRatio - retentionRatio)/14, 0.35, 1.0)` so concentrated `Phin` and `Moka` dial-in steps stay physically proportional.
+4. **Official SCA 2024 CVA Affective Verification (`src/core/cupping/scoring.ts`):** Verified exact compliance with **SCA Standard 104-2024** ($S = 0.65625 \times \sum_{i=1}^8 h_i + 52.75 - 2u - 4d$, anchored at all `1`s = `58`, all `5`s = `79`, all `9`s = `100`).
+
+---
+
+## 9. Frontier Coffee Science Reference (Wave 4 Deep Literature Integration)
+
+1. **Roast-Dependent $\text{CO}_2$ Degassing Kinetics (Smrke, Yeretzian et al. 2018, *J. Agric. Food Chem.*):**
+   - Porous dark roasts hold more initial $\text{CO}_2$ (~1% mass) yet degas **2–3× faster** (`peak_degas ≤ 2d`, `prime 5–20d`, `aged > 40d`) because fractured macro-pores offer low diffusion resistance.
+   - Dense light roasts degas **2–3× slower** (`peak_degas ≤ 5d`, `fresh 6–11d`, `prime 12–38d`, `aged > 70d`), and light-roast espresso requires **`12–21+` days** rest before 9-bar flow stabilizes (now wired into `computeCo2Freshness()` + light-espresso rest warning!).
+2. **Triboelectric Static & Ross Droplet Technique — RDT (Méndez Harper, Hendon et al. 2023, *Matter*):**
+   - Grinding dry/dark/fine beans generates triboelectric & fractoelectric static charge comparable to volcanic plumes, causing electrostatic micro-fines clumping and channeling. Adding `~20 µL/g` water mist (1–2 spritzes) neutralizes surface charge, cuts clumping, and raises espresso/filter extraction uniformity (surfaced in Expert coaching!).
+3. **Slow-Feeding & Low-RPM Grinding Physics (Lance Hedrick, Jonathan Gagné, Kaffeemacher / ZHAW):**
+   - Feeding beans gradually prevents hopper re-grinding congestion → dramatically fewer micro-fines and a narrower, coarser PSD at the same dial click → allows dialing noticeably finer for cleaner sweetness and separation at lighter tactile body.
+4. **No-Bypass Brewers vs. Conical & Flat-Bottom Drippers (Gagné *Pulsar* / *Tricolate* vs. *V60 / Origami / Orea / April*):**
+   - Traditional cones (`V60` ~25–35% bypass) rely on wall bypass to dilute strength and cap clean EY around ~19–22%; flat-bottom drippers (`Kalita`, `Orea`, `April`) lower bypass for uniform plug extraction; true **no-bypass** brewers (`Pulsar`, `Tricolate`) force 100% of water through the bed via a dispersion screen, reaching **`23–25%+` clean EY** at **coarser** grinds.
+5. **Roasting Chemistry — Chlorogenic Acid Lactones → Phenylindanes & Maillard/Strecker Pathways:**
+   - Green chlorogenic acids (6–10% dry mass) dehydrate into pleasant structural **chlorogenic acid lactones** in light–medium roasts, then break down past Second Crack (`>220°C`) into harsh, throat-coating **phenylindanes**.
+   - **Maillard browning** builds melanoidins & caramel body; **Strecker degradation** generates key volatile aldehydes (`valine → malty`, `leucine → chocolate/nutty`, `methionine → savory`) and drives First Crack $\text{CO}_2$. Stalled RoR produces flat/bready **"baked"** coffee; excessive drum conduction produces acrid **"scorched/tipped"** exteriors (caught by Agtron $\Delta \ge 15$).
+6. **Organic Acids, *Koji* (*Aspergillus oryzae*) & Honey Mucilage Biochemistry:**
+   - **Phosphoric** (Kenya SL28 sparkling lift), **Citric** (high-altitude washed citrus/bergamot), **Malic** (stone fruit/crisp apple), **Lactic** (*Lactobacillus* creamy roundness), **Acetic** (small amounts winey, excess vinegary).
+   - **Koji pre-fermentation** (*Aspergillus oryzae* extracellular amylases & proteases — parsed in `normalizeProcessMethod()`) hydrolyzes starches into free sugars & amino acids for extreme solubility. **Honey spectrum** runs `White → Yellow → Red → Black` by mucilage retention & drying length.
+7. **Modern Espresso Frontier (Rao & Gagné *The Physics of Espresso*):**
+   - **6-Bar ceiling** limits puck compression & channel collapse; **Turbo Shots** (6 bar, coarser grind, 15–25s, 1:2.5–1:3) minimize fines & variance; **Blooming Espresso** adds a 20–30s saturated pump-off pause to degas Nordic light roasts; **Bottom Paper Filters** turn an espresso basket into a no-bypass uniform exit plane; **49mm baskets** build deeper Darcy pucks with lower wall-channel fraction than **58mm** baskets.
+8. **Sensory Cooling (`TRPM5` + UC Davis Cotter) & Diterpenes (`Cafestol`/`Kahweol`):**
+   - Heat-gated **TRPM5** lingual ion channels peak steeply toward `35–40°C`, explaining why perceived sweetness blossoms as coffee cools through the **UC Davis Cotter `58–66°C` drinking sweet spot** (and why SCA CVA mandates hot → warm → cool retasting!).
+   - Paper filters trap **`>90–99%`** of LDL-raising lipid diterpenes (**cafestol & kahweol**), cloth traps intermediate amounts, and metal/unfiltered brews pass them freely into heavy mouthfeel.
+
+
+
+
 
 

@@ -4,8 +4,8 @@
   "description": "Beanjamin's Terracotta & Linen Espresso Bar — precision brew science, 3D barista studio, café ledger, cupping, and closed-loop dial-in.",
   "start_url": "./",
   "display": "standalone",
-  "background_color": "#EDE4D5",
-  "theme_color": "#2A4A3A",
+  "background_color": "#F9F7F3",
+  "theme_color": "#FCFBF9",
   "icons": [
     {
       "src": "./icons/favicon.svg",

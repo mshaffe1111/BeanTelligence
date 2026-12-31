@@ -110,20 +110,20 @@ export function renderScaControlChartSvg(recipe: BrewRecipe): string {
 
   return `
     <svg viewBox="0 0 ${W} ${H}" width="100%" role="img" aria-label="SCA Brewing Control Chart showing ${recipe.predictedEyPct.toFixed(1)}% extraction yield and ${recipe.predictedTdsPct.toFixed(2)}% TDS" xmlns="http://www.w3.org/2000/svg">
-      <rect x="${padL}" y="${padT}" width="${plotW}" height="${plotH}" rx="6" fill="#F7F1E5" stroke="rgba(43,26,17,0.2)" stroke-width="1"/>
-      <rect x="${ix1.toFixed(1)}" y="${iy1.toFixed(1)}" width="${(ix2 - ix1).toFixed(1)}" height="${(iy2 - iy1).toFixed(1)}" fill="#DCEADB" stroke="#2F6642" stroke-width="1.5" stroke-dasharray="4 3"/>
-      <text x="${((ix1 + ix2) / 2).toFixed(1)}" y="${(iy1 + 14).toFixed(1)}" text-anchor="middle" fill="#245435" font-size="11" font-weight="700" font-family="Plus Jakarta Sans, sans-serif">Sweet Spot</text>
-      <text x="${(padL + 8).toFixed(1)}" y="${(padT + 14).toFixed(1)}" fill="#544033" font-size="10.5" font-weight="600" font-family="Plus Jakarta Sans, sans-serif">Strong / Sour</text>
-      <text x="${(W - padR - 6).toFixed(1)}" y="${(padT + 14).toFixed(1)}" text-anchor="end" fill="#544033" font-size="10.5" font-weight="600" font-family="Plus Jakarta Sans, sans-serif">Strong / Bitter</text>
-      <text x="${(padL + 8).toFixed(1)}" y="${(H - padB - 8).toFixed(1)}" fill="#544033" font-size="10.5" font-weight="600" font-family="Plus Jakarta Sans, sans-serif">Weak / Sour</text>
-      <text x="${(W - padR - 6).toFixed(1)}" y="${(H - padB - 8).toFixed(1)}" text-anchor="end" fill="#544033" font-size="10.5" font-weight="600" font-family="Plus Jakarta Sans, sans-serif">Weak / Bitter</text>
-      <text x="${xOf(16).toFixed(1)}" y="${H - 12}" text-anchor="middle" fill="#6C5749" font-size="11" font-family="Plus Jakarta Sans, sans-serif">16%</text>
-      <text x="${xOf(20).toFixed(1)}" y="${H - 12}" text-anchor="middle" fill="#1F1510" font-size="11" font-weight="700" font-family="Plus Jakarta Sans, sans-serif">20% EY</text>
-      <text x="${xOf(24).toFixed(1)}" y="${H - 12}" text-anchor="middle" fill="#6C5749" font-size="11" font-family="Plus Jakarta Sans, sans-serif">24%</text>
-      <text x="${padL - 6}" y="${(yOf(1.15) + 4).toFixed(1)}" text-anchor="end" fill="#6C5749" font-size="11" font-family="Plus Jakarta Sans, sans-serif">1.15</text>
-      <text x="${padL - 6}" y="${(yOf(1.45) + 4).toFixed(1)}" text-anchor="end" fill="#6C5749" font-size="11" font-family="Plus Jakarta Sans, sans-serif">1.45</text>
-      <circle cx="${px.toFixed(1)}" cy="${py.toFixed(1)}" r="10" fill="#C24E2D" opacity="0.22"/>
-      <circle cx="${px.toFixed(1)}" cy="${py.toFixed(1)}" r="5.5" fill="#C24E2D" stroke="#F7F1E5" stroke-width="2"/>
+      <rect x="${padL}" y="${padT}" width="${plotW}" height="${plotH}" rx="8" fill="#FFFFFF" stroke="rgba(42,31,24,0.12)" stroke-width="1"/>
+      <rect x="${ix1.toFixed(1)}" y="${iy1.toFixed(1)}" width="${(ix2 - ix1).toFixed(1)}" height="${(iy2 - iy1).toFixed(1)}" fill="#ECF4EF" stroke="#2D6345" stroke-width="1.5" stroke-dasharray="4 3"/>
+      <text x="${((ix1 + ix2) / 2).toFixed(1)}" y="${(iy1 + 14).toFixed(1)}" text-anchor="middle" fill="#245238" font-size="11" font-weight="700" font-family="Plus Jakarta Sans, sans-serif">Sweet Spot</text>
+      <text x="${(padL + 8).toFixed(1)}" y="${(padT + 14).toFixed(1)}" fill="#554A43" font-size="10.5" font-weight="600" font-family="Plus Jakarta Sans, sans-serif">Strong / Sour</text>
+      <text x="${(W - padR - 6).toFixed(1)}" y="${(padT + 14).toFixed(1)}" text-anchor="end" fill="#554A43" font-size="10.5" font-weight="600" font-family="Plus Jakarta Sans, sans-serif">Strong / Bitter</text>
+      <text x="${(padL + 8).toFixed(1)}" y="${(H - padB - 8).toFixed(1)}" fill="#554A43" font-size="10.5" font-weight="600" font-family="Plus Jakarta Sans, sans-serif">Weak / Sour</text>
+      <text x="${(W - padR - 6).toFixed(1)}" y="${(H - padB - 8).toFixed(1)}" text-anchor="end" fill="#554A43" font-size="10.5" font-weight="600" font-family="Plus Jakarta Sans, sans-serif">Weak / Bitter</text>
+      <text x="${xOf(16).toFixed(1)}" y="${H - 12}" text-anchor="middle" fill="#766B64" font-size="11" font-family="Plus Jakarta Sans, sans-serif">16%</text>
+      <text x="${xOf(20).toFixed(1)}" y="${H - 12}" text-anchor="middle" fill="#1D1612" font-size="11" font-weight="700" font-family="Plus Jakarta Sans, sans-serif">20% EY</text>
+      <text x="${xOf(24).toFixed(1)}" y="${H - 12}" text-anchor="middle" fill="#766B64" font-size="11" font-family="Plus Jakarta Sans, sans-serif">24%</text>
+      <text x="${padL - 6}" y="${(yOf(1.15) + 4).toFixed(1)}" text-anchor="end" fill="#766B64" font-size="11" font-family="Plus Jakarta Sans, sans-serif">1.15</text>
+      <text x="${padL - 6}" y="${(yOf(1.45) + 4).toFixed(1)}" text-anchor="end" fill="#766B64" font-size="11" font-family="Plus Jakarta Sans, sans-serif">1.45</text>
+      <circle cx="${px.toFixed(1)}" cy="${py.toFixed(1)}" r="10" fill="#C24D2C" opacity="0.2"/>
+      <circle cx="${px.toFixed(1)}" cy="${py.toFixed(1)}" r="5.5" fill="#C24D2C" stroke="#FFFFFF" stroke-width="2"/>
     </svg>
   `;
 }

@@ -90,6 +90,7 @@ export const ALL_BREW_TECHNIQUE_IDS = [
 export type BrewTechniqueId = (typeof ALL_BREW_TECHNIQUE_IDS)[number];
 
 export type FilterMedium =
+  | 'paper_fast'
   | 'paper_cone'
   | 'paper_flat'
   | 'paper_thick'
@@ -97,6 +98,8 @@ export type FilterMedium =
   | 'cloth'
   | 'pressurized_basket'
   | 'none';
+
+export type AgitationLevel = 'gentle' | 'moderate' | 'active';
 
 export type BrewerMaterial = 'plastic' | 'ceramic' | 'glass' | 'metal';
 export type PreheatLevel = 'none' | 'warm_rinse' | 'boiling_rinse';
@@ -338,6 +341,10 @@ export interface WaterProfile {
   ghPpm: number;
   /** Carbonate hardness / alkalinity (KH) as mg/L CaCO3. */
   khPpm: number;
+  /** Optional elemental magnesium (Mg²⁺, mg/L) — higher charge-density binding to bright aromatics (Hendon 2014). */
+  mgPpm?: number;
+  /** Optional elemental calcium (Ca²⁺, mg/L) — rounder creamy body binding (Hendon 2014). */
+  caPpm?: number;
   tdsPpm?: number;
   description: string;
 }
@@ -420,6 +427,8 @@ export interface BrewRecipeRequest {
   altitudeFt?: number;
   altitudeM?: number;
   waterProfile?: WaterProfile;
+  /** Optional filter paper/medium override (e.g. fast Abaca/Sibarist paper, thick bonded, cloth, metal mesh) driving Gagné permeability & LRR physics. */
+  filterMedium?: FilterMedium;
   brewerMaterial?: BrewerMaterial;
   preheat?: PreheatLevel;
   immersionBasis?: ImmersionEyBasis;
@@ -453,6 +462,10 @@ export interface BrewRecipe {
   expectedYieldG: number;
   tempF: number;
   tempC: number;
+  /** Modeled peak slurry temperature (°F) inside the brewer after kettle->dripper/material/batch thermal loss (Gagné Ch. 4). */
+  predictedSlurryTempF: number;
+  /** Modeled peak slurry temperature (°C) inside the brewer. */
+  predictedSlurryTempC: number;
   altitudeBoilCapF: number;
   altitudeBoilCapC: number;
   wasBoilCapped: boolean;
@@ -481,6 +494,12 @@ export interface BrewRecipe {
   strengthZone: 'light' | 'balanced' | 'strong' | 'concentrated';
   co2FreshnessDays: number | null;
   co2FreshnessStage: Co2FreshnessStage;
+  /** Active filtration medium governing Gagné Darcy permeability & liquid retention ratio (LRR). */
+  effectiveFilterMedium: FilterMedium;
+  /** 3-tier hydraulic agitation guidance reflected directly in timed PourStep[] cues. */
+  agitationLevel: AgitationLevel;
+  /** Honest summary of extraction-order flavor goal derived from bag tasting notes (or neutral baseline). */
+  flavorGoalSummary: string;
   reasons: RecipeReason[];
   adaptedFromHistory: BrewAdaptationSummary;
   warnings: string[];

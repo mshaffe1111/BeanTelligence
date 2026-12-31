@@ -1,20 +1,22 @@
 /**
- * BeanTelligence — "Botanical Daylight Craft" Dual-Mode PixiJS v8 + `@pixi/3d@0.2.1` Stage
+ * BeanTelligence — Fellow × Apple Luminous Product Studio (`#F9F7F3`) Dual-Mode
+ * PixiJS v8 + `@pixi/3d@0.2.1` Stage
  *
- * Powers BOTH Front Door (`bar-welcome` — Sleek Sculptural Meshy Gooseneck Kettle +
- * Steaming Coffee-Cherry Coral Cup + Botanical Coffee-Leaf Bud Vase on Scandinavian
- * Micro-Terrazzo) AND Brew Studio (`brew` — Clear Ribbed Glass V60 w/ Sea-Jade Collar +
- * Live 3D `ContainerTexture` OLED Barista Scale + Complete Tilting Meshy Gooseneck Kettle)
- * from ONE shared WebGPU/WebGL2 context with seamless DOM reparenting (`attachToHost`).
+ * Powers BOTH Front Door (`bar-welcome` — Lovable 3D Beanjamin 2.0 Figurine + Sculptural
+ * Meshy Gooseneck Kettle + Steaming Coffee-Cherry Coral Cup + Botanical Bud Vase on Honed
+ * Roman Travertine) AND Brew Studio (`brew` — 14 Sculpted Coffee Brewers + Live 3D
+ * `ContainerTexture` OLED Barista Scale + Complete Tilting Meshy Gooseneck Kettle +
+ * Expressive Beanjamin 2.0) from ONE persistent WebGL2 context (`BT-056` / `BT-066`)
+ * with seamless DOM reparenting (`attachToHost` / `reparent`).
  *
  * Permanent Architectural Invariants:
- * 1. ZERO creepy mascot (`Beanjamin` permanently removed from 3D stage!).
- * 2. EXACT `#F4F8F8` Pixel-for-Pixel Sky Melt (`0px` Gray Box Seam!): `view.background`
- *    and `view.fog` left unset + no opaque backdrop wall mesh -> Pixi's `app.init({ backgroundColor: 0xf4f8f8 })`
- *    draws exact `#F4F8F8` under ACES tone mapping!
- * 3. Mathematical `fitBoundsToViewport()` Camera Solver: projects all 8 corners of the
- *    active hero AABB against BOTH vertical & horizontal FOV on every resize -> `0px` clipping
- *    across `390×844`, `844×390`, `1280×800`, and `1920×1080`!
+ * 1. Lovable 3D Beanjamin 2.0 ceramic barista figurine (`beanjamin_v2.glb`) with zero crude primitive fallback.
+ * 2. EXACT `#F9F7F3` Pixel-for-Pixel Studio Cyclorama Melt (`0px` Gray Box Seam!): `view.background`
+ *    and `view.fog` left unset + tight feathered warm-white spotlight halo -> Pixi's
+ *    `app.init({ backgroundColor: 0xf9f7f3 })` draws exact `#F9F7F3` along all 4 canvas edges!
+ * 3. Mathematical `fitBoundsToViewport()` 90mm Telephoto Camera Solver (`30°`/`31°` FOV): projects
+ *    all 8 corners of the active hero AABB against BOTH vertical & horizontal FOV on every resize
+ *    -> `0px` clipping across `390×844`, `844×390`, `1280×800`, and `1920×1080`!
  * 4. Permanent `0px` Mobile Canvas Overflow Pin: immediately after every `app.renderer.resize(w, h)`,
  *    pins `canvas.style.position = 'absolute'; inset: '0'; width: '100%'; height: '100%'; maxWidth: '100%'`
  *    and clamps width `<= window.innerWidth` so Pixi `autoDensity` can NEVER blow out mobile width!
@@ -129,31 +131,31 @@ interface CameraDirectionSpec {
 }
 
 const WELCOME_HERO_BOUNDS: HeroAabb = {
-  minX: -1.98,
-  maxX: 2.18,
-  minY: -0.07,
-  maxY: 1.42,
-  minZ: -0.98,
-  maxZ: 0.98,
+  minX: -1.68,
+  maxX: 1.84,
+  minY: -0.10,
+  maxY: 1.30,
+  minZ: -0.94,
+  maxZ: 0.94,
 };
 
 const BREW_BAR_BOUNDS: HeroAabb = {
-  minX: -1.96,
-  maxX: 2.48,
-  minY: -0.07,
-  maxY: 3.28,
-  minZ: -1.06,
-  maxZ: 1.20,
+  minX: -1.84,
+  maxX: 2.38,
+  minY: -0.10,
+  maxY: 3.24,
+  minZ: -1.04,
+  maxZ: 1.18,
 };
 
 /** Centered hero AABB for self-contained brewers (`espresso`, `moka`, `cold`, `siphon`, `turkish`, `drip`). */
 const BREW_SOLO_BOUNDS: HeroAabb = {
-  minX: -1.96,
-  maxX: 1.62,
-  minY: -0.07,
-  maxY: 2.52,
-  minZ: -1.24,
-  maxZ: 1.28,
+  minX: -1.78,
+  maxX: 1.54,
+  minY: -0.10,
+  maxY: 2.48,
+  minZ: -1.18,
+  maxZ: 1.22,
 };
 
 const BREW_POUR_BOUNDS: HeroAabb = {
@@ -421,8 +423,8 @@ export class BrewStage3D {
       : null;
 
     // CRITICAL: Leave `background` and `fog` UNSET so Pixi's non-tone-mapped
-    // `app.init({ backgroundColor: 0xede4d5 })` melts pixel-for-pixel into
-    // `--surface-canvas: #EDE4D5` (Sun-Baked Travertine Linen) with `0px` seam!
+    // `app.init({ backgroundColor: 0xf9f7f3 })` melts pixel-for-pixel into
+    // `--surface-canvas: #F9F7F3` (Luminous Warm Alabaster) with `0px` seam!
     const view = new View3D({
       autoResize: true,
       composite: true,
@@ -432,7 +434,7 @@ export class BrewStage3D {
       shadowFilter: this._governor.initialShadowFilter,
       environment: studioHemisphere,
       toneMapping: 'aces',
-      exposure: 1.08,
+      exposure: 1.05,
       passes: this._ssao ? [this._ssao] : [],
     });
     app.stage.addChild(view);
@@ -572,10 +574,6 @@ export class BrewStage3D {
     this._cameraPreset = 'bar';
     if (mode === 'brew') {
       this._barIntentFocus = 'none';
-    }
-    if (initialState) {
-      this._state = { ...this._state, ...initialState };
-      this._governor.setReducedMotion(this._state.reducedMotion);
     }
 
     if (!this._initialized) {
@@ -1001,7 +999,7 @@ export class BrewStage3D {
           : this._barIntentFocus === 'coffee-shop'
             ? -0.16
             : 0.04;
-      const tightZoom = this._barIntentFocus === 'none' ? 0.14 : 0.08;
+      const tightZoom = this._barIntentFocus === 'none' ? 0.08 : 0.05;
 
       fitBoundsToViewport(
         WELCOME_HERO_BOUNDS,
@@ -1011,7 +1009,7 @@ export class BrewStage3D {
           dirZ: 1.0,
           margin: tightZoom,
           targetBiasX: intentShiftX,
-          targetBiasY: -0.04,
+          targetBiasY: -0.02,
         },
         width,
         height,
@@ -1060,52 +1058,56 @@ export class BrewStage3D {
       return;
     }
 
-    // Default Brew Studio `'bar'` hero framing: dynamically sized to active brewer + zero-interpenetration kettle envelope!
-    // BT-049: Account for exact tilted pouring kettle lid/handle apex (`topRimY + 1.58`), plus generous
-    // mobile portrait sky headroom (`height <= 280 || (width <= 460 && height <= 320)`) so 100% of lid/spout/handle
-    // sit cleanly below the top `Bar | Pour | Scale` HUD pill!
-    const compactMobileBrew = height <= 280 || (width <= 460 && height <= 320);
+    // Default Brew Studio `'bar'` hero framing (`BT-080` 90mm heroic studio presence!):
+    // On mobile portrait (`width <= 460 && height <= 360`), HUD controls live cleanly below the
+    // canvas (`BT-068`), so we frame tightly around the brewer + lifted pouring kettle + snug
+    // Beanjamin 2.0 (~65-80% larger subject presence!) while keeping 100% kettle headroom (`BT-049`)!
+    const compactMobileBrew = width <= 460 && height <= 360;
     const usesKettle = this._activeVessel?.usesGooseneckPour ?? true;
     const env = this._activeVessel?.pourEnvelope;
     const baseMaxY =
       usesKettle && env
-        ? Math.max(3.78, this._activeVesselBaseY + env.topRimY + 1.58)
+        ? Math.max(3.68, this._activeVesselBaseY + env.topRimY + 1.50)
         : usesKettle
-          ? BREW_BAR_BOUNDS.maxY + 0.50
+          ? BREW_BAR_BOUNDS.maxY + 0.44
           : BREW_SOLO_BOUNDS.maxY;
-    const minY = compactMobileBrew ? -1.04 : -0.07;
-    const mobileHeadroomY = compactMobileBrew ? (baseMaxY - (-0.07)) * 0.14 : 0;
+    const minY = -0.10;
+    const mobileHeadroomY = compactMobileBrew ? 0.24 : 0;
 
     const hasBeanjamin = this._beanjaminV2?.isLoaded ?? false;
-    const leftBoundX = hasBeanjamin ? -2.32 : -1.52;
+    const leftBoundX = hasBeanjamin
+      ? compactMobileBrew
+        ? -1.78
+        : -2.06
+      : -1.36;
 
     const fittedBounds: HeroAabb = usesKettle
       ? {
           minX: leftBoundX,
           maxX: env
-            ? Math.max(3.14, computeKettleBrewRestX(env.rightExtentX) + 0.98)
+            ? Math.max(2.86, computeKettleBrewRestX(env.rightExtentX) + 0.88)
             : BREW_BAR_BOUNDS.maxX,
           minY,
           maxY: baseMaxY + mobileHeadroomY,
-          minZ: -1.22,
-          maxZ: 1.28,
+          minZ: -1.14,
+          maxZ: 1.20,
         }
       : {
           ...BREW_SOLO_BOUNDS,
-          minX: hasBeanjamin ? -2.26 : -1.46,
+          minX: hasBeanjamin ? (compactMobileBrew ? -1.68 : -1.96) : -1.38,
           minY,
-          maxY: BREW_SOLO_BOUNDS.maxY + (compactMobileBrew ? 0.42 : 0),
+          maxY: BREW_SOLO_BOUNDS.maxY + (compactMobileBrew ? 0.16 : 0),
         };
 
     fitBoundsToViewport(
       fittedBounds,
       {
-        dirX: usesKettle ? 0.10 : 0.22,
-        dirY: 0.34,
+        dirX: usesKettle ? 0.10 : 0.20,
+        dirY: 0.32,
         dirZ: 1.0,
-        margin: compactMobileBrew ? 0.08 : 0.11,
-        targetBiasX: usesKettle ? (compactMobileBrew ? -0.06 : 0.02) : 0.0,
-        targetBiasY: compactMobileBrew ? -0.08 : -0.04,
+        margin: compactMobileBrew ? 0.05 : 0.09,
+        targetBiasX: usesKettle ? (compactMobileBrew ? 0.06 : 0.04) : 0.0,
+        targetBiasY: compactMobileBrew ? -0.04 : -0.04,
       },
       width,
       height,
@@ -1297,18 +1299,18 @@ export class BrewStage3D {
   }
 
   /**
-   * Warm golden-hour sunlit café daylight lighting (`BT-032` / `BT-057`):
-   * - `3000K` golden morning window sun key (`#FFF0D4`) casting soft warm shadows across oak & travertine
-   * - Warm golden rim backlight (`#FFD28A`) catching crystal glass rims, brass trim, oak bevels & Beanjamin
-   * - Soft sunlit travertine front-left bounce keeping dark espresso hardware crisp & warm
-   * - Warm pendant accent tracking Front Door intent & active pour!
+   * 3-Point Fellow/Apple Product-Studio Lighting Rig (`BT-080`):
+   * - Crisp morning studio key (`#FFF8EC`) sculpting travertine, glass ribs & ceramic glazes
+   * - Warm golden rim kicker (`#FFDFAD`) carving bright silhouette edges on glass, brass & kettle
+   * - Subtle cool-neutral opposite skylight fill (`#EFF3F6`) modeling form without washing out AO
+   * - Gentle front-right studio glint accent tracking Front Door intent & active pour!
    */
   private _buildStudioLighting(rig: Container3D): void {
     const key = new DirectionalLight({
       color: SUNLIT_PALETTE.morningSunKey,
-      intensity: 2.85,
+      intensity: 2.65,
       castShadow: this._governor.getSnapshot().shadowsEnabled,
-      position: { x: 4.6, y: 6.2, z: 4.0 },
+      position: { x: 4.8, y: 6.4, z: 4.2 },
       shadow: { bias: 0.0008, normalBias: 0.015 },
       parent: rig,
     });
@@ -1317,27 +1319,27 @@ export class BrewStage3D {
 
     const rim = new DirectionalLight({
       color: SUNLIT_PALETTE.skylightRim,
-      intensity: 1.45,
+      intensity: 1.55,
       castShadow: false,
-      position: { x: -3.8, y: 4.6, z: -2.6 },
+      position: { x: -4.0, y: 4.8, z: -2.6 },
       parent: rig,
     });
-    rim.lookAt({ x: 0.25, y: 0.85, z: 0 });
+    rim.lookAt({ x: 0.22, y: 0.85, z: 0 });
 
     const fill = new DirectionalLight({
-      color: SUNLIT_PALETTE.hemisphereSky,
-      intensity: 0.65,
+      color: 0xeef3f7,
+      intensity: 0.56,
       castShadow: false,
-      position: { x: -4.2, y: 2.8, z: 3.4 },
+      position: { x: -4.4, y: 2.9, z: 3.4 },
       parent: rig,
     });
     fill.lookAt({ x: 0.1, y: 0.65, z: 0 });
 
     const accent = new PointLight({
       color: SUNLIT_PALETTE.pendantAccent,
-      intensity: 2.15,
+      intensity: 1.55,
       range: 8.5,
-      position: { x: 0.75, y: 2.35, z: 2.1 },
+      position: { x: 0.8, y: 2.35, z: 2.1 },
       parent: rig,
     });
     this._accentLight = accent;
@@ -1348,7 +1350,7 @@ export class BrewStage3D {
     const aspect = width / Math.max(1, height);
 
     if (this._displayMode === 'bar-welcome' || this._displayMode === 'mascot') {
-      this._view.camera.fov = aspect < 0.9 ? 36 : 33;
+      this._view.camera.fov = aspect < 0.9 ? 31 : 30;
       this._targetViewOffset.x = 0;
       this._targetViewOffset.y = 0;
     } else {
@@ -1498,17 +1500,19 @@ export class BrewStage3D {
       });
     }
 
-    // 6b. Step lovable 3D Beanjamin 2.0 figurine on Front Door & Brew Studio (zero primitive fallback!)
+    // 6b. Step expressive 3D Beanjamin 2.0 figurine on Front Door & Brew Studio (zero primitive fallback!)
     if (this._beanjaminV2) {
       const compactMobileBrew =
         isBrewMode &&
-        (this._lastObservedHeight <= 280 ||
-          (this._lastObservedWidth <= 460 && this._lastObservedHeight <= 320));
+        this._lastObservedWidth <= 460 &&
+        this._lastObservedHeight <= 360;
       const anchor = isBrewMode && this._activeVessel
         ? {
-            x: this._activeVessel.beanjaminAnchor.x + (compactMobileBrew ? 0.08 : 0),
+            x: compactMobileBrew
+              ? Math.max(-1.38, this._activeVessel.beanjaminAnchor.x + 0.22)
+              : Math.max(-1.54, this._activeVessel.beanjaminAnchor.x + 0.10),
             y: COUNTER_TOP_Y,
-            z: compactMobileBrew ? -0.26 : this._activeVessel.beanjaminAnchor.z,
+            z: compactMobileBrew ? 0.26 : this._activeVessel.beanjaminAnchor.z,
             rotY: this._activeVessel.beanjaminAnchor.rotY,
           }
         : {

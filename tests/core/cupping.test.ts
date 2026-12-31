@@ -187,6 +187,47 @@ describe('16-Symptom Dial-In Engine & Chronological Trail', () => {
     expect(great.canLockAsGold).toBe(true);
   });
 
+  it('delivers authentic brewer-specific dial-in physics (zero "0°F cooler" on Cold Brew, zero paper-rinse on French Press, Kalita/Chemex/Clever/Moka/Espresso diagnostics)', () => {
+    // 1. Cold Brew NEVER emits "0°F cooler", "+0°F hotter", or "-3°F cooler" across ALL 16 symptoms, and scales steep time in hours!
+    for (const sym of ALL_DIAL_IN_SYMPTOM_IDS) {
+      const coldAdvice = diagnoseBrew(sym, undefined, { methodId: 'cold' });
+      expect(coldAdvice.nextBrewDeltas.tempDeltaF).toBe(0);
+      for (const adj of coldAdvice.adjustments) {
+        expect(adj.parameter).not.toBe('temp');
+        expect(adj.magnitudeLabel).not.toMatch(/0°F/i);
+      }
+    }
+    expect(diagnoseBrew('bitter', undefined, { methodId: 'cold' }).nextBrewDeltas.timeDeltaS).toBeLessThanOrEqual(-7200);
+    expect(diagnoseBrew('burnt', undefined, { methodId: 'cold' }).nextBrewDeltas.timeDeltaS).toBeLessThanOrEqual(-10800);
+    expect(diagnoseBrew('sour', undefined, { methodId: 'cold' }).nextBrewDeltas.timeDeltaS).toBeGreaterThanOrEqual(7200);
+
+    // 2. Non-paper brewers (French Press, Moka, Espresso, Turkish, Phin) NEVER tell users to "rinse paper filter" on papery!
+    for (const nonPaper of ['press', 'moka', 'turkish', 'phin', 'espresso'] as const) {
+      const papery = diagnoseBrew('papery', undefined, { methodId: nonPaper });
+      expect(papery.plainSummary).toMatch(/no paper filter|oxidation/i);
+      expect(papery.adjustments.some((a) => /flush.*filter/i.test(a.magnitudeLabel))).toBe(false);
+    }
+    expect(diagnoseBrew('papery', undefined, { methodId: 'chemex' }).plainSummary).toMatch(/3-ply/i);
+
+    // 3. Dripper-specific choked diagnostics (Kalita 3-hole vs Chemex 3-ply air vent vs Clever water-first vs Espresso 9-bar)
+    expect(diagnoseBrew('choked', undefined, { methodId: 'kalita' }).plainSummary).toMatch(/3-hole/i);
+    expect(diagnoseBrew('choked', undefined, { methodId: 'chemex' }).plainSummary).toMatch(/3-ply.*spout/i);
+    expect(diagnoseBrew('choked', undefined, { methodId: 'clever' }).plainSummary).toMatch(/water first/i);
+    expect(diagnoseBrew('choked', undefined, { methodId: 'espresso' }).plainSummary).toMatch(/9 bar/i);
+
+    // 4. Moka Pot Navarini sputtering, Espresso Rao/Cameron-Hendon WDT channeling, French Press Hoffmann settling, Espresso gassy rest
+    expect(diagnoseBrew('bitter', undefined, { methodId: 'moka' }).plainSummary).toMatch(/sputter/i);
+    expect(diagnoseBrew('burnt', undefined, { methodId: 'moka' }).plainSummary).toMatch(/160°F|sputter/i);
+    expect(diagnoseBrew('uneven', undefined, { methodId: 'espresso' }).plainSummary).toMatch(/WDT|DO NOT grind finer/i);
+    expect(diagnoseBrew('muddy', undefined, { methodId: 'press' }).plainSummary).toMatch(/5.*min|plunger/i);
+    expect(diagnoseBrew('gassy', undefined, { methodId: 'espresso' }).plainSummary).toMatch(/7–14 days|pre-infusion/i);
+
+    // 5. Proportional ratio scaling on concentrated Phin (never full -1.0 filter jump!)
+    const phinThin = diagnoseBrew('thin', undefined, { methodId: 'phin' });
+    const v60Thin = diagnoseBrew('thin', undefined, { methodId: 'v60' });
+    expect(Math.abs(phinThin.nextBrewDeltas.ratioDelta)).toBeLessThan(Math.abs(v60Thin.nextBrewDeltas.ratioDelta));
+  });
+
   it('builds a chronological per-coffee dial-in trail with unique 1..N try numbers even when legacy rows duplicate attempt #1', () => {
     const makeRow = (
       id: string,

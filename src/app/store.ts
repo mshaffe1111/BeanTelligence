@@ -20,7 +20,7 @@ import type { UiToastMessage } from "../ui/types.ts";
 import type { BrewTimerSnapshot } from "./brewTimer.ts";
 import type { PersistenceHealth } from "./persistence.ts";
 import type { AppRoute } from "./router.ts";
-import type { PersistedSessionMeta } from "./workspaceController.ts";
+import type { ActiveFilterMedium, PersistedSessionMeta } from "./workspaceController.ts";
 
 export interface AppState {
   readonly route: AppRoute;
@@ -38,6 +38,7 @@ export interface AppState {
   readonly activeMethodId: BrewMethodId;
   readonly activeTechniqueId: BrewTechniqueId;
   readonly activeGrinderId: string;
+  readonly activeFilterMedium: ActiveFilterMedium | null;
   readonly targetWaterG: number;
   readonly targetDoseG?: number;
   readonly altitudeFt: number;
@@ -134,6 +135,7 @@ export function createInitialAppState(params: {
       session.activeGrinderId ??
       params.workspace.prefs.gear.grinderKey ??
       "timemore-s3",
+    activeFilterMedium: session.activeFilterMedium ?? null,
     targetWaterG,
     targetDoseG: typeof session.manualDoseG === "number" ? session.manualDoseG : undefined,
     altitudeFt,

@@ -1,11 +1,11 @@
 /**
  * BeanTelligence — Screen 3: Make Coffee Setup (`gear`)
- *  - Reusable 190-coffee-proof Searchable Coffee Dropdown with Edit/Delete/Finished (BT-023)
- *  - 14 canonical brew methods with bespoke 56x56 studio miniature PNGs (BT-031) & human durations (15h)
+ *  - Reusable 190-coffee-proof Searchable Coffee Dropdown with clean `⋯` Overflow Action Sheet (BT-079)
+ *  - 14 canonical brew methods with bespoke 56x56 studio miniature PNGs on borderless #FFFFFF cards
  *  - 4 Technique Pour-Flow Wave Sparkline Cards (`renderTechniquePourSparkline`)
  *  - Fellow-style Active Grinder Vernier Strip + collapsible searchable 26-grinder sheet
- *  - Craft & Lab Brew Science Calibration (Altitude ft, Water Profile, Ratio & Lab Dose overrides — BT-025)
- *  - Live Recipe Preview + 1-sentence coaching note (`buildRecipeCoaching`)
+ *  - ZERO native <select> controls (BT-078): Custom tactile Water Profile cards + Filter Medium selector
+ *  - Elevated Borderless Recipe Preview + 1-sentence coaching note (`buildRecipeCoaching`)
  */
 
 import {
@@ -15,6 +15,7 @@ import {
   type BrewMethodId,
   type BrewTechniqueId,
   type CoffeeBag,
+  type FilterMedium,
   type Pulse46Options,
   type WaterProfileKey,
 } from '../../core/index.ts';
@@ -35,14 +36,73 @@ import {
 
 type CategoryFilter = 'all' | 'pourover' | 'hybrid_immersion' | 'pressure_cold';
 
-const WATER_PROFILE_OPTIONS: ReadonlyArray<{ key: WaterProfileKey; label: string }> = [
-  { key: 'sca_ideal', label: WATER_PROFILES.sca_ideal.name },
-  { key: 'third_wave_light', label: WATER_PROFILES.third_wave_light.name },
-  { key: 'soft', label: WATER_PROFILES.soft.name },
-  { key: 'filtered', label: WATER_PROFILES.filtered.name },
-  { key: 'tap_hard', label: WATER_PROFILES.tap_hard.name },
-  { key: 'distilled_remin', label: WATER_PROFILES.distilled_remin.name },
+const WATER_PROFILE_OPTIONS: ReadonlyArray<{
+  key: WaterProfileKey;
+  label: string;
+  spec: string;
+}> = [
+  {
+    key: 'sca_ideal',
+    label: WATER_PROFILES.sca_ideal.name,
+    spec: `${WATER_PROFILES.sca_ideal.ghPpm} GH · ${WATER_PROFILES.sca_ideal.khPpm} KH`,
+  },
+  {
+    key: 'third_wave_light',
+    label: WATER_PROFILES.third_wave_light.name,
+    spec: `${WATER_PROFILES.third_wave_light.ghPpm} GH · ${WATER_PROFILES.third_wave_light.khPpm} KH`,
+  },
+  {
+    key: 'soft',
+    label: WATER_PROFILES.soft.name,
+    spec: `${WATER_PROFILES.soft.ghPpm} GH · ${WATER_PROFILES.soft.khPpm} KH`,
+  },
+  {
+    key: 'filtered',
+    label: WATER_PROFILES.filtered.name,
+    spec: `${WATER_PROFILES.filtered.ghPpm} GH · ${WATER_PROFILES.filtered.khPpm} KH`,
+  },
+  {
+    key: 'tap_hard',
+    label: WATER_PROFILES.tap_hard.name,
+    spec: `${WATER_PROFILES.tap_hard.ghPpm} GH · ${WATER_PROFILES.tap_hard.khPpm} KH`,
+  },
+  {
+    key: 'distilled_remin',
+    label: WATER_PROFILES.distilled_remin.name,
+    spec: `${WATER_PROFILES.distilled_remin.ghPpm} GH · ${WATER_PROFILES.distilled_remin.khPpm} KH`,
+  },
 ];
+
+const FILTER_MEDIUM_OPTIONS: ReadonlyArray<{ id: FilterMedium | ''; label: string }> = [
+  { id: '', label: 'Brewer Default' },
+  { id: 'paper_fast', label: 'Fast Abaca' },
+  { id: 'paper_cone', label: 'Standard Paper' },
+  { id: 'paper_flat', label: 'Flat Wave Paper' },
+  { id: 'paper_thick', label: 'Thick 3-Ply' },
+  { id: 'cloth', label: 'Cloth' },
+  { id: 'metal_mesh', label: 'Metal Mesh' },
+];
+
+function formatFilterMediumLabel(medium: FilterMedium): string {
+  switch (medium) {
+    case 'paper_fast':
+      return 'Fast Abaca Paper';
+    case 'paper_cone':
+      return 'Standard Cone Paper';
+    case 'paper_flat':
+      return 'Flat-Bottom Paper';
+    case 'paper_thick':
+      return 'Thick 3-Ply Bonded';
+    case 'cloth':
+      return 'Cloth Filter';
+    case 'metal_mesh':
+      return 'Metal Mesh';
+    case 'pressurized_basket':
+      return 'Pressurized Basket';
+    case 'none':
+      return 'Unfiltered';
+  }
+}
 
 function matchesCategory(cat: BrewMethodCategory, filter: CategoryFilter): boolean {
   if (filter === 'all') return true;
@@ -129,9 +189,9 @@ export function createMethodGearScreen(
         <div class="bt-grinder-strip__info">
           <span class="kp-hint" data-active-grinder-name="1">Calibrated grinder</span>
           <span class="bt-grinder-strip__val" data-active-grinder-setting="1">Medium</span>
-          <span class="kp-ticket kp-ticket--cobalt bt-tnum kp-hidden" style="width:fit-content;margin-top:4px;" data-gear-omni-badge="1"></span>
+          <span class="kp-ticket bt-tnum kp-hidden" style="width:fit-content;margin-top:4px;" data-gear-omni-badge="1"></span>
         </div>
-        <button type="button" class="bt-btn bt-btn--compact" data-toggle-grinder-sheet="1" aria-expanded="false">
+        <button type="button" class="bt-btn bt-btn--compact bt-btn--clay" data-toggle-grinder-sheet="1" aria-expanded="false">
           <span data-grinder-toggle-label="1">Change grinder</span>
           ${renderUiIcon('chevronDown', { size: 16 })}
         </button>
@@ -166,41 +226,62 @@ export function createMethodGearScreen(
     <div class="bt-science-panel kp-hidden" data-science-panel="1">
       <div class="bt-row bt-row--between">
         <div>
-          <h2 style="font-size:1.125rem;" data-science-heading="1">4. Craft Brew Science</h2>
-          <p class="kp-hint" data-science-sub="1">Fine-tune altitude boil cap, water chemistry, and brew ratio.</p>
+          <h2 style="font-size:1.125rem;" data-science-heading="1">4. Craft Brew Calibration</h2>
+          <p class="kp-hint" data-science-sub="1">Fine-tune altitude boil cap, water chemistry, filter paper, and brew ratio.</p>
         </div>
         <button type="button" class="bt-btn bt-btn--text bt-btn--compact kp-hidden" data-reset-overrides="1">Reset to Auto</button>
       </div>
+
+      <div class="kp-field">
+        <div class="bt-row bt-row--between">
+          <span class="kp-label">Water Chemistry</span>
+          <span class="kp-hint bt-tnum" style="font-size:0.8125rem;" data-lab-water-detail="1">68 GH · 40 KH ppm</span>
+        </div>
+        <div class="bt-water-grid" role="group" aria-label="Water chemistry profile" data-water-profile-grid="1">
+          ${WATER_PROFILE_OPTIONS.map(
+            (wp) => `
+              <button type="button" class="bt-water-card" data-select-water-profile="${wp.key}" aria-pressed="${wp.key === 'sca_ideal' ? 'true' : 'false'}">
+                <span class="bt-water-card__name">${escapeHtml(wp.label)}</span>
+                <span class="bt-water-card__spec bt-tnum">${escapeHtml(wp.spec)}</span>
+              </button>
+            `,
+          ).join('')}
+        </div>
+      </div>
+
+      <div class="kp-field" data-filter-medium-section="1">
+        <div class="bt-row bt-row--between">
+          <span class="kp-label">Filter Paper / Medium</span>
+          <span class="kp-hint" style="font-size:0.8125rem;" data-filter-medium-active="1">Brewer default</span>
+        </div>
+        <div class="kp-rocker kp-rocker--wrap" role="group" aria-label="Filter paper or mesh medium">
+          ${FILTER_MEDIUM_OPTIONS.map(
+            (opt) =>
+              `<button type="button" class="kp-rocker__key" data-select-filter-medium="${opt.id}" aria-pressed="${opt.id === '' ? 'true' : 'false'}">${escapeHtml(opt.label)}</button>`,
+          ).join('')}
+        </div>
+      </div>
+
       <div class="bt-science-grid">
         <div class="kp-field">
           <label class="kp-label" for="bt-sci-altitude">Brewing Altitude (ft)</label>
           <input id="bt-sci-altitude" class="kp-input bt-tnum" type="number" min="0" max="15000" step="50" value="0" />
         </div>
         <div class="kp-field">
-          <label class="kp-label" for="bt-sci-water">Water Chemistry</label>
-          <select id="bt-sci-water" class="kp-select">
-            ${WATER_PROFILE_OPTIONS.map(
-              (wp) => `<option value="${wp.key}">${escapeHtml(wp.label)}</option>`,
-            ).join('')}
-          </select>
-        </div>
-        <div class="kp-field">
           <label class="kp-label" for="bt-sci-ratio">Ratio Override (1:X)</label>
           <input id="bt-sci-ratio" class="kp-input bt-tnum" type="number" min="1.5" max="24" step="0.5" placeholder="Auto" />
         </div>
       </div>
+
       <div class="bt-form-grid kp-hidden" data-lab-extra-row="1">
         <div class="kp-field">
           <label class="kp-label" for="bt-sci-dose">Lab Dose Override (g)</label>
           <input id="bt-sci-dose" class="kp-input bt-tnum" type="number" min="5" max="120" step="0.5" placeholder="Auto from ratio" />
         </div>
-        <div class="kp-field" style="justify-content:flex-end;">
-          <p class="kp-hint bt-tnum" data-lab-water-detail="1">68 ppm GH · 40 ppm KH</p>
-        </div>
       </div>
     </div>
 
-    <div class="kp-panel bt-stack" data-gear-preview="1"></div>
+    <div class="bt-recipe-card" data-gear-preview="1"></div>
   `;
 
   const pickerSlot = root.querySelector('[data-gear-picker-slot]') as HTMLElement;
@@ -232,11 +313,12 @@ export function createMethodGearScreen(
   const scienceSubEl = root.querySelector('[data-science-sub]') as HTMLElement;
   const resetOverridesBtn = root.querySelector('[data-reset-overrides]') as HTMLButtonElement;
   const altitudeInput = root.querySelector('#bt-sci-altitude') as HTMLInputElement;
-  const waterProfileSelect = root.querySelector('#bt-sci-water') as HTMLSelectElement;
   const ratioOverrideInput = root.querySelector('#bt-sci-ratio') as HTMLInputElement;
   const labExtraRowEl = root.querySelector('[data-lab-extra-row]') as HTMLElement;
   const doseOverrideInput = root.querySelector('#bt-sci-dose') as HTMLInputElement;
   const labWaterDetailEl = root.querySelector('[data-lab-water-detail]') as HTMLElement;
+  const filterMediumSectionEl = root.querySelector('[data-filter-medium-section]') as HTMLElement;
+  const filterMediumActiveEl = root.querySelector('[data-filter-medium-active]') as HTMLElement;
 
   const previewEl = root.querySelector('[data-gear-preview]') as HTMLElement;
 
@@ -401,8 +483,8 @@ export function createMethodGearScreen(
     const isLab = vm.experienceLevel === 'expert';
     scienceHeadingEl.textContent = isLab ? '4. Lab Physics Calibration' : '4. Craft Brew Calibration';
     scienceSubEl.textContent = isLab
-      ? 'Full altitude boiling cap, GH/KH water buffering, ratio, and manual dose overrides.'
-      : 'Dial in your brewing altitude, water profile, and preferred brew ratio.';
+      ? 'Full altitude boiling cap, GH/KH water buffering, filter permeability, ratio, and dose overrides.'
+      : 'Dial in your water profile, filter paper, brewing altitude, and preferred brew ratio.';
 
     if (document.activeElement !== altitudeInput) {
       altitudeInput.value = String(Math.round(vm.altitudeFt ?? 0));
@@ -412,8 +494,32 @@ export function createMethodGearScreen(
       vm.waterProfileKey && vm.waterProfileKey in WATER_PROFILES
         ? vm.waterProfileKey
         : 'sca_ideal';
-    if (document.activeElement !== waterProfileSelect) {
-      waterProfileSelect.value = wpKey;
+    sciencePanelEl.querySelectorAll<HTMLElement>('[data-select-water-profile]').forEach((btn) => {
+      btn.setAttribute('aria-pressed', btn.dataset.selectWaterProfile === wpKey ? 'true' : 'false');
+    });
+
+    const wp = WATER_PROFILES[wpKey];
+    const boilCap = vm.activeRecipe
+      ? ` · Boil cap ${Math.round(vm.activeRecipe.altitudeBoilCapF)}°F`
+      : '';
+    labWaterDetailEl.textContent = `${wp.ghPpm} GH · ${wp.khPpm} KH ppm${boilCap}`;
+
+    const showFilterPicker = Boolean(actions.onSelectFilterMedium);
+    filterMediumSectionEl.classList.toggle('kp-hidden', !showFilterPicker);
+    if (showFilterPicker) {
+      const selectedFilter = vm.activeFilterMedium ?? '';
+      filterMediumSectionEl
+        .querySelectorAll<HTMLElement>('[data-select-filter-medium]')
+        .forEach((btn) => {
+          btn.setAttribute(
+            'aria-pressed',
+            (btn.dataset.selectFilterMedium ?? '') === selectedFilter ? 'true' : 'false',
+          );
+        });
+      const effectiveMedium = vm.activeRecipe?.effectiveFilterMedium;
+      filterMediumActiveEl.textContent = effectiveMedium
+        ? `${selectedFilter ? 'Custom' : 'Default'}: ${formatFilterMediumLabel(effectiveMedium)}`
+        : 'Brewer default';
     }
 
     if (document.activeElement !== ratioOverrideInput) {
@@ -424,19 +530,15 @@ export function createMethodGearScreen(
     }
 
     labExtraRowEl.classList.toggle('kp-hidden', !isLab);
-    if (isLab) {
-      if (document.activeElement !== doseOverrideInput) {
-        doseOverrideInput.value =
-          typeof vm.manualDoseG === 'number' && Number.isFinite(vm.manualDoseG)
-            ? String(vm.manualDoseG)
-            : '';
-      }
-      const wp = WATER_PROFILES[wpKey];
-      const boilCap = vm.activeRecipe ? ` · Boil cap ${Math.round(vm.activeRecipe.altitudeBoilCapF)}°F` : '';
-      labWaterDetailEl.textContent = `${wp.ghPpm} ppm GH · ${wp.khPpm} ppm KH${boilCap}`;
+    if (isLab && document.activeElement !== doseOverrideInput) {
+      doseOverrideInput.value =
+        typeof vm.manualDoseG === 'number' && Number.isFinite(vm.manualDoseG)
+          ? String(vm.manualDoseG)
+          : '';
     }
 
-    const hasManual = vm.manualRatio != null || vm.manualDoseG != null;
+    const hasManual =
+      vm.manualRatio != null || vm.manualDoseG != null || vm.activeFilterMedium != null;
     resetOverridesBtn.classList.toggle('kp-hidden', !hasManual);
   };
 
@@ -464,7 +566,7 @@ export function createMethodGearScreen(
     previewEl.innerHTML = `
       <div class="bt-row bt-row--between">
         <h3>Tailored Recipe Ready</h3>
-        <span class="kp-ticket kp-ticket--matcha kp-tnum">${escapeHtml(r.grinderSettingLabel)}</span>
+        <span class="kp-ticket ${r.adaptedFromHistory.applied ? 'kp-ticket--matcha' : ''} kp-tnum">${escapeHtml(r.grinderSettingLabel)}</span>
       </div>
       ${warningsHtml}
       <div class="bt-stat-strip">
@@ -557,10 +659,6 @@ export function createMethodGearScreen(
     }
   };
 
-  const onWaterProfileChange = (): void => {
-    actions.onSetWaterProfile?.(waterProfileSelect.value as WaterProfileKey);
-  };
-
   const onRatioOverrideChange = (): void => {
     const raw = ratioOverrideInput.value.trim();
     if (!raw) {
@@ -617,6 +715,20 @@ export function createMethodGearScreen(
       doseOverrideInput.value = '';
       actions.onSetRatioOverride?.(null);
       actions.onSetDoseOverride?.(null);
+      actions.onSelectFilterMedium?.(null);
+      return;
+    }
+
+    const wpBtn = target.closest<HTMLElement>('[data-select-water-profile]');
+    if (wpBtn && wpBtn.dataset.selectWaterProfile) {
+      actions.onSetWaterProfile?.(wpBtn.dataset.selectWaterProfile as WaterProfileKey);
+      return;
+    }
+
+    const filterBtn = target.closest<HTMLElement>('[data-select-filter-medium]');
+    if (filterBtn && filterBtn.dataset.selectFilterMedium !== undefined) {
+      const val = filterBtn.dataset.selectFilterMedium;
+      actions.onSelectFilterMedium?.(val ? (val as FilterMedium) : null);
       return;
     }
 
@@ -679,7 +791,6 @@ export function createMethodGearScreen(
   grinderSearchInput.addEventListener('input', onGrinderSearch);
   waterRangeEl.addEventListener('input', onWaterInput);
   altitudeInput.addEventListener('change', onAltitudeChange);
-  waterProfileSelect.addEventListener('change', onWaterProfileChange);
   ratioOverrideInput.addEventListener('change', onRatioOverrideChange);
   doseOverrideInput.addEventListener('change', onDoseOverrideChange);
   root.addEventListener('input', onInput);
@@ -692,7 +803,6 @@ export function createMethodGearScreen(
       grinderSearchInput.removeEventListener('input', onGrinderSearch);
       waterRangeEl.removeEventListener('input', onWaterInput);
       altitudeInput.removeEventListener('change', onAltitudeChange);
-      waterProfileSelect.removeEventListener('change', onWaterProfileChange);
       ratioOverrideInput.removeEventListener('change', onRatioOverrideChange);
       doseOverrideInput.removeEventListener('change', onDoseOverrideChange);
       root.removeEventListener('input', onInput);

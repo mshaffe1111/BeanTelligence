@@ -33,18 +33,30 @@ async function checkEndpoint(pathname, expectedSubstring) {
 }
 
 async function main() {
+  const indexRes = await fetch(`${baseUrl}/`);
+  if (indexRes.status !== 200) {
+    throw new Error(`${baseUrl}/ returned HTTP ${indexRes.status}`);
+  }
+  const indexHtml = await indexRes.text();
+  const entryScriptMatch = indexHtml.match(/<script[^>]+type="module"[^>]+src="([^"]+)"/i);
+  const entryScriptPath = entryScriptMatch
+    ? "/" + entryScriptMatch[1].replace(/^\.?\//, "")
+    : "/src/main.ts";
+
   const checks = [
     await checkEndpoint("/", '<div id="app">'),
     await checkEndpoint("/", "family=Fraunces"),
     await checkEndpoint("/", "Plus+Jakarta+Sans"),
     await checkEndpoint("/", "./models/kettle.glb"),
+    await checkEndpoint(entryScriptPath),
+    await checkEndpoint("/version.json", '"buildId"'),
     await checkEndpoint("/manifest.webmanifest", '"BeanTelligence"'),
-    await checkEndpoint("/src/main.ts", "bootstrapApp"),
     await checkEndpoint("/icons/favicon.svg", "<svg"),
     await checkEndpoint("/icons/apple-touch-icon.png"),
     await checkEndpoint("/icons/icon-192.png"),
     await checkEndpoint("/icons/icon-512.png"),
     await checkEndpoint("/models/kettle.glb"),
+    await checkEndpoint("/models/beanjamin_v2.glb"),
   ];
 
   for (const clip of STUDIO_VOICE_CLIPS) {

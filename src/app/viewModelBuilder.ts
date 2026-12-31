@@ -54,6 +54,7 @@ import type { AppState, AppStore } from "./store.ts";
 import { checkForAppUpdate, getCurrentBuildId } from "./updateCheck.ts";
 import type { UpdateCheckResult } from "./updateCheck.ts";
 import type {
+  ActiveFilterMedium,
   PersistedDialInOverride,
   ShopDrinkInput,
   WorkspaceController,
@@ -65,6 +66,7 @@ export interface ExtendedUiViewModel extends UiViewModel {
   readonly dialInTrail: readonly DialInTrailEntry[];
   readonly shopDrinks: readonly ShopDrinkRecord[];
   readonly shopHomePlace: ShopHomePlace;
+  readonly activeFilterMedium: ActiveFilterMedium | null;
   readonly altitudeFt: number;
   readonly waterProfileKey: WaterProfileKey;
   readonly manualRatio: number | null;
@@ -78,6 +80,7 @@ export interface ExtendedUiActions extends UiActions {
   onSelectCoffee(coffeeId: string, nextRoute?: AppRoute): void;
   onUpdateCoffee(bag: CoffeeBag): void;
   onToggleBagFinished(coffeeId: string): void;
+  onSelectFilterMedium(filterMedium: ActiveFilterMedium | null): void;
   onSetAltitudeFt(altitudeFt: number): void;
   onSetWaterProfile(profileKey: WaterProfileKey): void;
   onSetRatioOverride(ratio: number | null): void;
@@ -126,6 +129,7 @@ function computeRecipeForState(
     methodId?: BrewMethodId;
     techniqueId?: BrewTechniqueId;
     grinderId?: string;
+    filterMedium?: ActiveFilterMedium | null;
     targetWaterG?: number;
     altitudeFt?: number;
     waterProfileKey?: WaterProfileKey;
@@ -141,6 +145,8 @@ function computeRecipeForState(
   const methodId = overrides?.methodId ?? state.activeMethodId;
   const techniqueId = overrides?.techniqueId ?? state.activeTechniqueId;
   const grinderId = resolveGrinderId(overrides?.grinderId ?? state.activeGrinderId);
+  const filterMedium =
+    overrides?.filterMedium !== undefined ? overrides.filterMedium : state.activeFilterMedium;
   const targetWaterG = overrides?.targetWaterG ?? state.targetWaterG;
   const altitudeFt = overrides?.altitudeFt ?? state.altitudeFt;
   const waterProfileKey = overrides?.waterProfileKey ?? state.waterProfileKey;
@@ -168,13 +174,14 @@ function computeRecipeForState(
         )
       : undefined;
 
-  const request: BrewRecipeRequest = {
+  const request: BrewRecipeRequest & { filterMedium?: ActiveFilterMedium } = {
     coffee,
     methodId,
     techniqueId,
     grinderId,
     grinderCalibration: state.workspace.prefs.calibrations[grinderId],
     omniCalibration: state.workspace.prefs.gear.omniCalibration,
+    ...(filterMedium ? { filterMedium } : {}),
     targetWaterG: targetWaterG > 0 ? targetWaterG : baseSpec.defaultWaterG,
     targetDoseG: manualDoseG ?? undefined,
     targetRatio: effectiveRatio,
@@ -384,6 +391,7 @@ export function buildUiViewModel(
     activeMethodId: state.activeMethodId,
     activeTechniqueId: state.activeTechniqueId,
     activeGrinderId: resolvedGrinder,
+    activeFilterMedium: state.activeFilterMedium,
     targetWaterG: state.targetWaterG,
     targetDoseG: state.manualDoseG ?? state.activeRecipe?.doseG ?? state.targetDoseG,
     altitudeFt: state.altitudeFt,
@@ -421,6 +429,7 @@ export interface UiActionsBundle {
     methodId?: BrewMethodId;
     techniqueId?: BrewTechniqueId;
     grinderId?: string;
+    filterMedium?: ActiveFilterMedium | null;
     targetWaterG?: number;
     altitudeFt?: number;
     waterProfileKey?: WaterProfileKey;
@@ -498,6 +507,8 @@ export function createUiActions(params: {
       activeMethodId: recipe.methodId,
       activeTechniqueId: recipe.techniqueId,
       activeGrinderId: recipe.grinderId,
+      activeFilterMedium:
+        overrides?.filterMedium !== undefined ? overrides.filterMedium : prev.activeFilterMedium,
       targetWaterG: recipe.waterG,
       targetDoseG:
         overrides?.manualDoseG !== undefined
@@ -761,6 +772,7 @@ export function createUiActions(params: {
       workspace.updateSessionMeta({
         activeMethodId: methodId,
         activeTechniqueId: validTech,
+        activeFilterMedium: null,
         targetWaterG: bounds.defaultG,
         manualRatio: null,
         manualDoseG: null,
@@ -768,9 +780,19 @@ export function createUiActions(params: {
       recomputeActiveRecipe({
         methodId,
         techniqueId: validTech,
+        filterMedium: null,
         targetWaterG: bounds.defaultG,
         manualRatio: null,
         manualDoseG: null,
+      });
+    },
+    onSelectFilterMedium(filterMedium: ActiveFilterMedium | null): void {
+      workspace.updateSessionMeta({ activeFilterMedium: filterMedium });
+      recomputeActiveRecipe({ filterMedium });
+      store.setState({
+        statusMessage: filterMedium
+          ? `Filter medium set to ${filterMedium.replace(/_/g, " ")}.`
+          : "Filter medium reset to brewer default.",
       });
     },
     onSelectTechnique(techniqueId: BrewTechniqueId): void {

@@ -110,46 +110,46 @@ export interface BrewStageDiagnostics {
 }
 
 /**
- * "Beanjamin's Terracotta & Linen Espresso Bar" material & lighting palette (`BT-032` / `BT-057`).
- * Warm sunlit travertine linen `#EDE4D5` canvas melt (`0px` seam — zero sterile white void,
- * zero dark/black mode!) + Toasted American Oak counter `#8E5C38` + Kiln Terracotta `#C24E2D` +
- * Botanical Canopy Pine `#2A5C4A` + Brushed Antique Brass `#C8943E` + Cream Stoneware `#F7F1E5`.
+ * "Fellow × Apple Luminous Product Studio" 3D material & lighting palette (`BT-080`).
+ * Pixel-exact `#F9F7F3` (`oklch(0.978 0.007 78)`) luminous warm-alabaster infinite cyclorama +
+ * Sculpted Honed Roman Travertine tasting plinth (`#E8E1D5`) w/ recessed walnut & antique-brass
+ * gallery reveal + Kiln Terracotta (`#C44D2A`) + Botanical Canopy Pine (`#265848`).
  */
 export const SUNLIT_PALETTE = {
-  /** Exact match to UI `--surface-canvas: #EDE4D5` (Sun-Baked Travertine Linen) for 0px seam! */
-  studioCanvas: 0xede4d5,
-  /** Sun-warmed travertine plaster wall `#E4D7C2` */
-  skyMintMist: 0xe4d7c2,
-  /** Rich toasted American Oak barista countertop `#94613B` */
-  terrazzoCounter: 0x94613b,
-  /** Bright warm morning skylight fill `#FDF5E6` */
-  hemisphereSky: 0xfdf5e6,
-  /** Warm toasted-oak counter bounce fill `#C6A882` */
-  hemisphereGround: 0xc6a882,
-  /** Warm `3000K` golden morning window sunlight key `#FFF0D4` */
-  morningSunKey: 0xfff0d4,
-  /** Warm golden rim backlight `#FFD28A` separating glass rims, brass & Beanjamin ceramic glaze */
-  skylightRim: 0xffd28a,
-  /** Cozy Edison morning studio pendant accent `#FFE2B0` */
-  pendantAccent: 0xffe2b0,
-  /** Warm brushed antique brass bar lip & coaster trim `#C8943E` */
-  brushedBrass: 0xc8943e,
-  /** Kiln-fired Terracotta ceramic `#C24E2D` */
-  coralTangerine: 0xc24e2d,
-  /** Botanical Canopy Espresso-Bar Pine ceramic glaze `#2A5C4A` */
-  verdigris: 0x2a5c4a,
-  /** Fresh Coffee-Leaf botanical green `#3B7D48` */
-  botanicalLeaf: 0x3b7d48,
+  /** Exact match to UI `--surface-canvas: #F9F7F3` (Luminous Warm Alabaster) for 0px seam! */
+  studioCanvas: 0xf9f7f3,
+  /** Whisper-soft warm studio gallery cyclorama sweep `#F3EEE6` */
+  skyMintMist: 0xf3eee6,
+  /** Sculpted honed architectural travertine ceramic-stone plinth `#E8E1D5` */
+  terrazzoCounter: 0xe8e1d5,
+  /** Clean overhead studio silk diffusion fill `#FFFFFF` */
+  hemisphereSky: 0xffffff,
+  /** Warm travertine-stone bounce fill `#D8CFC2` */
+  hemisphereGround: 0xd8cfc2,
+  /** Crisp soft morning studio key light (`3800K`) `#FFF8EC` */
+  morningSunKey: 0xfff8ec,
+  /** Warm golden-hour rim kicker `#FFDFAD` separating glass edges, brass & Beanjamin glaze */
+  skylightRim: 0xffdfad,
+  /** Gentle warm studio front glint `#FFEFD6` */
+  pendantAccent: 0xffefd6,
+  /** Brushed antique brass architectural reveal & trim `#C29240` */
+  brushedBrass: 0xc29240,
+  /** Kiln-fired Terracotta ceramic `#C44D2A` */
+  coralTangerine: 0xc44d2a,
+  /** Botanical Canopy Espresso-Bar Pine glaze `#265848` */
+  verdigris: 0x265848,
+  /** Fresh Coffee-Leaf botanical green `#3B7A48` */
+  botanicalLeaf: 0x3b7a48,
   /** Warm hammered copper accent `#C45C2C` */
   copper: 0xc45c2c,
-  /** Warm unbleached cream stoneware ceramic `#F7F1E5` (kettle coaster, saucer, bud vase) */
-  ceramicCream: 0xf7f1e5,
-  /** Matte espresso-charcoal barista hardware (kettle & scale body) `#262220` */
-  baristaObsidian: 0x262220,
-  /** Optical borosilicate crystal glass w/ subtle cool-quartz rim clarity */
-  borosilicateGlass: 0xd8ecea,
-  /** Turned American Walnut accent (Chemex collar, back shelf, espresso handle) */
-  walnut: 0x5c3820,
+  /** Luminous porcelain stoneware ceramic `#FBF8F3` */
+  ceramicCream: 0xfbf8f3,
+  /** Matte espresso-charcoal studio hardware (kettle, coaster & scale body) `#22201E` */
+  baristaObsidian: 0x22201e,
+  /** Optical borosilicate crystal glass w/ cool quartz studio refraction tint */
+  borosilicateGlass: 0x7a9a9c,
+  /** Turned American Walnut accent (Chemex collar, plinth reveal, espresso handle) */
+  walnut: 0x583721,
   /** Roasted espresso bean dark chestnut */
   espressoBean: 0x3b2214,
   /** Light roast dry coffee bed */
@@ -162,41 +162,41 @@ export const SUNLIT_PALETTE = {
   brewAmber: 0x2c0e04,
   /** Natural unbleached ivory paper filter */
   paperFilter: 0xf6eedf,
-  /** Semantic accents harmonized to Terracotta & Linen Espresso Bar */
-  cobalt: 0x2a5c4a,
-  vermilion: 0xc24e2d,
-  yuzu: 0xc8943e,
-  matcha: 0x3b7d48,
+  /** Semantic accents harmonized to Luminous Warm Alabaster Studio */
+  cobalt: 0x265848,
+  vermilion: 0xc44d2a,
+  yuzu: 0xc29240,
+  matcha: 0x3b7a48,
 } as const;
 
 /** Unified palette alias used across all 14 sculpted brew vessels. */
 export const KILN_POP_PALETTE = SUNLIT_PALETTE;
 
-/** Safe-zone camera defaults per viewport profile. */
+/** Heroic 90mm product-studio telephoto camera defaults per viewport profile (`BT-080`). */
 export const SUNLIT_SAFE_ZONES: Record<ViewportMode, Required<ViewportSafeArea>> = {
   'mobile-portrait': {
     focalX: 0.5,
     focalY: 0.5,
-    fovDeg: 36,
-    distance: 5.4,
+    fovDeg: 31,
+    distance: 4.8,
   },
   'mobile-landscape': {
     focalX: 0.5,
     focalY: 0.5,
-    fovDeg: 34,
-    distance: 5.2,
+    fovDeg: 31,
+    distance: 4.8,
   },
   laptop: {
     focalX: 0.5,
     focalY: 0.5,
-    fovDeg: 34,
-    distance: 5.2,
+    fovDeg: 30,
+    distance: 4.9,
   },
   desktop: {
     focalX: 0.5,
     focalY: 0.5,
-    fovDeg: 33,
-    distance: 5.1,
+    fovDeg: 30,
+    distance: 4.9,
   },
 };
 

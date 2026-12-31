@@ -13,6 +13,8 @@
     "test:watch": "vitest",
     "verify:dead-exports": "node --disable-warning=ExperimentalWarning scripts/verify/dead-export-audit.mjs",
     "verify:anti-slop": "node scripts/verify/anti-slop-audit.mjs",
+    "verify:flagship": "node scripts/verify/phase2-flagship-audit.mjs",
+    "verify:geometry": "node scripts/verify/viewport-geometry-audit.mjs",
     "verify:live": "node scripts/verify/check-live-server.mjs",
     "verify": "node scripts/verify/check-all.mjs"
   },

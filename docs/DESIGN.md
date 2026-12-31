@@ -1,27 +1,25 @@
-# BeanTelligence — "Beanjamin's Terracotta & Linen Espresso Bar" Design System
+# BeanTelligence — Phase 2 Flagship OKLCH Luminous Warm-Light Design System
 
 > **Owner:** Agent 1 — UI/UX Specialist & Design Director  
-> **Research Lineage:** `docs/design/ITERATION2_RESEARCH.md` (Direction 1 Locked — Sprint 5B)
+> **Research Lineage:** `docs/design/PHASE2_FLAGSHIP_SPEC.md` (Sprint 7 — Locked Commercial Craft Standard)
 
 ---
 
-## 1. Visual World ("Beanjamin's Terracotta & Linen Espresso Bar")
-Born directly from the tactile ceramic materials of **Beanjamin 2.0** — zero sterile white work-forms, zero dark/black neon AI dashboards, zero vertical left-edge card stripes, and strict **60-30-10** harmony:
+## 1. Visual World ("Luminous Alabaster Espresso Counter")
+Grounded in Apple HIG, Linear Light, Stripe, Josh Comeau 3-layer ambient elevation, and FourSix / Filtru / Fellow coffee instrument restraint. Kills khaki cardboard (`#EDE4D5`), murky dark navigation slabs (`#2A4A3A`), 6-hue pastel badge soup, heavy 1px border soup, and raw browser form chrome:
 
-| 60-30-10 Role | Semantic Token | Hex | WCAG 2.1 AA/AAA Contrast | Usage |
-| :--- | :--- | :--- | :---: | :--- |
-| **Awning Chrome** | `--surface-canopy` | `#2A4A3A` | `10.1:1` w/ `#FAF3E8` | Botanical coffee-leaf topbar & bottom/side nav + `#E0A642` active brass markers (`4.54:1`) |
-| **60% Canvas** | `--surface-canvas` | `#EDE4D5` | `14.1:1` w/ `#1F1510` | Sun-baked travertine linen tabletop (0px seam into sunlit 3D café stage) |
-| **30% Cardstock** | `--surface-card` | `#F7F1E5` | `15.6:1` w/ `#1F1510` | Handmade unbleached cotton slips, brew console, brewer/sensory tiles |
-| **30% Recessed** | `--surface-well` | `#E1D5C1` | `12.5:1` w/ `#1F1510` | Sliding tracks, recessed step cue strip, clay secondary controls |
-| **Primary Ink** | `--ink-primary` | `#1F1510` | `14.1:1` on Canvas | Deep roasted espresso headings, timer digits, primary labels |
-| **Secondary Ink** | `--ink-secondary` | `#544033` | `7.9:1` on Canvas | Subtitles, tasting notes, metadata |
-| **Muted Ink** | `--ink-muted` | `#6C5749` | `5.5:1` on Canvas | Tertiary captions |
-| **10% Hero CTA** | `--accent-terracotta` | `#C24E2D` | `4.75:1` w/ `#FFFFFF` | `Make Coffee`, `Start Pour`, primary saves (`#A43B1E` `5.3:1` for light-ground text!) |
-| **Companion Leaf** | `--accent-sprout` | `#2F6642` | `6.7:1` w/ `#FFFFFF` | `At a Coffee Shop`, Gold locks, positive badges (`#245435` text) |
-| **Antique Brass** | `--accent-brass` / `-ink` | `#E0A642` / `#7A4D09` | `8.27:1` / `5.9:1` | Active nav on canopy & `#7A4D09` burnished brass text on Linen/Cotton |
-| **Delft Iced** | `--accent-delft` | `#2E607E` | `6.6:1` w/ `#FFFFFF` | Strictly semantic for `Iced` café order tickets & cold water |
-| **Rust Error** | `--accent-rust` | `#B3362E` | `5.8:1` w/ `#FFFFFF` | Validation alerts & delete confirmations (zero hot pink!) |
+| Surface / Accent Role | Semantic Token | Hex | OKLCH | WCAG 2.1 Contrast | Usage |
+| :--- | :--- | :--- | :--- | :---: | :--- |
+| **Airy Chrome** | `--surface-chrome` | `#FCFBF9` | `oklch(0.988 0.005 78)` | `16.2:1` w/ `#1D1612` | Frameless top bar & bottom/left tab bar (`#C24D2C` active marker) |
+| **Luminous Canvas** | `--surface-canvas` | `#F9F7F3` | `oklch(0.978 0.007 78)` | `15.4:1` w/ `#1D1612` | Warm alabaster ground — 0px seam into sunlit 3D cyclorama |
+| **Elevated Cards** | `--surface-card` | `#FFFFFF` | `oklch(1.000 0.000 0)` | `16.5:1` w/ `#1D1612` | Ambient-lifted brewer tiles, brew console, bag preview, café tickets |
+| **Sunken Wells** | `--surface-well` | `#F1EFEA` | `oklch(0.952 0.008 78)` | `14.1:1` w/ `#1D1612` | Segmented tracks, monochrome telemetry chips, secondary controls |
+| **Primary Ink** | `--ink-primary` | `#1D1612` | `oklch(0.200 0.016 55)` | `15.4:1` on Canvas | Headings, timer digits, live scale readout, primary labels |
+| **Secondary Ink** | `--ink-secondary` | `#554A43` | `oklch(0.420 0.015 58)` | `7.7:1` on Canvas | Subtitles, tasting notes, monochrome metadata |
+| **Muted Ink** | `--ink-muted` | `#766B64` | `oklch(0.550 0.012 62)` | `4.7:1` on Canvas | Tertiary captions & section headers |
+| **1. Hero Accent** | `--accent-hero` | `#C24D2C` | `oklch(0.545 0.145 36)` | `4.76:1` w/ `#FFFFFF` | Single primary action per view (`Make Coffee`, `Start Pour`, saves) |
+| **2. Support Accent** | `--accent-support` | `#2D6345` | `oklch(0.455 0.078 152)` | `7.0:1` w/ `#FFFFFF` | Brew complete (`Cup This Brew`), Gold Cup locks, positive checkmarks |
+| **Triggered Alert** | `--semantic-alert` | `#B5372E` | `oklch(0.490 0.155 24)` | `5.8:1` w/ `#FFFFFF` | Validation errors, delete confirmations, active grinder warnings only |
 
 ### Monotonic SCA / Agtron Roast Swatches (Fill Only)
 - Light **`#C68B59`** → Med-Light **`#A46434`** → Medium **`#7C4321`** → Med-Dark **`#4E2A16`** → Dark **`#2B170E`**
@@ -31,11 +29,10 @@ Born directly from the tactile ceramic materials of **Beanjamin 2.0** — zero s
 
 ---
 
-## 2. Beanjamin 2.0 Integration (Zero 3D Obstruction)
-All 5 sliced transparent RGBA poses live in `public/art/beanjamin/` (`avatar.png`, `wave.png`, `mug.png`, `think.png`, `celebrate.png`):
-- **Top Bar Brand (`32px`):** `./art/beanjamin/avatar.png` (relative `./` path for GitHub Pages!).
-- **Front Door (`#/home`):** 3D Beanjamin 2.0 alongside the kettle & steaming mug on the sunlit travertine espresso bar + symmetrical Terracotta (`Make Coffee`) & Coffee-Sprout (`At a Coffee Shop`) vector icon doors.
-- **Entry (`#/entry`):** `48px` `wave.png` (shifts to `celebrate.png` on AI parse) inside Magic AI Bag Scanner + Physical Roaster Bag Label Preview with horizontal top Agtron ribbon.
-- **Make Coffee (`#/gear`):** `44px` `mug.png` inside Tailored Recipe coaching strip + 14 native studio brewer miniatures on `#F7F1E5` cotton tiles.
-- **Brew Studio (`#/brew`):** Compact `38px` inline Beanjamin inside the Step Cue strip (`wave` → `mug` → `celebrate`, never overlapping 3D stage!) + Flash Iced hot-water scale counter (`BT-061`) + EY basis transparency (`Liang` vs `Cup`, `BT-065`).
-- **Cup & Rate (`#/cupping`) & Dial-In (`#/dial-in`):** `56px` live-reacting Beanjamin (`celebrate.png` on Balanced/Gold, `think.png` on Sour/Bitter/tweak) in the 2-column Quick Taste layout and Calibration Slip.
+## 2. Flagship Ergonomics & Zero-Chrome Laws
+1. **Zero Native `<select>` & Zero Naked `<input type="checkbox">` (`BT-078`):** Every dropdown and boolean toggle uses bespoke `>=44px` tactile chip groups, Water Chemistry cards (`GH · KH ppm`), Filter Paper/Medium chips, or ARIA `role="switch"` sliding toggles.
+2. **Borderless Ambient Elevation:** Cards lift off `#F9F7F3` using a 3-layer warm ambient shadow (`--shadow-card`) rather than heavy `1px` border soup.
+3. **Strict Max-2 Accents (`BT-077`):** 95% of metadata pills (`EY%`, `TDS%`, `Ratio`, `Hot`, `Order again`, tasting notes) stay calm monochrome (`#F1EFEA` + `#554A43`), reserving Terracotta for primary CTAs and Sage for completion/positive states.
+4. **Clean `⋯` Overflow Action Sheet (`BT-079`):** `Edit bag / Mark finished / Delete` live inside a thumb-friendly Action Sheet triggered by a dedicated `48×44` `⋯` button beside the 2-line-clamped coffee bar, keeping `#/gear` uncluttered.
+5. **Unobstructed Brew Studio (`#/brew`):** Generous `246px` mobile 3D hero + flush borderless camera dock below; clock + live scale grams + `Start Pour` fit cleanly above bottom nav at `scrollY=0`; `Done · Cup` hides automatically when Complete promotes `Cup This Brew`.
+6. **Settings Inline Update Status:** `Check for Updates` displays inline status right beside `Build <id>` and shifts floating toasts away from the open drawer so controls are never overlapped.

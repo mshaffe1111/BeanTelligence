@@ -21,6 +21,7 @@ import type {
   DialInAdvice,
   DialInSymptomId,
   ExperienceLevel,
+  FilterMedium,
   GrinderProfile,
   MakeAgainChoice,
   OmniParticleCalibration,
@@ -144,6 +145,7 @@ export interface UiViewModel {
   activeMethodId: BrewMethodId;
   activeTechniqueId: BrewTechniqueId;
   activeGrinderId: string;
+  activeFilterMedium?: FilterMedium | null;
   omniCalibration?: OmniParticleCalibration | null;
   targetWaterG: number;
   targetDoseG?: number;
@@ -165,6 +167,7 @@ export interface UiViewModel {
   dialInAdvice: DialInAdvice | null;
   nextRecipePreview?: BrewRecipe | null;
   buildId?: string;
+  updateStatusText?: string;
 }
 
 export interface UiActions {
@@ -186,6 +189,7 @@ export interface UiActions {
   onParseAiReply(rawText: string): AiCoffeeParseResult;
 
   onSelectMethod(methodId: BrewMethodId): void;
+  onSelectFilterMedium?(filterMedium: FilterMedium | null): void;
   onSelectTechnique(techniqueId: BrewTechniqueId): void;
   onSelectGrinder(grinderId: string): void;
   onSetTargetWater(waterG: number): void;

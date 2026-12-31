@@ -27,6 +27,7 @@ import type {
   BrewTechniqueId,
   CoffeeBag,
   DialInSymptomId,
+  FilterMedium,
   SavedWorkspaceSnapshot,
   TastingRecord,
   UserPreferences,
@@ -35,6 +36,9 @@ import type { ShopDrinkInput as UiShopDrinkInput, ShopHomePlace } from "../ui/ty
 import type { PersistenceAdapter } from "./persistence.ts";
 
 export type { ShopHomePlace };
+
+/** Supported filter paper / mesh media including fast-flow cone papers (`paper_fast`). */
+export type ActiveFilterMedium = FilterMedium | "paper_fast";
 
 export interface PersistedDialInOverride {
   readonly symptom: DialInSymptomId;
@@ -50,6 +54,7 @@ export interface PersistedSessionMeta {
   readonly activeMethodId?: BrewMethodId;
   readonly activeTechniqueId?: BrewTechniqueId;
   readonly activeGrinderId?: string;
+  readonly activeFilterMedium?: ActiveFilterMedium | null;
   readonly targetWaterG?: number;
   readonly manualRatio?: number | null;
   readonly manualDoseG?: number | null;
@@ -384,6 +389,7 @@ export function createWorkspaceController(persistence: PersistenceAdapter): Work
         !next.activeMethodId &&
         !next.activeTechniqueId &&
         !next.activeGrinderId &&
+        next.activeFilterMedium == null &&
         next.targetWaterG === undefined &&
         next.manualRatio == null &&
         next.manualDoseG == null &&

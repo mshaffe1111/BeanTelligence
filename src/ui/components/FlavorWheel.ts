@@ -242,7 +242,7 @@ export function createFlavorWheel(options: {
         const isLeftHalf = nMid > 180;
         const rot = isLeftHalf ? nMid + 90 : nMid - 90;
         const shortText = SHORT_WHEEL_LABELS[note] ?? note;
-        const labelColor = isPicked ? fam.textOnFill : '#0F242B';
+        const labelColor = isPicked ? fam.textOnFill : '#1D1612';
 
         parts.push(
           `<g class="bt-wheel-wedge" data-wheel-note="${escapeHtml(note)}" data-wheel-parent="${escapeHtml(fam.id)}" role="button" tabindex="0" aria-label="Toggle flavor note ${escapeHtml(note)}" aria-pressed="${isPicked ? 'true' : 'false'}">` +
@@ -256,9 +256,9 @@ export function createFlavorWheel(options: {
 
     // Clean sunlit center readout hub
     parts.push(
-      `<circle cx="${cx}" cy="${cy}" r="44" fill="#FFFFFF" stroke="rgba(15,36,43,0.14)" stroke-width="1.2"/>`,
-      `<text x="${cx}" y="${cy - 2}" text-anchor="middle" fill="#0F242B" font-size="21" font-weight="600" font-family="Fraunces, Georgia, serif">${selected.size}</text>`,
-      `<text x="${cx}" y="${cy + 15}" text-anchor="middle" fill="#3E5861" font-size="12.5" font-weight="600" font-family="Plus Jakarta Sans, sans-serif">${selected.size === 1 ? 'note' : 'notes'}</text>`,
+      `<circle cx="${cx}" cy="${cy}" r="44" fill="#FFFFFF" stroke="rgba(42,31,24,0.12)" stroke-width="1.2"/>`,
+      `<text x="${cx}" y="${cy - 2}" text-anchor="middle" fill="#1D1612" font-size="21" font-weight="600" font-family="Fraunces, Georgia, serif">${selected.size}</text>`,
+      `<text x="${cx}" y="${cy + 15}" text-anchor="middle" fill="#554A43" font-size="12.5" font-weight="600" font-family="Plus Jakarta Sans, sans-serif">${selected.size === 1 ? 'note' : 'notes'}</text>`,
     );
 
     return `<svg class="bt-wheel-svg" viewBox="0 0 400 400" role="group" aria-label="Interactive Coffee Flavor Wheel" xmlns="http://www.w3.org/2000/svg">${parts.join('')}</svg>`;

@@ -1,9 +1,9 @@
 /**
- * BeanTelligence — Reusable 190-Coffee-Proof Searchable Coffee Dropdown / Bottom Sheet
+ * BeanTelligence — Reusable 190-Coffee-Proof Searchable Coffee Dropdown & Overflow Action Sheet
  * Powered by canonical `rankCoffeesForPicker` from `src/core/coffeePicker.ts`.
- *  - Zero row-overlap even on 60+ char single-origin coffee names (`height: auto`, `align-items: flex-start`)
+ *  - Zero inline bag CRUD clutter in the primary Make Coffee flow (`⋯` Action Sheet — BT-079)
+ *  - Zero row-overlap even on 60+ char single-origin coffee names (2-line clamp when closed)
  *  - Surfaces saved price & remaining grams (`$27 · 280g left`) when present (BT-026)
- *  - Inline Edit, Mark Finished / Active, and 2-tap Delete actions (BT-023)
  */
 
 import {
@@ -33,6 +33,9 @@ export interface CoffeePickerDropdownController {
   close(): void;
   dispose(): void;
 }
+
+const OVERFLOW_DOTS_SVG =
+  '<svg viewBox="0 0 24 24" width="20" height="20" fill="currentColor" aria-hidden="true" xmlns="http://www.w3.org/2000/svg"><circle cx="5.5" cy="12" r="1.85"/><circle cx="12" cy="12" r="1.85"/><circle cx="18.5" cy="12" r="1.85"/></svg>';
 
 function formatPickerHint(hintLabel: string): string {
   return hintLabel.replace(/\u2605/g, ' / 5');
@@ -75,6 +78,7 @@ export function createCoffeePickerDropdown(options: {
   root.dataset.coffeePicker = '1';
 
   let open = false;
+  let actionSheetOpen = false;
   let query = '';
   let filter: CoffeePickerFilter = 'all';
   let confirmDeleteId: string | null = null;
@@ -86,18 +90,24 @@ export function createCoffeePickerDropdown(options: {
 
   root.innerHTML = `
     <span class="kp-label">${escapeHtml(options.label)}</span>
-    <button type="button" class="bt-coffee-picker__trigger" data-cp-toggle="1" aria-expanded="false" aria-haspopup="listbox">
-      <span data-cp-mark="1"></span>
-      <span class="bt-coffee-picker__summary" data-cp-summary="1"></span>
-      <span class="bt-coffee-picker__switch">
-        <span data-cp-switch-text="1">Switch</span>
-        ${renderUiIcon('chevronDown', { size: 18 })}
-      </span>
-    </button>
-
-    <div class="bt-selected-bag-bar kp-hidden" data-cp-selected-bar="1"></div>
+    <div class="bt-coffee-picker__row">
+      <button type="button" class="bt-coffee-picker__trigger" data-cp-toggle="1" aria-expanded="false" aria-haspopup="listbox">
+        <span data-cp-mark="1"></span>
+        <span class="bt-coffee-picker__summary" data-cp-summary="1"></span>
+        <span class="bt-coffee-picker__switch">
+          <span data-cp-switch-text="1">Switch</span>
+          ${renderUiIcon('chevronDown', { size: 18 })}
+        </span>
+      </button>
+      <button type="button" class="bt-coffee-picker__more-btn kp-hidden" data-cp-more="1" aria-label="Coffee bag actions" aria-haspopup="menu" aria-expanded="false" title="Edit, finish, or delete coffee">
+        ${OVERFLOW_DOTS_SVG}
+      </button>
+    </div>
 
     <div class="bt-cp-backdrop kp-hidden" data-cp-backdrop="1"></div>
+
+    <div class="bt-action-sheet kp-hidden" data-cp-action-sheet="1" role="menu" aria-label="Coffee bag actions"></div>
+
     <div class="bt-coffee-picker__dropdown kp-hidden" data-cp-panel="1" role="dialog" aria-label="Choose a saved coffee">
       <div class="bt-row bt-row--between">
         <strong style="font-family:var(--font-display);font-size:1.05rem;">Your coffees</strong>
@@ -126,7 +136,7 @@ export function createCoffeePickerDropdown(options: {
 
       <div class="bt-coffee-picker__footer">
         <span class="kp-hint bt-tnum" data-cp-count="1"></span>
-        <button type="button" class="bt-btn bt-btn--jade bt-btn--compact" data-cp-add="1">
+        <button type="button" class="bt-btn bt-btn--terracotta bt-btn--compact" data-cp-add="1">
           <span>+ Add a new coffee</span>
         </button>
       </div>
@@ -134,25 +144,63 @@ export function createCoffeePickerDropdown(options: {
   `;
 
   const toggleBtn = root.querySelector('[data-cp-toggle]') as HTMLButtonElement;
+  const moreBtn = root.querySelector('[data-cp-more]') as HTMLButtonElement;
   const markEl = root.querySelector('[data-cp-mark]') as HTMLElement;
   const summaryEl = root.querySelector('[data-cp-summary]') as HTMLElement;
   const switchTextEl = root.querySelector('[data-cp-switch-text]') as HTMLElement;
-  const selectedBarEl = root.querySelector('[data-cp-selected-bar]') as HTMLElement;
   const backdropEl = root.querySelector('[data-cp-backdrop]') as HTMLElement;
+  const actionSheetEl = root.querySelector('[data-cp-action-sheet]') as HTMLElement;
   const panelEl = root.querySelector('[data-cp-panel]') as HTMLElement;
   const searchInput = root.querySelector(`#${searchId}`) as HTMLInputElement;
   const listEl = root.querySelector('[data-cp-list]') as HTMLElement;
   const countEl = root.querySelector('[data-cp-count]') as HTMLElement;
 
+  const syncBackdrop = (): void => {
+    backdropEl.classList.toggle('kp-hidden', !open && !actionSheetOpen);
+  };
+
+  const setActionSheetOpen = (next: boolean): void => {
+    actionSheetOpen = next;
+    confirmDeleteId = null;
+    if (next && open) {
+      open = false;
+      toggleBtn.setAttribute('aria-expanded', 'false');
+      panelEl.classList.add('kp-hidden');
+    }
+    moreBtn.setAttribute('aria-expanded', next ? 'true' : 'false');
+    actionSheetEl.classList.toggle('kp-hidden', !next);
+    syncBackdrop();
+    if (next) {
+      render();
+      actionSheetEl.querySelector<HTMLElement>('button')?.focus();
+    }
+  };
+
   const setOpen = (next: boolean): void => {
     open = next;
     confirmDeleteId = null;
+    if (next && actionSheetOpen) {
+      actionSheetOpen = false;
+      moreBtn.setAttribute('aria-expanded', 'false');
+      actionSheetEl.classList.add('kp-hidden');
+    }
     toggleBtn.setAttribute('aria-expanded', next ? 'true' : 'false');
     panelEl.classList.toggle('kp-hidden', !next);
-    backdropEl.classList.toggle('kp-hidden', !next);
+    syncBackdrop();
     if (next) {
       searchInput.focus();
     }
+  };
+
+  const closeAll = (): void => {
+    open = false;
+    actionSheetOpen = false;
+    confirmDeleteId = null;
+    toggleBtn.setAttribute('aria-expanded', 'false');
+    moreBtn.setAttribute('aria-expanded', 'false');
+    panelEl.classList.add('kp-hidden');
+    actionSheetEl.classList.add('kp-hidden');
+    backdropEl.classList.add('kp-hidden');
   };
 
   const renderPickerRow = (item: CoffeePickerItem): string => {
@@ -165,7 +213,6 @@ export function createCoffeePickerDropdown(options: {
       .filter(Boolean)
       .join(' · ');
     const invMeta = formatBagInventoryMeta(coffee);
-    // BT-075: When a bag is finished, show a single clean muted "Finished" status instead of "Ready to brew"
     const cleanHint = coffee.finished ? 'Finished' : formatPickerHint(item.hintLabel);
     const isConfirmDel = confirmDeleteId === coffee.id;
     const canManage = Boolean(
@@ -183,7 +230,7 @@ export function createCoffeePickerDropdown(options: {
             ${invMeta ? `<span class="bt-coffee-picker__roaster bt-tnum">${escapeHtml(invMeta)}</span>` : ''}
           </span>
           <span class="bt-coffee-option__meta bt-tnum">
-            <span style="${coffee.finished ? 'color:var(--ink-muted);font-weight:600;' : item.isGold ? 'color:var(--accent-brass-ink);' : ''}">${escapeHtml(cleanHint)}</span>
+            <span style="${coffee.finished ? 'color:var(--ink-muted);font-weight:600;' : item.isGold ? 'color:var(--accent-support-ink);' : ''}">${escapeHtml(cleanHint)}</span>
           </span>
         </button>
         ${
@@ -213,11 +260,56 @@ export function createCoffeePickerDropdown(options: {
     `;
   };
 
+  const renderActionSheet = (activeCoffee: CoffeeBag | null): void => {
+    if (!activeCoffee) {
+      actionSheetEl.innerHTML = '';
+      return;
+    }
+    const isConfirmDel = confirmDeleteId === activeCoffee.id;
+    actionSheetEl.innerHTML = `
+      <div class="bt-row bt-row--between" style="padding-bottom:6px;border-bottom:1px solid var(--hairline);">
+        <div style="min-width:0;">
+          <strong style="font-family:var(--font-display);font-size:1.05rem;display:block;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${escapeHtml(activeCoffee.name || 'Selected coffee')}</strong>
+          <span class="kp-hint" style="font-size:0.8125rem;">${activeCoffee.finished ? 'Archived bag' : 'Active on your counter'}</span>
+        </div>
+        <button type="button" class="bt-icon-action" data-cp-close="1" aria-label="Close bag actions">
+          ${renderUiIcon('close', { size: 18 })}
+        </button>
+      </div>
+      ${
+        options.onEditCoffee
+          ? `<button type="button" class="bt-action-sheet__btn" role="menuitem" data-cp-edit="${escapeHtml(activeCoffee.id)}">${renderUiIcon('edit', { size: 18 })}<span>Edit coffee details</span></button>`
+          : ''
+      }
+      ${
+        options.onToggleBagFinished
+          ? `<button type="button" class="bt-action-sheet__btn" role="menuitem" data-cp-finish="${escapeHtml(activeCoffee.id)}">${renderUiIcon('check', { size: 18 })}<span>${activeCoffee.finished ? 'Mark bag active' : 'Mark bag finished'}</span></button>`
+          : ''
+      }
+      <button type="button" class="bt-action-sheet__btn" role="menuitem" data-cp-add="1">
+        ${renderUiIcon('addBag', { size: 18 })}
+        <span>Add a new coffee</span>
+      </button>
+      ${
+        options.onDeleteCoffee
+          ? `<button type="button" class="bt-action-sheet__btn ${isConfirmDel ? 'bt-action-sheet__btn--confirm' : 'bt-action-sheet__btn--danger'}" role="menuitem" data-cp-delete="${escapeHtml(activeCoffee.id)}">${renderUiIcon('trash', { size: 18 })}<span>${isConfirmDel ? 'Tap again to delete bag' : 'Delete bag'}</span></button>`
+          : ''
+      }
+    `;
+  };
+
   const render = (): void => {
     const activeCoffee =
       latestCoffees.find((c) => c.id === latestActiveId || c.coffeeId === latestActiveId) ??
       latestCoffees[0] ??
       null;
+
+    const canManage = Boolean(
+      !options.compact &&
+        activeCoffee &&
+        (options.onEditCoffee || options.onToggleBagFinished || options.onDeleteCoffee),
+    );
+    moreBtn.classList.toggle('kp-hidden', !canManage);
 
     if (activeCoffee) {
       markEl.innerHTML = renderBotanicalFlavorMark(activeCoffee);
@@ -239,44 +331,16 @@ export function createCoffeePickerDropdown(options: {
         ${!options.compact && notes ? `<span class="bt-coffee-picker__notes">${escapeHtml(notes)}</span>` : ''}
       `;
       switchTextEl.textContent = `Switch (${latestCoffees.length})`;
-
-      if (
-        !options.compact &&
-        (options.onEditCoffee || options.onToggleBagFinished || options.onDeleteCoffee)
-      ) {
-        const isConfirmDel = confirmDeleteId === activeCoffee.id;
-        selectedBarEl.classList.remove('kp-hidden');
-        selectedBarEl.innerHTML = `
-          <span class="kp-hint bt-tnum" style="font-size:0.8125rem;">${activeCoffee.finished ? 'Archived bag' : 'Active bag'}</span>
-          <div class="bt-row" style="gap:6px;">
-            ${
-              options.onEditCoffee
-                ? `<button type="button" class="bt-cp-action-btn" data-cp-edit="${escapeHtml(activeCoffee.id)}">${renderUiIcon('edit', { size: 13 })}<span>Edit bag</span></button>`
-                : ''
-            }
-            ${
-              options.onToggleBagFinished
-                ? `<button type="button" class="bt-cp-action-btn" data-cp-finish="${escapeHtml(activeCoffee.id)}">${activeCoffee.finished ? 'Mark active' : 'Mark finished'}</button>`
-                : ''
-            }
-            ${
-              options.onDeleteCoffee
-                ? `<button type="button" class="bt-cp-action-btn ${isConfirmDel ? 'bt-cp-action-btn--confirm' : 'bt-cp-action-btn--danger'}" data-cp-delete="${escapeHtml(activeCoffee.id)}">${renderUiIcon('trash', { size: 13 })}<span>${isConfirmDel ? 'Confirm delete?' : 'Delete'}</span></button>`
-                : ''
-            }
-          </div>
-        `;
-      } else {
-        selectedBarEl.classList.add('kp-hidden');
+      if (actionSheetOpen) {
+        renderActionSheet(activeCoffee);
       }
     } else {
       markEl.innerHTML = renderUiIcon('addBag', { size: 28 });
       summaryEl.innerHTML = `
         <span class="bt-coffee-picker__roaster">No saved coffees yet</span>
-        <span class="bt-coffee-picker__name">Add a bag or brew with a baseline profile</span>
+        <span class="bt-coffee-picker__name">Add your first coffee</span>
       `;
       switchTextEl.textContent = 'Add coffee';
-      selectedBarEl.classList.add('kp-hidden');
     }
 
     const ranked = rankCoffeesForPicker(latestCoffees, latestTastings, {
@@ -341,9 +405,15 @@ export function createCoffeePickerDropdown(options: {
       return;
     }
 
+    if (target.closest('[data-cp-more]')) {
+      setActionSheetOpen(!actionSheetOpen);
+      return;
+    }
+
     if (target.closest('[data-cp-close], [data-cp-backdrop]')) {
-      setOpen(false);
-      toggleBtn.focus();
+      const returnFocus = actionSheetOpen ? moreBtn : toggleBtn;
+      closeAll();
+      returnFocus.focus();
       return;
     }
 
@@ -362,7 +432,7 @@ export function createCoffeePickerDropdown(options: {
       const id = editBtn.dataset.cpEdit;
       const bag = latestCoffees.find((c) => c.id === id || c.coffeeId === id);
       if (bag) {
-        setOpen(false);
+        closeAll();
         options.onEditCoffee(bag);
       }
       return;
@@ -371,6 +441,7 @@ export function createCoffeePickerDropdown(options: {
     const finishBtn = target.closest<HTMLElement>('[data-cp-finish]');
     if (finishBtn && finishBtn.dataset.cpFinish && options.onToggleBagFinished) {
       confirmDeleteId = null;
+      if (actionSheetOpen) closeAll();
       options.onToggleBagFinished(finishBtn.dataset.cpFinish);
       return;
     }
@@ -380,6 +451,7 @@ export function createCoffeePickerDropdown(options: {
       const id = deleteBtn.dataset.cpDelete;
       if (confirmDeleteId === id) {
         confirmDeleteId = null;
+        if (actionSheetOpen) closeAll();
         options.onDeleteCoffee(id);
       } else {
         confirmDeleteId = id;
@@ -392,28 +464,29 @@ export function createCoffeePickerDropdown(options: {
     if (pickBtn && pickBtn.dataset.cpSelect) {
       confirmDeleteId = null;
       options.onSelectCoffee(pickBtn.dataset.cpSelect);
-      setOpen(false);
+      closeAll();
       return;
     }
 
     if (target.closest('[data-cp-add]')) {
-      setOpen(false);
+      closeAll();
       options.onAddNewCoffee();
     }
   };
 
   const onDocClick = (ev: Event): void => {
-    if (!open) return;
+    if (!open && !actionSheetOpen) return;
     const target = ev.target as Node | null;
     if (target && !root.contains(target)) {
-      setOpen(false);
+      closeAll();
     }
   };
 
   const onKeyDown = (ev: KeyboardEvent): void => {
-    if (ev.key === 'Escape' && open) {
-      setOpen(false);
-      toggleBtn.focus();
+    if (ev.key === 'Escape' && (open || actionSheetOpen)) {
+      const returnFocus = actionSheetOpen ? moreBtn : toggleBtn;
+      closeAll();
+      returnFocus.focus();
     }
   };
 
@@ -434,7 +507,7 @@ export function createCoffeePickerDropdown(options: {
       latestActiveId = activeCoffeeId;
       render();
     },
-    close: () => setOpen(false),
+    close: closeAll,
     dispose(): void {
       searchInput.removeEventListener('input', onSearch);
       root.removeEventListener('click', onClick);

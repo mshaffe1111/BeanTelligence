@@ -155,11 +155,11 @@ export function createBrewStudioScreen(actions: UiActions): BrewStudioController
 
   // Tailored Recipe Strip + Step Schedule
   const recipePanel = document.createElement('div');
-  recipePanel.className = 'kp-panel bt-stack bt-stack--sm';
+  recipePanel.className = 'bt-recipe-card';
   recipePanel.innerHTML = `
     <div class="bt-row bt-row--between">
       <h2>Recipe &amp; Pour Schedule</h2>
-      <span class="kp-ticket kp-ticket--yuzu kp-tnum" data-recipe-ratio="1">1:16</span>
+      <span class="kp-ticket kp-tnum" data-recipe-ratio="1">1:16</span>
     </div>
     <div class="bt-stat-strip">
       <div class="bt-metric-cell">
@@ -252,6 +252,7 @@ export function createBrewStudioScreen(actions: UiActions): BrewStudioController
   const timerToggleIconEl = timerPanel.querySelector('[data-timer-toggle-icon]') as HTMLElement;
   const timerToggleLabelEl = timerPanel.querySelector('[data-timer-toggle-label]') as HTMLElement;
   const timerNextBtn = timerPanel.querySelector('[data-timer-next]') as HTMLButtonElement;
+  const finishToCupBtn = timerPanel.querySelector('[data-finish-to-cup]') as HTMLButtonElement;
 
   const recipeRatioEl = recipePanel.querySelector('[data-recipe-ratio]') as HTMLElement;
   const recDoseEl = recipePanel.querySelector('[data-rec-dose]') as HTMLElement;
@@ -352,6 +353,9 @@ export function createBrewStudioScreen(actions: UiActions): BrewStudioController
     timerNextBtn.disabled = isComplete;
     timerNextBtn.setAttribute('aria-disabled', isComplete ? 'true' : 'false');
     timerNextBtn.classList.toggle('kp-hidden', isComplete);
+    // BT-079: Hide redundant "Done · Cup" when Complete state already promotes "Cup This Brew"
+    finishToCupBtn.classList.toggle('kp-hidden', isComplete);
+    timerBarEl.classList.toggle('kp-meter__fill--matcha', isComplete);
     studioControlsEl.classList.toggle('bt-studio-controls--complete', isComplete);
 
     // Live inline Beanjamin 2.0 pose in Step Cue bar (ZERO 3D brewer obstruction!)
@@ -407,9 +411,15 @@ export function createBrewStudioScreen(actions: UiActions): BrewStudioController
         recLabRowEl.innerHTML = `
           ${
             vm.experienceLevel === 'expert'
-              ? `<span class="kp-ticket kp-ticket--cobalt kp-tnum">EY ${recipe.predictedEyPct.toFixed(1)}% (${escapeHtml(eyBasisText)})</span>
-                 <span class="kp-ticket kp-ticket--cobalt kp-tnum">TDS ${recipe.predictedTdsPct.toFixed(2)}%</span>
-                 <span class="kp-ticket kp-tnum">Yield ~${Math.round(recipe.expectedYieldG)} g</span>`
+              ? `<span class="kp-ticket kp-tnum">EY ${recipe.predictedEyPct.toFixed(1)}% (${escapeHtml(eyBasisText)})</span>
+                 <span class="kp-ticket kp-tnum">TDS ${recipe.predictedTdsPct.toFixed(2)}%</span>
+                 <span class="kp-ticket kp-tnum">Yield ~${Math.round(recipe.expectedYieldG)} g</span>
+                 ${
+                   typeof recipe.predictedSlurryTempF === 'number' &&
+                   typeof recipe.predictedSlurryTempC === 'number'
+                     ? `<span class="kp-ticket kp-tnum">Slurry ~${formatTemp(recipe.predictedSlurryTempF, recipe.predictedSlurryTempC, vm.tempUnit)}</span>`
+                     : ''
+                 }`
               : ''
           }
           ${
@@ -459,7 +469,7 @@ export function createBrewStudioScreen(actions: UiActions): BrewStudioController
         recWarningsEl.innerHTML = '';
       }
 
-      const reasonsKey = `${recipe.methodId}|${recipe.grindUm}|${recipe.tempF}|${recipe.reasons.length}|${recipe.warnings.join('|')}`;
+      const reasonsKey = `${recipe.methodId}|${recipe.grindUm}|${recipe.tempF}|${recipe.effectiveFilterMedium ?? ''}|${recipe.agitationLevel ?? ''}|${recipe.flavorGoalSummary ?? ''}|${recipe.reasons.length}|${recipe.warnings.join('|')}`;
       if (reasonsKey !== lastReasonsKey) {
         lastReasonsKey = reasonsKey;
         const whyWarningsHtml =
@@ -471,8 +481,22 @@ export function createBrewStudioScreen(actions: UiActions): BrewStudioController
                 )
                 .join('')}</div>`
             : '';
+        const agitationText = recipe.agitationLevel
+          ? recipe.agitationLevel[0].toUpperCase() + recipe.agitationLevel.slice(1)
+          : '';
+        const flavorSummaryHtml =
+          recipe.flavorGoalSummary || agitationText
+            ? `<div class="kp-band bt-stack bt-stack--sm">
+                <div class="bt-row bt-row--between">
+                  <strong>Extraction Goal &amp; Agitation</strong>
+                  ${agitationText ? `<span class="kp-ticket">Agitation: ${escapeHtml(agitationText)}</span>` : ''}
+                </div>
+                ${recipe.flavorGoalSummary ? `<p class="kp-hint">${escapeHtml(recipe.flavorGoalSummary)}</p>` : ''}
+              </div>`
+            : '';
         whyBody.innerHTML =
           whyWarningsHtml +
+          flavorSummaryHtml +
           (recipe.reasons.length === 0
             ? '<p class="kp-hint">Balanced baseline recipe tuned for your bean and brewer.</p>'
             : recipe.reasons

@@ -88,27 +88,27 @@ function renderWarmStudioSvgFallback(host: HTMLElement, mode: SharedStageMode): 
     "aria-label",
     mode === "brew"
       ? "Illustrated coffee pour-over carafe and gooseneck kettle studio"
-      : "Illustrated travertine espresso bar with gooseneck kettle and terracotta cup",
+      : "Illustrated daylight coffee bar with gooseneck kettle and terracotta cup",
   );
   wrap.style.position = "absolute";
   wrap.style.inset = "0";
   wrap.style.display = "flex";
   wrap.style.alignItems = "center";
   wrap.style.justifyContent = "center";
-  wrap.style.background = "#EDE4D5";
+  wrap.style.background = "var(--surface-canvas, #F9F7F3)";
   wrap.innerHTML = `
     <svg viewBox="0 0 320 180" width="280" height="158" aria-hidden="true">
-      <rect x="26" y="138" width="268" height="12" rx="6" fill="#D9CCB9" />
-      <rect x="34" y="148" width="252" height="4" rx="2" fill="#C49A52" opacity="0.65" />
+      <rect x="26" y="138" width="268" height="12" rx="6" fill="#F1EFEA" />
+      <rect x="34" y="148" width="252" height="4" rx="2" fill="#C49A52" opacity="0.55" />
       <path d="M126 138 L138 66 L194 66 L206 138 Z" fill="#23211E" />
       <path d="M138 66 Q166 54 194 66" fill="#3B352F" />
       <circle cx="166" cy="57" r="7" fill="#7D4F30" />
       <path d="M134 114 C104 114 96 76 116 60" fill="none" stroke="#23211E" stroke-width="6" stroke-linecap="round" />
       <path d="M196 78 C222 78 224 122 198 122" fill="none" stroke="#7D4F30" stroke-width="8" stroke-linecap="round" />
-      <path d="M62 104 H104 L99 138 H67 Z" fill="#C95932" />
-      <path d="M102 110 C115 110 115 128 100 128" fill="none" stroke="#C95932" stroke-width="4.5" stroke-linecap="round" />
+      <path d="M62 104 H104 L99 138 H67 Z" fill="#C24D2C" />
+      <path d="M102 110 C115 110 115 128 100 128" fill="none" stroke="#C24D2C" stroke-width="4.5" stroke-linecap="round" />
       <ellipse cx="83" cy="104" rx="21" ry="4" fill="#4A2B18" />
-      <path d="M234 138 L240 100 H262 L268 138 Z" fill="#2A4A3A" />
+      <path d="M234 138 L240 100 H262 L268 138 Z" fill="#2D6345" />
       <path d="M251 100 C248 80 236 74 234 62 M251 100 C256 82 268 74 270 60" fill="none" stroke="#3F6E54" stroke-width="3.5" stroke-linecap="round" />
     </svg>
   `;
@@ -119,30 +119,44 @@ export function createStage3DBridge(options: Stage3DBridgeOptions = {}): Stage3D
   let stage: BrewStage3D | null = null;
   let attachInFlight: Promise<{ ok: boolean; error?: string }> | null = null;
   let deferredObserver: ResizeObserver | null = null;
+  let activeHostObserver: ResizeObserver | null = null;
   let pendingHost: HTMLElement | null = null;
+  let observedCanvas: HTMLCanvasElement | null = null;
   let latestState: Scene3DState | null = null;
   let latestScale = { grams: 0, elapsedS: 0 };
   let latestIntent: BarIntentFocus = "neutral";
   let activeMode: SharedStageMode = options.initialDisplayMode ?? "bar-welcome";
   let retryAttempt = 0;
+  let contextLost = false;
   let sleeping = false;
   let disposed = false;
 
   const makeStage = (stageOptions: Stage3DOptionsWithWebGL): BrewStage3D =>
     options.createStage ? options.createStage(stageOptions) : new BrewStage3D(stageOptions);
 
-  // BT-056: Strictly single-flight, non-overlapping WebGL2-first retries (max 2)
+  // BT-056 / Marathon Resilience: single-flight, non-overlapping WebGL2-first retries
   const MAX_INIT_RETRIES = 2;
-  const INIT_WATCHDOG_MS = 2500;
-  const RETRY_DELAYS_MS = [500, 1200] as const;
+  const INIT_WATCHDOG_MS = 4000;
+  const CONTEXT_RECOVERY_GRACE_MS = 1200;
+  const RETRY_DELAYS_MS = [450, 1100] as const;
   const pendingTimers = new Set<ReturnType<typeof setTimeout>>();
   const pendingRafs = new Set<number>();
+  let resizeDebounceHandle: ReturnType<typeof setTimeout> | null = null;
+  let contextRecoveryHandle: ReturnType<typeof setTimeout> | null = null;
 
   const clearScheduledChecks = (): void => {
     for (const handle of pendingTimers) {
       clearTimeout(handle);
     }
     pendingTimers.clear();
+    if (resizeDebounceHandle !== null) {
+      clearTimeout(resizeDebounceHandle);
+      resizeDebounceHandle = null;
+    }
+    if (contextRecoveryHandle !== null) {
+      clearTimeout(contextRecoveryHandle);
+      contextRecoveryHandle = null;
+    }
     if (typeof cancelAnimationFrame === "function") {
       for (const rafId of pendingRafs) {
         cancelAnimationFrame(rafId);
@@ -154,6 +168,11 @@ export function createStage3DBridge(options: Stage3DBridgeOptions = {}): Stage3D
   const stopDeferredObserver = (): void => {
     deferredObserver?.disconnect();
     deferredObserver = null;
+  };
+
+  const stopActiveHostObserver = (): void => {
+    activeHostObserver?.disconnect();
+    activeHostObserver = null;
   };
 
   const scheduleTimer = (fn: () => void, delayMs: number): void => {
@@ -174,30 +193,146 @@ export function createStage3DBridge(options: Stage3DBridgeOptions = {}): Stage3D
     pendingRafs.add(id);
   };
 
+  const isStageHealthy = (targetStage: BrewStage3D): boolean => {
+    if (contextLost) return false;
+    try {
+      const diag = targetStage.getDiagnostics();
+      return Boolean(diag && !diag.disposed && diag.initialized);
+    } catch {
+      return false;
+    }
+  };
+
+  const syncAwakeResize = (): void => {
+    if (disposed || sleeping || !stage || !pendingHost) return;
+    if (!isStageHealthy(stage)) return;
+    if (!hasUsableDimensions(pendingHost)) return;
+    stage.resizeToHost();
+  };
+
+  const scheduleDebouncedResize = (): void => {
+    if (disposed || sleeping || !stage) return;
+    if (resizeDebounceHandle !== null) {
+      clearTimeout(resizeDebounceHandle);
+    }
+    resizeDebounceHandle = setTimeout(() => {
+      resizeDebounceHandle = null;
+      scheduleRaf(() => {
+        syncAwakeResize();
+      });
+    }, 90);
+  };
+
   /**
-   * Post-attach/post-reparent layout confirmation: guarantees that once CSS flex/grid
-   * finishes painting after a cold load or `hidden -> visible` route switch (e.g.
-   * mobile 390x844 / 360x780 Front Door or direct `#/brew` reload), the renderer
-   * resizes to exact painted bounds and draws a fresh frame.
+   * Post-attach/post-reparent layout confirmation across marathon route hops & breakpoint
+   * switches (360x780 / 390x844 / 844x390 / 1280x800): guarantees the single persistent
+   * WebGL2 canvas matches painted CSS bounds after flex/grid media queries settle.
    */
   const schedulePostAttachResize = (): void => {
     scheduleRaf(() => {
-      stage?.resizeToHost();
+      syncAwakeResize();
     });
     scheduleTimer(() => {
-      stage?.resizeToHost();
-    }, 150);
+      syncAwakeResize();
+    }, 120);
+    scheduleTimer(() => {
+      syncAwakeResize();
+    }, 320);
   };
+
+  const startActiveHostObserver = (host: HTMLElement): void => {
+    stopActiveHostObserver();
+    if (disposed || sleeping || typeof ResizeObserver === "undefined") return;
+    activeHostObserver = new ResizeObserver(() => {
+      scheduleDebouncedResize();
+    });
+    activeHostObserver.observe(host);
+  };
+
+  const onCanvasContextLost = (event: Event): void => {
+    // MDN/PixiJS WebGL spec: preventDefault() signals the browser to attempt automatic restoration
+    if (typeof event.preventDefault === "function") {
+      event.preventDefault();
+    }
+    contextLost = true;
+    if (pendingHost?.isConnected) {
+      pendingHost.dataset.stageStatus = "recovering";
+    }
+    if (contextRecoveryHandle !== null) {
+      clearTimeout(contextRecoveryHandle);
+    }
+    contextRecoveryHandle = setTimeout(() => {
+      contextRecoveryHandle = null;
+      if (disposed || sleeping || !contextLost) return;
+      // Context did not auto-restore within grace window — cleanly rebuild a fresh single stage
+      unbindCanvasContextListeners();
+      if (stage) {
+        try {
+          stage.dispose();
+        } catch {
+          // ignore broken context dispose errors
+        }
+        stage = null;
+      }
+      contextLost = false;
+      retryAttempt = 0;
+      if (pendingHost?.isConnected && hasUsableDimensions(pendingHost) && !attachInFlight) {
+        void attachNow(pendingHost, activeMode);
+      }
+    }, CONTEXT_RECOVERY_GRACE_MS);
+  };
+
+  const onCanvasContextRestored = (): void => {
+    contextLost = false;
+    if (contextRecoveryHandle !== null) {
+      clearTimeout(contextRecoveryHandle);
+      contextRecoveryHandle = null;
+    }
+    if (disposed || sleeping || !stage) return;
+    syncAwakeResize();
+    if (pendingHost?.isConnected) {
+      const diag = stage.getDiagnostics();
+      pendingHost.dataset.stageStatus = "ready";
+      pendingHost.dataset.stageBackend = diag.backend;
+      delete pendingHost.dataset.stageError;
+    }
+  };
+
+  const unbindCanvasContextListeners = (): void => {
+    if (!observedCanvas) return;
+    observedCanvas.removeEventListener("webglcontextlost", onCanvasContextLost);
+    observedCanvas.removeEventListener("webglcontextrestored", onCanvasContextRestored);
+    observedCanvas = null;
+  };
+
+  const bindCanvasContextListeners = (host: HTMLElement): void => {
+    const canvas = host.querySelector("canvas");
+    if (canvas === observedCanvas) return;
+    unbindCanvasContextListeners();
+    if (!canvas) return;
+    observedCanvas = canvas;
+    observedCanvas.addEventListener("webglcontextlost", onCanvasContextLost);
+    observedCanvas.addEventListener("webglcontextrestored", onCanvasContextRestored);
+  };
+
+  const onWindowResize = (): void => {
+    scheduleDebouncedResize();
+  };
+
+  if (typeof globalThis.window?.addEventListener === "function") {
+    globalThis.window.addEventListener("resize", onWindowResize);
+    globalThis.window.addEventListener("orientationchange", onWindowResize);
+  }
 
   const watchAndRetryAttach = (host: HTMLElement): void => {
     stopDeferredObserver();
     clearScheduledChecks();
 
     const tryAttach = (allowForceFallback: boolean): void => {
-      if (disposed || !pendingHost || attachInFlight) return;
+      if (disposed || sleeping || !pendingHost || attachInFlight) return;
       const target = pendingHost;
       const usable = hasUsableDimensions(target);
-      if (stage) {
+      if (stage && isStageHealthy(stage)) {
         if (usable) {
           stopDeferredObserver();
           void attachNow(target, activeMode);
@@ -220,7 +355,7 @@ export function createStage3DBridge(options: Stage3DBridgeOptions = {}): Stage3D
       }
     }
 
-    // Resilient cold-load & route-switch schedule: next paint frame + 60ms + 150ms (force fallback) + 320ms
+    // Resilient cold-load & route-switch schedule: next paint frame + 60ms + 150ms + 320ms
     scheduleRaf(() => tryAttach(false));
     scheduleTimer(() => tryAttach(false), 60);
     scheduleTimer(() => tryAttach(true), 150);
@@ -232,24 +367,50 @@ export function createStage3DBridge(options: Stage3DBridgeOptions = {}): Stage3D
     host: HTMLElement,
     mode: SharedStageMode,
     state: Scene3DState | null,
-  ): Promise<void> => {
-    host.querySelector("[data-stage-svg-fallback]")?.remove();
-    // Wake the single persistent WebGL2 context & reparent cleanly without recreating GPU resources (BT-066)
-    targetStage.setPaused(false);
-    targetStage.reparent(host);
-    targetStage.setDisplayMode(mode);
-    if (state) {
-      targetStage.updateState(state);
+  ): Promise<boolean> => {
+    if (!isStageHealthy(targetStage)) {
+      return false;
     }
-    targetStage.setScaleReadout(latestScale.grams, latestScale.elapsedS);
-    targetStage.setBarIntentFocus(latestIntent);
-    targetStage.resizeToHost();
-    schedulePostAttachResize();
+    try {
+      host.querySelector("[data-stage-svg-fallback]")?.remove();
+      // Wake the single persistent WebGL2 context & reparent cleanly without recreating GPU resources (BT-066)
+      targetStage.setPaused(false);
+      targetStage.reparent(host);
+      targetStage.setDisplayMode(mode);
+      if (state) {
+        targetStage.updateState(state);
+      }
+      targetStage.setScaleReadout(latestScale.grams, latestScale.elapsedS);
+      targetStage.setBarIntentFocus(latestIntent);
+      bindCanvasContextListeners(host);
+      startActiveHostObserver(host);
+      if (hasUsableDimensions(host)) {
+        targetStage.resizeToHost();
+      }
+      schedulePostAttachResize();
 
-    const diag = targetStage.getDiagnostics();
-    host.dataset.stageStatus = "ready";
-    host.dataset.stageBackend = diag.backend;
-    delete host.dataset.stageError;
+      const diag = targetStage.getDiagnostics();
+      host.dataset.stageStatus = "ready";
+      host.dataset.stageBackend = diag.backend;
+      delete host.dataset.stageError;
+      return true;
+    } catch {
+      return false;
+    }
+  };
+
+  const disposeUnhealthyStage = (): void => {
+    unbindCanvasContextListeners();
+    stopActiveHostObserver();
+    if (stage) {
+      try {
+        stage.dispose();
+      } catch {
+        // ignore errors disposing a dead stage
+      }
+      stage = null;
+    }
+    contextLost = false;
   };
 
   const attachNow = async (
@@ -259,8 +420,11 @@ export function createStage3DBridge(options: Stage3DBridgeOptions = {}): Stage3D
     if (disposed) return { ok: false, error: "Stage3DBridge already disposed" };
 
     if (stage) {
-      await reparentExistingStage(stage, host, mode, latestState);
-      return { ok: true };
+      const ok = await reparentExistingStage(stage, host, mode, latestState);
+      if (ok) return { ok: true };
+      // Self-heal marathon GPU reset / disposed stage instead of stranding on dead canvas or SVG fallback
+      disposeUnhealthyStage();
+      retryAttempt = 0;
     }
 
     if (attachInFlight) return attachInFlight;
@@ -295,6 +459,7 @@ export function createStage3DBridge(options: Stage3DBridgeOptions = {}): Stage3D
           return { ok: false, error: "Disposed during initialization" };
         }
         stage = nextStage;
+        contextLost = false;
         retryAttempt = 0;
         stopDeferredObserver();
         clearScheduledChecks();
@@ -312,7 +477,11 @@ export function createStage3DBridge(options: Stage3DBridgeOptions = {}): Stage3D
           } else {
             stage.setScaleReadout(latestScale.grams, latestScale.elapsedS);
             stage.setBarIntentFocus(latestIntent);
-            stage.resizeToHost();
+            bindCanvasContextListeners(host);
+            startActiveHostObserver(host);
+            if (hasUsableDimensions(host)) {
+              stage.resizeToHost();
+            }
             schedulePostAttachResize();
           }
         }
@@ -335,9 +504,15 @@ export function createStage3DBridge(options: Stage3DBridgeOptions = {}): Stage3D
         const activeHost = pendingHost ?? host;
         activeHost.dataset.stageError = message;
 
-        // BT-056: Single-flight non-overlapping retries (500ms / 1200ms); warm linen SVG fallback if all GPU init fails
-        if (!disposed && !sleeping && !isUnitTestMode() && retryAttempt < MAX_INIT_RETRIES && activeHost.isConnected) {
-          const delayMs = RETRY_DELAYS_MS[retryAttempt] ?? 1200;
+        // BT-056: Single-flight non-overlapping retries; warm studio SVG fallback if GPU init fails
+        if (
+          !disposed &&
+          !sleeping &&
+          !isUnitTestMode() &&
+          retryAttempt < MAX_INIT_RETRIES &&
+          activeHost.isConnected
+        ) {
+          const delayMs = RETRY_DELAYS_MS[retryAttempt] ?? 1100;
           retryAttempt += 1;
           activeHost.dataset.stageStatus = `retrying-${retryAttempt}`;
           scheduleTimer(() => {
@@ -377,9 +552,21 @@ export function createStage3DBridge(options: Stage3DBridgeOptions = {}): Stage3D
       if (mode) activeMode = mode;
       pendingHost = host;
 
+      // Fresh 3D route entry clears any stale fallback retry budget so transient marathon glitches self-heal
+      if (!stage && !attachInFlight) {
+        retryAttempt = 0;
+        host.querySelector("[data-stage-svg-fallback]")?.remove();
+      }
+
       if (stage) {
-        await reparentExistingStage(stage, host, activeMode, initialState);
-        return { ok: true };
+        if (!hasUsableDimensions(host)) {
+          watchAndRetryAttach(host);
+          return { ok: true };
+        }
+        const ok = await reparentExistingStage(stage, host, activeMode, initialState);
+        if (ok) return { ok: true };
+        disposeUnhealthyStage();
+        retryAttempt = 0;
       }
 
       if (!hasUsableDimensions(host)) {
@@ -393,6 +580,7 @@ export function createStage3DBridge(options: Stage3DBridgeOptions = {}): Stage3D
       if (disposed) return;
       sleeping = true;
       stopDeferredObserver();
+      stopActiveHostObserver();
       clearScheduledChecks();
       // BT-066: Pause rendering on non-3D routes WITHOUT destroying the single persistent WebGL2 context!
       stage?.setPaused?.(true);
@@ -422,7 +610,7 @@ export function createStage3DBridge(options: Stage3DBridgeOptions = {}): Stage3D
       stage.setCameraPreset(preset as Parameters<BrewStage3D["setCameraPreset"]>[0]);
     },
     resizeToHost(): void {
-      stage?.resizeToHost();
+      syncAwakeResize();
     },
     resetCamera(): void {
       stage?.resetCamera();
@@ -432,7 +620,13 @@ export function createStage3DBridge(options: Stage3DBridgeOptions = {}): Stage3D
     },
     dispose(): void {
       disposed = true;
+      if (typeof globalThis.window?.removeEventListener === "function") {
+        globalThis.window.removeEventListener("resize", onWindowResize);
+        globalThis.window.removeEventListener("orientationchange", onWindowResize);
+      }
+      unbindCanvasContextListeners();
       stopDeferredObserver();
+      stopActiveHostObserver();
       clearScheduledChecks();
       // BT-056: Delegate GPU/WebGL context disposal strictly to BrewStage3D.dispose();
       // never call getContext("webgl2") on a destroyed canvas during pagehide!

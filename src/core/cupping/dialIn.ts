@@ -160,11 +160,24 @@ export function diagnoseBrew(
   const method = getBrewMethod(methodId);
   const isEspresso = methodId === 'espresso';
   const isCold = methodId === 'cold';
+  const isMoka = methodId === 'moka';
+  const isTurkish = methodId === 'turkish';
   const isImmersion = method.extractionPhysics === 'immersion';
   const isPulse = techniqueId === 'pulse';
+  const usesPaperFilter =
+    method.filterMedium === 'paper_fast' ||
+    method.filterMedium === 'paper_cone' ||
+    method.filterMedium === 'paper_flat' ||
+    method.filterMedium === 'paper_thick';
+
+  // Proportional beverage-yield ratio scaling so Phin (1:6.5) & Moka (1:8.5) never jump by full V60 (±1.2) deltas!
+  const ratioScale = isEspresso
+    ? 1.0
+    : Math.min(1.0, Math.max(0.35, (method.defaultRatio - method.retentionRatio) / 14.0));
+  const scaleRatio = (d: number): number => Number((d * ratioScale).toFixed(2));
 
   // Scale grind step size to the brewer's natural micron window
-  const baseGrindStep = isEspresso ? 18 : methodId === 'turkish' ? 15 : isCold ? 90 : 45;
+  const baseGrindStep = isEspresso ? 18 : isTurkish ? 15 : isCold ? 90 : 45;
   const meta = DIAL_IN_SYMPTOM_META[symptom];
 
   switch (symptom) {
@@ -183,8 +196,8 @@ export function diagnoseBrew(
     case 'sour': {
       const grindDelta = -baseGrindStep;
       const tempDelta = isCold ? 0 : 3;
-      const ratioDelta = isEspresso ? 0.25 : 0.4;
-      const timeDelta = isImmersion ? 45 : 0;
+      const ratioDelta = isEspresso ? 0.25 : scaleRatio(0.4);
+      const timeDelta = isCold ? 7200 : isImmersion ? 45 : 0;
       const adjustments: DialInAdjustment[] = [
         {
           parameter: 'grind',
@@ -200,11 +213,11 @@ export function diagnoseBrew(
               {
                 parameter: 'time' as const,
                 direction: 'longer' as const,
-                magnitudeLabel: '+2 hours steep',
+                magnitudeLabel: '+2 hours steep (or counter ~68°F vs fridge)',
                 deltaTimeS: 7200,
                 priority: 2 as const,
-                why: 'Longer immersion diffuses sweet aromatics to balance sharp acids in cold water.',
-                evidenceTier: 'physics_model' as const,
+                why: 'Per Fuller & Rao (2017), longer or slightly warmer ambient immersion diffuses sweet aromatics to balance sharp acids.',
+                evidenceTier: 'peer_reviewed' as const,
               },
             ]
           : [
@@ -221,7 +234,9 @@ export function diagnoseBrew(
         {
           parameter: 'ratio',
           direction: 'weaker',
-          magnitudeLabel: isEspresso ? '+0.25 longer yield' : '+0.4 more water per g',
+          magnitudeLabel: isEspresso
+            ? '+0.25 longer yield'
+            : `+${ratioDelta} more water per g`,
           deltaRatio: ratioDelta,
           priority: 3,
           why: 'Per UC Davis sensory data (Batali et al. 2020), slightly lower TDS softens perceived sourness while pushing EY higher.',
@@ -231,16 +246,18 @@ export function diagnoseBrew(
       return {
         symptom,
         symptomLabel: meta.label,
-        plainSummary: isPulse
-          ? 'Under-extracted cup. Shift your 4:6 first 40% toward the Sweet split and grind slightly finer.'
-          : 'Under-extracted cup. Grind finer and bump water temperature slightly to unlock sweetness.',
+        plainSummary: isCold
+          ? 'Under-extracted cold brew. Extend steep +2 hours (or steep on a cool counter instead of the fridge) and grind slightly finer.'
+          : isPulse
+            ? 'Under-extracted cup. Shift your 4:6 first 40% toward the Sweet split and grind slightly finer.'
+            : 'Under-extracted cup. Grind finer and bump water temperature slightly to unlock sweetness.',
         likelyCause: 'Fast-dissolving bright organic acids extracted, but slower sweet compounds were left behind in the grounds.',
         adjustments,
         nextBrewDeltas: {
           grindDeltaUm: grindDelta,
           tempDeltaF: tempDelta,
           ratioDelta,
-          timeDeltaS: isCold ? 7200 : timeDelta,
+          timeDeltaS: timeDelta,
         },
         pulseRecommendation: isPulse ? { balance: 'sweet' } : undefined,
         evidenceTier: 'peer_reviewed',
@@ -251,7 +268,8 @@ export function diagnoseBrew(
     case 'bitter': {
       const grindDelta = baseGrindStep;
       const tempDelta = isCold ? 0 : -4;
-      const ratioDelta = isEspresso ? -0.2 : -0.3;
+      const ratioDelta = isEspresso ? -0.2 : scaleRatio(-0.3);
+      const timeDelta = isCold ? -7200 : isImmersion ? -45 : 0;
       const adjustments: DialInAdjustment[] = [
         {
           parameter: 'grind',
@@ -262,35 +280,73 @@ export function diagnoseBrew(
           why: 'Coarser grounds slow late-stage extraction of bitter chlorogenic acid lactones and reduce choking fines.',
           evidenceTier: 'peer_reviewed',
         },
-        {
-          parameter: 'temp',
-          direction: 'cooler',
-          magnitudeLabel: `${tempDelta}°F cooler`,
-          deltaTempF: tempDelta,
-          priority: 2,
-          why: 'Slightly cooler slurry temperature curbs harsh bitter extraction on medium/dark or highly soluble beans.',
-          evidenceTier: 'peer_reviewed',
-        },
+        ...(isCold
+          ? [
+              {
+                parameter: 'time' as const,
+                direction: 'shorter' as const,
+                magnitudeLabel: '-2 hours shorter steep',
+                deltaTimeS: -7200,
+                priority: 2 as const,
+                why: 'Shortening cold steep (e.g. 12–13h on dark/porous beans) prevents late woody, astringent phenolics from accumulating.',
+                evidenceTier: 'peer_reviewed' as const,
+              },
+            ]
+          : isMoka
+            ? [
+                {
+                  parameter: 'temp' as const,
+                  direction: 'cooler' as const,
+                  magnitudeLabel: `Cut heat before sputtering & preheat boiler (${tempDelta}°F)`,
+                  deltaTempF: tempDelta,
+                  priority: 2 as const,
+                  why: 'Per Navarini et al. (2009), superheated steam sputtering blasts harsh bitters through the depleted puck; cut flame early & chill base under cold tap.',
+                  evidenceTier: 'peer_reviewed' as const,
+                },
+              ]
+            : [
+                {
+                  parameter: 'temp' as const,
+                  direction: 'cooler' as const,
+                  magnitudeLabel: `${tempDelta}°F cooler`,
+                  deltaTempF: tempDelta,
+                  priority: 2 as const,
+                  why: 'Slightly cooler slurry temperature curbs harsh bitter extraction on medium/dark or highly soluble beans.',
+                  evidenceTier: 'peer_reviewed' as const,
+                },
+              ]),
         {
           parameter: 'agitation',
           direction: 'gentler',
-          magnitudeLabel: 'Pour closer & gentler',
+          magnitudeLabel: isTurkish
+            ? 'Pull before boiling & avoid re-stirring'
+            : isCold
+              ? 'Filter cleanly through wet paper'
+              : 'Pour closer & gentler',
           priority: 3,
-          why: 'Reducing turbulence limits fines migration and late dry bitterness.',
+          why: isTurkish
+            ? 'Boiling ruptures the köpük foam emulsion and scours bitter dust into suspension.'
+            : 'Reducing turbulence limits fines migration and late dry bitterness.',
           evidenceTier: 'physics_model',
         },
       ];
       return {
         symptom,
         symptomLabel: meta.label,
-        plainSummary: 'Over-extracted or overly intense bitterness. Coarsen grind and drop water temperature a few degrees.',
-        likelyCause: 'Excessive extraction of late bitter compounds (or high-temp scouring of dark/porous beans).',
+        plainSummary: isCold
+          ? 'Over-extracted cold brew. Shorten your steep by 2 hours and coarsen the grind to leave woody bitterness behind.'
+          : isMoka
+            ? 'Over-extracted Moka pot. Pull off heat BEFORE steam sputtering, chill the base under cold water, and grind coarser.'
+            : 'Over-extracted or overly intense bitterness. Coarsen grind and drop water temperature a few degrees.',
+        likelyCause: isMoka
+          ? 'Stove-baking dry grounds or letting superheated steam sputter through the depleted puck (Navarini et al. 2009).'
+          : 'Excessive extraction of late bitter compounds (or high-temp scouring of dark/porous beans).',
         adjustments,
         nextBrewDeltas: {
           grindDeltaUm: grindDelta,
           tempDeltaF: tempDelta,
           ratioDelta,
-          timeDeltaS: isImmersion ? -45 : 0,
+          timeDeltaS: timeDelta,
         },
         pulseRecommendation: isPulse ? { balance: 'bright', strength: 'light' } : undefined,
         evidenceTier: 'peer_reviewed',
@@ -301,10 +357,15 @@ export function diagnoseBrew(
     case 'astringent': {
       const grindDelta = Math.round(baseGrindStep * 1.25);
       const tempDelta = isCold ? 0 : -3;
+      const timeDelta = isCold ? -5400 : 0;
       return {
         symptom,
         symptomLabel: meta.label,
-        plainSummary: 'Mouth-drying astringency comes from local over-extraction (channeling) or over-agitated fines. Coarsen grind and pour gently.',
+        plainSummary: isCold
+          ? 'Dry, papery-astringent cold brew comes from over-steeping or suspended micro-fines. Coarsen grind, cut steep 1.5 hours, and finish through wet paper.'
+          : isEspresso
+            ? 'Dry espresso astringency signals localized puck channeling (Rao/Gagné). Coarsen slightly, break clumps with WDT, and lengthen pre-infusion.'
+            : 'Mouth-drying astringency comes from local over-extraction (channeling) or over-agitated fines. Coarsen grind and pour gently.',
         likelyCause: 'Tannic/phenolic compounds extracted from localized channels or fines trapped against the filter wall.',
         adjustments: [
           {
@@ -319,26 +380,44 @@ export function diagnoseBrew(
           {
             parameter: 'agitation',
             direction: 'gentler',
-            magnitudeLabel: 'Zero harsh stirring / low pour height',
+            magnitudeLabel: isEspresso
+              ? 'Thorough WDT + 6–8s gentle pre-infusion'
+              : 'Zero harsh stirring / low pour height (~2 cm)',
             priority: 2,
-            why: 'Aggressive swirling drives fines into the paper pores and intensifies dry puckering.',
+            why: isEspresso
+              ? 'Uniform density prevents high-velocity channel jets that tear out dry polyphenols.'
+              : 'Aggressive swirling drives fines into the paper pores and intensifies dry puckering.',
             evidenceTier: 'physics_model',
           },
-          {
-            parameter: 'temp',
-            direction: 'cooler',
-            magnitudeLabel: `${tempDelta}°F cooler`,
-            deltaTempF: tempDelta,
-            priority: 3,
-            why: 'Lower slurry temperature reduces phenolic astringency extraction.',
-            evidenceTier: 'peer_reviewed',
-          },
+          ...(isCold
+            ? [
+                {
+                  parameter: 'time' as const,
+                  direction: 'shorter' as const,
+                  magnitudeLabel: '-1.5 hours shorter steep',
+                  deltaTimeS: -5400,
+                  priority: 3 as const,
+                  why: 'Limits late-stage dry phenolic extraction in cold immersion.',
+                  evidenceTier: 'physics_model' as const,
+                },
+              ]
+            : [
+                {
+                  parameter: 'temp' as const,
+                  direction: 'cooler' as const,
+                  magnitudeLabel: `${tempDelta}°F cooler`,
+                  deltaTempF: tempDelta,
+                  priority: 3 as const,
+                  why: 'Lower slurry temperature reduces phenolic astringency extraction.',
+                  evidenceTier: 'peer_reviewed' as const,
+                },
+              ]),
         ],
         nextBrewDeltas: {
           grindDeltaUm: grindDelta,
           tempDeltaF: tempDelta,
           ratioDelta: 0,
-          timeDeltaS: 0,
+          timeDeltaS: timeDelta,
         },
         evidenceTier: 'physics_model',
         canLockAsGold: false,
@@ -346,8 +425,9 @@ export function diagnoseBrew(
     }
 
     case 'thin': {
-      const ratioDelta = isEspresso ? -0.3 : -1.0;
+      const ratioDelta = isEspresso ? -0.3 : scaleRatio(-1.0);
       const grindDelta = -Math.round(baseGrindStep * 0.5);
+      const timeDelta = isCold ? 5400 : 0;
       return {
         symptom,
         symptomLabel: meta.label,
@@ -357,7 +437,7 @@ export function diagnoseBrew(
           {
             parameter: 'ratio',
             direction: 'stronger',
-            magnitudeLabel: `Tighten ratio by ${Math.abs(ratioDelta).toFixed(1)}`,
+            magnitudeLabel: `Tighten ratio by ${Math.abs(ratioDelta).toFixed(2)}`,
             deltaRatio: ratioDelta,
             priority: 1,
             why: 'Raises beverage TDS directly into the rich, syrupy sweet spot without pushing into bitter over-extraction.',
@@ -377,7 +457,7 @@ export function diagnoseBrew(
           grindDeltaUm: grindDelta,
           tempDeltaF: 0,
           ratioDelta,
-          timeDeltaS: 0,
+          timeDeltaS: timeDelta,
         },
         pulseRecommendation: isPulse ? { strength: 'strong' } : undefined,
         evidenceTier: 'peer_reviewed',
@@ -386,7 +466,7 @@ export function diagnoseBrew(
     }
 
     case 'strong': {
-      const ratioDelta = isEspresso ? 0.35 : 1.2;
+      const ratioDelta = isEspresso ? 0.35 : scaleRatio(1.2);
       return {
         symptom,
         symptomLabel: meta.label,
@@ -396,7 +476,7 @@ export function diagnoseBrew(
           {
             parameter: 'ratio',
             direction: 'weaker',
-            magnitudeLabel: `Lengthen ratio by +${ratioDelta.toFixed(1)}`,
+            magnitudeLabel: `Lengthen ratio by +${ratioDelta.toFixed(2)}`,
             deltaRatio: ratioDelta,
             priority: 1,
             why: 'Directly lowers TDS into a cleaner, more transparent strength band (Batali et al., UC Davis).',
@@ -427,7 +507,8 @@ export function diagnoseBrew(
     case 'hollow': {
       const grindDelta = -Math.round(baseGrindStep * 0.8);
       const tempDelta = isCold ? 0 : 2;
-      const ratioDelta = isEspresso ? -0.15 : -0.5;
+      const ratioDelta = isEspresso ? -0.15 : scaleRatio(-0.5);
+      const timeDelta = isCold ? 5400 : 0;
       return {
         symptom,
         symptomLabel: meta.label,
@@ -446,27 +527,41 @@ export function diagnoseBrew(
           {
             parameter: 'ratio',
             direction: 'stronger',
-            magnitudeLabel: `Tighten ratio by ${Math.abs(ratioDelta).toFixed(1)}`,
+            magnitudeLabel: `Tighten ratio by ${Math.abs(ratioDelta).toFixed(2)}`,
             deltaRatio: ratioDelta,
             priority: 2,
             why: 'Builds mid-palate density and caramel sweetness.',
             evidenceTier: 'peer_reviewed',
           },
-          {
-            parameter: 'temp',
-            direction: 'hotter',
-            magnitudeLabel: `+${tempDelta}°F hotter`,
-            deltaTempF: tempDelta,
-            priority: 3,
-            why: 'Helps denser light roasts finish extracting sweet compounds.',
-            evidenceTier: 'physics_model',
-          },
+          ...(isCold
+            ? [
+                {
+                  parameter: 'time' as const,
+                  direction: 'longer' as const,
+                  magnitudeLabel: '+1.5 hours steep',
+                  deltaTimeS: 5400,
+                  priority: 3 as const,
+                  why: 'Gives dense grounds extra cold-diffusion time to fill out mid-palate sweetness.',
+                  evidenceTier: 'physics_model' as const,
+                },
+              ]
+            : [
+                {
+                  parameter: 'temp' as const,
+                  direction: 'hotter' as const,
+                  magnitudeLabel: `+${tempDelta}°F hotter`,
+                  deltaTempF: tempDelta,
+                  priority: 3 as const,
+                  why: 'Helps denser light roasts finish extracting sweet compounds.',
+                  evidenceTier: 'physics_model' as const,
+                },
+              ]),
         ],
         nextBrewDeltas: {
           grindDeltaUm: grindDelta,
           tempDeltaF: tempDelta,
           ratioDelta,
-          timeDeltaS: 0,
+          timeDeltaS: timeDelta,
         },
         pulseRecommendation: isPulse ? { balance: 'sweet', strength: 'medium' } : undefined,
         evidenceTier: 'peer_reviewed',
@@ -477,21 +572,38 @@ export function diagnoseBrew(
     case 'muted': {
       const grindDelta = -Math.round(baseGrindStep * 0.7);
       const tempDelta = isCold ? 0 : 3;
+      const timeDelta = isCold ? 5400 : 0;
       return {
         symptom,
         symptomLabel: meta.label,
-        plainSummary: 'Flavors feel muffled. Raise brew temperature, grind slightly finer, and double-check water hardness (high alkalinity buffers acidity).',
+        plainSummary: isCold
+          ? 'Flavors feel muffled. Grind slightly finer, steep +1.5h longer (or try Flash Iced to preserve volatile aromatics), and check water alkalinity (<50 ppm KH).'
+          : 'Flavors feel muffled. Raise brew temperature, grind slightly finer, and double-check water alkalinity (high KH buffers bright acidity).',
         likelyCause: 'Either under-extracted aromatics, high-alkalinity tap water neutralizing bright acids, or overly cool slurry temperature.',
         adjustments: [
-          {
-            parameter: 'temp',
-            direction: 'hotter',
-            magnitudeLabel: `+${tempDelta}°F hotter`,
-            deltaTempF: tempDelta,
-            priority: 1,
-            why: 'Boosts volatile aromatic extraction and restores crisp fruit/floral separation.',
-            evidenceTier: 'peer_reviewed',
-          },
+          ...(isCold
+            ? [
+                {
+                  parameter: 'time' as const,
+                  direction: 'longer' as const,
+                  magnitudeLabel: '+1.5 hours steep (or try Flash Iced)',
+                  deltaTimeS: 5400,
+                  priority: 1 as const,
+                  why: 'Cold water suppresses volatile aromatics; longer steeping builds clarity, or Flash Iced captures hot aromatics over ice.',
+                  evidenceTier: 'peer_reviewed' as const,
+                },
+              ]
+            : [
+                {
+                  parameter: 'temp' as const,
+                  direction: 'hotter' as const,
+                  magnitudeLabel: `+${tempDelta}°F hotter`,
+                  deltaTempF: tempDelta,
+                  priority: 1 as const,
+                  why: 'Boosts volatile aromatic extraction and restores crisp fruit/floral separation.',
+                  evidenceTier: 'peer_reviewed' as const,
+                },
+              ]),
           {
             parameter: 'grind',
             direction: 'finer',
@@ -514,7 +626,7 @@ export function diagnoseBrew(
           grindDeltaUm: grindDelta,
           tempDeltaF: tempDelta,
           ratioDelta: 0,
-          timeDeltaS: 0,
+          timeDeltaS: timeDelta,
         },
         evidenceTier: 'peer_reviewed',
         canLockAsGold: false,
@@ -523,12 +635,18 @@ export function diagnoseBrew(
 
     case 'muddy': {
       const grindDelta = Math.round(baseGrindStep * 1.1);
+      const isPress = methodId === 'press';
+      const isAero = methodId === 'aeropress';
       return {
         symptom,
         symptomLabel: meta.label,
-        plainSummary: isImmersion
-          ? 'Too many suspended fines in the cup. Coarsen grind, let grounds settle 3+ minutes after crust break, and pour slowly.'
-          : 'Excess fines are blurring clarity. Coarsen grind slightly and avoid heavy stirring.',
+        plainSummary: isPress
+          ? 'Suspended French Press silt is blurring flavors. Coarsen grind, break & skim crust, settle 5 full minutes, and rest mesh at surface (never slam plunger!).'
+          : isAero
+            ? 'Silt forced past the AeroPress micro-filter. Coarsen slightly, press gently, and stop BEFORE the air hiss (or use 2 paper filters).'
+            : isCold
+              ? 'Suspended cold-brew micro-fines are clouding the cup. Coarsen grind and double-strain through a pre-wetted paper filter.'
+              : 'Excess fines are blurring clarity. Coarsen grind slightly and avoid heavy stirring.',
         likelyCause: 'Suspended insoluble micro-fines (<100 µm) clouding texture and muting clean flavor separation.',
         adjustments: [
           {
@@ -543,9 +661,13 @@ export function diagnoseBrew(
           {
             parameter: 'agitation',
             direction: 'gentler',
-            magnitudeLabel: isImmersion
-              ? 'Break crust gently & settle 3 min before pouring'
-              : 'Gentle center pour, minimal swirling',
+            magnitudeLabel: isPress
+              ? 'Skim foam, settle 5 min & pour without plunging (Hoffmann)'
+              : isAero
+                ? 'Stop press before the air hiss (or double paper filter)'
+                : isCold
+                  ? 'Double-filter through a pre-wetted paper filter'
+                  : 'Gentle low-height center pour, minimal swirling',
             priority: 2,
             why: 'Letting fines settle (or keeping them undisturbed on the bed surface) dramatically improves cup clarity.',
             evidenceTier: 'craft_convention',
@@ -555,7 +677,7 @@ export function diagnoseBrew(
           grindDeltaUm: grindDelta,
           tempDeltaF: 0,
           ratioDelta: 0,
-          timeDeltaS: isImmersion ? 60 : 0,
+          timeDeltaS: isPress ? 180 : isImmersion && !isCold ? 60 : 0,
         },
         evidenceTier: 'physics_model',
         canLockAsGold: false,
@@ -565,22 +687,45 @@ export function diagnoseBrew(
     case 'burnt': {
       const tempDelta = isCold ? 0 : -7;
       const grindDelta = Math.round(baseGrindStep * 1.1);
-      const ratioDelta = isEspresso ? -0.25 : -0.6;
+      const ratioDelta = isEspresso ? -0.25 : scaleRatio(-0.6);
+      const timeDelta = isCold ? -10800 : isImmersion ? -60 : 0;
       return {
         symptom,
         symptomLabel: meta.label,
-        plainSummary: 'Roasty, charred flavors are over-extracting. Drop water temperature sharply (-7°F), coarsen grind, and keep the brew shorter.',
-        likelyCause: 'Dark or heavily developed beans are very porous; hot water rapidly pulls smoky pyrolysis compounds.',
+        plainSummary: isCold
+          ? 'Roasty, charred notes are over-extracting in cold immersion. Cut steep time by 3 hours (aim 11–12h) and coarsen grind.'
+          : isMoka
+            ? 'Scorched Moka extraction! Preheat boiler water (~160°F) so grounds never bake on the stove, use low flame, and quench the base in cold water BEFORE sputtering.'
+            : 'Roasty, charred flavors are over-extracting. Drop water temperature sharply (-7°F), coarsen grind, and keep the brew shorter.',
+        likelyCause: isMoka
+          ? 'Cold-start stove baking plus superheated steam blow-through at the tail end of the Moka cycle (Navarini et al. 2009).'
+          : 'Dark or heavily developed beans are very porous; hot water rapidly pulls smoky pyrolysis compounds.',
         adjustments: [
-          {
-            parameter: 'temp',
-            direction: 'cooler',
-            magnitudeLabel: `${tempDelta}°F cooler`,
-            deltaTempF: tempDelta,
-            priority: 1,
-            why: 'Cooler water (188–194°F) dramatically suppresses burnt, ashy aromatics while preserving sweet chocolate body.',
-            evidenceTier: 'peer_reviewed',
-          },
+          ...(isCold
+            ? [
+                {
+                  parameter: 'time' as const,
+                  direction: 'shorter' as const,
+                  magnitudeLabel: '-3 hours shorter steep (11–12h)',
+                  deltaTimeS: -10800,
+                  priority: 1 as const,
+                  why: 'Porous dark roasts reach sweet equilibrium rapidly in cold water; extra hours pull smoky ashy bitterness.',
+                  evidenceTier: 'peer_reviewed' as const,
+                },
+              ]
+            : [
+                {
+                  parameter: 'temp' as const,
+                  direction: 'cooler' as const,
+                  magnitudeLabel: isMoka
+                    ? `Preheat boiler ~160°F & quench before sputter (${tempDelta}°F)`
+                    : `${tempDelta}°F cooler`,
+                  deltaTempF: tempDelta,
+                  priority: 1 as const,
+                  why: 'Cooler extraction temperatures dramatically suppress burnt, ashy aromatics while preserving sweet chocolate body.',
+                  evidenceTier: 'peer_reviewed' as const,
+                },
+              ]),
           {
             parameter: 'grind',
             direction: 'coarser',
@@ -593,7 +738,7 @@ export function diagnoseBrew(
           {
             parameter: 'ratio',
             direction: 'stronger',
-            magnitudeLabel: `Shorten ratio by ${Math.abs(ratioDelta).toFixed(1)}`,
+            magnitudeLabel: `Shorten ratio by ${Math.abs(ratioDelta).toFixed(2)}`,
             deltaRatio: ratioDelta,
             priority: 3,
             why: 'Using less total water per gram of dark roast prevents over-washing the late bitter tail.',
@@ -604,7 +749,7 @@ export function diagnoseBrew(
           grindDeltaUm: grindDelta,
           tempDeltaF: tempDelta,
           ratioDelta,
-          timeDeltaS: isImmersion ? -60 : 0,
+          timeDeltaS: timeDelta,
         },
         evidenceTier: 'peer_reviewed',
         canLockAsGold: false,
@@ -616,7 +761,9 @@ export function diagnoseBrew(
       return {
         symptom,
         symptomLabel: meta.label,
-        plainSummary: 'Classic channeling: water blasted fast through one path (over-extracting bitter) while bypassing the rest (under-extracting sour). Coarsen grind and level the bed.',
+        plainSummary: isEspresso
+          ? 'Textbook espresso puck channeling (sour + bitter together): DO NOT grind finer! Coarsen slightly, break clumps thoroughly with WDT, and extend low-pressure pre-infusion.'
+          : 'Classic channeling: water blasted fast through one path (over-extracting bitter) while bypassing the rest (under-extracting sour). Coarsen grind and level the bed.',
         likelyCause: 'Non-uniform bed permeability (clumps, too-fine grind, or aggressive uneven pouring) splits extraction into simultaneous sour and bitter pockets.',
         adjustments: [
           {
@@ -625,24 +772,32 @@ export function diagnoseBrew(
             magnitudeLabel: `+${grindDelta} µm coarser`,
             deltaUm: grindDelta,
             priority: 1,
-            why: 'Cameron/Hendon (2020) & Gagné show slightly coarser, unclogged beds extract far more evenly than over-fine beds.',
+            why: 'Cameron/Hendon (2020, Matter) & Rao/Gagné prove slightly coarser, unclogged beds extract far more uniformly than over-fine beds that blow out channels.',
             evidenceTier: 'peer_reviewed',
           },
           {
             parameter: 'bloom',
             direction: 'more',
-            magnitudeLabel: 'Thorough wet bloom + gentle level swirl',
+            magnitudeLabel: isEspresso
+              ? 'Thorough WDT + level tamp + 6–10s pre-infusion'
+              : 'Thorough wet bloom + excavate dry pockets',
             priority: 2,
-            why: 'Eliminates dry pockets and trapped CO₂ channels before the main pours begin.',
+            why: isEspresso
+              ? 'Eliminating density gradients and pre-wetting the puck heals micro-fissures before 9-bar pressure hits.'
+              : 'Eliminates dry pockets and trapped CO₂ channels before the main pours begin.',
             evidenceTier: 'physics_model',
           },
           {
             parameter: 'agitation',
             direction: 'gentler',
-            magnitudeLabel: 'Steady spiral pour (avoid hitting paper walls)',
+            magnitudeLabel: isEspresso
+              ? 'Consider 6-bar pull or longer 1:2.5 ratio'
+              : 'Low spout height (~2 cm) & stay off paper walls',
             priority: 3,
-            why: 'Keeps bed flat so all grounds experience uniform water contact.',
-            evidenceTier: 'craft_convention',
+            why: isEspresso
+              ? 'Lower hydraulic pressure reduces mechanical channel blowout on dense light roasts.'
+              : 'Keeps bed flat so all grounds experience uniform water contact.',
+            evidenceTier: 'physics_model',
           },
         ],
         nextBrewDeltas: {
@@ -658,11 +813,26 @@ export function diagnoseBrew(
 
     case 'choked': {
       const grindDelta = Math.round(baseGrindStep * 1.6);
+      const isKalita = methodId === 'kalita';
+      const isChemex = methodId === 'chemex';
+      const isClever = methodId === 'clever';
       return {
         symptom,
         symptomLabel: meta.label,
-        plainSummary: 'Flow stalled from fine-particle clogging. Make a decisive coarser grind jump and reduce swirling.',
-        likelyCause: 'Migrated micro-fines sealed the paper filter pores or compacted the puck, collapsing Darcy permeability.',
+        plainSummary: isKalita
+          ? 'Kalita 3-hole stall! Wet paper sagged & fines sealed the 3 drain holes — coarsen decisively, pour shallower pulses (~1.5 cm head), and skip swirling.'
+          : isChemex
+            ? 'Chemex air-channel stall! Verify the thick 3-ply fold is aligned directly over the front glass spout (air vent) and coarsen decisively.'
+            : isClever
+              ? 'Clever paper clogged by fines! Pour HOT WATER FIRST then add coffee on top (Hoffmann water-first method) and coarsen grind.'
+              : isEspresso
+                ? 'Espresso puck locked up at 9 bar! Coarsen decisively and verify basket is not overdosed.'
+                : 'Flow stalled from fine-particle clogging. Make a decisive coarser grind jump and reduce swirling.',
+        likelyCause: isKalita
+          ? 'High water column (P = ρgh) compressed wet wave paper and migrated fines flat across the 3 restricted bottom drain holes.'
+          : isChemex
+            ? 'Smooth glass walls formed an airtight vacuum seal behind the 3-ply paper, or fines blinded the dense bonded filter.'
+            : 'Migrated micro-fines sealed the paper filter pores or compacted the puck, collapsing Darcy permeability.',
         adjustments: [
           {
             parameter: 'grind',
@@ -676,9 +846,21 @@ export function diagnoseBrew(
           {
             parameter: 'agitation',
             direction: 'gentler',
-            magnitudeLabel: 'Skip aggressive swirls & pour lower',
+            magnitudeLabel: isKalita
+              ? 'Shallow pulses (~1.5 cm head), low spout, ZERO swirling'
+              : isChemex
+                ? 'Align 3-ply fold over front pouring spout air vent'
+                : isClever
+                  ? 'Add hot water FIRST, then coffee grounds on top'
+                  : isEspresso
+                    ? 'Check dose headspace (2 mm) & WDT evenly'
+                    : 'Skip aggressive swirls & pour closer (~2 cm)',
             priority: 2,
-            why: 'Turbulence washes loose fines straight down onto the filter wall, especially on Ethiopian and Decaf beans.',
+            why: isKalita
+              ? 'Preventing wet paper sag & fines migration keeps all 3 Kalita exit holes draining smoothly.'
+              : isChemex
+                ? 'An unobstructed spout air channel lets displaced carafe air escape so gravity drawdown flows cleanly.'
+                : 'Turbulence washes loose fines straight down onto the filter wall, especially on Ethiopian and Decaf beans.',
             evidenceTier: 'physics_model',
           },
         ],
@@ -698,22 +880,30 @@ export function diagnoseBrew(
       return {
         symptom,
         symptomLabel: meta.label,
-        plainSummary: 'Super-fresh beans still hold heavy CO₂ gas that repels brew water. Extend bloom to 50–60s with 3× bloom water, or rest the bag 3–5 more days.',
+        plainSummary: isEspresso
+          ? 'Ultra-fresh beans (<7 days off roast) hold heavy CO₂ that causes runaway foamy channeling at 9 bar. Rest beans 7–14 days or extend pre-infusion to 8–12s.'
+          : 'Super-fresh beans still hold heavy CO₂ gas that repels brew water. Extend bloom to 50–60s with 3× bloom water, or rest the bag 3–5 more days.',
         likelyCause: 'Per Smrke et al. (2018), freshly roasted coffee releases trapped CO₂ bubbles that form insulating gas pockets around grounds.',
         adjustments: [
           {
             parameter: 'bloom',
             direction: 'longer',
-            magnitudeLabel: '3× coffee weight bloom for 55s',
-            deltaTimeS: 20,
+            magnitudeLabel: isEspresso
+              ? 'Extend low-pressure pre-infusion (8–12s)'
+              : '3× coffee weight bloom for 55s',
+            deltaTimeS: isEspresso ? 6 : 20,
             priority: 1,
-            why: 'Hot water accelerates CO₂ degassing so main pours wet the coffee evenly.',
+            why: isEspresso
+              ? 'Longer low-pressure wetting lets pressurized CO₂ vent before 9-bar flow tears channels in the puck.'
+              : 'Hot water accelerates CO₂ degassing so main pours wet the coffee evenly.',
             evidenceTier: 'peer_reviewed',
           },
           {
             parameter: 'beans',
             direction: 'rest',
-            magnitudeLabel: 'Rest 4–7 days post-roast (or pre-grind 10 min early)',
+            magnitudeLabel: isEspresso
+              ? 'Rest espresso beans 7–14 days post-roast'
+              : 'Rest 4–7 days post-roast (or pre-grind 10 min early)',
             priority: 2,
             why: 'Resting lets peak carbonic bite mellow and unlocks hidden fruit sweetness.',
             evidenceTier: 'peer_reviewed',
@@ -723,7 +913,7 @@ export function diagnoseBrew(
           grindDeltaUm: grindDelta,
           tempDeltaF: 0,
           ratioDelta: 0,
-          timeDeltaS: 20,
+          timeDeltaS: isEspresso ? 6 : 20,
         },
         evidenceTier: 'peer_reviewed',
         canLockAsGold: false,
@@ -734,44 +924,76 @@ export function diagnoseBrew(
       return {
         symptom,
         symptomLabel: meta.label,
-        plainSummary: 'Rinse your paper filter thoroughly with hot water (and dump the rinse water!) before dosing coffee.',
-        likelyCause: 'Unbleached/thick paper filters leach woody cellulose flavor unless flushed with 80–120g hot water; can also signal early bean staling.',
-        adjustments: [
-          {
-            parameter: 'water',
-            direction: 'more',
-            magnitudeLabel: 'Flush filter with 100g hot water & discard',
-            priority: 1,
-            why: 'Eliminates residual paper taste and preheats the brewer simultaneously.',
-            evidenceTier: 'craft_convention',
-          },
-          {
-            parameter: 'beans',
-            direction: 'check',
-            magnitudeLabel: 'Check roast date & airtight storage',
-            priority: 2,
-            why: 'Oxidized lipids in unsealed bags also taste like dry cardboard.',
-            evidenceTier: 'peer_reviewed',
-          },
-        ],
+        plainSummary: usesPaperFilter
+          ? methodId === 'chemex'
+            ? 'Flush the thick 3-ply Chemex bonded filter thoroughly with 150g+ hot water (and dump the rinse!) before dosing coffee.'
+            : 'Rinse your paper filter thoroughly with hot water (and dump the rinse water!) before dosing coffee.'
+          : `${method.name} uses no paper filter — papery/cardboard flavor here points to bean lipid oxidation (staling). Check roast date & airtight storage.`,
+        likelyCause: usesPaperFilter
+          ? 'Unbleached/thick paper filters leach woody cellulose flavor unless flushed with 80–150g hot water; can also signal early bean staling.'
+          : 'Oxidized coffee lipids (aldehydes like hexanal/trans-2-nonenal) create dry cardboard notes in aged or unsealed beans.',
+        adjustments: usesPaperFilter
+          ? [
+              {
+                parameter: 'water',
+                direction: 'more',
+                magnitudeLabel:
+                  methodId === 'chemex'
+                    ? 'Flush 3-ply filter with 150g boiling water & discard'
+                    : 'Flush filter with 100g hot water & discard',
+                priority: 1,
+                why: 'Eliminates residual paper cellulose taste and preheats the brewer simultaneously.',
+                evidenceTier: 'craft_convention',
+              },
+              {
+                parameter: 'beans',
+                direction: 'check',
+                magnitudeLabel: 'Check roast date & airtight storage',
+                priority: 2,
+                why: 'Oxidized lipids in unsealed bags also taste like dry cardboard.',
+                evidenceTier: 'peer_reviewed',
+              },
+            ]
+          : [
+              {
+                parameter: 'beans',
+                direction: 'check',
+                magnitudeLabel: 'Check roast date & airtight valve storage',
+                priority: 1,
+                why: 'With no paper filter present, cardboard aromatics come directly from oxidized bean lipids or pre-ground staleness.',
+                evidenceTier: 'peer_reviewed',
+              },
+              {
+                parameter: 'ratio',
+                direction: 'stronger',
+                magnitudeLabel: 'Tighten ratio slightly to boost remaining sweetness',
+                deltaRatio: isEspresso ? -0.15 : scaleRatio(-0.5),
+                priority: 2,
+                why: 'Fuller concentration helps mask flat oxidized top notes until a fresher bag is opened.',
+                evidenceTier: 'craft_convention',
+              },
+            ],
         nextBrewDeltas: { grindDeltaUm: 0, tempDeltaF: 0, ratioDelta: 0, timeDeltaS: 0 },
-        evidenceTier: 'craft_convention',
+        evidenceTier: usesPaperFilter ? 'craft_convention' : 'peer_reviewed',
         canLockAsGold: false,
       };
 
     case 'stale': {
       const grindDelta = -Math.round(baseGrindStep * 0.6);
-      const ratioDelta = isEspresso ? -0.2 : -0.8;
+      const ratioDelta = isEspresso ? -0.2 : scaleRatio(-0.8);
+      const tempDelta = isCold ? 0 : -3;
       return {
         symptom,
         symptomLabel: meta.label,
-        plainSummary: 'Volatile top-note aromatics have faded with bean age. Tighten ratio for fuller sweetness and drop temp slightly to avoid papery woody notes.',
+        plainSummary: isCold
+          ? 'Volatile top-note aromatics have faded with bean age. Tighten ratio for fuller chocolate sweetness and grind slightly finer.'
+          : 'Volatile top-note aromatics have faded with bean age. Tighten ratio for fuller sweetness and drop temp slightly to avoid papery woody notes.',
         likelyCause: 'Oxidation and aroma volatilization over time leave fewer delicate florals while accentuating flat woody notes.',
         adjustments: [
           {
             parameter: 'ratio',
             direction: 'stronger',
-            magnitudeLabel: `Tighten ratio by ${Math.abs(ratioDelta).toFixed(1)}`,
+            magnitudeLabel: `Tighten ratio by ${Math.abs(ratioDelta).toFixed(2)}`,
             deltaRatio: ratioDelta,
             priority: 1,
             why: 'Boosts remaining sweetness and caramel body in aged beans.',
@@ -786,19 +1008,23 @@ export function diagnoseBrew(
             why: 'Compensates for faster drawdown caused by zero remaining CO₂ resistance.',
             evidenceTier: 'physics_model',
           },
-          {
-            parameter: 'temp',
-            direction: 'cooler',
-            magnitudeLabel: '-3°F cooler',
-            deltaTempF: -3,
-            priority: 3,
-            why: 'Avoids amplifying woody/cardboard oxidized notes.',
-            evidenceTier: 'craft_convention',
-          },
+          ...(!isCold
+            ? [
+                {
+                  parameter: 'temp' as const,
+                  direction: 'cooler' as const,
+                  magnitudeLabel: `${tempDelta}°F cooler`,
+                  deltaTempF: tempDelta,
+                  priority: 3 as const,
+                  why: 'Avoids amplifying woody/cardboard oxidized notes.',
+                  evidenceTier: 'craft_convention' as const,
+                },
+              ]
+            : []),
         ],
         nextBrewDeltas: {
           grindDeltaUm: grindDelta,
-          tempDeltaF: isCold ? 0 : -3,
+          tempDeltaF: tempDelta,
           ratioDelta,
           timeDeltaS: 0,
         },

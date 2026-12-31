@@ -1,10 +1,10 @@
 /**
  * BeanTelligence — Screen 1: Calm 2-Door Zero-Scroll Front Door (`home`)
  *  - Zero coffee-list wall, zero creepy bean mascot, zero box clutter.
- *  - Seamless #F4F8F8 live 3D craft studio stage (`getHomeStageMount()`).
- *  - Asks one simple human question ("Where are you having coffee?") with just 2 doors:
- *      1. Make Coffee      (#0B7268 Jade      -> #/gear)
- *      2. At a Coffee Shop (#D94B22 Tangerine -> #/shop)
+ *  - Seamless #F9F7F3 (oklch(0.978 0.007 78)) live 3D studio stage (`getHomeStageMount()`).
+ *  - Clear Primary/Secondary visual hierarchy:
+ *      1. Make Coffee      (Terracotta Hero CTA #C24D2C -> #/gear)
+ *      2. At a Coffee Shop (Elevated White Card #FFFFFF + quiet Sage icon -> #/shop)
  *  - Hovering/focusing either door subtly cues the 3D scene (`onBarIntentFocus`).
  *  - One quiet footer line linking to Cup a recent brew + collection counts (or backup restore).
  */

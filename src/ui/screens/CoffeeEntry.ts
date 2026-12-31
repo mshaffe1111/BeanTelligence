@@ -1,8 +1,9 @@
 /**
  * BeanTelligence — Screen 2: Effortless Coffee Entry & Edit (`entry`)
- *  - Stoneware Sliding Track: AI Bag Lookup | Enter Manually
- *  - Raw AI prompt collapsed cleanly behind `Preview prompt`
- *  - Full Edit Coffee support (`startEditing(bag)` -> `onUpdateCoffee` — BT-023)
+ *  - Calm Apple HIG Segmented Track: AI Bag Lookup | Enter Manually
+ *  - Zero duplicate Bag Name/Roaster fields above AI prompt & zero rainbow step pills (BT-077, BT-079)
+ *  - ZERO native <select> and ZERO naked <input type="checkbox"> anywhere (BT-078):
+ *    custom tactile chip groups (Elevation Class, Species, Decaf) & ARIA role="switch" toggles
  *  - Strict inline validation blocking impossible elevation, weight, price, future date, or empty name (BT-034)
  *  - `Save & Pick Brewer` routes honestly to `#/gear` (BT-035)
  */
@@ -51,6 +52,32 @@ const PROCESS_OPTIONS: ReadonlyArray<{ id: ProcessMethod; label: string }> = [
   { id: 'carbonic', label: 'Carbonic' },
   { id: 'wet_hulled', label: 'Wet-Hulled' },
   { id: 'unknown', label: 'Not sure' },
+];
+
+const ELEVATION_CLASS_OPTIONS: ReadonlyArray<{ id: ElevationClass; label: string }> = [
+  { id: 'unknown', label: 'Not sure' },
+  { id: 'low', label: 'Low (<1200m)' },
+  { id: 'mid', label: 'Mid (1200–1600m)' },
+  { id: 'high', label: 'High (1600–2000m)' },
+  { id: 'very_high', label: 'Very High (2000m+)' },
+];
+
+const SPECIES_OPTIONS: ReadonlyArray<{ id: CoffeeSpecies; label: string }> = [
+  { id: 'arabica', label: 'Arabica' },
+  { id: 'robusta', label: 'Robusta' },
+  { id: 'blend', label: 'Blend' },
+  { id: 'liberica', label: 'Liberica' },
+  { id: 'excelsa', label: 'Excelsa' },
+  { id: 'unknown', label: 'Unknown' },
+];
+
+const DECAF_OPTIONS: ReadonlyArray<{ id: DecafProcess; label: string }> = [
+  { id: 'none', label: 'Regular' },
+  { id: 'ea_sugarcane', label: 'EA Sugarcane' },
+  { id: 'swiss_water', label: 'Swiss Water' },
+  { id: 'mountain_water', label: 'Mountain Water' },
+  { id: 'co2', label: 'CO2 Decaf' },
+  { id: 'unknown', label: 'Other Decaf' },
 ];
 
 interface EntryValidationResult {
@@ -138,6 +165,11 @@ export function createCoffeeEntryScreen(actions: UiActions): CoffeeEntryControll
   let promptPreviewOpen = false;
   let selectedRoast: RoastLevel = 'medium_light';
   let selectedProcess: ProcessMethod = 'washed';
+  let selectedElevClass: ElevationClass = 'unknown';
+  let selectedSpecies: CoffeeSpecies = 'arabica';
+  let selectedDecaf: DecafProcess = 'none';
+  let isBlend = false;
+  let isFrozen = false;
   let labDrawerOpen = false;
   let lastParseResult: AiCoffeeParseResult | null = null;
 
@@ -145,7 +177,7 @@ export function createCoffeeEntryScreen(actions: UiActions): CoffeeEntryControll
     <div class="bt-screen-head">
       <div class="bt-screen-head__copy">
         <h1 data-entry-heading="1">Add a Coffee</h1>
-        <p class="kp-hint" data-entry-sub="1">Look up a bag with any AI in 10 seconds, or type the essentials yourself.</p>
+        <p class="kp-hint" data-entry-sub="1">Look up a bag with any AI in 10 seconds, or enter the essentials yourself.</p>
       </div>
       <div class="bt-sliding-track" role="group" aria-label="Entry method" data-entry-mode-track="1">
         <button type="button" class="bt-sliding-track__opt" data-entry-tab="ai" aria-pressed="true">AI Bag Lookup</button>
@@ -157,32 +189,13 @@ export function createCoffeeEntryScreen(actions: UiActions): CoffeeEntryControll
       <div class="bt-ai-workshop__head">
         <img src="./art/beanjamin/wave.png" class="bt-bean-companion" data-entry-beanjamin="1" alt="Beanjamin" width="48" height="48" decoding="async" />
         <div style="min-width:0;flex:1;">
-          <div class="bt-row bt-row--between">
-            <h2>Magic AI Bag Scanner</h2>
-            <span class="kp-ticket kp-ticket--yuzu">ChatGPT · Claude · Gemini</span>
-          </div>
-          <p class="kp-hint" style="margin-top:2px;">Paste an AI reply or roaster page and I'll stamp your bag automatically.</p>
-        </div>
-      </div>
-      <div class="bt-ai-workshop__steps">
-        <span class="kp-ticket kp-ticket--matcha">1. Copy prompt</span>
-        <span class="kp-ticket kp-ticket--cobalt">2. Paste reply</span>
-        <span class="kp-ticket kp-ticket--cherry">3. Review &amp; save</span>
-      </div>
-
-      <div class="bt-form-grid">
-        <div class="kp-field">
-          <label class="kp-label" for="bt-ai-name">Bag Name (optional)</label>
-          <input id="bt-ai-name" class="kp-input" type="text" placeholder="e.g. Ethiopia YeYe or Gatta Honey" />
-        </div>
-        <div class="kp-field">
-          <label class="kp-label" for="bt-ai-roaster">Roaster (optional)</label>
-          <input id="bt-ai-roaster" class="kp-input" type="text" list="bt-known-roasters" placeholder="e.g. Metric, Sey, La Cabra" />
+          <h2>AI Bag Scanner</h2>
+          <p class="kp-hint" style="margin-top:2px;">Copy the prompt for ChatGPT, Claude, or Gemini — then paste the reply or any roaster page below.</p>
         </div>
       </div>
 
       <div class="bt-row">
-        <button type="button" class="bt-btn bt-btn--jade" data-ai-copy="1">
+        <button type="button" class="bt-btn bt-btn--clay" data-ai-copy="1">
           ${renderUiIcon('copy', { size: 18 })}
           <span>Copy Universal AI Prompt</span>
         </button>
@@ -204,7 +217,7 @@ export function createCoffeeEntryScreen(actions: UiActions): CoffeeEntryControll
       </div>
 
       <div class="bt-row">
-        <button type="button" class="bt-btn bt-btn--tangerine" data-ai-parse="1">
+        <button type="button" class="bt-btn bt-btn--terracotta" data-ai-parse="1">
           ${renderUiIcon('paste', { size: 18 })}
           <span>Auto-Fill Coffee Fields</span>
         </button>
@@ -219,10 +232,10 @@ export function createCoffeeEntryScreen(actions: UiActions): CoffeeEntryControll
         <div class="bt-bag-label-card__body">
           <div class="bt-bag-label-card__top">
             <span class="bt-bag-label-card__roaster" data-preview-roaster="1">ROASTER LABEL PREVIEW</span>
-            <span class="kp-ticket kp-ticket--yuzu bt-tnum" data-preview-spec-badge="1">Med-light</span>
+            <span class="kp-ticket bt-tnum" data-preview-spec-badge="1">Med-light</span>
           </div>
           <div class="bt-bag-label-card__name" data-preview-name="1">Your Next Specialty Coffee</div>
-          <div class="bt-bag-label-card__meta bt-tnum" data-preview-meta="1">Washed · Single Origin</div>
+          <div class="bt-bag-label-card__meta bt-tnum" data-preview-meta="1">Washed · Origin optional</div>
           <div class="bt-bag-label-card__notes" data-preview-notes="1"></div>
         </div>
       </div>
@@ -235,7 +248,7 @@ export function createCoffeeEntryScreen(actions: UiActions): CoffeeEntryControll
       <div class="bt-form-grid">
         <div class="kp-field">
           <label class="kp-label" for="bt-bag-name">Coffee Name *</label>
-          <input id="bt-bag-name" class="kp-input" type="text" required list="bt-known-coffees" placeholder="e.g. Sebastian Ramirez White Honey Geisha" />
+          <input id="bt-bag-name" class="kp-input" type="text" required list="bt-known-coffees" placeholder="e.g. Guji Hambela Washed" />
           <datalist id="bt-known-coffees" data-coffee-datalist="1"></datalist>
         </div>
         <div class="kp-field">
@@ -300,40 +313,8 @@ export function createCoffeeEntryScreen(actions: UiActions): CoffeeEntryControll
             <input id="bt-bag-elev-m" class="kp-input kp-tnum" type="number" min="100" max="3500" step="50" placeholder="e.g. 1950" />
           </div>
           <div class="kp-field">
-            <label class="kp-label" for="bt-bag-elev-class">Elevation Class</label>
-            <select id="bt-bag-elev-class" class="kp-select">
-              <option value="unknown">Not sure</option>
-              <option value="low">Low (&lt; 1200 m)</option>
-              <option value="mid">Mid (1200–1600 m)</option>
-              <option value="high">High (1600–2000 m)</option>
-              <option value="very_high">Very High (2000+ m)</option>
-            </select>
-          </div>
-          <div class="kp-field">
             <label class="kp-label" for="bt-bag-varietal">Varietal / Cultivar</label>
-            <input id="bt-bag-varietal" class="kp-input" type="text" placeholder="e.g. Geisha, Pink Bourbon, SL28" />
-          </div>
-          <div class="kp-field">
-            <label class="kp-label" for="bt-bag-species">Species</label>
-            <select id="bt-bag-species" class="kp-select">
-              <option value="arabica">Arabica</option>
-              <option value="robusta">Robusta</option>
-              <option value="blend">Blend</option>
-              <option value="liberica">Liberica</option>
-              <option value="excelsa">Excelsa</option>
-              <option value="unknown">Unknown</option>
-            </select>
-          </div>
-          <div class="kp-field">
-            <label class="kp-label" for="bt-bag-decaf">Decaf Process</label>
-            <select id="bt-bag-decaf" class="kp-select">
-              <option value="none">Regular (Caffeinated)</option>
-              <option value="ea_sugarcane">EA Sugarcane Decaf</option>
-              <option value="swiss_water">Swiss Water Decaf</option>
-              <option value="mountain_water">Mountain Water Decaf</option>
-              <option value="co2">CO2 Decaf</option>
-              <option value="unknown">Decaf (Other)</option>
-            </select>
+            <input id="bt-bag-varietal" class="kp-input" type="text" placeholder="e.g. Geisha, Pink Bourbon" />
           </div>
           <div class="kp-field">
             <label class="kp-label" for="bt-bag-weight">Bag Weight (g)</label>
@@ -344,15 +325,53 @@ export function createCoffeeEntryScreen(actions: UiActions): CoffeeEntryControll
             <input id="bt-bag-price" class="kp-input kp-tnum" type="number" min="0" max="2000" step="0.01" placeholder="22.00" />
           </div>
         </div>
-        <div class="bt-row">
-          <label class="kp-ticket kp-ticket--btn" style="gap:8px;">
-            <input id="bt-bag-blend" type="checkbox" />
-            <span>Multi-Origin Blend</span>
-          </label>
-          <label class="kp-ticket kp-ticket--btn" style="gap:8px;">
-            <input id="bt-bag-frozen" type="checkbox" />
-            <span>Stored Frozen</span>
-          </label>
+
+        <div class="kp-field">
+          <span class="kp-label">Elevation Class</span>
+          <div class="kp-rocker kp-rocker--wrap" role="group" aria-label="Elevation class">
+            ${ELEVATION_CLASS_OPTIONS.map(
+              (opt) =>
+                `<button type="button" class="kp-rocker__key" data-entry-elev-class="${opt.id}" aria-pressed="${opt.id === selectedElevClass ? 'true' : 'false'}">${opt.label}</button>`,
+            ).join('')}
+          </div>
+        </div>
+
+        <div class="kp-field">
+          <span class="kp-label">Species</span>
+          <div class="kp-rocker kp-rocker--wrap" role="group" aria-label="Coffee species">
+            ${SPECIES_OPTIONS.map(
+              (opt) =>
+                `<button type="button" class="kp-rocker__key" data-entry-species="${opt.id}" aria-pressed="${opt.id === selectedSpecies ? 'true' : 'false'}">${opt.label}</button>`,
+            ).join('')}
+          </div>
+        </div>
+
+        <div class="kp-field">
+          <span class="kp-label">Decaf Process</span>
+          <div class="kp-rocker kp-rocker--wrap" role="group" aria-label="Decaf process">
+            ${DECAF_OPTIONS.map(
+              (opt) =>
+                `<button type="button" class="kp-rocker__key" data-entry-decaf="${opt.id}" aria-pressed="${opt.id === selectedDecaf ? 'true' : 'false'}">${opt.label}</button>`,
+            ).join('')}
+          </div>
+        </div>
+
+        <div class="bt-form-grid">
+          <button type="button" class="bt-switch-row" role="switch" aria-checked="false" data-entry-blend="1">
+            <span class="bt-switch-row__copy">
+              <span class="bt-switch-row__title">Multi-Origin Blend</span>
+              <span class="bt-switch-row__sub">Combines beans from multiple farms or origins</span>
+            </span>
+            <span class="bt-switch-track" aria-hidden="true"><span class="bt-switch-thumb"></span></span>
+          </button>
+
+          <button type="button" class="bt-switch-row" role="switch" aria-checked="false" data-entry-frozen="1">
+            <span class="bt-switch-row__copy">
+              <span class="bt-switch-row__title">Stored Frozen</span>
+              <span class="bt-switch-row__sub">Pauses CO2 degassing clock for freezer doses</span>
+            </span>
+            <span class="bt-switch-track" aria-hidden="true"><span class="bt-switch-thumb"></span></span>
+          </button>
         </div>
       </div>
 
@@ -379,8 +398,6 @@ export function createCoffeeEntryScreen(actions: UiActions): CoffeeEntryControll
 
   const aiPaneEl = root.querySelector('[data-entry-ai-pane]') as HTMLElement;
   const entryBeanjaminEl = root.querySelector('[data-entry-beanjamin]') as HTMLImageElement;
-  const aiNameEl = root.querySelector('#bt-ai-name') as HTMLInputElement;
-  const aiRoasterEl = root.querySelector('#bt-ai-roaster') as HTMLInputElement;
   const aiPromptWrap = root.querySelector('[data-ai-prompt-wrap]') as HTMLElement;
   const aiPromptToggleBtn = root.querySelector('[data-ai-preview-toggle]') as HTMLButtonElement;
   const aiPromptBox = root.querySelector('#bt-ai-prompt-box') as HTMLTextAreaElement;
@@ -397,14 +414,11 @@ export function createCoffeeEntryScreen(actions: UiActions): CoffeeEntryControll
   const roastDateEl = root.querySelector('#bt-bag-roast-date') as HTMLInputElement;
   const notesEl = root.querySelector('#bt-bag-notes') as HTMLInputElement;
   const elevMEl = root.querySelector('#bt-bag-elev-m') as HTMLInputElement;
-  const elevClassEl = root.querySelector('#bt-bag-elev-class') as HTMLSelectElement;
   const varietalEl = root.querySelector('#bt-bag-varietal') as HTMLInputElement;
-  const speciesEl = root.querySelector('#bt-bag-species') as HTMLSelectElement;
-  const decafEl = root.querySelector('#bt-bag-decaf') as HTMLSelectElement;
   const weightEl = root.querySelector('#bt-bag-weight') as HTMLInputElement;
   const priceEl = root.querySelector('#bt-bag-price') as HTMLInputElement;
-  const blendEl = root.querySelector('#bt-bag-blend') as HTMLInputElement;
-  const frozenEl = root.querySelector('#bt-bag-frozen') as HTMLInputElement;
+  const blendSwitchEl = root.querySelector('[data-entry-blend]') as HTMLButtonElement;
+  const frozenSwitchEl = root.querySelector('[data-entry-frozen]') as HTMLButtonElement;
   const errorEl = root.querySelector('[data-entry-error]') as HTMLElement;
   const drawerBtn = root.querySelector('[data-lab-drawer-btn]') as HTMLButtonElement;
   const drawerEl = root.querySelector('[data-lab-drawer]') as HTMLElement;
@@ -445,22 +459,10 @@ export function createCoffeeEntryScreen(actions: UiActions): CoffeeEntryControll
     previewMetaEl.textContent = [origin || 'Origin optional', procLabel].filter(Boolean).join(' · ');
 
     const parsedNotes = normalizeBagNotes(undefined, notesEl.value, 5);
-    const noteClasses = [
-      'kp-ticket--cherry',
-      'kp-ticket--yuzu',
-      'kp-ticket--matcha',
-      'kp-ticket--cobalt',
-      'kp-ticket--berry',
-    ];
     previewNotesEl.innerHTML =
       parsedNotes.length > 0
-        ? parsedNotes
-            .map(
-              (n, i) =>
-                `<span class="kp-ticket ${noteClasses[i % noteClasses.length]}">${escapeHtml(n)}</span>`,
-            )
-            .join('')
-        : '<span class="kp-hint" style="font-size:0.8125rem;">Type tasting notes to light up this bag label</span>';
+        ? parsedNotes.map((n) => `<span class="kp-ticket">${escapeHtml(n)}</span>`).join('')
+        : '<span class="kp-hint" style="font-size:0.8125rem;">Add tasting notes to preview them on this bag label</span>';
   };
 
   const syncTabUi = (forceShowForm = false): void => {
@@ -468,7 +470,7 @@ export function createCoffeeEntryScreen(actions: UiActions): CoffeeEntryControll
     headingEl.textContent = isEditing ? 'Edit Coffee' : 'Add a Coffee';
     subEl.textContent = isEditing
       ? `Updating ${editingBag?.roaster ? `${editingBag.roaster} — ` : ''}${editingBag?.name ?? ''}`
-      : 'Look up a bag with any AI in 10 seconds, or type the essentials yourself.';
+      : 'Look up a bag with any AI in 10 seconds, or enter the essentials yourself.';
     modeTrackEl.classList.toggle('kp-hidden', isEditing);
     primaryLabelEl.textContent = isEditing ? 'Save Changes' : 'Save & Pick Brewer';
     saveOnlyBtn.classList.toggle('kp-hidden', isEditing);
@@ -507,6 +509,29 @@ export function createCoffeeEntryScreen(actions: UiActions): CoffeeEntryControll
     updateBagPreview();
   };
 
+  const syncExtraControlsUi = (): void => {
+    root.querySelectorAll<HTMLElement>('[data-entry-elev-class]').forEach((btn) => {
+      btn.setAttribute(
+        'aria-pressed',
+        btn.dataset.entryElevClass === selectedElevClass ? 'true' : 'false',
+      );
+    });
+    root.querySelectorAll<HTMLElement>('[data-entry-species]').forEach((btn) => {
+      btn.setAttribute(
+        'aria-pressed',
+        btn.dataset.entrySpecies === selectedSpecies ? 'true' : 'false',
+      );
+    });
+    root.querySelectorAll<HTMLElement>('[data-entry-decaf]').forEach((btn) => {
+      btn.setAttribute(
+        'aria-pressed',
+        btn.dataset.entryDecaf === selectedDecaf ? 'true' : 'false',
+      );
+    });
+    blendSwitchEl.setAttribute('aria-checked', isBlend ? 'true' : 'false');
+    frozenSwitchEl.setAttribute('aria-checked', isFrozen ? 'true' : 'false');
+  };
+
   const setLabDrawer = (open: boolean): void => {
     labDrawerOpen = open;
     drawerBtn.setAttribute('aria-expanded', open ? 'true' : 'false');
@@ -515,9 +540,9 @@ export function createCoffeeEntryScreen(actions: UiActions): CoffeeEntryControll
 
   const refreshPromptPreview = (): string => {
     const prompt = actions.onGenerateAiPrompt({
-      coffeeName: aiNameEl.value.trim() || nameEl.value.trim() || undefined,
-      roaster: aiRoasterEl.value.trim() || roasterEl.value.trim() || undefined,
-      mode: aiNameEl.value.trim() ? 'name_lookup' : 'either',
+      coffeeName: nameEl.value.trim() || undefined,
+      roaster: roasterEl.value.trim() || undefined,
+      mode: nameEl.value.trim() ? 'name_lookup' : 'either',
     });
     aiPromptBox.value = prompt;
     return prompt;
@@ -546,22 +571,24 @@ export function createCoffeeEntryScreen(actions: UiActions): CoffeeEntryControll
       touchedLab = true;
     }
     if (bag.elevationClass && bag.elevationClass !== 'unknown') {
-      elevClassEl.value = bag.elevationClass;
+      selectedElevClass = bag.elevationClass;
       touchedLab = true;
+    } else if (bag.elevationClass === 'unknown') {
+      selectedElevClass = 'unknown';
     }
     if (bag.varietal) {
       varietalEl.value = bag.varietal;
       touchedLab = true;
     }
-    if (bag.species) speciesEl.value = bag.species;
+    if (bag.species) selectedSpecies = bag.species;
     if (bag.decaf) {
-      decafEl.value = bag.decafProcess && bag.decafProcess !== 'none' ? bag.decafProcess : 'unknown';
+      selectedDecaf = bag.decafProcess && bag.decafProcess !== 'none' ? bag.decafProcess : 'unknown';
       touchedLab = true;
     } else if (bag.decaf === false) {
-      decafEl.value = 'none';
+      selectedDecaf = 'none';
     }
-    if (typeof bag.blend === 'boolean') blendEl.checked = bag.blend;
-    if (typeof bag.isFrozen === 'boolean') frozenEl.checked = bag.isFrozen;
+    if (typeof bag.blend === 'boolean') isBlend = bag.blend;
+    if (typeof bag.isFrozen === 'boolean') isFrozen = bag.isFrozen;
     if (typeof bag.bagWeightG === 'number' && Number.isFinite(bag.bagWeightG)) {
       weightEl.value = String(bag.bagWeightG);
       touchedLab = true;
@@ -570,6 +597,7 @@ export function createCoffeeEntryScreen(actions: UiActions): CoffeeEntryControll
       priceEl.value = String(bag.price);
       touchedLab = true;
     }
+    syncExtraControlsUi();
     updateBagPreview();
     return touchedLab;
   };
@@ -594,7 +622,7 @@ export function createCoffeeEntryScreen(actions: UiActions): CoffeeEntryControll
     }
     if (result.missingRecommendedFields.length > 0) {
       chips.push(
-        `<span class="kp-ticket kp-ticket--yuzu">Missing: ${escapeHtml(result.missingRecommendedFields.join(', '))}</span>`,
+        `<span class="kp-ticket">Missing: ${escapeHtml(result.missingRecommendedFields.join(', '))}</span>`,
       );
     }
     aiFeedbackEl.innerHTML = chips.join(' ');
@@ -646,8 +674,7 @@ export function createCoffeeEntryScreen(actions: UiActions): CoffeeEntryControll
     const base = editingBag;
     const id = base ? base.id : createCoffeeId();
     const coffeeId = base ? base.coffeeId : id;
-    const decafVal = decafEl.value as DecafProcess;
-    const isDecaf = decafVal !== 'none';
+    const isDecaf = selectedDecaf !== 'none';
     const notesRaw = notesEl.value.trim();
     const elevMNum = elevMEl.value.trim() ? Number(elevMEl.value) : undefined;
     const weightNum = weightEl.value.trim() ? Number(weightEl.value) : undefined;
@@ -661,13 +688,13 @@ export function createCoffeeEntryScreen(actions: UiActions): CoffeeEntryControll
       roaster: roasterEl.value.trim(),
       origin: originEl.value.trim() || 'unknown',
       varietal: varietalEl.value.trim() || undefined,
-      species: (speciesEl.value as CoffeeSpecies) || 'arabica',
-      blend: blendEl.checked,
+      species: selectedSpecies || 'arabica',
+      blend: isBlend,
       roastLevel: selectedRoast,
       process: selectedProcess,
       decaf: isDecaf,
-      decafProcess: isDecaf ? decafVal : 'none',
-      elevationClass: (elevClassEl.value as ElevationClass) || 'unknown',
+      decafProcess: isDecaf ? selectedDecaf : 'none',
+      elevationClass: selectedElevClass || 'unknown',
       elevationM: Number.isFinite(elevMNum) ? elevMNum : undefined,
       roastDate: roastDateEl.value.trim() || undefined,
       bagNotes: normalizeBagNotes(undefined, notesRaw, 10),
@@ -675,7 +702,7 @@ export function createCoffeeEntryScreen(actions: UiActions): CoffeeEntryControll
       bagWeightG: Number.isFinite(weightNum) ? weightNum : undefined,
       price: Number.isFinite(priceNum) ? priceNum : undefined,
       currency: base?.currency ?? 'USD',
-      isFrozen: frozenEl.checked,
+      isFrozen,
       createdAt: base?.createdAt ?? nowIso,
       updatedAt: nowIso,
     };
@@ -684,8 +711,6 @@ export function createCoffeeEntryScreen(actions: UiActions): CoffeeEntryControll
   const resetForm = (): void => {
     editingBag = null;
     form.reset();
-    aiNameEl.value = '';
-    aiRoasterEl.value = '';
     aiPasteEl.value = '';
     aiFeedbackEl.innerHTML = '';
     entryBeanjaminEl.src = './art/beanjamin/wave.png';
@@ -693,8 +718,14 @@ export function createCoffeeEntryScreen(actions: UiActions): CoffeeEntryControll
     errorEl.classList.add('kp-hidden');
     selectedRoast = 'medium_light';
     selectedProcess = 'washed';
+    selectedElevClass = 'unknown';
+    selectedSpecies = 'arabica';
+    selectedDecaf = 'none';
+    isBlend = false;
+    isFrozen = false;
     syncRoastUi();
     syncProcessUi();
+    syncExtraControlsUi();
     syncTabUi(false);
     refreshPromptPreview();
   };
@@ -704,6 +735,11 @@ export function createCoffeeEntryScreen(actions: UiActions): CoffeeEntryControll
     editingBag = bag;
     entryTab = 'manual';
     errorEl.classList.add('kp-hidden');
+    selectedElevClass = 'unknown';
+    selectedSpecies = 'arabica';
+    selectedDecaf = 'none';
+    isBlend = false;
+    isFrozen = false;
     const touchedLab = populateFormFromBag(bag);
     setLabDrawer(touchedLab);
     syncTabUi(true);
@@ -782,7 +818,7 @@ export function createCoffeeEntryScreen(actions: UiActions): CoffeeEntryControll
       const raw = aiPasteEl.value.trim();
       if (!raw) {
         aiFeedbackEl.innerHTML =
-          '<span class="kp-ticket kp-ticket--yuzu">Paste an AI reply or bag text first.</span>';
+          '<span class="kp-ticket">Paste an AI reply or bag text first.</span>';
         aiPasteEl.focus();
         return;
       }
@@ -817,6 +853,39 @@ export function createCoffeeEntryScreen(actions: UiActions): CoffeeEntryControll
       return;
     }
 
+    const elevBtn = target.closest<HTMLElement>('[data-entry-elev-class]');
+    if (elevBtn && elevBtn.dataset.entryElevClass) {
+      selectedElevClass = elevBtn.dataset.entryElevClass as ElevationClass;
+      syncExtraControlsUi();
+      return;
+    }
+
+    const specBtn = target.closest<HTMLElement>('[data-entry-species]');
+    if (specBtn && specBtn.dataset.entrySpecies) {
+      selectedSpecies = specBtn.dataset.entrySpecies as CoffeeSpecies;
+      syncExtraControlsUi();
+      return;
+    }
+
+    const decafBtn = target.closest<HTMLElement>('[data-entry-decaf]');
+    if (decafBtn && decafBtn.dataset.entryDecaf) {
+      selectedDecaf = decafBtn.dataset.entryDecaf as DecafProcess;
+      syncExtraControlsUi();
+      return;
+    }
+
+    if (target.closest('[data-entry-blend]')) {
+      isBlend = !isBlend;
+      syncExtraControlsUi();
+      return;
+    }
+
+    if (target.closest('[data-entry-frozen]')) {
+      isFrozen = !isFrozen;
+      syncExtraControlsUi();
+      return;
+    }
+
     if (target.closest('[data-lab-drawer-btn]')) {
       setLabDrawer(!labDrawerOpen);
       return;
@@ -833,10 +902,6 @@ export function createCoffeeEntryScreen(actions: UiActions): CoffeeEntryControll
     if (target.closest('[data-entry-reset]')) {
       resetForm();
     }
-  };
-
-  const onQuickInput = (): void => {
-    refreshPromptPreview();
   };
 
   const onKeyDown = (ev: KeyboardEvent): void => {
@@ -866,10 +931,9 @@ export function createCoffeeEntryScreen(actions: UiActions): CoffeeEntryControll
     updateBagPreview();
   };
 
+  syncExtraControlsUi();
   updateBagPreview();
 
-  aiNameEl.addEventListener('input', onQuickInput);
-  aiRoasterEl.addEventListener('input', onQuickInput);
   form.addEventListener('input', onFormFieldInput);
   form.addEventListener('submit', onSubmit);
   root.addEventListener('click', onClick);
@@ -915,8 +979,6 @@ export function createCoffeeEntryScreen(actions: UiActions): CoffeeEntryControll
     startEditing,
     clearEditing,
     dispose(): void {
-      aiNameEl.removeEventListener('input', onQuickInput);
-      aiRoasterEl.removeEventListener('input', onQuickInput);
       form.removeEventListener('input', onFormFieldInput);
       form.removeEventListener('submit', onSubmit);
       root.removeEventListener('click', onClick);

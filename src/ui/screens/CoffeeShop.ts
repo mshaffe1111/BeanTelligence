@@ -157,7 +157,7 @@ export function createCoffeeShopScreen(actions: UiActions): ScreenController {
     <form class="kp-panel bt-stack" data-shop-form="1" novalidate>
       <div class="bt-cafe-ticket" data-cafe-ticket="1" data-ticket-temp="Hot" aria-live="polite">
         <div class="bt-cafe-ticket__band">
-          <span data-ticket-band-label="1">CAFÉ ORDER TICKET &middot; HOT</span>
+          <span><span class="bt-cafe-ticket__temp-dot" aria-hidden="true"></span><span data-ticket-band-label="1">CAFÉ ORDER TICKET &middot; HOT</span></span>
           <span class="bt-tnum" data-ticket-price="1">12 oz</span>
         </div>
         <div class="bt-cafe-ticket__body">
@@ -471,21 +471,21 @@ export function createCoffeeShopScreen(actions: UiActions): ScreenController {
       tags.push(`<span class="kp-ticket">${escapeHtml(selectedMilk)} Milk</span>`);
     }
     if (extraShots > 0) {
-      tags.push(`<span class="kp-ticket kp-ticket--cherry bt-tnum">+${extraShots} Shot${extraShots > 1 ? 's' : ''}</span>`);
+      tags.push(`<span class="kp-ticket bt-tnum">+${extraShots} Shot${extraShots > 1 ? 's' : ''}</span>`);
     }
     const customF = flavorCustomEl.value.trim();
     for (const fl of [...selectedFlavors, ...(customF ? [customF] : [])].slice(0, 4)) {
-      tags.push(`<span class="kp-ticket kp-ticket--cobalt">${escapeHtml(fl)}</span>`);
+      tags.push(`<span class="kp-ticket">${escapeHtml(fl)}</span>`);
     }
     const overallCls =
       overall.toLowerCase() === 'good'
         ? 'kp-ticket--matcha'
         : overall.toLowerCase() === 'not good'
           ? 'kp-ticket--berry'
-          : 'kp-ticket--yuzu';
+          : '';
     tags.push(`<span class="kp-ticket ${overallCls}">${escapeHtml(overall)}</span>`);
     if (isFavorite) {
-      tags.push(`<span class="kp-ticket kp-ticket--yuzu">${renderUiIcon('starFilled', { size: 13 })} Favorite</span>`);
+      tags.push(`<span class="kp-ticket">${renderUiIcon('starFilled', { size: 13 })} Favorite</span>`);
     }
     ticketTagsEl.innerHTML = tags.join('');
     syncLocationRibbon();
@@ -642,9 +642,9 @@ export function createCoffeeShopScreen(actions: UiActions): ScreenController {
               </div>
             </div>
             <div class="bt-row">
-              ${fav ? `<span class="kp-ticket kp-ticket--yuzu">${renderUiIcon('starFilled', { size: 13 })} Favorite</span>` : ''}
-              ${d.overall ? `<span class="kp-ticket ${d.overall.toLowerCase() === 'good' ? 'kp-ticket--matcha' : d.overall.toLowerCase() === 'not good' ? 'kp-ticket--berry' : 'kp-ticket--yuzu'}">${escapeHtml(d.overall)}</span>` : ''}
-              ${d.hotOrIced ? `<span class="kp-ticket ${d.hotOrIced === 'Iced' ? 'kp-ticket--cobalt' : 'kp-ticket--cherry'}">${escapeHtml(d.hotOrIced)}</span>` : ''}
+              ${fav ? `<span class="kp-ticket">${renderUiIcon('starFilled', { size: 13 })} Favorite</span>` : ''}
+              ${d.overall ? `<span class="kp-ticket ${d.overall.toLowerCase() === 'good' ? 'kp-ticket--matcha' : d.overall.toLowerCase() === 'not good' ? 'kp-ticket--berry' : ''}">${escapeHtml(d.overall)}</span>` : ''}
+              ${d.hotOrIced ? `<span class="kp-ticket ${d.hotOrIced === 'Iced' ? 'kp-ticket--iced' : ''}">${escapeHtml(d.hotOrIced)}</span>` : ''}
               ${d.orderAgain ? `<span class="kp-ticket">Order again: ${escapeHtml(d.orderAgain)}</span>` : ''}
               ${mods ? `<span class="kp-hint">${escapeHtml(mods)}</span>` : ''}
             </div>

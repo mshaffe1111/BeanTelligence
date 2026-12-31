@@ -62,7 +62,7 @@ export function mountBeanTelligenceUI(
 
   const shell = document.createElement('div');
   shell.className = 'bt-app';
-  shell.dataset.btTheme = 'terracotta-linen-espresso-bar';
+  shell.dataset.btTheme = 'flagship-oklch-alabaster';
 
   // Hidden shared file picker used by Settings/Vault drawer + Home 0-record restore link
   const fileInput = document.createElement('input');
@@ -208,8 +208,11 @@ export function mountBeanTelligenceUI(
       </div>
     </div>
 
-    <div class="bt-row bt-row--between" style="margin-top:auto;padding-top:12px;border-top:1px solid var(--hairline);">
-      <span class="kp-hint bt-tnum" style="font-size:0.8125rem;" data-drawer-build="1">Build dev</span>
+    <div class="bt-row bt-row--between" style="margin-top:auto;padding-top:12px;border-top:1px solid var(--hairline);gap:10px;">
+      <div style="display:flex;flex-direction:column;gap:2px;min-width:0;">
+        <span class="kp-hint bt-tnum" style="font-size:0.8125rem;" data-drawer-build="1">Build dev</span>
+        <span class="kp-hint bt-tnum kp-hidden" style="font-size:0.8125rem;color:var(--accent-support-ink);font-weight:600;" data-drawer-update-status="1" aria-live="polite"></span>
+      </div>
       <button type="button" class="bt-btn bt-btn--compact bt-btn--mist" data-drawer-check-updates="1">
         ${renderUiIcon('reset', { size: 15 })}
         <span>Check for Updates</span>
@@ -231,6 +234,7 @@ export function mountBeanTelligenceUI(
   const drawerOmniEl = drawer.querySelector('[data-drawer-omni]') as HTMLElement;
   const vaultSummaryEl = drawer.querySelector('[data-vault-summary]') as HTMLElement;
   const drawerBuildEl = drawer.querySelector('[data-drawer-build]') as HTMLElement;
+  const drawerUpdateStatusEl = drawer.querySelector('[data-drawer-update-status]') as HTMLElement;
 
   let latestVm: UiViewModel = initialVm;
   let currentRoute: UiRoute | null = null;
@@ -242,6 +246,7 @@ export function mountBeanTelligenceUI(
 
   const setSettingsOpen = (open: boolean): void => {
     settingsOpen = open;
+    shell.classList.toggle('bt-app--drawer-open', open);
     drawerBackdrop.classList.toggle('kp-hidden', !open);
     drawer.classList.toggle('kp-hidden', !open);
     settingsToggleBtn.setAttribute('aria-expanded', open ? 'true' : 'false');
@@ -301,10 +306,16 @@ export function mountBeanTelligenceUI(
       });
     }
 
+    const coffeeLabel = vm.counts.coffeeCount === 1 ? 'coffee' : 'coffees';
+    const brewLabel = vm.counts.brewCount === 1 ? 'brew' : 'brews';
     const goldPart = vm.counts.goldCount > 0 ? ` · ${vm.counts.goldCount} gold` : '';
     const cafePart = vm.counts.cafeCount > 0 ? ` · ${vm.counts.cafeCount} café` : '';
-    vaultSummaryEl.textContent = `${vm.counts.coffeeCount} coffees · ${vm.counts.brewCount} brews${cafePart}${goldPart} · 100% local vault`;
+    vaultSummaryEl.textContent = `${vm.counts.coffeeCount} ${coffeeLabel} · ${vm.counts.brewCount} ${brewLabel}${cafePart}${goldPart} · 100% local vault`;
     drawerBuildEl.textContent = `Build ${vm.buildId ?? 'dev'}`;
+    if (vm.updateStatusText) {
+      drawerUpdateStatusEl.textContent = vm.updateStatusText;
+      drawerUpdateStatusEl.classList.remove('kp-hidden');
+    }
 
     // BT-069: Surface active DiFluid Omni optical calibration anchor in Settings drawer
     const omni = vm.omniCalibration;
@@ -372,7 +383,31 @@ export function mountBeanTelligenceUI(
     }
 
     if (target.closest('[data-drawer-check-updates]')) {
-      void actions.onCheckForUpdates?.();
+      drawerUpdateStatusEl.textContent = 'Checking…';
+      drawerUpdateStatusEl.style.color = 'var(--ink-secondary)';
+      drawerUpdateStatusEl.classList.remove('kp-hidden');
+      void Promise.resolve(actions.onCheckForUpdates?.()).then(
+        (res) => {
+          const status =
+            res && typeof res === 'object' && 'status' in res
+              ? String((res as { status?: unknown }).status)
+              : '';
+          if (status === 'up-to-date') {
+            drawerUpdateStatusEl.textContent = 'Up to date';
+            drawerUpdateStatusEl.style.color = 'var(--accent-support-ink)';
+          } else if (status === 'update-available') {
+            drawerUpdateStatusEl.textContent = 'Update ready…';
+            drawerUpdateStatusEl.style.color = 'var(--accent-hero-ink)';
+          } else {
+            drawerUpdateStatusEl.textContent = 'Up to date (local)';
+            drawerUpdateStatusEl.style.color = 'var(--ink-secondary)';
+          }
+        },
+        () => {
+          drawerUpdateStatusEl.textContent = 'Offline / unavailable';
+          drawerUpdateStatusEl.style.color = 'var(--ink-muted)';
+        },
+      );
       return;
     }
 

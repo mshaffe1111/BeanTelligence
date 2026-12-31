@@ -1,11 +1,12 @@
 /* ==========================================================================
-   BeanTelligence — "Beanjamin's Terracotta & Linen Espresso Bar" Components
-   Honest matte ceramic buttons (ZERO neon glows!), unified Start Screen door
-   iconography, ZERO vertical left-edge card stripes, Agtron roast meter bars,
-   and strict >=44px touch targets everywhere.
+   BeanTelligence — Phase 2 Flagship Tactile Components
+   - Borderless ambient-elevated cards & buttons (zero 1px border soup!)
+   - Strict Max 2 Accents (Hero Terracotta + Quiet Sage) + Monochrome chips
+   - Custom ARIA role="switch" toggles & tactile chip groups (0 raw selects/checkboxes!)
+   - Things 3 / Apple HIG "..." Bag Overflow Action Sheet
    ========================================================================== */
 
-/* ---- Sculpted Matte Tactile Buttons (Zero Neon Glows, Zero Dark Comic Borders) ---- */
+/* ---- Refined Matte Tactile Buttons (Zero Muddy Borders, Zero Neon Glows) ---- */
 .bt-btn,
 .kp-btn {
   display: inline-flex;
@@ -14,7 +15,7 @@
   gap: var(--space-2);
   min-height: var(--tap-min);
   padding: 10px 18px;
-  border: 1px solid var(--hairline-strong);
+  border: 0;
   border-radius: var(--radius-md);
   background-color: var(--surface-card);
   color: var(--ink-primary);
@@ -25,7 +26,7 @@
   text-align: center;
   text-decoration: none;
   white-space: normal;
-  box-shadow: 0 2px 0 rgba(43, 26, 17, 0.1), 0 2px 6px rgba(43, 26, 17, 0.06);
+  box-shadow: var(--shadow-soft);
   cursor: pointer;
   user-select: none;
   touch-action: manipulation;
@@ -33,20 +34,18 @@
     transform var(--dur-press) var(--ease-tactile),
     box-shadow var(--dur-press) var(--ease-tactile),
     background-color var(--dur-ui) var(--ease-tactile),
-    border-color var(--dur-ui) var(--ease-tactile),
     color var(--dur-ui) var(--ease-tactile);
 }
 
 .bt-btn:hover:not(:disabled),
 .kp-btn:hover:not(:disabled) {
-  background-color: var(--surface-well);
-  border-color: rgba(43, 26, 17, 0.3);
+  background-color: var(--surface-hover);
+  box-shadow: var(--shadow-card-hover);
 }
 
 .bt-btn:active:not(:disabled),
 .kp-btn:active:not(:disabled) {
-  transform: translateY(2px);
-  box-shadow: 0 1px 2px rgba(43, 26, 17, 0.12);
+  transform: translateY(1px);
 }
 
 .bt-btn:disabled,
@@ -56,88 +55,65 @@
   box-shadow: none;
 }
 
-/* Primary Hero CTA: Beanjamin's Kiln Terracotta (4.9:1 w/ cream, ZERO neon glow!) */
+/* 1. Single Primary Hero CTA: Warm Espresso-Terracotta (4.76:1 w/ #fff) */
 .bt-btn--terracotta,
 .bt-btn--tangerine,
 .bt-btn--coral,
 .kp-btn--primary {
-  border-color: transparent;
-  background-color: var(--accent-terracotta);
-  color: var(--ink-cream);
+  background-color: var(--accent-hero);
+  color: var(--ink-white);
   font-weight: 700;
-  box-shadow: 0 3px 0 var(--accent-terracotta-ledge), 0 4px 12px rgba(43, 26, 17, 0.14);
+  box-shadow: 0 2px 6px rgba(194, 77, 44, 0.24), 0 1px 2px rgba(29, 22, 18, 0.14);
 }
 
 .bt-btn--terracotta:hover:not(:disabled),
 .bt-btn--tangerine:hover:not(:disabled),
 .bt-btn--coral:hover:not(:disabled),
 .kp-btn--primary:hover:not(:disabled) {
-  background-color: var(--accent-terracotta-hover);
+  background-color: var(--accent-hero-hover);
 }
 
-.bt-btn--terracotta:active:not(:disabled),
-.bt-btn--tangerine:active:not(:disabled),
-.bt-btn--coral:active:not(:disabled),
-.kp-btn--primary:active:not(:disabled) {
-  box-shadow: 0 1px 0 var(--accent-terracotta-ledge);
-}
-
-/* Companion Sprout-Leaf Action: Beanjamin's Coffee Leaf (6.7:1 w/ cream) */
+/* 2. Quiet Supporting Positive CTA: Coffee-Leaf Sage (7.0:1 w/ #fff — Complete / Gold ONLY!) */
 .bt-btn--jade,
 .bt-btn--sprout,
 .kp-btn--matcha,
 .kp-btn--cobalt {
-  border-color: transparent;
-  background-color: var(--accent-sprout);
-  color: var(--ink-cream);
+  background-color: var(--accent-support);
+  color: var(--ink-white);
   font-weight: 700;
-  box-shadow: 0 3px 0 var(--accent-sprout-ledge), 0 4px 12px rgba(43, 26, 17, 0.14);
+  box-shadow: 0 2px 6px rgba(45, 99, 69, 0.22), 0 1px 2px rgba(29, 22, 18, 0.12);
 }
 
 .bt-btn--jade:hover:not(:disabled),
 .bt-btn--sprout:hover:not(:disabled),
 .kp-btn--matcha:hover:not(:disabled),
 .kp-btn--cobalt:hover:not(:disabled) {
-  background-color: var(--accent-sprout-hover);
+  background-color: var(--accent-support-hover);
 }
 
-.bt-btn--jade:active:not(:disabled),
-.bt-btn--sprout:active:not(:disabled),
-.kp-btn--matcha:active:not(:disabled),
-.kp-btn--cobalt:active:not(:disabled) {
-  box-shadow: 0 1px 0 var(--accent-sprout-ledge);
-}
-
-/* Warm Antique-Brass Highlight Action */
 .bt-btn--gold {
-  border-color: rgba(43, 26, 17, 0.18);
-  background-color: var(--accent-brass);
-  color: var(--ink-primary);
+  background-color: var(--accent-hero);
+  color: var(--ink-white);
   font-weight: 700;
-  box-shadow: 0 2px 0 rgba(142, 93, 18, 0.45);
+  box-shadow: 0 2px 6px rgba(194, 77, 44, 0.24);
 }
 
-.bt-btn--gold:hover:not(:disabled) {
-  background-color: var(--accent-brass-hover);
-}
-
-/* Calm Clay-Oat Secondary Control (Used for Next step & Setup — never fights primary CTA!) */
+/* Quiet Monochrome Secondary Controls (Reset, Next, Setup, Cancel) */
 .bt-btn--mist,
 .bt-btn--clay {
-  border-color: var(--hairline-strong);
   background-color: var(--surface-well);
   color: var(--ink-primary);
-  box-shadow: 0 2px 0 rgba(43, 26, 17, 0.08);
+  box-shadow: none;
 }
 
 .bt-btn--mist:hover:not(:disabled),
 .bt-btn--clay:hover:not(:disabled) {
   background-color: var(--surface-well-deep);
+  box-shadow: none;
 }
 
 .bt-btn--text,
 .kp-btn--ghost {
-  border-color: transparent;
   background-color: transparent;
   color: var(--ink-secondary);
   box-shadow: none;
@@ -148,7 +124,7 @@
 .kp-btn--ghost:hover:not(:disabled) {
   background-color: var(--surface-well);
   color: var(--ink-primary);
-  border-color: transparent;
+  box-shadow: none;
 }
 
 .bt-btn--compact,
@@ -164,13 +140,7 @@
   font-size: var(--text-md);
 }
 
-.kp-btn--icon {
-  min-width: var(--tap-min);
-  min-height: var(--tap-min);
-  padding: 8px;
-}
-
-/* ---- Screen 1: Unified Symmetrical Tactile Front Door Choices (Zero White Sticker Clash!) ---- */
+/* ---- Screen 1: Clear Primary/Secondary Hierarchy (Kills Dual Colored Slab Clash!) ---- */
 .bt-intent-stack {
   display: flex;
   flex-direction: column;
@@ -185,97 +155,96 @@
   gap: 14px;
   width: 100%;
   min-height: 74px;
-  padding: 13px 18px;
-  border: 1px solid rgba(253, 249, 242, 0.22);
+  padding: 14px 18px;
+  border: 0;
   border-radius: var(--radius-card);
   text-align: left;
   cursor: pointer;
   touch-action: manipulation;
   transition:
     transform var(--dur-press) var(--ease-tactile),
-    box-shadow var(--dur-press) var(--ease-tactile),
+    box-shadow var(--dur-ui) var(--ease-tactile),
     background-color var(--dur-ui) var(--ease-tactile);
 }
 
 .bt-intent-btn:active {
-  transform: translateY(2px);
+  transform: translateY(1px);
 }
 
-/* Symmetrical Warm Translucent Medallion on BOTH Doors */
 .bt-intent-btn__badge {
   display: inline-flex;
   align-items: center;
   justify-content: center;
   width: 44px;
   height: 44px;
-  border-radius: 11px;
-  background-color: rgba(253, 249, 242, 0.16);
-  border: 1px solid rgba(253, 249, 242, 0.28);
-  color: var(--ink-cream);
+  border-radius: 12px;
   flex-shrink: 0;
 }
 
 .bt-intent-btn__copy {
   display: flex;
   flex-direction: column;
-  gap: 3px;
+  gap: 2px;
   min-width: 0;
 }
 
 .bt-intent-btn__title {
   font-family: var(--font-display);
-  font-size: 1.24rem;
+  font-size: 1.22rem;
   font-weight: 600;
   font-variation-settings: 'SOFT' 50, 'WONK' 0;
-  line-height: 1.15;
+  line-height: 1.16;
 }
 
 .bt-intent-btn__sub {
   font-size: var(--text-sm);
   font-weight: 500;
-  line-height: 1.3;
+  line-height: 1.32;
 }
 
-/* Door 1: Kiln Terracotta (Beanjamin's Mug) */
+/* Primary Hero Door: Confident Warm Terracotta */
 .bt-intent-btn--brew {
-  background-color: var(--accent-terracotta);
-  color: var(--ink-cream);
-  box-shadow: 0 4px 0 var(--accent-terracotta-ledge), 0 8px 20px rgba(43, 26, 17, 0.16);
+  background-color: var(--accent-hero);
+  color: var(--ink-white);
+  box-shadow: 0 4px 14px rgba(194, 77, 44, 0.25), 0 1px 3px rgba(29, 22, 18, 0.14);
 }
 
 .bt-intent-btn--brew:hover {
-  background-color: var(--accent-terracotta-hover);
+  background-color: var(--accent-hero-hover);
 }
 
-.bt-intent-btn--brew:active {
-  box-shadow: 0 1px 0 var(--accent-terracotta-ledge);
+.bt-intent-btn--brew .bt-intent-btn__badge {
+  background-color: rgba(255, 255, 255, 0.18);
+  color: var(--ink-white);
 }
 
 .bt-intent-btn--brew .bt-intent-btn__sub {
-  color: rgba(253, 249, 242, 0.92);
+  color: rgba(255, 255, 255, 0.9);
 }
 
-/* Door 2: Coffee-Sprout Botanical Leaf (Beanjamin's Leaves) */
+/* Secondary Door: Crisp Ambient-Elevated White Card + Quiet Sage Icon (Clear Visual Hierarchy!) */
 .bt-intent-btn--shop,
 .bt-intent-btn--add {
-  background-color: var(--accent-sprout);
-  color: var(--ink-cream);
-  box-shadow: 0 4px 0 var(--accent-sprout-ledge), 0 8px 20px rgba(43, 26, 17, 0.16);
+  background-color: var(--surface-card);
+  color: var(--ink-primary);
+  box-shadow: var(--shadow-card);
 }
 
 .bt-intent-btn--shop:hover,
 .bt-intent-btn--add:hover {
-  background-color: var(--accent-sprout-hover);
+  background-color: var(--surface-hover);
+  box-shadow: var(--shadow-card-hover);
 }
 
-.bt-intent-btn--shop:active,
-.bt-intent-btn--add:active {
-  box-shadow: 0 1px 0 var(--accent-sprout-ledge);
+.bt-intent-btn--shop .bt-intent-btn__badge,
+.bt-intent-btn--add .bt-intent-btn__badge {
+  background-color: var(--accent-support-wash);
+  color: var(--accent-support-ink);
 }
 
 .bt-intent-btn--shop .bt-intent-btn__sub,
 .bt-intent-btn--add .bt-intent-btn__sub {
-  color: rgba(253, 249, 242, 0.92);
+  color: var(--ink-secondary);
 }
 
 .bt-home-foot {
@@ -286,8 +255,8 @@
   gap: 8px;
   padding-top: 2px;
   font-size: var(--text-xs);
-  font-weight: 600;
-  color: var(--ink-secondary);
+  font-weight: 500;
+  color: var(--ink-muted);
   text-align: center;
 }
 
@@ -302,7 +271,7 @@
   border: 0;
   border-radius: var(--radius-md);
   background-color: transparent;
-  color: var(--ink-primary);
+  color: var(--ink-secondary);
   cursor: pointer;
   touch-action: manipulation;
   transition:
@@ -312,13 +281,13 @@
 
 .bt-icon-action:hover {
   background-color: var(--surface-well);
-  color: var(--accent-terracotta-ink);
+  color: var(--ink-primary);
 }
 
 .bt-icon-action[aria-expanded='true'],
 .bt-icon-action.is-active {
-  background-color: var(--accent-brass-wash);
-  color: var(--accent-brass-ink);
+  background-color: var(--accent-hero-wash);
+  color: var(--accent-hero-ink);
 }
 
 .bt-quiet-link {
@@ -328,69 +297,101 @@
   padding: 6px 2px;
   border: 0;
   background: transparent;
-  color: var(--accent-sprout-ink);
+  color: var(--accent-hero-ink);
   font-size: var(--text-sm);
-  font-weight: 700;
+  font-weight: 600;
   text-decoration: underline;
   text-underline-offset: 4px;
-  text-decoration-color: rgba(47, 102, 66, 0.45);
+  text-decoration-color: rgba(166, 60, 30, 0.35);
   cursor: pointer;
   transition: color var(--dur-ui) var(--ease-tactile);
 }
 
 .bt-quiet-link:hover {
-  color: var(--accent-terracotta-ink);
-  text-decoration-color: var(--accent-terracotta-ink);
+  color: var(--ink-primary);
+  text-decoration-color: var(--ink-primary);
 }
 
-/* ---- Searchable 190-Coffee Dropdown (Zero Left-Edge Card Stripes!) ---- */
+/* ---- Searchable 190-Coffee Card + Clean "..." Overflow Action Sheet (BT-079) ---- */
 .bt-coffee-picker {
   position: relative;
   display: flex;
   flex-direction: column;
   gap: 8px;
-  padding-bottom: 12px;
-  border-bottom: 1px solid var(--hairline);
 }
 
 .bt-coffee-picker--compact {
   gap: 6px;
-  padding-bottom: 8px;
+}
+
+.bt-coffee-picker__row {
+  display: flex;
+  align-items: stretch;
+  gap: 8px;
+  width: 100%;
 }
 
 .bt-coffee-picker__trigger {
+  flex: 1 1 auto;
+  min-width: 0;
   display: grid;
-  grid-template-columns: 36px minmax(0, 1fr) auto;
+  grid-template-columns: 34px minmax(0, 1fr) auto;
   align-items: center;
   gap: 12px;
-  width: 100%;
   min-height: 64px;
-  padding: 10px 14px;
-  border: 1px solid var(--hairline-strong);
+  padding: 12px 14px;
+  border: 0;
   border-radius: var(--radius-card);
   background-color: var(--surface-card);
-  box-shadow: var(--shadow-soft);
+  box-shadow: var(--shadow-card);
   text-align: left;
   cursor: pointer;
   touch-action: manipulation;
   transition:
     background-color var(--dur-ui) var(--ease-tactile),
-    border-color var(--dur-ui) var(--ease-tactile);
+    box-shadow var(--dur-ui) var(--ease-tactile);
 }
 
 .bt-coffee-picker--compact .bt-coffee-picker__trigger {
   min-height: 54px;
-  padding: 8px 12px;
+  padding: 9px 12px;
 }
 
 .bt-coffee-picker__trigger:hover {
-  background-color: #fbf6ec;
-  border-color: var(--accent-terracotta);
+  background-color: var(--surface-hover);
+  box-shadow: var(--shadow-card-hover);
 }
 
 .bt-coffee-picker__trigger[aria-expanded='true'] {
-  border-color: var(--accent-terracotta);
-  box-shadow: 0 0 0 2px rgba(194, 78, 45, 0.2);
+  box-shadow: 0 0 0 2px var(--accent-hero), var(--shadow-card);
+}
+
+.bt-coffee-picker__more-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 48px;
+  min-width: 48px;
+  min-height: 44px;
+  border: 0;
+  border-radius: var(--radius-card);
+  background-color: var(--surface-card);
+  color: var(--ink-secondary);
+  box-shadow: var(--shadow-card);
+  font-size: 1.25rem;
+  font-weight: 700;
+  letter-spacing: 1px;
+  cursor: pointer;
+  touch-action: manipulation;
+  transition:
+    background-color var(--dur-ui) var(--ease-tactile),
+    color var(--dur-ui) var(--ease-tactile);
+}
+
+.bt-coffee-picker__more-btn:hover,
+.bt-coffee-picker__more-btn[aria-expanded='true'] {
+  background-color: var(--surface-well);
+  color: var(--ink-primary);
 }
 
 .bt-coffee-picker__summary {
@@ -402,7 +403,7 @@
 
 .bt-coffee-picker__roaster {
   font-size: var(--text-xs);
-  font-weight: 600;
+  font-weight: 500;
   color: var(--ink-muted);
   overflow-wrap: break-word;
 }
@@ -417,12 +418,17 @@
   color: var(--ink-secondary);
 }
 
+/* Clamp coffee name cleanly to 2 lines in closed bar (kills 4-line wrap clutter!) */
 .bt-coffee-picker__name {
   font-family: var(--font-display);
-  font-size: 1.1rem;
+  font-size: 1.0625rem;
   font-weight: 600;
-  line-height: 1.22;
+  line-height: 1.24;
   color: var(--ink-primary);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
   overflow-wrap: break-word;
 }
 
@@ -431,16 +437,18 @@
   font-style: italic;
   font-size: var(--text-xs);
   color: var(--ink-secondary);
-  overflow-wrap: break-word;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }
 
 .bt-coffee-picker__switch {
   display: inline-flex;
   align-items: center;
-  gap: 5px;
+  gap: 4px;
   font-size: var(--text-sm);
-  font-weight: 700;
-  color: var(--accent-terracotta-ink);
+  font-weight: 600;
+  color: var(--accent-hero-ink);
   white-space: nowrap;
 }
 
@@ -448,20 +456,63 @@
   position: fixed;
   inset: 0;
   z-index: var(--z-drawer-backdrop);
-  background-color: rgba(43, 26, 17, 0.42);
+  background-color: rgba(29, 22, 18, 0.34);
 }
 
-.bt-coffee-picker__dropdown {
+.bt-coffee-picker__dropdown,
+.bt-action-sheet {
   position: relative;
   z-index: var(--z-drawer);
   display: flex;
   flex-direction: column;
   gap: 10px;
-  padding: 14px;
+  padding: 16px;
   background-color: var(--surface-card);
-  border: 1px solid var(--hairline-strong);
-  border-radius: var(--radius-card);
-  box-shadow: 0 16px 38px rgba(43, 26, 17, 0.22);
+  border: 0;
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-float);
+}
+
+.bt-action-sheet {
+  position: fixed;
+  left: 50%;
+  bottom: 16px;
+  transform: translateX(-50%);
+  width: min(420px, calc(100vw - 24px));
+  padding: 16px 16px calc(16px + env(safe-area-inset-bottom, 0px));
+}
+
+.bt-action-sheet__btn {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-height: 48px;
+  padding: 10px 14px;
+  border: 0;
+  border-radius: var(--radius-md);
+  background-color: var(--surface-well);
+  color: var(--ink-primary);
+  font-size: var(--text-sm);
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+  touch-action: manipulation;
+  transition: background-color var(--dur-ui) var(--ease-tactile);
+}
+
+.bt-action-sheet__btn:hover {
+  background-color: var(--surface-well-deep);
+}
+
+.bt-action-sheet__btn--danger {
+  color: var(--semantic-alert);
+  background-color: var(--semantic-alert-wash);
+}
+
+.bt-action-sheet__btn--confirm {
+  background-color: var(--semantic-alert);
+  color: var(--ink-white);
 }
 
 @media (max-width: 640px) {
@@ -471,10 +522,9 @@
     right: 0;
     bottom: 0;
     max-height: 82dvh;
-    border-radius: 16px 16px 0 0;
-    border-bottom: 0;
+    border-radius: 20px 20px 0 0;
     padding: 16px 16px calc(16px + env(safe-area-inset-bottom, 0px));
-    box-shadow: 0 -10px 32px rgba(43, 26, 17, 0.26);
+    box-shadow: 0 -12px 36px rgba(29, 22, 18, 0.2);
   }
 
   .bt-coffee-picker__list {
@@ -486,13 +536,10 @@
   padding: 10px 8px 4px;
   font-size: var(--text-xs);
   font-weight: 700;
-  color: var(--accent-sprout-ink);
-  letter-spacing: 0.01em;
+  color: var(--ink-muted);
 }
 
-.bt-cp-tier-head:first-child {
-  padding-top: 2px;
-}
+.bt-cp-tier-head:first-child { padding-top: 2px; }
 
 .bt-coffee-picker__list {
   display: flex;
@@ -508,21 +555,13 @@
   gap: 6px;
   padding: 12px 10px;
   border-bottom: 1px solid var(--hairline);
-  border-radius: var(--radius-sm);
+  border-radius: var(--radius-md);
   transition: background-color var(--dur-ui) var(--ease-tactile);
 }
 
-.bt-cp-item-row:last-child {
-  border-bottom: 0;
-}
-
-.bt-cp-item-row:hover {
-  background-color: var(--surface-canvas);
-}
-
-.bt-cp-item-row.is-selected {
-  background-color: var(--accent-brass-wash);
-}
+.bt-cp-item-row:last-child { border-bottom: 0; }
+.bt-cp-item-row:hover { background-color: var(--surface-canvas); }
+.bt-cp-item-row.is-selected { background-color: var(--accent-hero-wash); }
 
 .bt-coffee-option {
   display: grid;
@@ -530,7 +569,6 @@
   align-items: flex-start;
   gap: 10px;
   width: 100%;
-  height: auto;
   min-height: 52px;
   padding: 0;
   border: 0;
@@ -539,6 +577,11 @@
   line-height: 1.35;
   cursor: pointer;
   touch-action: manipulation;
+}
+
+.bt-coffee-option .bt-coffee-picker__name {
+  -webkit-line-clamp: unset;
+  display: block;
 }
 
 .bt-cp-item-actions {
@@ -555,45 +598,31 @@
   gap: 5px;
   min-height: 44px;
   padding: 8px 12px;
-  border: 1px solid var(--hairline-strong);
+  border: 0;
   border-radius: var(--radius-sm);
-  background-color: var(--surface-card);
+  background-color: var(--surface-well);
   color: var(--ink-secondary);
   font-size: var(--text-xs);
   font-weight: 600;
   cursor: pointer;
   touch-action: manipulation;
-  transition:
-    background-color var(--dur-ui) var(--ease-tactile),
-    color var(--dur-ui) var(--ease-tactile),
-    border-color var(--dur-ui) var(--ease-tactile);
+  transition: background-color var(--dur-ui) var(--ease-tactile), color var(--dur-ui) var(--ease-tactile);
 }
 
 .bt-cp-action-btn:hover {
-  background-color: var(--surface-well);
+  background-color: var(--surface-well-deep);
   color: var(--ink-primary);
-  border-color: var(--accent-terracotta);
 }
 
 .bt-cp-action-btn--danger {
-  color: var(--accent-rust);
-  border-color: rgba(179, 54, 46, 0.3);
+  color: var(--semantic-alert);
+  background-color: var(--semantic-alert-wash);
 }
 
 .bt-cp-action-btn--danger:hover,
 .bt-cp-action-btn--confirm {
-  background-color: var(--accent-rust);
-  border-color: var(--accent-rust);
-  color: var(--ink-cream);
-}
-
-.bt-selected-bag-bar {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  justify-content: space-between;
-  gap: 8px;
-  padding-top: 2px;
+  background-color: var(--semantic-alert);
+  color: var(--ink-white);
 }
 
 .bt-coffee-option__meta {
@@ -602,7 +631,7 @@
   align-items: flex-end;
   gap: 3px;
   font-size: var(--text-xs);
-  font-weight: 700;
+  font-weight: 600;
   color: var(--ink-secondary);
   white-space: nowrap;
   padding-top: 2px;
@@ -613,7 +642,7 @@
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  padding-top: 8px;
+  padding-top: 10px;
   border-top: 1px solid var(--hairline);
 }
 
@@ -648,20 +677,18 @@
 .bt-roast-bar__seg--4 { background-color: var(--roast-4); }
 .bt-roast-bar__seg--5 { background-color: var(--roast-5); }
 
-/* ---- Editorial Underline Index (BT-057: Hard >=44px Touch Target Floor!) ---- */
+/* ---- Editorial Underline Index (>=44px Touch Target Floor) ---- */
 .bt-underline-index {
   display: flex;
   align-items: center;
   gap: var(--space-3);
   width: 100%;
-  border-bottom: 1px solid var(--hairline-strong);
+  border-bottom: 1px solid var(--hairline);
   overflow-x: auto;
   scrollbar-width: none;
 }
 
-.bt-underline-index::-webkit-scrollbar {
-  display: none;
-}
+.bt-underline-index::-webkit-scrollbar { display: none; }
 
 .bt-underline-index__tab {
   position: relative;
@@ -689,36 +716,33 @@
   left: 0;
   right: 0;
   bottom: -1px;
-  height: 2.5px;
+  height: 2px;
   background-color: transparent;
   transition: background-color var(--dur-ui) var(--ease-tactile);
 }
 
-.bt-underline-index__tab:hover {
-  color: var(--ink-primary);
-}
+.bt-underline-index__tab:hover { color: var(--ink-primary); }
 
 .bt-underline-index__tab[aria-pressed='true'] {
-  color: var(--accent-terracotta-ink);
+  color: var(--accent-hero-ink);
   font-weight: 700;
 }
 
 .bt-underline-index__tab[aria-pressed='true']::after {
-  background-color: var(--accent-terracotta);
+  background-color: var(--accent-hero);
 }
 
-/* ---- Warm Clay-Oat Tactile Sliding Track ---- */
+/* ---- Apple HIG / Things 3 Tactile Segmented Control ---- */
 .bt-sliding-track,
 .kp-rocker {
   display: inline-grid;
   grid-auto-flow: column;
   grid-auto-columns: minmax(0, 1fr);
-  gap: 4px;
-  padding: 4px;
+  gap: 3px;
+  padding: 3px;
   background-color: var(--surface-well);
-  border: 1px solid var(--hairline);
+  border: 0;
   border-radius: var(--radius-md);
-  box-shadow: var(--shadow-inset-well);
 }
 
 .bt-sliding-track--full {
@@ -729,6 +753,9 @@
 .kp-rocker--wrap {
   display: flex;
   flex-wrap: wrap;
+  gap: 6px;
+  padding: 0;
+  background-color: transparent;
 }
 
 .bt-sliding-track__opt,
@@ -738,9 +765,9 @@
   justify-content: center;
   gap: var(--space-1);
   min-height: 44px;
-  padding: 8px 12px;
-  border: 1px solid transparent;
-  border-radius: var(--radius-sm);
+  padding: 8px 13px;
+  border: 0;
+  border-radius: 9px;
   background-color: transparent;
   color: var(--ink-secondary);
   font-size: var(--text-sm);
@@ -755,28 +782,109 @@
     box-shadow var(--dur-ui) var(--ease-tactile);
 }
 
+.kp-rocker--wrap .kp-rocker__key {
+  background-color: var(--surface-card);
+  box-shadow: var(--shadow-soft);
+}
+
 .bt-sliding-track__opt:hover:not([aria-pressed='true']),
 .kp-rocker__key:hover:not([aria-pressed='true']) {
   color: var(--ink-primary);
-  background-color: rgba(247, 241, 229, 0.55);
+  background-color: rgba(255, 255, 255, 0.72);
 }
 
 .bt-sliding-track__opt[aria-pressed='true'],
 .kp-rocker__key[aria-pressed='true'],
 .kp-rocker__key.is-active {
   background-color: var(--surface-card);
-  border-color: var(--hairline-strong);
   color: var(--ink-primary);
   font-weight: 700;
   box-shadow: var(--shadow-thumb);
 }
 
-/* ---- Settings & Backup Vault Slide-Over Drawer (Zero Backdrop Blur!) ---- */
+.kp-rocker--wrap .kp-rocker__key[aria-pressed='true'] {
+  background-color: var(--accent-hero);
+  color: var(--ink-white);
+  box-shadow: 0 2px 6px rgba(194, 77, 44, 0.24);
+}
+
+/* ---- Custom Tactile ARIA Toggle Switch (Replaces 100% of Naked HTML Checkboxes!) ---- */
+.bt-switch-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  min-height: 52px;
+  padding: 10px 14px;
+  border: 0;
+  border-radius: var(--radius-md);
+  background-color: var(--surface-card);
+  box-shadow: var(--shadow-soft);
+  text-align: left;
+  cursor: pointer;
+  touch-action: manipulation;
+  transition: background-color var(--dur-ui) var(--ease-tactile);
+}
+
+.bt-switch-row:hover {
+  background-color: var(--surface-hover);
+}
+
+.bt-switch-row__copy {
+  display: flex;
+  flex-direction: column;
+  gap: 1px;
+  min-width: 0;
+}
+
+.bt-switch-row__title {
+  font-size: var(--text-sm);
+  font-weight: 600;
+  color: var(--ink-primary);
+}
+
+.bt-switch-row__sub {
+  font-size: var(--text-xs);
+  color: var(--ink-muted);
+}
+
+.bt-switch-track {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  width: 46px;
+  height: 28px;
+  padding: 3px;
+  border-radius: 14px;
+  background-color: var(--surface-well-deep);
+  flex-shrink: 0;
+  transition: background-color var(--dur-ui) var(--ease-tactile);
+}
+
+.bt-switch-thumb {
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  background-color: var(--surface-card);
+  box-shadow: var(--shadow-thumb);
+  transform: translateX(0);
+  transition: transform var(--dur-ui) var(--ease-tactile);
+}
+
+.bt-switch-row[aria-checked='true'] .bt-switch-track {
+  background-color: var(--accent-hero);
+}
+
+.bt-switch-row[aria-checked='true'] .bt-switch-thumb {
+  transform: translateX(18px);
+}
+
+/* ---- Settings & Backup Vault Slide-Over Drawer ---- */
 .bt-drawer-backdrop {
   position: fixed;
   inset: 0;
   z-index: var(--z-drawer-backdrop);
-  background-color: rgba(43, 26, 17, 0.42);
+  background-color: rgba(29, 22, 18, 0.34);
 }
 
 .bt-settings-drawer {
@@ -785,13 +893,12 @@
   right: 0;
   bottom: 0;
   z-index: var(--z-drawer);
-  width: min(370px, 92vw);
+  width: min(372px, 92vw);
   display: flex;
   flex-direction: column;
   gap: var(--space-5);
   padding: var(--space-5);
-  background-color: var(--surface-canvas);
-  border-left: 1px solid var(--hairline-strong);
+  background-color: var(--surface-card);
   box-shadow: var(--shadow-drawer);
   overflow-y: auto;
 }
@@ -815,7 +922,7 @@
   font-family: var(--font-body);
   font-size: var(--text-xs);
   font-weight: 700;
-  color: var(--accent-sprout-ink);
+  color: var(--ink-muted);
 }
 
 .bt-drawer-vault-well {
@@ -823,12 +930,11 @@
   flex-direction: column;
   gap: var(--space-3);
   padding: var(--space-4);
-  background-color: var(--surface-card);
-  border: 1px solid var(--hairline-strong);
+  background-color: var(--surface-canvas);
   border-radius: var(--radius-card);
 }
 
-/* ---- Tactile Warm Paper Form Inputs ---- */
+/* ---- Tactile Clean Form Inputs (Zero Muddy Border Soup) ---- */
 .bt-search-bar {
   position: relative;
   display: flex;
@@ -861,7 +967,6 @@
 }
 
 .kp-input,
-.kp-select,
 .kp-textarea {
   width: 100%;
   min-height: var(--tap-min);
@@ -874,13 +979,19 @@
   box-shadow: var(--shadow-inset-well);
   transition:
     border-color var(--dur-ui) var(--ease-tactile),
-    box-shadow var(--dur-ui) var(--ease-tactile),
-    background-color var(--dur-ui) var(--ease-tactile);
+    box-shadow var(--dur-ui) var(--ease-tactile);
 }
 
 .bt-search-bar .kp-input {
   padding-left: 42px;
-  background-color: var(--surface-canvas);
+  background-color: var(--surface-well);
+  border-color: transparent;
+  box-shadow: none;
+}
+
+.bt-search-bar .kp-input:focus {
+  background-color: var(--surface-card);
+  border-color: var(--accent-hero);
 }
 
 .kp-input::placeholder,
@@ -890,21 +1001,20 @@
 }
 
 .kp-input:focus,
-.kp-select:focus,
 .kp-textarea:focus {
   outline: none;
-  border-color: var(--accent-terracotta);
-  box-shadow: 0 0 0 3px rgba(194, 78, 45, 0.16);
+  border-color: var(--accent-hero);
+  box-shadow: 0 0 0 3px rgba(194, 77, 44, 0.14);
 }
 
 .kp-input--invalid {
-  border-color: var(--accent-rust);
-  background-color: var(--accent-rust-wash);
+  border-color: var(--semantic-alert);
+  background-color: var(--semantic-alert-wash);
 }
 
 .kp-input--invalid:focus {
-  border-color: var(--accent-rust);
-  box-shadow: 0 0 0 3px rgba(179, 54, 46, 0.22);
+  border-color: var(--semantic-alert);
+  box-shadow: 0 0 0 3px rgba(181, 55, 46, 0.18);
 }
 
 .kp-textarea {
@@ -913,31 +1023,26 @@
   line-height: var(--leading-normal);
 }
 
-/* ---- Open Editorial Dividers & Soft Cardstock Bands ---- */
+/* ---- Open Editorial Sections & Quiet Cardstock Bands ---- */
 .kp-panel {
   background-color: transparent;
   border: 0;
   border-top: 1px solid var(--hairline);
   border-radius: 0;
-  padding: var(--space-4) 0;
+  padding: var(--space-4) 0 0;
 }
 
 .kp-panel--compact {
-  padding: var(--space-3) 0;
+  padding: var(--space-3) 0 0;
 }
 
 .kp-band {
   background-color: var(--surface-card);
-  border: 1px solid var(--hairline);
+  border: 0;
   border-radius: var(--radius-md);
+  box-shadow: var(--shadow-soft);
   padding: var(--space-3) var(--space-4);
 }
-
-.kp-band--cobalt { background-color: var(--accent-delft-wash); }
-.kp-band--cherry { background-color: var(--accent-terracotta-wash); }
-.kp-band--yuzu { background-color: var(--accent-brass-wash); }
-.kp-band--matcha { background-color: var(--accent-sprout-wash); }
-.kp-band--berry { background-color: var(--accent-rust-wash); }
 
 .kp-divider {
   border: 0;
@@ -945,19 +1050,19 @@
   margin: var(--space-4) 0;
 }
 
-/* ---- Tactile Stamped Tickets & Peelable Flavor Stickers ---- */
+/* ---- STRICT MONOCHROME METADATA CHIPS (95% Neutral — Kills 6-Hue Pastel Soup!) ---- */
 .kp-ticket {
   display: inline-flex;
   align-items: center;
   gap: 6px;
   min-height: 28px;
-  padding: 3px 10px;
+  padding: 4px 10px;
   font-size: var(--text-xs);
   font-weight: 600;
   line-height: 1.3;
-  border-radius: 7px;
-  border: 1px solid var(--hairline-strong);
-  background-color: var(--surface-card);
+  border-radius: 8px;
+  border: 0;
+  background-color: var(--surface-well);
   color: var(--ink-secondary);
   white-space: normal;
   overflow-wrap: break-word;
@@ -966,95 +1071,59 @@
 .kp-ticket--btn {
   min-height: var(--tap-min);
   padding: 8px 13px;
+  background-color: var(--surface-card);
+  box-shadow: var(--shadow-soft);
   cursor: pointer;
   touch-action: manipulation;
   transition:
     background-color var(--dur-ui) var(--ease-tactile),
-    border-color var(--dur-ui) var(--ease-tactile),
-    color var(--dur-ui) var(--ease-tactile);
+    color var(--dur-ui) var(--ease-tactile),
+    box-shadow var(--dur-ui) var(--ease-tactile);
 }
 
 .kp-ticket--btn:hover:not(:disabled) {
-  background-color: var(--surface-well);
-  border-color: var(--accent-terracotta);
+  background-color: var(--surface-hover);
   color: var(--ink-primary);
 }
 
 .kp-ticket--selected {
-  background-color: var(--accent-terracotta);
-  border-color: var(--accent-terracotta);
-  color: var(--ink-cream);
+  background-color: var(--accent-hero);
+  color: var(--ink-white);
   font-weight: 700;
+  box-shadow: 0 2px 6px rgba(194, 77, 44, 0.22);
 }
 
-.kp-ticket--cobalt {
-  background-color: var(--accent-delft-wash);
-  border-color: rgba(46, 96, 126, 0.28);
-  color: #214a63;
-}
-
+/* Only Quiet Support (positive/Gold) & Alert (errors) carry tint — cobalt/yuzu/cherry stay calm monochrome! */
 .kp-ticket--matcha {
-  background-color: var(--accent-sprout-wash);
-  border-color: rgba(47, 102, 66, 0.28);
-  color: var(--accent-sprout-ink);
+  background-color: var(--accent-support-wash);
+  color: var(--accent-support-ink);
 }
 
+.kp-ticket--cobalt,
+.kp-ticket--yuzu,
 .kp-ticket--cherry {
-  background-color: var(--accent-terracotta-wash);
-  border-color: rgba(194, 78, 45, 0.3);
-  color: var(--accent-terracotta-ink);
-}
-
-.kp-ticket--yuzu {
-  background-color: var(--accent-brass-wash);
-  border-color: rgba(138, 90, 16, 0.3);
-  color: var(--accent-brass-ink);
+  background-color: var(--surface-well);
+  color: var(--ink-secondary);
 }
 
 .kp-ticket--berry {
-  background-color: var(--accent-rust-wash);
-  border-color: rgba(179, 54, 46, 0.32);
-  color: var(--accent-rust);
+  background-color: var(--semantic-alert-wash);
+  color: var(--semantic-alert);
 }
 
-/* Harmonious Botanical Quick-Taste Chips */
-.bt-flavor-chip--berry[aria-pressed='true'] {
-  background-color: #9e354a;
-  border-color: #9e354a;
-  color: var(--ink-cream);
+.kp-ticket--iced {
+  background-color: var(--semantic-iced-wash);
+  color: var(--semantic-iced);
 }
 
-.bt-flavor-chip--citrus[aria-pressed='true'] {
-  background-color: var(--accent-brass);
-  border-color: var(--accent-brass-ink);
-  color: var(--ink-primary);
+/* Unified Single-Accent Flavor Chips (Zero Rainbow Chip Circus!) */
+.bt-flavor-chip[aria-pressed='true'] {
+  background-color: var(--accent-hero);
+  color: var(--ink-white);
+  box-shadow: 0 2px 6px rgba(194, 77, 44, 0.22);
 }
 
-.bt-flavor-chip--floral[aria-pressed='true'] {
-  background-color: var(--accent-terracotta);
-  border-color: var(--accent-terracotta);
-  color: var(--ink-cream);
-}
-
-.bt-flavor-chip--sweet[aria-pressed='true'] {
-  background-color: #a46434;
-  border-color: #a46434;
-  color: var(--ink-cream);
-}
-
-.bt-flavor-chip--cocoa[aria-pressed='true'] {
-  background-color: #6b4228;
-  border-color: #6b4228;
-  color: var(--ink-cream);
-}
-
-.bt-flavor-chip--tea[aria-pressed='true'] {
-  background-color: var(--accent-sprout);
-  border-color: var(--accent-sprout);
-  color: var(--ink-cream);
-}
-
-/* ---- Antique Brass Vernier Sliders ---- */
+/* ---- Precision Vernier Sliders ---- */
 .kp-vernier {
   display: flex;
   flex-direction: column;
@@ -1071,46 +1140,61 @@
 .kp-vernier__value {
   font-size: var(--text-md);
   font-weight: 700;
-  color: var(--accent-brass-ink);
+  color: var(--ink-primary);
   font-variant-numeric: tabular-nums;
 }
 
-.kp-vernier__track-wrap {
-  padding: var(--space-2) 0;
-}
+.kp-vernier__track-wrap { padding: 0; }
 
+/* Genuine 44px touch hit-box on the <input type="range">, with a sleek 8px visual rail */
 .kp-vernier__range {
   -webkit-appearance: none;
   appearance: none;
   width: 100%;
-  height: 10px;
+  height: var(--tap-min);
   margin: 0;
-  background-color: var(--surface-well-deep);
-  border: 1px solid var(--hairline);
-  border-radius: 5px;
-  box-shadow: var(--shadow-inset-well);
+  background-color: transparent;
+  border: 0;
   cursor: pointer;
+  touch-action: pan-y;
+}
+
+.kp-vernier__range::-webkit-slider-runnable-track {
+  width: 100%;
+  height: 8px;
+  background-color: var(--surface-well-deep);
+  border: 0;
+  border-radius: 4px;
+}
+
+.kp-vernier__range::-moz-range-track {
+  width: 100%;
+  height: 8px;
+  background-color: var(--surface-well-deep);
+  border: 0;
+  border-radius: 4px;
 }
 
 .kp-vernier__range::-webkit-slider-thumb {
   -webkit-appearance: none;
   appearance: none;
   width: 24px;
-  height: 28px;
-  background-color: var(--accent-terracotta);
-  border: 2px solid var(--surface-card);
-  border-radius: 7px;
-  box-shadow: 0 2px 6px rgba(43, 26, 17, 0.25);
+  height: 24px;
+  margin-top: -8px;
+  background-color: var(--accent-hero);
+  border: 3px solid var(--surface-card);
+  border-radius: 50%;
+  box-shadow: 0 2px 6px rgba(29, 22, 18, 0.22);
   cursor: grab;
 }
 
 .kp-vernier__range::-moz-range-thumb {
   width: 24px;
-  height: 28px;
-  background-color: var(--accent-terracotta);
-  border: 2px solid var(--surface-card);
-  border-radius: 7px;
-  box-shadow: 0 2px 6px rgba(43, 26, 17, 0.25);
+  height: 24px;
+  background-color: var(--accent-hero);
+  border: 3px solid var(--surface-card);
+  border-radius: 50%;
+  box-shadow: 0 2px 6px rgba(29, 22, 18, 0.22);
   cursor: grab;
 }
 
@@ -1139,25 +1223,22 @@
   background-color: var(--hairline-strong);
 }
 
+/* Slim 4px FourSix / Fellow Brew Progress Hairline */
 .kp-meter {
   width: 100%;
-  height: 9px;
+  height: 5px;
   background-color: var(--surface-well);
-  border-radius: 5px;
+  border-radius: 3px;
   overflow: hidden;
 }
 
 .kp-meter__fill {
   height: 100%;
-  background-color: var(--accent-terracotta);
-  border-radius: 5px;
+  background-color: var(--accent-hero);
+  border-radius: 3px;
   transition: width var(--dur-ui) var(--ease-tactile);
 }
 
-.kp-meter__fill--cherry {
-  background-color: var(--accent-terracotta);
-}
-
 .kp-meter__fill--matcha {
-  background-color: var(--accent-sprout);
+  background-color: var(--accent-support);
 }
