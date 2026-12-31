@@ -1,12 +1,12 @@
 /**
- * BeanTelligence — "Botanical Daylight Craft" 3D Types & Palette Tokens
+ * BeanTelligence — 60-30-10 Sunlit Botanical Specialty Coffee Studio 3D Types & Palette
  *
  * Strictly re-exports canonical brew state types from `@core/contracts` and
- * locks the 3D color world to the Product Owner's Botanical Daylight Craft
- * palette: exact `#F4F8F8` sky melt (zero gray box seam), pale Scandinavian
- * honed micro-terrazzo (`#E6EEF0`), brushed brass (`#C8943E`), Botanical Jade
- * (`#0B7268`), Coffee-Cherry Tangerine (`#D94B22`), and fresh botanical leaf
- * green (`#227A54`). Zero creepy mascot, zero brown/tan mud!
+ * locks the 3D color world to the Product Owner's Split-Complementary 60-30-10
+ * Botanical Specialty Coffee palette: exact `#F6F3EC` Warm Sunlit Cream melt
+ * (`0px` seam), Lush Botanical Sage-Celadon (`#C4DCCE`) & Deep Forest (`#183628`),
+ * Hand-Rubbed Oiled American Walnut (`#4A2C18`), Brushed Antique Brass (`#C29240`),
+ * and Persimmon-Terracotta (`#C84B28`).
  */
 
 import type {
@@ -110,21 +110,21 @@ export interface BrewStageDiagnostics {
 }
 
 /**
- * "Fellow × Apple Luminous Product Studio" 3D material & lighting palette (`BT-080`).
- * Pixel-exact `#F9F7F3` (`oklch(0.978 0.007 78)`) luminous warm-alabaster infinite cyclorama +
- * Sculpted Honed Roman Travertine tasting plinth (`#E8E1D5`) w/ recessed walnut & antique-brass
- * gallery reveal + Kiln Terracotta (`#C44D2A`) + Botanical Canopy Pine (`#265848`).
+ * Split-Complementary 60-30-10 Sunlit Botanical Specialty Coffee Studio Palette (`BT-080`/`BT-082`).
+ * - 60% Warm Sunlit Cream `#F6F3EC` infinite cyclorama (`0px` seam against `--surface-canvas`)
+ * - 30% Deep Botanical Forest `#183628` + Lush Botanical Sage-Celadon studio glow + Oiled Walnut
+ * - 10% Persimmon-Terracotta `#C84B28` + Brushed Antique Brass `#C29240`
  */
 export const SUNLIT_PALETTE = {
-  /** Exact match to UI `--surface-canvas: #F9F7F3` (Luminous Warm Alabaster) for 0px seam! */
-  studioCanvas: 0xf9f7f3,
-  /** Whisper-soft warm studio gallery cyclorama sweep `#F3EEE6` */
-  skyMintMist: 0xf3eee6,
-  /** Sculpted honed architectural travertine ceramic-stone plinth `#E8E1D5` */
-  terrazzoCounter: 0xe8e1d5,
+  /** Exact match to UI `--surface-canvas: #F6F3EC` (Warm Sunlit Cream) for 0px seam! */
+  studioCanvas: 0xf6f3ec,
+  /** Lush Botanical Sage-Celadon studio arch wash `#C4DCCE` */
+  skyMintMist: 0xc4dcce,
+  /** Oiled American Walnut barista tabletop base `#4A2C18` */
+  terrazzoCounter: 0x4a2c18,
   /** Clean overhead studio silk diffusion fill `#FFFFFF` */
   hemisphereSky: 0xffffff,
-  /** Warm travertine-stone bounce fill `#D8CFC2` */
+  /** Warm sunlit walnut & cream bounce fill `#D8CFC2` */
   hemisphereGround: 0xd8cfc2,
   /** Crisp soft morning studio key light (`3800K`) `#FFF8EC` */
   morningSunKey: 0xfff8ec,
@@ -134,10 +134,10 @@ export const SUNLIT_PALETTE = {
   pendantAccent: 0xffefd6,
   /** Brushed antique brass architectural reveal & trim `#C29240` */
   brushedBrass: 0xc29240,
-  /** Kiln-fired Terracotta ceramic `#C44D2A` */
-  coralTangerine: 0xc44d2a,
-  /** Botanical Canopy Espresso-Bar Pine glaze `#265848` */
-  verdigris: 0x265848,
+  /** Persimmon-Terracotta ceramic accent `#C84B28` */
+  coralTangerine: 0xc84b28,
+  /** Deep Botanical Forest-Sage glaze `#1F543D` */
+  verdigris: 0x1f543d,
   /** Fresh Coffee-Leaf botanical green `#3B7A48` */
   botanicalLeaf: 0x3b7a48,
   /** Warm hammered copper accent `#C45C2C` */

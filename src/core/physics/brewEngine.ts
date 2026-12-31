@@ -30,7 +30,9 @@ import type {
   ExperienceLevel,
   FilterMedium,
   ImmersionEyBasis,
+  KettleFillPrediction,
   LegacyRecordMethodId,
+  OmniParticleCalibration,
   PourPhaseKind,
   PourStep,
   Pulse46Options,
@@ -263,8 +265,12 @@ export function parseFilterMedium(raw?: string): FilterMedium | undefined {
   ) {
     return s;
   }
-  if (/abaca|sibarist|fast|t-?90|light\s*roast\s*paper/.test(s)) return 'paper_fast';
-  if (/chemex|thick|bonded|tabbed|t-?92|slow|double\s*paper/.test(s)) return 'paper_thick';
+  if (/chemex|thick|bonded|tabbed|t-?92|cafec\s*light|light\s*roast\s*paper|slow|double\s*paper/.test(s)) {
+    return 'paper_thick';
+  }
+  if (/abaca|sibarist|fast|t-?90|medium[\s-]*dark\s*(?:roast\s*)?paper/.test(s)) {
+    return 'paper_fast';
+  }
   if (/cloth|nel|flannel|sock|cotton|hemp/.test(s)) return 'cloth';
   if (/metal|mesh|kone|able|stainless|steel|gold\s*tone/.test(s)) return 'metal_mesh';
   if (/flat|wave|kalita|basket\s*paper|melitta\s*flat/.test(s)) return 'paper_flat';
@@ -277,6 +283,7 @@ export function parseFilterMedium(raw?: string): FilterMedium | undefined {
 export type VarietalPhysicsClass =
   | 'ethiopian_heirloom'
   | 'gesha_delicate'
+  | 'eugenioides_sweet'
   | 'laurina_delicate'
   | 'sl_kenyan'
   | 'giant_bean'
@@ -292,8 +299,9 @@ export interface VarietalPhysicsResult {
 
 /**
  * Classify botanical cultivar / regional seed-fracture mechanics (Gagné fines migration,
- * Laurina low-caffeine aromatic fragility, Monsooned Malabar low-density porosity, and
- * Yemen dense mountain-terrace naturals) without placebo claims on standard cultivars.
+ * Montagnon/RD2 Vision 2023 Pink Bourbon & Chiroso Ethiopian-landrace DNA fracture physics,
+ * Coffea eugenioides ultra-low-caffeine confectionary ratio/temp inversion, Laurina fragility,
+ * Monsooned Malabar low-density porosity, and Yemen mountain-terrace naturals).
  */
 export function classifyVarietalPhysics(
   varietal?: string,
@@ -303,8 +311,9 @@ export function classifyVarietalPhysics(
   const o = (origin ?? '').trim();
   const combined = `${v} ${o}`.trim();
 
+  // Montagnon / RD2 Vision / DNA Analytica (2023): Pink Bourbon & Chiroso are genetically Ethiopian landraces!
   const ethVarietalMatch = v.match(
-    /\b(heirloom|landrace|74110|74112|74158|kurume|wolisho|dega|jarc|ethiopian)\b/i,
+    /\b(heirloom|landrace|74110|74112|74158|kurume|wolisho|dega|jarc|ethiopian|pink\s*bourbon|chiroso|bourbon\s*aj[ií])\b/i,
   );
   const ethOriginMatch = o.match(/\bethiopia\b/i);
   const isEthiopianFinesProne = Boolean(ethVarietalMatch || ethOriginMatch);
@@ -318,6 +327,15 @@ export function classifyVarietalPhysics(
     };
   }
 
+  const eugenioidesMatch = combined.match(/\beugenioides\b/i);
+  if (eugenioidesMatch) {
+    return {
+      profile: 'eugenioides_sweet',
+      isEthiopianFinesProne: false,
+      matchedTerm: 'Coffea eugenioides',
+    };
+  }
+
   const laurinaMatch = v.match(/\b(laurina|bourbon\s*pointu)\b/i);
   if (laurinaMatch) {
     return {
@@ -328,7 +346,7 @@ export function classifyVarietalPhysics(
   }
 
   const geshaMatch = v.match(
-    /\b(gesha|geisha|sidra|pink\s*bourbon|wush\s*wush|chiroso|eugenioides)\b/i,
+    /\b(gesha|geisha|sidra|pink\s*bourbon|wush\s*wush|chiroso|stenophylla)\b/i,
   );
   if (geshaMatch) {
     return {
@@ -408,15 +426,15 @@ const FLAVOR_NOTE_PATTERNS: Record<
 
 const FLAVOR_GOAL_SUMMARIES: Record<FlavorExtractionGoal, string> = {
   floral_clarity:
-    'Floral & Tea-Like Clarity — wider ratio, cooler water, and gentle pours preserve delicate volatile aromatics.',
+    'Floral & Tea-Like Clarity: wider ratio, cooler water, and gentle pours preserve delicate volatile aromatics.',
   boozy_ferment:
-    'Clean Ferment & Spice Balance — cooler water, coarser grind, and gentle pours keep ester-rich lots juicy instead of boozy.',
+    'Clean Ferment & Spice Balance: cooler water, coarser grind, and gentle pours keep ester-rich lots juicy instead of boozy.',
   bright_fruit:
-    'Bright Fruit & Sugar Balance — warmer, finer extraction dissolves balancing sugars against crisp fruit acids.',
+    'Bright Fruit & Sugar Balance: warmer, finer extraction dissolves balancing sugars against crisp fruit acids.',
   chocolate_body:
-    'Plush Chocolate & Nutty Body — tighter ratio and gentler heat build syrupy sweetness without bitter dry finish.',
+    'Plush Chocolate & Nutty Body: tighter ratio and gentler heat build syrupy sweetness without a bitter dry finish.',
   balanced_neutral:
-    'Neutral baseline — balanced cross-profile notes (no directional flavor shift applied).',
+    'Neutral baseline: balanced cross-profile notes (no directional flavor shift applied).',
 };
 
 /**
@@ -526,7 +544,7 @@ export function formatBrewDuration(totalSeconds: number): string {
  * + Clausius-Clapeyron enthalpy of vaporization (ΔH_vap = 40,650 J/mol).
  */
 export function boilingPointAtAltitudeC(altitudeM: number): number {
-  const h = clamp(Number.isFinite(altitudeM) ? altitudeM : 0, -400, 6000);
+  const h = clamp(Number.isFinite(altitudeM) ? altitudeM : 0, -500, 6000);
   const pressureRatio = Math.pow(1 - 2.25577e-5 * h, 5.25588);
   const invT = 1 / 373.15 - (8.31446 / 40650) * Math.log(pressureRatio);
   const boilC = 1 / invT - 273.15;
@@ -770,6 +788,165 @@ function r1(n: number): number {
   return Math.round(n * 10) / 10;
 }
 
+function wG(n: number): number {
+  return Math.round(n);
+}
+
+function dG(n: number): string {
+  const rounded = r1(n);
+  return Number.isInteger(rounded) ? String(Math.round(rounded)) : rounded.toFixed(1);
+}
+
+function buildPrepTip(p: StepBuildParams): string {
+  const isFlashIced = p.techniqueId === 'flash' && p.iceG > 0;
+  const isPorousOrFermented =
+    p.roastLevel === 'dark' ||
+    p.roastLevel === 'medium_dark' ||
+    p.decaf ||
+    p.process === 'natural' ||
+    p.process === 'anaerobic' ||
+    p.process === 'carbonic' ||
+    p.process === 'co_ferment' ||
+    p.process === 'thermal_shock' ||
+    p.process === 'wet_hulled';
+  const isDenseLight =
+    (p.roastLevel === 'light' || p.roastLevel === 'medium_light') &&
+    !isPorousOrFermented;
+
+  if (isFlashIced) {
+    if (p.methodId === 'chemex') {
+      return `Align the 3-ply fold over the front spout, rinse paper hot and discard rinse, then load ${wG(p.iceG)}g ice in the carafe and dose ${dG(p.doseG)}g.`;
+    }
+    return `Rinse your paper filter hot and discard rinse first, then load ${wG(p.iceG)}g ice into the server and dose ${dG(p.doseG)}g grounds.`;
+  }
+
+  switch (p.methodId) {
+    case 'v60':
+      return `Rinse cone paper with hot water and discard rinse before leveling ${dG(p.doseG)}g grounds in the cone.`;
+    case 'kalita':
+      return `Rinse wave paper lightly down the center without flattening pleats, discard rinse, and level ${dG(p.doseG)}g grounds.`;
+    case 'chemex':
+      return `Align the 3-ply fold over the front spout air vent, rinse well with boiling water, discard rinse, and dose ${dG(p.doseG)}g.`;
+    case 'switch':
+      return `Open the switch valve to rinse cone paper with hot water, discard rinse, then dose ${dG(p.doseG)}g grounds.`;
+    case 'clever':
+      return `Rinse paper filter with hot water, discard rinse, and rest Clever on the counter so its valve stays closed.`;
+    case 'siphon':
+      return `Soak cloth filter in warm water, hook spring cleanly onto the upper funnel tube, and wipe the lower glass bulb dry.`;
+    case 'aeropress':
+      return `Rinse paper cap with hot water, twist cap onto chamber over a sturdy mug, and add ${dG(p.doseG)}g grounds.`;
+    case 'press':
+      return `Warm the French press carafe with hot water, discard rinse, and add ${dG(p.doseG)}g coarse grounds.`;
+    case 'moka': {
+      const boilerStartF = isDenseLight ? 195 : isPorousOrFermented ? 160 : 180;
+      return `Pre-heat boiler kettle water (~${boilerStartF}°F) and keep a cool damp towel ready to chill the base at the finish.`;
+    }
+    case 'turkish':
+      return `Measure ${wG(p.hotWaterG)}g warm starter water (~140°F) and ${dG(p.doseG)}g powder-fine coffee into a dry cezve off heat.`;
+    case 'phin':
+      return `Warm the metal phin chamber and serving glass with hot water, discard rinse, and level ${dG(p.doseG)}g grounds.`;
+    case 'espresso':
+      return `Flush group head briefly to stabilize temperature, wipe your preheated basket dry, and dose ${dG(p.doseG)}g.`;
+    case 'drip':
+      return `Rinse basket filter with hot water, discard rinse, level ${dG(p.doseG)}g grounds, and fill the reservoir with ${wG(p.hotWaterG)}g water.`;
+    case 'cold':
+      return `Set out a clean lidded jar with ${dG(p.doseG)}g coarse grounds and ${wG(p.hotWaterG)}g cool filtered water.`;
+  }
+}
+
+const KETTLE_POURED_METHODS = new Set<BrewMethodId>([
+  'v60',
+  'kalita',
+  'chemex',
+  'switch',
+  'clever',
+  'aeropress',
+  'press',
+  'phin',
+]);
+
+/**
+ * Predict total kettle fill water (g) from Clausius-Clapeyron saturation vapor-pressure
+ * proximity P_sat(T_brew) / P_sat(T_boil,alt), heated water mass, active multi-pour hold duration,
+ * Gagné Ch. 4 laminar spout-head & thermal-mass heel buffer, and filter-rinse allowance.
+ * Returns `null` for non-kettle or cold methods (`cold`, `espresso`, `drip`, `moka`, `turkish`, `siphon`).
+ */
+export function computeKettleFillPrediction(params: {
+  methodId: BrewMethodId;
+  hotWaterG: number;
+  tempF: number;
+  altitudeBoilCapF: number;
+  totalTimeS: number;
+  filterMedium: FilterMedium;
+}): KettleFillPrediction | null {
+  if (!KETTLE_POURED_METHODS.has(params.methodId) || params.hotWaterG <= 0) {
+    return null;
+  }
+
+  const pourWaterG = r1(params.hotWaterG);
+  const brewTempK = (params.tempF - 32) * (5 / 9) + 273.15;
+  const boilTempK =
+    (Math.max(params.tempF, params.altitudeBoilCapF) - 32) * (5 / 9) + 273.15;
+  // Clausius-Clapeyron vapor-pressure ratio: ΔH_vap / R ≈ 40,660 / 8.3145 = 4890.3 K
+  const pSatRatio = clamp(
+    Math.exp(4890.3 * (1 / boilTempK - 1 / brewTempK)),
+    0.15,
+    1.0,
+  );
+
+  const isStagedPour =
+    params.methodId === 'v60' ||
+    params.methodId === 'kalita' ||
+    params.methodId === 'chemex' ||
+    params.methodId === 'switch' ||
+    params.methodId === 'phin';
+  const massScale = clamp(0.82 + pourWaterG / 1400, 0.85, 1.45);
+  const holdBonusG = isStagedPour
+    ? clamp((params.totalTimeS - 60) * 0.022, 1.2, 4.5)
+    : 0;
+  const evapLossG = Math.round(
+    clamp((3.5 + 15.5 * Math.pow(pSatRatio, 2.6)) * massScale + holdBonusG, 5, 32),
+  );
+
+  // Gagné (The Physics of Filter Coffee, Ch. 4): draining a gooseneck kettle below ~40–50g
+  // drops water thermal mass 8–12°F and breaks laminar spout pressure head.
+  const pourBufferG = isStagedPour
+    ? pourWaterG >= 450
+      ? 50
+      : 45
+    : 35;
+
+  const filterRinseG =
+    params.filterMedium === 'paper_thick'
+      ? 60
+      : params.filterMedium === 'paper_cone' ||
+          params.filterMedium === 'paper_flat' ||
+          params.filterMedium === 'paper_fast'
+        ? 45
+        : 0;
+
+  const recommendedFillG = Math.round(pourWaterG + evapLossG + pourBufferG);
+  const withRinseFillG = Math.round(
+    pourWaterG + evapLossG + pourBufferG + filterRinseG,
+  );
+
+  const summary =
+    filterRinseG > 0
+      ? `Fill kettle to ~${withRinseFillG}g (${recommendedFillG}g if pre-rinsed separately): covers ${pourWaterG}g pour + ~${evapLossG}g steam boil-off + ${pourBufferG}g thermal/spout buffer + ${filterRinseG}g paper rinse.`
+      : `Fill kettle to ~${recommendedFillG}g: covers ${pourWaterG}g pour + ~${evapLossG}g steam boil-off + ${pourBufferG}g thermal heel buffer.`;
+
+  return {
+    applicable: true,
+    pourWaterG,
+    evapLossG,
+    pourBufferG,
+    filterRinseG,
+    recommendedFillG,
+    withRinseFillG,
+    summary,
+  };
+}
+
 function buildPourSteps(p: StepBuildParams): PourStep[] {
   const steps: PourStep[] = [];
   let idx = 0;
@@ -778,12 +955,27 @@ function buildPourSteps(p: StepBuildParams): PourStep[] {
   };
 
   // Optional prep/ice placement step for Flash Iced (strictly positive duration so t=0 starts on Step 1!)
+  const isFlashIced = p.techniqueId === 'flash' && p.iceG > 0;
+  const usesPaperFilter =
+    p.methodId === 'v60' ||
+    p.methodId === 'kalita' ||
+    p.methodId === 'chemex' ||
+    p.methodId === 'switch' ||
+    p.methodId === 'clever' ||
+    p.methodId === 'aeropress' ||
+    p.methodId === 'drip';
   let timeOffset = 0;
-  if (p.techniqueId === 'flash' && p.iceG > 0) {
+  if (isFlashIced) {
+    const flashPrepInstruction =
+      p.methodId === 'chemex'
+        ? `Align 3-ply fold over front spout, rinse hot and discard rinse first, then add ${wG(p.iceG)}g ice to carafe and tare.`
+        : usesPaperFilter
+          ? `Rinse paper filter hot and discard rinse first, then place ${wG(p.iceG)}g ice into the empty server and tare.`
+          : `Place ${wG(p.iceG)}g clean ice cubes directly into the server below your brewer and tare the scale.`;
     push({
       kind: 'ice',
       label: 'Load Carafe Ice',
-      instruction: `Place ${r1(p.iceG)}g clean ice cubes directly into the server below your brewer and tare the scale.`,
+      instruction: flashPrepInstruction,
       startTimeS: 0,
       endTimeS: 10,
       pourWaterG: 0,
@@ -803,6 +995,12 @@ function buildPourSteps(p: StepBuildParams): PourStep[] {
         : p.pulse46.balance === 'sweet'
           ? 0.42
           : 0.5;
+    const balanceSplitLabel =
+      p.pulse46.balance === 'bright'
+        ? '58/42 bright acidity split'
+        : p.pulse46.balance === 'sweet'
+          ? '42/58 sweet split'
+          : '50/50 balanced split';
     const pour1 = r1(first40 * p1Share);
     const pour2 = r1(first40 - pour1);
     const strengthCount =
@@ -820,7 +1018,7 @@ function buildPourSteps(p: StepBuildParams): PourStep[] {
     push({
       kind: 'bloom',
       label: '4:6 Pour 1 (Acidity/Sweetness)',
-      instruction: `Pour ${pour1}g evenly to saturate grounds (${p.pulse46.balance} balance split). Let bed nearly drain.`,
+      instruction: `Pour ${wG(pour1)}g evenly to saturate grounds (${balanceSplitLabel}), then let the bed nearly drain.`,
       startTimeS: t,
       endTimeS: t + 45,
       pourWaterG: pour1,
@@ -839,7 +1037,7 @@ function buildPourSteps(p: StepBuildParams): PourStep[] {
     push({
       kind: 'pour',
       label: '4:6 Pour 2 (Finish First 40%)',
-      instruction: `Pour ${pour2}g to reach ${cum}g (completes flavor-balance 40%). Wait until slurry drains.`,
+      instruction: `Pour ${wG(pour2)}g in calm circles to ${wG(cum)}g to finish the first 40%, then let slurry drain.`,
       startTimeS: t,
       endTimeS: t + 45,
       pourWaterG: pour2,
@@ -863,8 +1061,8 @@ function buildPourSteps(p: StepBuildParams): PourStep[] {
         label: `4:6 Strength Pulse ${k}/${strengthCount}`,
         instruction:
           k === strengthCount
-            ? `Final pulse of ${amt}g to ${cum}g, then let bed draw down cleanly.`
-            : `Add ${amt}g pulse to ${cum}g and allow drawdown before next pulse.`,
+            ? `Pour final ${wG(amt)}g pulse to ${wG(cum)}g total and let the bed draw down cleanly.`
+            : `Pour ${wG(amt)}g pulse to ${wG(cum)}g and wait for the bed to drain before the next pulse.`,
         startTimeS: t,
         endTimeS: t + pulseDur,
         pourWaterG: amt,
@@ -873,7 +1071,7 @@ function buildPourSteps(p: StepBuildParams): PourStep[] {
         agitationCue:
           k === strengthCount
             ? p.agitationLevel === 'gentle'
-              ? 'Hands off — natural settle'
+              ? 'Hands off, natural settle'
               : p.agitationLevel === 'active'
                 ? 'Confident Rao spin to level bed'
                 : 'Light settling swirl'
@@ -912,7 +1110,9 @@ function buildPourSteps(p: StepBuildParams): PourStep[] {
       push({
         kind: 'bloom',
         label: 'V60 Spiral Bloom',
-        instruction: `Rinse cone paper with hot water and discard rinse. Pour ${bWater}g from a low spout (~2 cm above bed) over ${p.doseG}g grounds until fully wet, then let trapped CO₂ degas cleanly.`,
+        instruction: isFlashIced
+          ? `Pour ${wG(bWater)}g low (~2 cm) over ${dG(p.doseG)}g grounds in your pre-rinsed cone and let CO₂ degas.`
+          : `Pour ${wG(bWater)}g low (~2 cm) over ${dG(p.doseG)}g grounds in your rinsed cone until wet, then let CO₂ degas.`,
         startTimeS: 0,
         endTimeS: t1,
         pourWaterG: bWater,
@@ -920,9 +1120,9 @@ function buildPourSteps(p: StepBuildParams): PourStep[] {
         flowRateGps: r1(bWater / 10),
         agitationCue:
           p.agitationLevel === 'gentle'
-            ? 'Gentle low-height wet — skip vigorous swirling'
+            ? 'Gentle low-height wet, skip vigorous swirling'
             : p.agitationLevel === 'active'
-              ? 'Excavate dry pockets & swirl briskly 4s to fully saturate dense cone core'
+              ? 'Brisk 4s bloom swirl to saturate dense cone core'
               : 'Swirl gently 2s to level bloom bed',
       });
 
@@ -932,7 +1132,7 @@ function buildPourSteps(p: StepBuildParams): PourStep[] {
         push({
           kind: 'pour',
           label: 'Single Continuous Main Pour',
-          instruction: `Keep kettle low (~2–3 cm above slurry) and pour all remaining ${rem}g in a smooth concentric spiral to ${r1(p.hotWaterG)}g — continuous single-cup flow prevents rapid slurry cooling.`,
+          instruction: `Keep spout low (~2–3 cm) and pour ${wG(rem)}g in one steady spiral to ${wG(p.hotWaterG)}g to hold single-cup heat.`,
           startTimeS: t1,
           endTimeS: t2,
           pourWaterG: rem,
@@ -950,17 +1150,17 @@ function buildPourSteps(p: StepBuildParams): PourStep[] {
           label: 'Final Cone Drawdown',
           instruction:
             p.agitationLevel === 'gentle'
-              ? 'Hands off the cone — let the slurry drain calmly without swirling so micro-fines stay suspended away from the tip.'
+              ? 'Hands off the cone and let the slurry drain calmly without swirling so fines stay off the tip.'
               : p.agitationLevel === 'active'
-                ? 'Give one confident horizontal Rao/Gagné spin to flatten the cone walls and draw down evenly.'
-                : 'Give one gentle horizontal spin to flatten the coffee bed evenly as it draws down.',
+                ? 'Give one confident horizontal Rao spin to flatten the cone walls and let it draw down evenly.'
+                : 'Give one gentle horizontal spin to flatten the bed, then let the cone finish draining.',
           startTimeS: t2,
           endTimeS: Math.max(t2 + 25, p.totalTimeS),
           pourWaterG: 0,
           cumulativeWaterG: r1(p.hotWaterG),
           agitationCue:
             p.agitationLevel === 'gentle'
-              ? 'No swirl — natural drawdown'
+              ? 'No swirl, natural drawdown'
               : p.agitationLevel === 'active'
                 ? 'Confident horizontal Rao spin'
                 : 'One light settling spin',
@@ -978,7 +1178,7 @@ function buildPourSteps(p: StepBuildParams): PourStep[] {
         push({
           kind: 'pour',
           label: 'Carafe Pour 1 (Establish Slurry)',
-          instruction: `Pour ${p1}g in calm concentric circles to ${r1(bWater + p1)}g, keeping water strictly inside the coffee bed rather than down the ribbed walls.`,
+          instruction: `Pour ${wG(p1)}g in calm center circles to ${wG(bWater + p1)}g, staying off the ribbed cone walls.`,
           startTimeS: t1,
           endTimeS: t2,
           pourWaterG: p1,
@@ -989,7 +1189,7 @@ function buildPourSteps(p: StepBuildParams): PourStep[] {
         push({
           kind: 'pour',
           label: 'Carafe Pour 2 (Maintain Head)',
-          instruction: `Once slurry drops ~1.5 cm, pour ${p2}g smoothly to ${r1(bWater + p1 + p2)}g to sustain thermal energy without wall bypass.`,
+          instruction: `Once slurry drops ~1.5 cm, pour ${wG(p2)}g smoothly to ${wG(bWater + p1 + p2)}g to hold slurry heat.`,
           startTimeS: t2,
           endTimeS: t3,
           pourWaterG: p2,
@@ -997,13 +1197,13 @@ function buildPourSteps(p: StepBuildParams): PourStep[] {
           flowRateGps: r1(p2 / Math.max(15, t3 - t2)),
           agitationCue:
             p.agitationLevel === 'gentle'
-              ? 'Calm center stream — avoid stirring settled fines'
+              ? 'Calm center stream, avoid stirring settled fines'
               : 'Steady center-out spiral (~5 g/s)',
         });
         push({
           kind: 'pour',
           label: 'Carafe Final Pour',
-          instruction: `Top up with the final ${p3}g to ${r1(p.hotWaterG)}g in a low spiral to wash stray high-and-dry grounds gently back into the slurry.`,
+          instruction: `Pour the final ${wG(p3)}g in a low spiral to ${wG(p.hotWaterG)}g to wash stray grounds off the walls.`,
           startTimeS: t3,
           endTimeS: t4,
           pourWaterG: p3,
@@ -1016,15 +1216,15 @@ function buildPourSteps(p: StepBuildParams): PourStep[] {
           label: 'Final Cone Drawdown',
           instruction:
             p.agitationLevel === 'gentle'
-              ? 'Hands off — let the deep carafe bed drain cleanly without swirling.'
-              : 'Give one gentle horizontal Rao spin to level the deep cone bed and watch drawdown finish cleanly.',
+              ? 'Hands off the cone and let the deep carafe bed drain cleanly without swirling.'
+              : 'Give one gentle horizontal Rao spin to level the deep bed and let drawdown finish.',
           startTimeS: t4,
           endTimeS: Math.max(t4 + 30, p.totalTimeS),
           pourWaterG: 0,
           cumulativeWaterG: r1(p.hotWaterG),
           agitationCue:
             p.agitationLevel === 'gentle'
-              ? 'No swirl — natural drain'
+              ? 'No swirl, natural drain'
               : 'Gentle horizontal spin to flatten bed',
         });
       } else {
@@ -1037,7 +1237,7 @@ function buildPourSteps(p: StepBuildParams): PourStep[] {
         push({
           kind: 'pour',
           label: 'First Main Pour (Low Height)',
-          instruction: `Keep kettle spout ~2–3 cm above the slurry and pour ${midPour}g in a slow concentric spiral from center outward to ${r1(bWater + midPour)}g (stay off the paper ribs to cut bypass).`,
+          instruction: `Keep spout ~2–3 cm low and pour ${wG(midPour)}g in a calm spiral to ${wG(bWater + midPour)}g, staying off paper ribs.`,
           startTimeS: t1,
           endTimeS: t2,
           pourWaterG: midPour,
@@ -1047,13 +1247,13 @@ function buildPourSteps(p: StepBuildParams): PourStep[] {
             p.agitationLevel === 'gentle'
               ? 'Low laminar stream (~4 g/s) to minimize fines migration'
               : p.agitationLevel === 'active'
-                ? 'Higher-energy concentric spiral (~6–7 g/s) to keep dense slurry suspended'
+                ? 'Higher-energy concentric spiral (~6–7 g/s) to suspend dense grounds'
                 : 'Low-drop circular spiral (~5 g/s)',
         });
         push({
           kind: 'pour',
           label: 'Second Main Pour',
-          instruction: `Once slurry drops halfway, pour the final ${finalPour}g smoothly to reach ${r1(p.hotWaterG)}g total hot water.`,
+          instruction: `Once slurry drops halfway, pour the final ${wG(finalPour)}g smoothly in center circles to ${wG(p.hotWaterG)}g total.`,
           startTimeS: t2,
           endTimeS: t3,
           pourWaterG: finalPour,
@@ -1061,7 +1261,7 @@ function buildPourSteps(p: StepBuildParams): PourStep[] {
           flowRateGps: r1(finalPour / Math.max(15, t3 - t2)),
           agitationCue:
             p.agitationLevel === 'gentle'
-              ? 'Calm center pour — avoid disturbing filter walls'
+              ? 'Calm center pour, avoid disturbing filter walls'
               : p.agitationLevel === 'active'
                 ? 'Brisk center-out spiral to wash high-and-dry grounds into bed'
                 : 'Low center-out spiral to wash stray grounds gently',
@@ -1071,17 +1271,17 @@ function buildPourSteps(p: StepBuildParams): PourStep[] {
           label: 'Final Cone Drawdown',
           instruction:
             p.agitationLevel === 'gentle'
-              ? 'Hands off the cone now — let the bed drain calmly on its own for clean, non-astringent clarity.'
+              ? 'Hands off the cone now and let the bed drain calmly for clean, non-astringent clarity.'
               : p.agitationLevel === 'active'
-                ? 'Give a confident horizontal Rao/Gagné spin to knock grounds off the cone wall and lock in an even flat bed.'
-                : 'Give one gentle horizontal spin to flatten the coffee bed evenly, then watch the brew draw down cleanly.',
+                ? 'Give a confident horizontal Rao spin to knock grounds off the wall for a flat bed.'
+                : 'Give one gentle horizontal spin to flatten the bed, then let it draw down cleanly.',
           startTimeS: t3,
           endTimeS: Math.max(t3 + 25, p.totalTimeS),
           pourWaterG: 0,
           cumulativeWaterG: r1(p.hotWaterG),
           agitationCue:
             p.agitationLevel === 'gentle'
-              ? 'No swirl — let drain naturally'
+              ? 'No swirl, let drain naturally'
               : p.agitationLevel === 'active'
                 ? 'Confident Rao spin to flatten bed'
                 : 'Swirl once to flatten the bed',
@@ -1103,7 +1303,9 @@ function buildPourSteps(p: StepBuildParams): PourStep[] {
       push({
         kind: 'bloom',
         label: 'Wave Flat-Bed Bloom',
-        instruction: `Rinse wave paper lightly down the center (do not flatten the wave pleats!). Pour ${bWater}g in calm nickel-sized center circles over ${p.doseG}g grounds to saturate the flat bed evenly.`,
+        instruction: isFlashIced
+          ? `Pour ${wG(bWater)}g in tight center circles over ${dG(p.doseG)}g grounds in your pre-rinsed wave filter to bloom.`
+          : `Pour ${wG(bWater)}g in nickel-sized center circles over ${dG(p.doseG)}g grounds without flattening the wave pleats.`,
         startTimeS: 0,
         endTimeS: t1,
         pourWaterG: bWater,
@@ -1111,7 +1313,7 @@ function buildPourSteps(p: StepBuildParams): PourStep[] {
         flowRateGps: r1(bWater / 10),
         agitationCue:
           p.agitationLevel === 'gentle'
-            ? 'Low center pour — protect 3 drain holes from fines'
+            ? 'Low center pour to protect 3 drain holes from fines'
             : 'Gentle nickel-sized spiral + light tap to level flat bed',
       });
 
@@ -1125,8 +1327,8 @@ function buildPourSteps(p: StepBuildParams): PourStep[] {
           label: `Shallow Pulse ${k}/${pulseCount}`,
           instruction:
             k === pulseCount
-              ? `Pour the final ${amt}g slowly in tight center circles to ${cum}g, keeping slurry shallow (~1–1.5 cm above bed) so the 3 bottom holes never stall.`
-              : `Pour ${amt}g in calm nickel-sized center circles to ${cum}g, keeping water level low (~1.5 cm above grounds) and pause briefly as it drains halfway.`,
+              ? `Pour final ${wG(amt)}g in center circles to ${wG(cum)}g, keeping water shallow (~1–1.5 cm) so 3 bottom holes flow free.`
+              : `Pour ${wG(amt)}g in calm center circles to ${wG(cum)}g, keeping slurry shallow (~1.5 cm) before the next pulse.`,
           startTimeS: t,
           endTimeS: t + pulseDur,
           pourWaterG: amt,
@@ -1134,7 +1336,7 @@ function buildPourSteps(p: StepBuildParams): PourStep[] {
           flowRateGps: r1(amt / Math.max(10, Math.round(pulseDur * 0.55))),
           agitationCue:
             p.agitationLevel === 'gentle'
-              ? 'Low-height center pour (~4 g/s) — avoid compressing wet paper over 3 holes'
+              ? 'Low-height center pour (~4 g/s), avoid compressing wet paper over 3 holes'
               : p.agitationLevel === 'active'
                 ? 'Steady shallow spiral (~5 g/s) maintaining flat-bed thermal stability'
                 : 'Nickel-sized center circles (~4–5 g/s), never flood wave rim',
@@ -1147,16 +1349,16 @@ function buildPourSteps(p: StepBuildParams): PourStep[] {
         label: 'Flat-Bed Level Drawdown',
         instruction:
           p.agitationLevel === 'gentle'
-            ? 'Skip swirling so fines do not pack over the 3 exit holes; let the flat bed drain calmly to a smooth, sweet finish.'
-            : 'Give a tiny half-second horizontal wiggle only if grounds cling to the pleats, then let the 3-hole base drain evenly.',
+            ? 'Skip swirling so fines never pack over the 3 exit holes, and let the flat bed drain smooth.'
+            : 'Give a tiny wiggle only if grounds cling to pleats, then let the 3-hole base drain flat.',
         startTimeS: t,
         endTimeS: Math.max(t + 25, p.totalTimeS),
         pourWaterG: 0,
         cumulativeWaterG: r1(p.hotWaterG),
         agitationCue:
           p.agitationLevel === 'gentle'
-            ? 'No swirl — prevents 3-hole stalling'
-            : 'Minimal gentle settle — protect flat-bed permeability',
+            ? 'No swirl, prevents 3-hole stalling'
+            : 'Minimal gentle settle to protect flat-bed permeability',
       });
       break;
     }
@@ -1173,7 +1375,9 @@ function buildPourSteps(p: StepBuildParams): PourStep[] {
       push({
         kind: 'bloom',
         label: 'Chemex 3-Ply Bloom',
-        instruction: `Align the thick 3-ply filter side directly over the front glass spout (this is the air vent so smooth glass cannot vapor-lock!) and rinse generously with boiling water to preheat the glass. Pour ${bWater}g (~8 g/s) to wet all ${p.doseG}g grounds cleanly.`,
+        instruction: isFlashIced
+          ? `Keep the 3-ply fold open over the front spout air vent, then pour ${wG(bWater)}g to wet all ${dG(p.doseG)}g grounds.`
+          : `Keep the 3-ply fold over the front spout air vent to stop vapor-lock, then pour ${wG(bWater)}g over ${dG(p.doseG)}g grounds.`,
         startTimeS: 0,
         endTimeS: t1,
         pourWaterG: bWater,
@@ -1181,8 +1385,8 @@ function buildPourSteps(p: StepBuildParams): PourStep[] {
         flowRateGps: r1(bWater / 10),
         agitationCue:
           p.agitationLevel === 'gentle'
-            ? 'Gentle circular wet — verify spout air channel stays open'
-            : 'Even wet + gentle wooden paddle fold to eliminate dry pockets',
+            ? 'Gentle circular wet, verify spout air channel stays open'
+            : 'Even wet + gentle paddle fold to clear dry pockets',
       });
 
       let t = t1;
@@ -1195,7 +1399,10 @@ function buildPourSteps(p: StepBuildParams): PourStep[] {
         push({
           kind: 'pour',
           label: `Chemex Steady Pour ${k}/${pulseCount}`,
-          instruction: `Pour ${amt}g at a calm 3.5–5 g/s center spiral to ${cum}g, keeping slurry ~1.5 cm below the glass rim and letting the bed recede slightly between pours so thick 3-ply paper traps lipids cleanly.`,
+          instruction:
+            k === pulseCount
+              ? `Top up with the final ${wG(amt)}g at 3.5–5 g/s to ${wG(cum)}g, staying ~1.5 cm below the glass rim.`
+              : `Pour ${wG(amt)}g at a calm 3.5–5 g/s spiral to ${wG(cum)}g and let the bed recede slightly.`,
           startTimeS: t,
           endTimeS: t + pulseDur,
           pourWaterG: amt,
@@ -1203,7 +1410,7 @@ function buildPourSteps(p: StepBuildParams): PourStep[] {
           flowRateGps: r1(amt / Math.max(18, Math.round(pulseDur * 0.72))),
           agitationCue:
             p.agitationLevel === 'gentle'
-              ? 'Calm 3.5–4 g/s center spiral — keep paper off air vent'
+              ? 'Calm 3.5–4 g/s center spiral, keep paper off air vent'
               : 'Steady 4–5 g/s concentric spiral, 1.5 cm below rim',
         });
         t += pulseDur;
@@ -1213,7 +1420,7 @@ function buildPourSteps(p: StepBuildParams): PourStep[] {
         kind: 'drawdown',
         label: '3-Ply Bonded Drawdown',
         instruction:
-          'Allow the thick 3-ply filter to finish draining cleanly without squeezing or aggressive swirling (watch the spout air vent so flow never stalls), then lift out filter and swirl the glass carafe.',
+          'Keep the spout air vent clear as the 3-ply filter finishes draining, then lift filter and swirl carafe.',
         startTimeS: t,
         endTimeS: Math.max(t + 35, p.totalTimeS),
         pourWaterG: 0,
@@ -1221,7 +1428,7 @@ function buildPourSteps(p: StepBuildParams): PourStep[] {
         agitationCue:
           p.agitationLevel === 'active'
             ? 'One gentle swirl before final drain'
-            : 'Hands off — let thick 3-ply paper trap fines & oils',
+            : 'Hands off, let thick 3-ply paper trap fines & oils',
       });
       break;
     }
@@ -1240,7 +1447,7 @@ function buildPourSteps(p: StepBuildParams): PourStep[] {
       push({
         kind: 'bloom',
         label: 'Open-Valve Bloom',
-        instruction: `Start with the switch lever DOWN (open) and pour ${r1(p.bloomWaterG)}g in a gentle low circular pour to bloom out fresh CO₂.`,
+        instruction: `With switch lever DOWN (open), pour ${wG(p.bloomWaterG)}g in a low circle over ${dG(p.doseG)}g grounds to bloom.`,
         startTimeS: 0,
         endTimeS: t1,
         pourWaterG: r1(p.bloomWaterG),
@@ -1251,7 +1458,7 @@ function buildPourSteps(p: StepBuildParams): PourStep[] {
       push({
         kind: 'pour',
         label: 'Open-Valve Percolation',
-        instruction: `Keep the switch OPEN and pour calmly to ${openPour}g at ${Math.round(p.tempF)}°F — this open percolation phase extracts sparkling aromatics and crisp acids.`,
+        instruction: `Keep switch OPEN and pour calmly to ${wG(openPour)}g at ${Math.round(p.tempF)}°F to pull bright aromatics first.`,
         startTimeS: t1,
         endTimeS: t2,
         pourWaterG: r1(openPour - p.bloomWaterG),
@@ -1265,8 +1472,8 @@ function buildPourSteps(p: StepBuildParams): PourStep[] {
           ? `Closed-Valve Thermal-Decline Steep (${steepDur}s)`
           : `Closed-Valve Immersion Steep (${steepDur}s)`,
         instruction: isPorousOrFermented
-          ? `Flip the switch UP (closed) to seal the steel ball. For Kasuya-style sweetness without harshness, let water cool ~20°F (near ${kasuyaCoolF}°F), pour the remaining ${steepPour}g to ${r1(p.hotWaterG)}g, and steep ${steepDur}s.`
-          : `Flip the switch UP (closed) to seal the steel ball, pour the remaining ${steepPour}g to ${r1(p.hotWaterG)}g, and steep ${steepDur}s for deep, uniform sweetness.`,
+          ? `Flip switch UP (closed), cool kettle ~20°F (Kasuya ~${kasuyaCoolF}°F), pour ${wG(steepPour)}g to ${wG(p.hotWaterG)}g, and steep ${steepDur}s.`
+          : `Flip switch UP (closed), pour the remaining ${wG(steepPour)}g to ${wG(p.hotWaterG)}g, and steep ${steepDur}s for round sweetness.`,
         startTimeS: t2,
         endTimeS: t3,
         pourWaterG: steepPour,
@@ -1274,7 +1481,7 @@ function buildPourSteps(p: StepBuildParams): PourStep[] {
         valveState: 'closed',
         agitationCue:
           p.agitationLevel === 'gentle'
-            ? 'No stir — submerge crust gently with water stream'
+            ? 'No stir, submerge crust gently with water stream'
             : p.agitationLevel === 'active'
               ? '3 brisk figure-8 stirs to maximize immersion extraction'
               : 'One calm stir to submerge top crust',
@@ -1284,8 +1491,8 @@ function buildPourSteps(p: StepBuildParams): PourStep[] {
         label: 'Release Valve & Drain',
         instruction:
           p.agitationLevel === 'gentle'
-            ? 'Flip the switch DOWN (open) and let the hybrid brew drain calmly without swirling so fines stay locked out of the paper.'
-            : 'Flip the switch DOWN (open), swirl once gently to flatten the bed, and let the hybrid brew glide cleanly into your carafe.',
+            ? 'Flip switch DOWN (open) and let the brew drain calmly without swirling.'
+            : 'Flip switch DOWN (open), swirl once gently to level the bed, and let it drain.',
         startTimeS: t3,
         endTimeS: Math.max(t3 + 45, p.totalTimeS),
         pourWaterG: 0,
@@ -1302,7 +1509,7 @@ function buildPourSteps(p: StepBuildParams): PourStep[] {
       push({
         kind: 'pour',
         label: 'Water-First Fill & Dose',
-        instruction: `Pour all ${r1(p.hotWaterG)}g hot water into rinsed Clever FIRST, then add ${p.doseG}g coffee on top (Hoffmann water-first method stops fines from clogging the bottom paper pores!).`,
+        instruction: `Pour all ${wG(p.hotWaterG)}g hot water into rinsed Clever FIRST, then stir in ${dG(p.doseG)}g grounds on top to stop stalling.`,
         startTimeS: 0,
         endTimeS: 20,
         pourWaterG: r1(p.hotWaterG),
@@ -1316,7 +1523,7 @@ function buildPourSteps(p: StepBuildParams): PourStep[] {
       push({
         kind: 'steep',
         label: `Full Immersion Steep (${Math.round(steepEnd - 20)}s)`,
-        instruction: 'Cover lid to retain slurry heat and steep undisturbed for uniform zero-bypass extraction.',
+        instruction: 'Cover lid to hold slurry heat and let the coffee steep undisturbed.',
         startTimeS: 20,
         endTimeS: steepEnd,
         pourWaterG: 0,
@@ -1326,7 +1533,7 @@ function buildPourSteps(p: StepBuildParams): PourStep[] {
       push({
         kind: 'agitate',
         label: 'Break Crust & Settle Fines',
-        instruction: 'Gently stir surface crust so floating grounds sink, then pause 25s so micro-fines settle before releasing valve.',
+        instruction: 'Gently stir the top crust so grounds sink, then wait 25s for fines to settle.',
         startTimeS: steepEnd,
         endTimeS: steepEnd + 25,
         pourWaterG: 0,
@@ -1337,7 +1544,7 @@ function buildPourSteps(p: StepBuildParams): PourStep[] {
       push({
         kind: 'drawdown',
         label: 'Set on Carafe & Drain',
-        instruction: 'Place Clever smoothly onto your mug/server to open the bottom valve and drain completely.',
+        instruction: 'Set Clever onto your mug or server to open the valve and drain completely.',
         startTimeS: steepEnd + 25,
         endTimeS: Math.max(steepEnd + 75, p.totalTimeS),
         pourWaterG: 0,
@@ -1351,7 +1558,7 @@ function buildPourSteps(p: StepBuildParams): PourStep[] {
       push({
         kind: 'prep',
         label: 'Vapor Rise to Upper Chamber',
-        instruction: `Heat ${r1(p.hotWaterG)}g water in lower bulb until vapor pressure pushes water cleanly into upper chamber (~${Math.round(p.tempF)}°F equilibrium).`,
+        instruction: `Heat ${wG(p.hotWaterG)}g water in the lower bulb until vapor pushes it into the top globe (~${Math.round(p.tempF)}°F).`,
         startTimeS: 0,
         endTimeS: 35,
         pourWaterG: r1(p.hotWaterG),
@@ -1360,7 +1567,7 @@ function buildPourSteps(p: StepBuildParams): PourStep[] {
       push({
         kind: 'steep',
         label: 'Immersion Steep & Paddle Fold',
-        instruction: `Add ${p.doseG}g coffee, gently fold grounds into water with bamboo paddle, and steep on low heat so vapor holds slurry steady.`,
+        instruction: `Add ${dG(p.doseG)}g coffee, fold gently with a bamboo paddle, and steep over low heat.`,
         startTimeS: 35,
         endTimeS: isDenseLight ? 115 : isPorousOrFermented ? 90 : 105,
         pourWaterG: 0,
@@ -1371,7 +1578,7 @@ function buildPourSteps(p: StepBuildParams): PourStep[] {
       push({
         kind: 'drawdown',
         label: 'Kill Heat & Vacuum Drawdown',
-        instruction: 'Remove heat source, give one gentle whirlpool stir, and let contracting lower-bulb vapor pull brewed coffee cleanly through the cloth filter.',
+        instruction: 'Remove heat, give one gentle whirlpool stir, and let vacuum pull coffee through the cloth filter.',
         startTimeS: siphonPullStart,
         endTimeS: Math.max(siphonPullStart + 50, p.totalTimeS),
         pourWaterG: 0,
@@ -1385,7 +1592,7 @@ function buildPourSteps(p: StepBuildParams): PourStep[] {
       push({
         kind: 'pour',
         label: 'Add Water & Seal Plunger',
-        instruction: `Pour all ${r1(p.hotWaterG)}g water over ${p.doseG}g grounds, then insert plunger 1 cm immediately to create an airtight vacuum seal.`,
+        instruction: `Pour ${wG(p.hotWaterG)}g water over ${dG(p.doseG)}g grounds, then insert plunger 1 cm to hold a vacuum seal.`,
         startTimeS: 0,
         endTimeS: 15,
         pourWaterG: r1(p.hotWaterG),
@@ -1395,7 +1602,7 @@ function buildPourSteps(p: StepBuildParams): PourStep[] {
       push({
         kind: 'steep',
         label: 'Immersion Steep',
-        instruction: 'Let coffee steep calmly (zero-bypass immersion builds sweetness without channeling).',
+        instruction: 'Let coffee steep calmly in full immersion to build round sweetness without channeling.',
         startTimeS: 15,
         endTimeS: steepEnd - 15,
         pourWaterG: 0,
@@ -1406,17 +1613,17 @@ function buildPourSteps(p: StepBuildParams): PourStep[] {
         label: 'Gentle Swirl & Settle',
         instruction:
           p.agitationLevel === 'gentle'
-            ? 'Give a single light half-swirl to sink floating grounds and wait 15s for fines to settle gently.'
+            ? 'Give one light half-swirl to sink floating grounds, then pause 15s for fines to settle.'
             : p.agitationLevel === 'active'
-              ? 'Give 4 brisk paddle stirs plus a settling swirl, then pause 15s so the puck levels.'
-              : 'Swirl the AeroPress gently to sink floating grounds and wait 15s for bed to level.',
+              ? 'Give 4 brisk paddle stirs plus a leveling swirl, then pause 15s to settle.'
+              : 'Swirl the AeroPress gently to sink the crust, then wait 15s for the bed to level.',
         startTimeS: steepEnd - 15,
         endTimeS: steepEnd,
         pourWaterG: 0,
         cumulativeWaterG: r1(p.hotWaterG),
         agitationCue:
           p.agitationLevel === 'gentle'
-            ? 'Light single swirl — minimal turbulence'
+            ? 'Light single swirl, minimal turbulence'
             : p.agitationLevel === 'active'
               ? '4 brisk stirs + leveling swirl'
               : '2-second gentle circular swirl',
@@ -1424,7 +1631,7 @@ function buildPourSteps(p: StepBuildParams): PourStep[] {
       push({
         kind: 'press',
         label: 'Slow 30-Second Press',
-        instruction: 'Press steadily and gently (~0.5 bar) for ~30s; stop right as you hear the soft air hiss so bitter fines stay out of your cup.',
+        instruction: 'Press gently for ~30s and stop right as you hear the soft air hiss.',
         startTimeS: steepEnd,
         endTimeS: Math.max(steepEnd + 30, p.totalTimeS),
         pourWaterG: 0,
@@ -1440,7 +1647,7 @@ function buildPourSteps(p: StepBuildParams): PourStep[] {
       push({
         kind: 'pour',
         label: 'Full Immersion Pour',
-        instruction: `Pour all ${r1(p.hotWaterG)}g hot water over ${p.doseG}g coarse grounds to saturate every particle thoroughly.`,
+        instruction: `Pour all ${wG(p.hotWaterG)}g hot water evenly over ${dG(p.doseG)}g coarse grounds to wet every particle.`,
         startTimeS: 0,
         endTimeS: 20,
         pourWaterG: r1(p.hotWaterG),
@@ -1449,7 +1656,7 @@ function buildPourSteps(p: StepBuildParams): PourStep[] {
       push({
         kind: 'steep',
         label: `${steepLabelMin}-Minute Steep`,
-        instruction: 'Steep undisturbed so top crust traps aromatics and full-immersion extraction approaches equilibrium (Liang et al. 2021).',
+        instruction: 'Let steep undisturbed so the top crust traps aromatics while extraction builds sweetness.',
         startTimeS: 20,
         endTimeS: steepEnd,
         pourWaterG: 0,
@@ -1458,7 +1665,7 @@ function buildPourSteps(p: StepBuildParams): PourStep[] {
       push({
         kind: 'agitate',
         label: 'Break Crust & Skim Foam',
-        instruction: 'Stir top crust gently with a spoon so grounds sink, then skim off floating pale foam & bitter bits with two spoons.',
+        instruction: 'Stir the top crust gently so grounds sink, then skim off floating foam with two spoons.',
         startTimeS: steepEnd,
         endTimeS: steepEnd + 25,
         pourWaterG: 0,
@@ -1468,7 +1675,7 @@ function buildPourSteps(p: StepBuildParams): PourStep[] {
       push({
         kind: 'drawdown',
         label: '5-Minute Gravity Settle & Surface Pour',
-        instruction: 'Wait 4–5 minutes for suspended silt to settle to the bottom (Hoffmann method), rest mesh screen right at liquid surface (never slam plunger down!), and pour gently.',
+        instruction: 'Rest 4–5 minutes for silt to settle, hold mesh right at the surface without plunging, and pour gently.',
         startTimeS: steepEnd + 25,
         endTimeS: Math.max(steepEnd + 265, p.totalTimeS),
         pourWaterG: 0,
@@ -1483,7 +1690,7 @@ function buildPourSteps(p: StepBuildParams): PourStep[] {
       push({
         kind: 'prep',
         label: `Pre-Heat Boiler (~${boilerStartF}°F) & Load Basket`,
-        instruction: `Fill base chamber with ${r1(p.hotWaterG)}g pre-heated water (~${boilerStartF}°F — avoids stove-baking dry grounds before Navarini's ~158°F extraction onset!), level ${p.doseG}g coffee loosely without tamping, and screw tight using a towel.`,
+        instruction: `Fill base with ${wG(p.hotWaterG)}g warm water (~${boilerStartF}°F) below the valve, level ${dG(p.doseG)}g untamped grounds, and screw tight.`,
         startTimeS: 0,
         endTimeS: 45,
         pourWaterG: r1(p.hotWaterG),
@@ -1492,7 +1699,7 @@ function buildPourSteps(p: StepBuildParams): PourStep[] {
       push({
         kind: 'pour',
         label: 'Gentle Low-Heat Pressure Flow',
-        instruction: 'Heat gently on low flame with lid propped open so expanding headspace air and steam vapor drive a calm, honey-thick stream steadily up the chimney without boiling over.',
+        instruction: 'Heat on low flame with lid open until a steady honey-like stream rises calmly up the spout.',
         startTimeS: 45,
         endTimeS: 130,
         pourWaterG: 0,
@@ -1501,7 +1708,7 @@ function buildPourSteps(p: StepBuildParams): PourStep[] {
       push({
         kind: 'finish',
         label: 'Cut Heat Before Steam Sputtering',
-        instruction: 'The instant the stream blonds and begins sputtering (direct superheated steam blow-through!), pull off heat immediately and chill the base under a cool towel or cold tap to prevent bitter burnt tails.',
+        instruction: 'The instant flow blonds and starts sputtering, pull off heat and chill the base under cold water.',
         startTimeS: 130,
         endTimeS: Math.max(150, p.totalTimeS),
         pourWaterG: 0,
@@ -1516,7 +1723,7 @@ function buildPourSteps(p: StepBuildParams): PourStep[] {
       push({
         kind: 'prep',
         label: 'Dissolve Powder-Fine Grounds (140°F Start)',
-        instruction: `Combine ${p.doseG}g powder-fine coffee and ${r1(p.hotWaterG)}g warm starter water (~140°F, ramping to ${targetPeakF}°F) in your cezve (warm start keeps brew in the sweet 2-min window!); stir gently until lump-free, then put the spoon down.`,
+        instruction: `Stir ${dG(p.doseG)}g powder-fine coffee into ${wG(p.hotWaterG)}g warm water (~140°F, ramping to ${targetPeakF}°F) until lump-free.`,
         startTimeS: 0,
         endTimeS: 20,
         pourWaterG: r1(p.hotWaterG),
@@ -1525,7 +1732,7 @@ function buildPourSteps(p: StepBuildParams): PourStep[] {
       push({
         kind: 'steep',
         label: `Slow Köpük Foam Rise to ${targetPeakF}°F`,
-        instruction: `Heat slowly over a low flame (~2 minutes, rising toward ${targetPeakF}°F without boiling) as trapped CO₂, coffee oils, and melanoidins compress through the tapered neck into a plush velvety foam crown.`,
+        instruction: `Heat slowly on low flame (~2 min) toward ${targetPeakF}°F without stirring as a velvety foam ring rises.`,
         startTimeS: 20,
         endTimeS: 135,
         pourWaterG: 0,
@@ -1534,7 +1741,7 @@ function buildPourSteps(p: StepBuildParams): PourStep[] {
       push({
         kind: 'finish',
         label: `Pull at ${targetPeakF}°F & Settle`,
-        instruction: `Lift off heat right at ${targetPeakF}°F (just before boiling ruptures the foam emulsion), pour slowly into demitasse to preserve the foam crown, and rest 2 minutes so sediment settles.`,
+        instruction: `Lift off heat right at ${targetPeakF}°F before boiling, pour slowly to keep the foam, and settle 2 minutes.`,
         startTimeS: 135,
         endTimeS: Math.max(150, p.totalTimeS),
         pourWaterG: 0,
@@ -1549,7 +1756,7 @@ function buildPourSteps(p: StepBuildParams): PourStep[] {
       push({
         kind: 'bloom',
         label: 'Phin Chamber Bloom',
-        instruction: `Level ${p.doseG}g grounds, set gravity press lightly on top, pour ${bWater}g hot water and let bloom 45s.`,
+        instruction: `Level ${dG(p.doseG)}g grounds, rest the gravity press lightly on top, and pour ${wG(bWater)}g to bloom 45s.`,
         startTimeS: 0,
         endTimeS: 45,
         pourWaterG: bWater,
@@ -1558,7 +1765,7 @@ function buildPourSteps(p: StepBuildParams): PourStep[] {
       push({
         kind: 'pour',
         label: 'Fill Chamber & Cap Lid',
-        instruction: `Pour remaining ${mainWater}g to reach ${r1(p.hotWaterG)}g and place cap on top to retain heat.`,
+        instruction: `Pour the remaining ${wG(mainWater)}g gently to ${wG(p.hotWaterG)}g total and cap the lid to hold heat.`,
         startTimeS: 45,
         endTimeS: 75,
         pourWaterG: mainWater,
@@ -1567,7 +1774,7 @@ function buildPourSteps(p: StepBuildParams): PourStep[] {
       push({
         kind: 'drawdown',
         label: 'Slow Gravity Drip (~1 drop/sec)',
-        instruction: 'Allow steady 4–5 minute drip into glass (or over sweetened condensed milk).',
+        instruction: 'Let the phin drip steadily (~1 drop/sec) for 4–5 minutes into your glass or condensed milk.',
         startTimeS: 75,
         endTimeS: Math.max(300, p.totalTimeS),
         pourWaterG: 0,
@@ -1577,8 +1784,6 @@ function buildPourSteps(p: StepBuildParams): PourStep[] {
     }
 
     case 'espresso': {
-      // Fix double-counted shot timer: totalTimeS is the full shot window (including 6s pre-infusion),
-      // preceded only by a crisp 5s puck-lock prep step -> total schedule 29–38s (never 48s!).
       const shotTime = Math.max(24, Math.min(33, p.totalTimeS));
       const prepEnd = 5;
       const preInfEnd = 11;
@@ -1586,7 +1791,7 @@ function buildPourSteps(p: StepBuildParams): PourStep[] {
       push({
         kind: 'prep',
         label: 'WDT, Level & Tamp Puck',
-        instruction: `Dose ${p.doseG}g into preheated portafilter, break clumps (WDT), tamp flat and level, and lock into group head.`,
+        instruction: `Dose ${dG(p.doseG)}g into a warm basket, declump with WDT, tamp level, and lock into the group.`,
         startTimeS: 0,
         endTimeS: prepEnd,
         pourWaterG: 0,
@@ -1595,7 +1800,7 @@ function buildPourSteps(p: StepBuildParams): PourStep[] {
       push({
         kind: 'bloom',
         label: 'Pre-Infusion',
-        instruction: 'Wet puck gently at low pressure until first dark tiger-striped drops bead across basket.',
+        instruction: 'Pre-infuse gently at low pressure until dark drops bead evenly across the bottom basket.',
         startTimeS: prepEnd,
         endTimeS: preInfEnd,
         pourWaterG: 2,
@@ -1603,8 +1808,8 @@ function buildPourSteps(p: StepBuildParams): PourStep[] {
       });
       push({
         kind: 'press',
-        label: `9-Bar Pull to ${r1(p.expectedYieldG)}g Yield`,
-        instruction: `Extract smoothly at ~9 bar and cut shot right at ${r1(p.expectedYieldG)}g beverage weight on scale (~${shotTime}s total shot time).`,
+        label: `9-Bar Pull to ${wG(p.expectedYieldG)}g Yield`,
+        instruction: `Pull smoothly at ~9 bar and stop the shot right at ${wG(p.expectedYieldG)}g in cup (~${shotTime}s total).`,
         startTimeS: preInfEnd,
         endTimeS: pullEnd,
         pourWaterG: r1(p.expectedYieldG - 2),
@@ -1617,8 +1822,10 @@ function buildPourSteps(p: StepBuildParams): PourStep[] {
     case 'drip': {
       push({
         kind: 'prep',
-        label: 'Rinse Filter & Load Reservoir',
-        instruction: `Rinse filter, level ${p.doseG}g grounds in basket, and fill reservoir with ${r1(p.hotWaterG)}g fresh water.`,
+        label: isFlashIced ? 'Load Basket & Reservoir' : 'Rinse Filter & Load Reservoir',
+        instruction: isFlashIced
+          ? `Level ${dG(p.doseG)}g grounds in your pre-rinsed basket and fill the reservoir with ${wG(p.hotWaterG)}g fresh water.`
+          : `Rinse basket filter, level ${dG(p.doseG)}g grounds flat, and fill the reservoir with ${wG(p.hotWaterG)}g fresh water.`,
         startTimeS: 0,
         endTimeS: 15,
         pourWaterG: 0,
@@ -1627,7 +1834,7 @@ function buildPourSteps(p: StepBuildParams): PourStep[] {
       push({
         kind: 'bloom',
         label: 'Showerhead Bloom',
-        instruction: 'Let first ~15% of water saturate bed; gently swirl/stir basket once if accessible.',
+        instruction: 'Start the brew cycle so the first ~15% of hot water wets and blooms the coffee bed.',
         startTimeS: 15,
         endTimeS: 55,
         pourWaterG: r1(p.hotWaterG * 0.18),
@@ -1636,7 +1843,7 @@ function buildPourSteps(p: StepBuildParams): PourStep[] {
       push({
         kind: 'drawdown',
         label: 'Batch Percolation & Swirl Carafe',
-        instruction: `Complete brew cycle to ${r1(p.hotWaterG)}g total water, then swirl carafe to homogenize layers.`,
+        instruction: `Let the machine finish brewing all ${wG(p.hotWaterG)}g water, then swirl the carafe before serving.`,
         startTimeS: 55,
         endTimeS: Math.max(240, p.totalTimeS),
         pourWaterG: r1(p.hotWaterG * 0.82),
@@ -1650,7 +1857,7 @@ function buildPourSteps(p: StepBuildParams): PourStep[] {
       push({
         kind: 'pour',
         label: 'Combine Coarse Grounds & Cold Water',
-        instruction: `Pour ${r1(p.hotWaterG)}g filtered room/cold water over ${p.doseG}g coarse grounds and stir until every bean is wet.`,
+        instruction: `Pour ${wG(p.hotWaterG)}g cool filtered water over ${dG(p.doseG)}g coarse grounds and stir until every bean is wet.`,
         startTimeS: 0,
         endTimeS: 60,
         pourWaterG: r1(p.hotWaterG),
@@ -1659,7 +1866,7 @@ function buildPourSteps(p: StepBuildParams): PourStep[] {
       push({
         kind: 'steep',
         label: `Slow Steep (${formatBrewDuration(steepSec)})`,
-        instruction: `Cover and steep ${formatBrewDuration(steepSec)} on a cool counter (~65–68°F; add ~2h if steeping in a 40°F fridge). Per Fuller & Rao (2017), caffeine & acids equilibrate early while full aromatic sweetness matures across this window.`,
+        instruction: `Cover and steep ${formatBrewDuration(steepSec)} on a cool counter (~65–68°F, or add ~2h if chilled in the fridge).`,
         startTimeS: 60,
         endTimeS: steepSec,
         pourWaterG: 0,
@@ -1668,7 +1875,7 @@ function buildPourSteps(p: StepBuildParams): PourStep[] {
       push({
         kind: 'drawdown',
         label: 'Filter Through Paper for Clean Concentrate',
-        instruction: 'Strain through mesh then wet paper filter for silky, silt-free concentrate. Dilute 1:1 with water/milk over ice to serve.',
+        instruction: 'Strain through mesh and a wet paper filter for clean concentrate, then dilute 1:1 over ice.',
         startTimeS: steepSec,
         endTimeS: steepSec + 300,
         pourWaterG: 0,
@@ -1683,8 +1890,11 @@ function buildPourSteps(p: StepBuildParams): PourStep[] {
     const lastEnd = steps[steps.length - 1]?.endTimeS ?? p.totalTimeS;
     push({
       kind: 'ice',
-      label: 'Pour Brew Over Ice',
-      instruction: `Swirl finished hot brew, then pour smoothly over ${r1(p.iceG)}g fresh ice cubes and stir 10 seconds to flash-chill.`,
+      label: p.methodId === 'espresso' ? 'Pour Espresso Over Ice' : 'Pour Brew Over Ice',
+      instruction:
+        p.methodId === 'espresso'
+          ? `Swirl your fresh ${wG(p.expectedYieldG)}g espresso shot, pour over ~${wG(p.iceG)}g ice cubes, and stir 10s to chill.`
+          : `Swirl the hot brew, pour smoothly over ${wG(p.iceG)}g fresh ice cubes, and stir 10s to flash-chill.`,
       startTimeS: lastEnd,
       endTimeS: lastEnd + 15,
       pourWaterG: 0,
@@ -1757,7 +1967,7 @@ export function synthesizeBrewRecipe(request: BrewRecipeRequest): BrewRecipe {
     const looksEspresso = /philips|lattego|superauto|espresso/i.test(rawMethodId);
     methodId = looksEspresso ? 'espresso' : 'v60';
     warnings.push(
-      `Unsupported legacy brewer "${rawMethodId}" — mapped safely to ${getBrewMethod(methodId).name}.`,
+      `Unsupported legacy brewer "${rawMethodId}": mapped safely to ${getBrewMethod(methodId).name}.`,
     );
   }
   const method = getBrewMethod(methodId);
@@ -1766,7 +1976,7 @@ export function synthesizeBrewRecipe(request: BrewRecipeRequest): BrewRecipe {
   let techniqueId: BrewTechniqueId = request.techniqueId ?? 'standard';
   if (!isTechniqueCompatible(methodId, techniqueId)) {
     warnings.push(
-      `${techniqueId} technique is not suited for ${method.name} — switched to Standard recipe.`,
+      `${techniqueId} technique is not suited for ${method.name}; switched to Standard recipe.`,
     );
     techniqueId = 'standard';
   }
@@ -1806,13 +2016,34 @@ export function synthesizeBrewRecipe(request: BrewRecipeRequest): BrewRecipe {
           ? 0.45
           : 0.65;
 
-  const hasExplicitRatio =
+  const hasValidTargetDose =
+    request.targetDoseG !== undefined &&
+    Number.isFinite(request.targetDoseG) &&
+    request.targetDoseG > 0;
+  const hasValidTargetWater =
+    request.targetWaterG !== undefined &&
+    Number.isFinite(request.targetWaterG) &&
+    request.targetWaterG > 0;
+  const hasDirectRatio =
     request.targetRatio !== undefined &&
     Number.isFinite(request.targetRatio) &&
     request.targetRatio > 0;
+  const impliedPairRatio =
+    !hasDirectRatio && hasValidTargetDose && hasValidTargetWater
+      ? clamp(
+          request.targetWaterG! / request.targetDoseG!,
+          method.minRatio,
+          method.maxRatio,
+        )
+      : undefined;
+  const hasExplicitRatio = hasDirectRatio || impliedPairRatio !== undefined;
   let tempF = method.defaultTempF;
   let grindUm = method.defaultGrindUm;
-  let ratio = hasExplicitRatio ? request.targetRatio! : method.defaultRatio;
+  let ratio = hasDirectRatio
+    ? request.targetRatio!
+    : impliedPairRatio !== undefined
+      ? impliedPairRatio
+      : method.defaultRatio;
   let totalTimeS = method.defaultBrewTimeS;
   let extraBloomTimeS = 0;
   let extraDrawdownTimeS = 0;
@@ -1835,19 +2066,25 @@ export function synthesizeBrewRecipe(request: BrewRecipeRequest): BrewRecipe {
       addRatioDelta(rShift);
       reasons.push({
         factor: 'Roast Level (Light)',
-        summary: isEspresso
-          ? 'Hotter water, wider 1:2.35+ pull & restrained grind to hit high EY without puck channeling.'
-          : 'Hotter water & finer grind for dense, less-porous light roast.',
-        detail: isEspresso
-          ? 'Per Cameron & Hendon (2020, Matter), overly fine light-roast espresso pucks clump and channel; a slightly longer ratio extracts dense light beans more evenly.'
-          : 'Light roasts retain tighter cell walls and lower porosity, requiring more thermal energy and surface area to reach sweet 20–21% EY.',
+        summary: isCold
+          ? 'Finer grind & longer cold steep (+2h) to unlock dense, less-porous light roast without heat.'
+          : isEspresso
+            ? 'Hotter water, wider 1:2.35+ pull & restrained grind to hit high EY without puck channeling.'
+            : 'Hotter water & finer grind for dense, less-porous light roast.',
+        detail: isCold
+          ? 'Light roasts retain tighter cell walls and lower porosity; in cold immersion, increased surface area and longer steep time compensate for low thermal energy (Fuller & Rao 2017).'
+          : isEspresso
+            ? 'Per Cameron & Hendon (2020, Matter), overly fine light-roast espresso pucks clump and channel; a slightly longer ratio extracts dense light beans more evenly.'
+            : 'Light roasts retain tighter cell walls and lower porosity, requiring more thermal energy and surface area to reach sweet 20–21% EY.',
         deltaSummary: isCold
-          ? `-${grindShift} µm, +${rShift} ratio`
+          ? `-${grindShift} µm, +${rShift} ratio, +2h steep`
           : `+4°F, -${grindShift} µm, +${rShift} ratio`,
         evidenceTier: 'peer_reviewed',
-        citation: isEspresso
-          ? 'Cameron, Morisco & Hendon (2020, Matter); Batali et al. (UC Davis)'
-          : 'Batali et al. (UC Davis Coffee Center); Smrke et al. (2018)',
+        citation: isCold
+          ? 'Fuller & Rao (2017, Scientific Reports); UC Davis Coffee Center'
+          : isEspresso
+            ? 'Cameron, Morisco & Hendon (2020, Matter); Batali et al. (UC Davis)'
+            : 'Batali et al. (UC Davis Coffee Center); Smrke et al. (2018)',
       });
       break;
     }
@@ -1859,11 +2096,14 @@ export function synthesizeBrewRecipe(request: BrewRecipeRequest): BrewRecipe {
       addRatioDelta(rShift);
       reasons.push({
         factor: 'Roast Level (Medium-Light)',
-        summary: 'Slightly warmer & finer to highlight origin fruit and sweetness.',
-        detail:
-          'Moderately dense structure extracts cleanly with a gentle thermal boost.',
+        summary: isCold
+          ? 'Slightly finer grind & +1h cold steep to highlight origin fruit and sweetness.'
+          : 'Slightly warmer & finer to highlight origin fruit and sweetness.',
+        detail: isCold
+          ? 'Moderately dense structure extracts cleanly in cold water with extra surface area and contact time.'
+          : 'Moderately dense structure extracts cleanly with a gentle thermal boost.',
         deltaSummary: isCold
-          ? `-${grindShift} µm`
+          ? `-${grindShift} µm, +1h steep`
           : `+2°F, -${grindShift} µm, +${rShift} ratio`,
         evidenceTier: 'peer_reviewed',
         citation: 'UC Davis Coffee Center solubility model',
@@ -1873,7 +2113,9 @@ export function synthesizeBrewRecipe(request: BrewRecipeRequest): BrewRecipe {
     case 'medium':
       reasons.push({
         factor: 'Roast Level (Medium)',
-        summary: 'Balanced baseline solubility — centered temp and grind.',
+        summary: isCold
+          ? 'Balanced baseline solubility with centered grind and 15h cold steep.'
+          : 'Balanced baseline solubility with centered temp and grind.',
         detail:
           'Balanced bean porosity unlocks caramel sweetness and rounded acidity without scorching.',
         evidenceTier: 'peer_reviewed',
@@ -1887,11 +2129,14 @@ export function synthesizeBrewRecipe(request: BrewRecipeRequest): BrewRecipe {
       addRatioDelta(rShift);
       reasons.push({
         factor: 'Roast Level (Medium-Dark)',
-        summary: 'Cooler water & coarser grind to prevent bitter over-extraction.',
-        detail:
-          'Expanded porous cell structure extracts rapidly; lowering temperature suppresses harsh roast bitterness.',
+        summary: isCold
+          ? 'Coarser grind & shorter cold steep (-1h) to prevent roasty over-extraction.'
+          : 'Cooler water & coarser grind to prevent bitter over-extraction.',
+        detail: isCold
+          ? 'Expanded porous cell structure dissolves quickly even in cold water; coarsening and shortening steep time keeps cocoa notes smooth.'
+          : 'Expanded porous cell structure extracts rapidly; lowering temperature suppresses harsh roast bitterness.',
         deltaSummary: isCold
-          ? `+${grindShift} µm, ${rShift} ratio`
+          ? `+${grindShift} µm, ${rShift} ratio, -1h steep`
           : `-5°F, +${grindShift} µm, ${rShift} ratio`,
         evidenceTier: 'peer_reviewed',
         citation: 'Batali et al. (UC Davis)',
@@ -1907,11 +2152,14 @@ export function synthesizeBrewRecipe(request: BrewRecipeRequest): BrewRecipe {
       needsGentleAgitation = true;
       reasons.push({
         factor: 'Roast Level (Dark)',
-        summary: 'Much cooler water, coarser grind, tighter ratio & gentle agitation to tame ashy bitterness.',
-        detail:
-          'Brittle, highly porous dark-roasted beans dissolve bitter pyrolysis compounds fast at high temperature and shed extra fines.',
+        summary: isCold
+          ? 'Coarser grind, tighter ratio & shorter cold steep (-3h) to keep dark cocoa smooth without ashy bitterness.'
+          : 'Much cooler water, coarser grind, tighter ratio & gentle agitation to tame ashy bitterness.',
+        detail: isCold
+          ? 'Brittle, highly porous dark-roasted beans dissolve bitter pyrolysis compounds quickly; a coarser grind and 12h steep preserve velvety chocolate sweetness.'
+          : 'Brittle, highly porous dark-roasted beans dissolve bitter pyrolysis compounds fast at high temperature and shed extra fines.',
         deltaSummary: isCold
-          ? `+${grindShift} µm, ${rShift} ratio`
+          ? `+${grindShift} µm, ${rShift} ratio, -3h steep`
           : `-10°F, +${grindShift} µm, ${rShift} ratio, gentle`,
         evidenceTier: 'peer_reviewed',
         citation: 'UC Davis Coffee Center roast porosity research',
@@ -1959,10 +2207,13 @@ export function synthesizeBrewRecipe(request: BrewRecipeRequest): BrewRecipe {
       grindUm += agtronGrindUm;
       reasons.push({
         factor: `Agtron Ground Color (${coffee.agtronGround} vs ${expectedGroundAgtron} expected)`,
-        summary:
-          agtronOffset > 0
-            ? 'Measured lighter internal color than bag label — boosted thermal & surface energy.'
-            : 'Measured darker internal color than bag label — cooled & coarsened to prevent bitterness.',
+        summary: isCold
+          ? agtronOffset > 0
+            ? 'Measured lighter internal color than bag label: fined grind for cold-water surface extraction.'
+            : 'Measured darker internal color than bag label: coarsened grind to keep cold brew smooth.'
+          : agtronOffset > 0
+            ? 'Measured lighter internal color than bag label: boosted thermal and surface energy.'
+            : 'Measured darker internal color than bag label: cooled and coarsened to prevent bitterness.',
         detail:
           'Near-infrared ground Agtron directly measures internal cellular caramelization and solubility beyond subjective roast labels.',
         deltaSummary: isCold
@@ -1985,13 +2236,17 @@ export function synthesizeBrewRecipe(request: BrewRecipeRequest): BrewRecipe {
         if (!isCold) tempF -= 1.5;
         needsGentleAgitation = true;
         warnings.push(
-          `Wide Agtron roast spread (Δ ${roastDelta}: Whole ${coffee.agtronWhole} vs Ground ${coffee.agtronGround}) indicates a darker exterior around a denser core — lowered temp & agitation to avoid simultaneous bitter/sour extraction.`,
+          isCold
+            ? `Wide Agtron roast spread (Δ ${roastDelta}: Whole ${coffee.agtronWhole} vs Ground ${coffee.agtronGround}) indicates a darker exterior around a denser core; stir gently so brittle dark outer fines do not over-extract.`
+            : `Wide Agtron roast spread (Δ ${roastDelta}: Whole ${coffee.agtronWhole} vs Ground ${coffee.agtronGround}) indicates a darker exterior around a denser core; lowered temp and agitation to avoid simultaneous bitter/sour extraction.`,
         );
         reasons.push({
           factor: `Agtron Roast Delta (Δ ${roastDelta})`,
-          summary: 'Moderated heat & gentle flow to balance darker exterior against denser bean core.',
+          summary: isCold
+            ? 'Gentle stirring to balance darker exterior against denser bean core in cold steep.'
+            : 'Moderated heat & gentle flow to balance darker exterior against denser bean core.',
           detail:
-            'A wide ground-minus-whole Agtron spread signals steep conductive roast gradients; brittle dark outer fines over-extract fast under aggressive heat.',
+            'A wide ground-minus-whole Agtron spread signals steep conductive roast gradients; brittle dark outer fines over-extract fast under aggressive handling.',
           deltaSummary: isCold ? 'gentle' : '-1.5°F, gentle',
           evidenceTier: 'physics_model',
         });
@@ -2016,27 +2271,63 @@ export function synthesizeBrewRecipe(request: BrewRecipeRequest): BrewRecipe {
       co2.days < 12
     ) {
       warnings.push(
-        `Light-roast espresso at ${co2.days}d post-roast still traps stubborn CO₂ in dense cell walls (Smrke 2018) — resting 12–21 days stabilizes 9-bar flow and cuts channeling.`,
+        `Light-roast espresso at ${co2.days}d post-roast still traps stubborn CO₂ in dense cell walls (Smrke 2018); resting 12–21 days stabilizes 9-bar flow and cuts channeling.`,
       );
     } else if (co2.stage === 'peak_degas') {
       warnings.push(
-        `Ultra-fresh beans (${co2.days}d post-roast): high CO₂ may cause bubbly uneven extraction — extended bloom to ${co2.bloomTimeS}s.`,
+        isCold
+          ? `Ultra-fresh beans (${co2.days}d post-roast): high CO₂ creates buoyant bubbles, so stir grounds twice in the first minute to release gas during cold steeping.`
+          : isEspresso
+            ? `Ultra-fresh beans (${co2.days}d post-roast): high CO₂ increases crema foaming and puck channeling, so use gentle pre-infusion or rest a few extra days.`
+            : `Ultra-fresh beans (${co2.days}d post-roast): high CO₂ can cause bubbly uneven extraction, so bloom was extended to ${co2.bloomTimeS}s.`,
       );
     } else if (co2.stage === 'aged') {
       warnings.push(
         `Aged beans (${co2.days}d post-roast): tightened ratio & fined grind to recover body and sweetness.`,
       );
     }
+    const stageText = co2.stage.replace('_', ' ');
     reasons.push({
       factor: `Freshness & CO₂ (${co2.days}d post-roast)`,
-      summary: `Bloom scaled to ${co2.bloomMultiplier}× dose for ${co2.bloomTimeS}s (${co2.stage.replace('_', ' ')}).`,
-      detail:
-        co2.stage === 'peak_degas' || co2.stage === 'fresh'
-          ? 'High trapped CO₂ creates buoyant gas pockets; larger, longer bloom clears gas so main pours extract evenly.'
+      summary: isCold
+        ? co2.stage === 'peak_degas' || co2.stage === 'fresh'
+          ? `Cold steep degassing (${stageText}): stir thoroughly at start so trapped CO₂ escapes cleanly (no hot bloom required).`
           : co2.stage === 'aged'
-            ? 'Minimal CO₂ remains; shorter bloom, finer grind, and slightly tighter ratio rebuild cup vibrancy.'
-            : 'Beans are in their prime degassing window for balanced extraction.',
-      deltaSummary: `Bloom ${co2.bloomMultiplier}× / ${co2.bloomTimeS}s`,
+            ? `Aged beans (${stageText}): fined grind & tightened ratio to restore cold-steep sweetness and body.`
+            : `Prime degassing window for calm cold-water immersion without excess gas float.`
+        : isEspresso
+          ? co2.stage === 'peak_degas' || co2.stage === 'fresh'
+            ? `High trapped CO₂ (${stageText}): gentle pre-infusion & rested puck flow keep 9-bar shots stable.`
+            : co2.stage === 'aged'
+              ? `Low residual CO₂ (${stageText}): tightened grind & ratio to maintain 9-bar puck resistance and crema.`
+              : `Prime espresso degassing window for steady 9-bar flow and silky crema.`
+          : `Bloom scaled to ${co2.bloomMultiplier}× dose for ${co2.bloomTimeS}s (${stageText}).`,
+      detail: isCold
+        ? co2.stage === 'peak_degas' || co2.stage === 'fresh'
+          ? 'Freshly roasted grounds trap CO₂ pockets that cause crust floating during cold steeping; a thorough initial stir wets every particle evenly.'
+          : co2.stage === 'aged'
+            ? 'Minimal CO₂ remains; a slightly finer grind and tighter concentrate ratio rebuild aromatic punch.'
+            : 'Beans are in their prime degassing window for balanced, smooth cold-water extraction.'
+        : isEspresso
+          ? co2.stage === 'peak_degas' || co2.stage === 'fresh'
+            ? 'Trapped CO₂ gas resists pressurized water permeation and accelerates channeling under 9 bar (Smrke 2018).'
+            : co2.stage === 'aged'
+              ? 'Degas-depleted beans offer less hydraulic resistance under 9 bar, requiring finer grind to preserve target shot time.'
+              : 'Balanced residual CO₂ delivers stable 9-bar hydraulic resistance and tight crema.'
+          : co2.stage === 'peak_degas' || co2.stage === 'fresh'
+            ? 'High trapped CO₂ creates buoyant gas pockets; larger, longer bloom clears gas so main pours extract evenly.'
+            : co2.stage === 'aged'
+              ? 'Minimal CO₂ remains; shorter bloom, finer grind, and slightly tighter ratio rebuild cup vibrancy.'
+              : 'Beans are in their prime degassing window for balanced extraction.',
+      deltaSummary: isCold
+        ? co2.grindDeltaUm !== 0
+          ? `${co2.grindDeltaUm > 0 ? '+' : ''}${co2.grindDeltaUm} µm (cold steep)`
+          : 'Cold steep baseline'
+        : isEspresso
+          ? co2.grindDeltaUm !== 0
+            ? `${Math.round(co2.grindDeltaUm * 0.4)} µm (puck resistance)`
+            : 'Prime espresso window'
+          : `Bloom ${co2.bloomMultiplier}× / ${co2.bloomTimeS}s`,
       evidenceTier: 'peer_reviewed',
       citation: 'Smrke et al. (2018, 2024) CO₂ degassing kinetics',
     });
@@ -2050,7 +2341,9 @@ export function synthesizeBrewRecipe(request: BrewRecipeRequest): BrewRecipe {
       grindUm += grindShift;
       reasons.push({
         factor: 'Process (Honey)',
-        summary: 'Slightly cooler & coarser for mucilage-rich sweetness.',
+        summary: isCold
+          ? 'Slightly coarser grind for mucilage-rich sweetness in cold immersion.'
+          : 'Slightly cooler & coarser for mucilage-rich sweetness.',
         detail: 'Residual fruit mucilage raises surface solubility, extracting sweet notes earlier.',
         deltaSummary: isCold ? `+${grindShift} µm` : `-2°F, +${grindShift} µm`,
         evidenceTier: 'physics_model',
@@ -2063,7 +2356,9 @@ export function synthesizeBrewRecipe(request: BrewRecipeRequest): BrewRecipe {
       grindUm += grindShift;
       reasons.push({
         factor: 'Process (Natural)',
-        summary: 'Cooler water & coarser grind for porous fruit-dried beans.',
+        summary: isCold
+          ? 'Coarser grind for porous fruit-dried beans in cold immersion.'
+          : 'Cooler water & coarser grind for porous fruit-dried beans.',
         detail:
           'Whole-cherry drying increases bean porosity and soluble fruit sugars, making naturals extract faster and shed more fines (scaled by filtration regime).',
         deltaSummary: isCold ? `+${grindShift} µm` : `-3°F, +${grindShift} µm`,
@@ -2071,19 +2366,45 @@ export function synthesizeBrewRecipe(request: BrewRecipeRequest): BrewRecipe {
       });
       break;
     }
-    case 'anaerobic':
-    case 'carbonic':
-    case 'co_ferment':
     case 'thermal_shock': {
       const grindShift = isEspresso ? 14 : Math.round(42 * finesScale);
       if (!isCold) tempF -= 5;
       grindUm += grindShift;
       needsGentleAgitation = true;
       reasons.push({
-        factor: `Process (${coffee.process.replace('_', ' ')})`,
-        summary: 'Lower temp, coarser grind & gentle pours to keep ferments juicy rather than boozy.',
+        factor: 'Process (Thermal Shock)',
+        summary: isCold
+          ? 'Coarser grind & gentle handling for high-permeability thermal-shock washed beans.'
+          : 'Lower temp, coarser grind & gentle pours for high-permeability thermal-shock washed beans.',
         detail:
-          'Extended fermentation breaks down cell walls and concentrates volatile esters—hot turbulent pours quickly turn astringent.',
+          'Alternating hot-and-cold water thermal shockwaves during washed processing open micro-pores and seal delicate aromatics without anaerobic funk, so gentler extraction preserves crisp fruit clarity.',
+        deltaSummary: isCold
+          ? `+${grindShift} µm, gentle`
+          : `-5°F, +${grindShift} µm, gentle agitation`,
+        evidenceTier: 'physics_model',
+      });
+      break;
+    }
+    case 'anaerobic':
+    case 'carbonic':
+    case 'co_ferment': {
+      const grindShift = isEspresso ? 14 : Math.round(42 * finesScale);
+      if (!isCold) tempF -= 5;
+      grindUm += grindShift;
+      needsGentleAgitation = true;
+      const fermentLabel =
+        coffee.process === 'anaerobic'
+          ? 'Anaerobic'
+          : coffee.process === 'carbonic'
+            ? 'Carbonic Maceration'
+            : 'Co-Ferment';
+      reasons.push({
+        factor: `Process (${fermentLabel})`,
+        summary: isCold
+          ? 'Coarser grind & gentle stir to keep fermented lots juicy rather than boozy in cold steep.'
+          : 'Lower temp, coarser grind & gentle pours to keep ferments juicy rather than boozy.',
+        detail:
+          'Extended fermentation breaks down cell walls and concentrates volatile esters, so aggressive extraction quickly turns astringent.',
         deltaSummary: isCold
           ? `+${grindShift} µm, gentle`
           : `-5°F, +${grindShift} µm, gentle agitation`,
@@ -2098,10 +2419,12 @@ export function synthesizeBrewRecipe(request: BrewRecipeRequest): BrewRecipe {
       needsGentleAgitation = true;
       reasons.push({
         factor: 'Process (Wet-Hulled / Giling Basah)',
-        summary: 'Cooler, coarser & gentler for spongy, fast-extracting Indonesian structure.',
+        summary: isCold
+          ? 'Coarser grind & shorter cold steep (-1h) for spongy, fast-extracting Indonesian structure.'
+          : 'Cooler, coarser & gentler for spongy, fast-extracting Indonesian structure.',
         detail: 'High-moisture hulling leaves a porous cellular matrix that over-extracts easily.',
         deltaSummary: isCold
-          ? `+${grindShift} µm, gentle`
+          ? `+${grindShift} µm, -1h steep, gentle`
           : `-4°F, +${grindShift} µm, gentle`,
         evidenceTier: 'physics_model',
       });
@@ -2110,8 +2433,8 @@ export function synthesizeBrewRecipe(request: BrewRecipeRequest): BrewRecipe {
     case 'washed':
       reasons.push({
         factor: 'Process (Washed)',
-        summary: 'Clean, intact cell structure — baseline extraction kinetics.',
-        detail: 'Washed coffees tolerate full thermal energy cleanly, rewarding clarity.',
+        summary: 'Clean, intact cell structure with baseline extraction kinetics.',
+        detail: 'Washed coffees tolerate full extraction cleanly, rewarding clarity.',
         evidenceTier: 'physics_model',
       });
       break;
@@ -2132,7 +2455,9 @@ export function synthesizeBrewRecipe(request: BrewRecipeRequest): BrewRecipe {
     if (coffee.process === 'washed') wantsActiveAgitation = true;
     reasons.push({
       factor: `Elevation (${coffee.elevationM ? `${coffee.elevationM}m` : 'Very High'})`,
-      summary: 'Warmer & finer for ultra-dense high-altitude beans.',
+      summary: isCold
+        ? 'Finer grind for ultra-dense high-altitude beans in cold water.'
+        : 'Warmer & finer for ultra-dense high-altitude beans.',
       detail: 'Slow high-altitude cherry maturation yields hard, dense seeds with tightly packed organic acids.',
       deltaSummary: isCold ? `-${grindShift} µm` : `+2°F, -${grindShift} µm`,
       evidenceTier: 'physics_model',
@@ -2144,8 +2469,10 @@ export function synthesizeBrewRecipe(request: BrewRecipeRequest): BrewRecipe {
     if (coffee.process === 'washed') wantsActiveAgitation = true;
     reasons.push({
       factor: `Elevation (${coffee.elevationM ? `${coffee.elevationM}m` : 'High'})`,
-      summary: 'Slight boost for dense high-grown seed structure.',
-      detail: 'High-grown specialty beans benefit from slightly higher energy to open floral/fruit complexity.',
+      summary: isCold
+        ? 'Slightly finer grind for dense high-grown seed structure.'
+        : 'Slight boost for dense high-grown seed structure.',
+      detail: 'High-grown specialty beans benefit from slightly higher extraction to open floral/fruit complexity.',
       deltaSummary: isCold ? `-${grindShift} µm` : `+1°F, -${grindShift} µm`,
       evidenceTier: 'physics_model',
     });
@@ -2155,8 +2482,10 @@ export function synthesizeBrewRecipe(request: BrewRecipeRequest): BrewRecipe {
     grindUm += grindShift;
     reasons.push({
       factor: `Elevation (${coffee.elevationM ? `${coffee.elevationM}m` : 'Lower'})`,
-      summary: 'Gentler temp & coarser grind for softer low-elevation beans.',
-      detail: 'Lower-grown beans are softer and extract faster with less thermal energy.',
+      summary: isCold
+        ? 'Coarser grind for softer low-elevation beans.'
+        : 'Gentler temp & coarser grind for softer low-elevation beans.',
+      detail: 'Lower-grown beans are softer and extract faster with less extraction energy.',
       deltaSummary: isCold ? `+${grindShift} µm` : `-2°F, +${grindShift} µm`,
       evidenceTier: 'physics_model',
     });
@@ -2190,28 +2519,39 @@ export function synthesizeBrewRecipe(request: BrewRecipeRequest): BrewRecipe {
         : -0.1
       : scaleRatio(baseRatioDrop);
     addRatioDelta(rShift);
-    const decafName = isCo2Decaf
-      ? 'Supercritical CO₂'
-      : isEaDecaf
-        ? 'EA Sugarcane'
-        : coffee.decafProcess && coffee.decafProcess !== 'none'
-          ? coffee.decafProcess.replace('_', ' ')
-          : 'Decaffeinated';
+    const decafName =
+      coffee.decafProcess === 'co2'
+        ? 'Supercritical CO₂'
+        : coffee.decafProcess === 'ea_sugarcane'
+          ? 'EA Sugarcane'
+          : coffee.decafProcess === 'swiss_water'
+            ? 'Swiss Water'
+            : coffee.decafProcess === 'mountain_water'
+              ? 'Mountain Water'
+              : coffee.decafProcess === 'methylene_chloride'
+                ? 'Methylene Chloride'
+                : 'Decaffeinated';
     reasons.push({
       factor: `Decaf (${decafName})`,
-      summary: isEspresso
-        ? `Cooler temp & finer puck grind (${decafGrindShift} µm) to hold 9-bar resistance on ${decafName} decaf.`
-        : isCo2Decaf
-          ? 'Light decaf adjustment — Supercritical CO₂ preserves cellular matrix closest to regular Arabica.'
-          : 'Coarser grind, cooler water, tighter ratio & gentle pours to manage brittle decaf fines.',
+      summary: isCold
+        ? isCo2Decaf
+          ? 'Light cold-steep decaf moderation: Supercritical CO₂ preserves cellular matrix closest to regular Arabica.'
+          : 'Coarser grind, tighter ratio & shorter cold steep (-1h) to manage brittle decaf solubility.'
+        : isEspresso
+          ? `Cooler temp & finer puck grind (${decafGrindShift} µm) to hold 9-bar resistance on ${decafName} decaf.`
+          : isCo2Decaf
+            ? 'Light decaf adjustment: Supercritical CO₂ preserves cellular matrix closest to regular Arabica.'
+            : 'Coarser grind, cooler water, tighter ratio & gentle pours to manage brittle decaf fines.',
       detail: isCo2Decaf
         ? 'Supercritical CO₂ selectively extracts caffeine with minimal water-soaking cell damage, producing far fewer choking micro-fines than water-leached decafs.'
         : isEaDecaf
-          ? 'Steam-opened EA Sugarcane decaf retains sweet cane esters and moderate porosity; coarsening and lowering heat keeps sweetness clean.'
-          : 'Water-processed decaf (Swiss/Mountain Water) weakens cell walls and sheds extra micro-fines that quickly clog gravity paper filters.',
+          ? 'Steam-opened EA Sugarcane decaf retains sweet cane esters and moderate porosity; coarsening and moderating extraction keeps sweetness clean.'
+          : 'Water-processed decaf (Swiss Water / Mountain Water) weakens cell walls and sheds extra micro-fines that extract fast and clog gravity paper filters.',
       deltaSummary: isEspresso
         ? `-${tempDrop}°F, ${decafGrindShift} µm, ${rShift} ratio`
-        : `${isCold ? '' : `-${tempDrop}°F, `}+${decafGrindShift} µm, ${rShift} ratio`,
+        : isCold
+          ? `+${decafGrindShift} µm, ${rShift} ratio, -1h steep`
+          : `-${tempDrop}°F, +${decafGrindShift} µm, ${rShift} ratio`,
       evidenceTier: 'peer_reviewed',
       citation: 'Liang et al. (2021) decaf extraction & brittle fines hydraulics',
     });
@@ -2226,7 +2566,9 @@ export function synthesizeBrewRecipe(request: BrewRecipeRequest): BrewRecipe {
     addRatioDelta(rShift);
     reasons.push({
       factor: `Species (${coffee.species === 'robusta' ? 'Robusta' : 'Arabica/Robusta Blend'})`,
-      summary: 'Cooler water & tighter ratio to highlight chocolate body and curb chlorogenic bitterness.',
+      summary: isCold
+        ? 'Coarser grind & tighter ratio to highlight chocolate body and curb chlorogenic bitterness.'
+        : 'Cooler water & tighter ratio to highlight chocolate body and curb chlorogenic bitterness.',
       detail: 'Robusta contains nearly double the caffeine and chlorogenic acids of Arabica.',
       deltaSummary: isCold
         ? `+${grindShift} µm, ${rShift} ratio`
@@ -2240,17 +2582,22 @@ export function synthesizeBrewRecipe(request: BrewRecipeRequest): BrewRecipe {
     extraBloomTimeS += 15;
     extraDrawdownTimeS += 15;
     wantsActiveAgitation = true;
-    const speciesLabel = coffee.species === 'liberica' ? 'Liberica' : 'Excelsa';
+    const speciesLabel =
+      coffee.species === 'excelsa'
+        ? 'Excelsa / C. liberica var. dewevrei'
+        : 'Liberica / C. liberica';
     reasons.push({
       factor: `Species (${speciesLabel})`,
-      summary: 'Warmer water, finer grind & +15s hydration to penetrate thick fibrous cell walls.',
+      summary: isCold
+        ? 'Finer grind & +1h longer cold steep to penetrate thick fibrous cell walls.'
+        : 'Warmer water, finer grind & +15s hydration to penetrate thick fibrous cell walls.',
       detail:
-        `${speciesLabel} (Coffea liberica / var. dewevrei) produces large, dense, woody seeds that under-extract sourly without extra thermal energy and contact time.`,
+        `${speciesLabel} produces large, dense, woody seeds that under-extract sourly without extra extraction energy and contact time.`,
       deltaSummary: isCold
-        ? `-${grindShift} µm, +15s contact`
+        ? `-${grindShift} µm, +1h steep`
         : `+2°F, -${grindShift} µm, +15s bloom/contact`,
       evidenceTier: 'physics_model',
-      citation: 'Coffea liberica / dewevrei cellular wall porosity & solubility literature',
+      citation: 'Coffea liberica / var. dewevrei cellular wall porosity & solubility literature',
     });
   }
 
@@ -2283,15 +2630,38 @@ export function synthesizeBrewRecipe(request: BrewRecipeRequest): BrewRecipe {
     deltas.push('gentle');
     reasons.push({
       factor: `Cultivar (${varietalPhysics.matchedTerm ?? 'Gesha / Delicate'})`,
-      summary:
-        ethFinesUm > 0
+      summary: isCold
+        ? 'Wider clarity ratio & calm immersion preserve delicate floral aromatics in cold brew.'
+        : ethFinesUm > 0
           ? 'Wider clarity ratio, gentler heat, low agitation & Ethiopian fines guard for clean florals.'
           : 'Wider clarity ratio, gentler heat & low agitation to showcase delicate floral aromatics.',
       detail:
-        'Aromatic landraces (Gesha, Sidra, Pink Bourbon) shine at slightly higher brew ratios without high-turbulence astringency.',
+        ethFinesUm > 0
+          ? 'Aromatic Ethiopian-lineage landraces (incl. DNA-verified Pink Bourbon & Chiroso) pair high floral clarity with a brittle 30–40 µm micro-fines fracture tail that benefits from calm pours and fines protection.'
+          : 'Aromatic landraces (Gesha, Sidra, Stenophylla) shine at slightly higher brew ratios without high-turbulence astringency.',
       deltaSummary: deltas.join(', '),
       evidenceTier: 'physics_model',
-      citation: 'Jonathan Gagné (Coffee Ad Astra) fines & clarity extraction modeling',
+      citation: 'Jonathan Gagné (Coffee Ad Astra); Montagnon / RD2 Vision (2023) landrace genomics',
+    });
+  } else if (varietalPhysics.profile === 'eugenioides_sweet') {
+    const grindShift = isEspresso ? 6 : 16;
+    const rShift = isEspresso ? -0.15 : scaleRatio(-0.6);
+    if (!isCold) tempF -= 5;
+    grindUm += grindShift;
+    addRatioDelta(rShift);
+    needsGentleAgitation = true;
+    reasons.push({
+      factor: 'Species / Varietal (Coffea eugenioides)',
+      summary: isCold
+        ? 'Tighter ratio, coarser grind & gentle immersion concentrate Eugenioides’ marshmallow/cereal-milk sweetness.'
+        : 'Tighter ~1:15 ratio, cooler water (-5°F) & slightly coarser grind protect ultra-low-caffeine Eugenioides sweetness.',
+      detail:
+        'Coffea eugenioides (~0.3–0.6% caffeine, diploid parent of Arabica; Matt Winton 2021 WBrC) has virtually zero bitter alkaloids and lower seed density, so standard 1:17 high-heat pours wash out its delicate sugars.',
+      deltaSummary: isCold
+        ? `+${grindShift} µm, ${rShift} ratio, gentle`
+        : `-5°F, +${grindShift} µm, ${rShift} ratio, gentle`,
+      evidenceTier: 'physics_model',
+      citation: 'Matt Winton (2021 World Brewers Cup) & Coffea eugenioides extraction chemistry',
     });
   } else if (varietalPhysics.profile === 'ethiopian_heirloom') {
     let finesUm = 0;
@@ -2318,16 +2688,21 @@ export function synthesizeBrewRecipe(request: BrewRecipeRequest): BrewRecipe {
         deltas.push(`+${dragS}s`);
         deltas.push('gentle');
       }
+      const isNonPaperPercolation = isGravityFilter && !isPaperFilter;
       reasons.push({
         factor: `Cultivar (${varietalPhysics.matchedTerm ?? 'Ethiopian Heirloom'})`,
         summary:
           finesUm > 0
             ? 'Coarser grind & gentle pours prevent dense Ethiopian heirloom fines from choking paper.'
-            : 'Slight thermal boost for dense Ethiopian landrace seeds (zero clogging penalty in immersion/pressure).',
+            : isNonPaperPercolation
+              ? 'Slight thermal boost for dense Ethiopian landrace seeds (non-paper filter passes aromatic oils & drains faster without paper-pore clogging).'
+              : 'Slight thermal boost for dense Ethiopian landrace seeds (zero clogging penalty in immersion/pressure).',
         detail:
           finesUm > 0
             ? 'Dense, brittle Ethiopian heirloom seeds fracture with a heavy micro-fines tail that migrates into paper pores unless coarsened and poured calmly.'
-            : 'In full-immersion or pressurized extraction, Ethiopian heirloom micro-fines do not stall gravity paper flow.',
+            : isNonPaperPercolation
+              ? 'Through cloth or metal mesh on a gravity dripper, Ethiopian heirloom micro-fines pass cleanly without stalling paper pores, preserving aromatic oils and brisk flow.'
+              : 'In full-immersion or pressurized extraction, Ethiopian heirloom micro-fines do not stall gravity paper flow.',
         deltaSummary: deltas.join(', '),
         evidenceTier: 'physics_model',
         citation: 'Jonathan Gagné, The Physics of Filter Coffee (Ethiopian fines migration)',
@@ -2350,7 +2725,9 @@ export function synthesizeBrewRecipe(request: BrewRecipeRequest): BrewRecipe {
     wantsActiveAgitation = true;
     reasons.push({
       factor: `Cultivar (${varietalPhysics.matchedTerm ?? 'Kenyan SL'})`,
-      summary: 'Warmer, finer & wider extraction to balance intense blackcurrant phosphoric/malic acidity.',
+      summary: isCold
+        ? 'Finer grind & wider ratio to balance intense blackcurrant phosphoric/malic acidity in cold brew.'
+        : 'Warmer, finer & wider extraction to balance intense blackcurrant phosphoric/malic acidity.',
       detail:
         'SL28/SL34 cultivars carry high organic acid loads; extracting deeper dissolves balancing sugars for juicy sweetness.',
       deltaSummary: isCold
@@ -2370,12 +2747,14 @@ export function synthesizeBrewRecipe(request: BrewRecipeRequest): BrewRecipe {
     needsGentleAgitation = true;
     const deltas: string[] = [];
     if (grindShift > 0) deltas.push(`+${grindShift} µm`);
-    deltas.push('+5s bloom', 'gentle');
+    deltas.push(isCold ? 'gentle' : '+5s bloom', ...(isCold ? [] : ['gentle']));
     reasons.push({
       factor: `Cultivar (${varietalPhysics.matchedTerm ?? 'Pacamara / Maragogype'})`,
-      summary: 'Extra bloom hydration & calmer flow to prevent channeling in oversized, uneven-density beans.',
+      summary: isCold
+        ? 'Gentle initial stir for oversized, uneven-density Pacamara/Maragogype seeds.'
+        : 'Extra bloom hydration & calmer flow to prevent channeling in oversized, uneven-density beans.',
       detail:
-        'Large-seeded Pacamara and Maragogype lots grind with a broader particle spread; gentler pours and longer wetting stabilize extraction.',
+        'Large-seeded Pacamara and Maragogype lots grind with a broader particle spread; gentler extraction stabilizes cup clarity.',
       deltaSummary: deltas.join(', '),
       evidenceTier: 'physics_model',
     });
@@ -2384,9 +2763,11 @@ export function synthesizeBrewRecipe(request: BrewRecipeRequest): BrewRecipe {
     needsGentleAgitation = true;
     reasons.push({
       factor: `Cultivar (${varietalPhysics.matchedTerm ?? 'Laurina / Bourbon Pointu'})`,
-      summary: 'Cooler water & gentle pours protect naturally low-caffeine Laurina’s delicate sweet aromatics.',
+      summary: isCold
+        ? 'Gentle immersion protects naturally low-caffeine Laurina’s delicate sweet aromatics.'
+        : 'Cooler water & gentle pours protect naturally low-caffeine Laurina’s delicate sweet aromatics.',
       detail:
-        'Laurina (~0.6% caffeine) carries fragile papaya/fig volatiles that flatten or turn papery under high boiling heat.',
+        'Laurina (~0.6% caffeine) carries fragile papaya/fig volatiles that flatten or turn papery under aggressive extraction.',
       deltaSummary: isCold ? 'gentle' : '-3°F, gentle',
       evidenceTier: 'physics_model',
     });
@@ -2399,7 +2780,9 @@ export function synthesizeBrewRecipe(request: BrewRecipeRequest): BrewRecipe {
     needsGentleAgitation = true;
     reasons.push({
       factor: `Origin Process (${varietalPhysics.matchedTerm ?? 'Monsooned Malabar'})`,
-      summary: 'Cooler water, coarser grind & tighter ratio for swollen, ultra-porous monsoon-aged beans.',
+      summary: isCold
+        ? 'Coarser grind & tighter ratio for swollen, ultra-porous monsoon-aged beans.'
+        : 'Cooler water, coarser grind & tighter ratio for swollen, ultra-porous monsoon-aged beans.',
       detail:
         'Months of monsoon humidity swell Indian Malabar beans into exceptionally soft, low-density, low-acid structures that over-extract muddy/woody fast.',
       deltaSummary: isCold
@@ -2423,7 +2806,7 @@ export function synthesizeBrewRecipe(request: BrewRecipeRequest): BrewRecipe {
   } else if (coffee.varietal && coffee.varietal.trim().length > 0) {
     reasons.push({
       factor: `Cultivar (${coffee.varietal.trim()})`,
-      summary: 'Neutral baseline — standard Arabica seed-fracture profile (no directional shift).',
+      summary: 'Neutral baseline: standard Arabica seed-fracture profile (no directional shift).',
       detail: 'Standard Arabica cultivars follow the core roast, process, and elevation physics directly.',
       deltaSummary: 'Baseline (0 shift)',
       evidenceTier: 'physics_model',
@@ -2445,9 +2828,11 @@ export function synthesizeBrewRecipe(request: BrewRecipeRequest): BrewRecipe {
     needsGentleAgitation = true;
     reasons.push({
       factor: `Flavor Extraction Goal (${flavorGoal.matchedNotes.slice(0, 3).join(', ')})`,
-      summary: flavorGoal.summary,
+      summary: isCold
+        ? 'Floral & Tea-Like Clarity: wider ratio and coarser grind keep cold-steeped floral aromatics transparent.'
+        : flavorGoal.summary,
       detail:
-        'Volatile floral monoterpenes (linalool, geraniol) volatilize and turn astringent when over-heated; wider ratio and calm flow keep aromatics transparent.',
+        'Volatile floral monoterpenes (linalool, geraniol) lose transparency under aggressive extraction; wider ratio and calm handling keep aromatics clean.',
       deltaSummary: isCold
         ? `+${grindShift} µm, +${rShift} ratio, gentle`
         : `-2°F, +${grindShift} µm, +${rShift} ratio, gentle`,
@@ -2460,9 +2845,11 @@ export function synthesizeBrewRecipe(request: BrewRecipeRequest): BrewRecipe {
     needsGentleAgitation = true;
     reasons.push({
       factor: `Flavor Extraction Goal (${flavorGoal.matchedNotes.slice(0, 3).join(', ')})`,
-      summary: flavorGoal.summary,
+      summary: isCold
+        ? 'Clean Ferment & Spice Balance: coarser grind and gentle cold immersion keep ester-rich lots juicy instead of boozy.'
+        : flavorGoal.summary,
       detail:
-        'Ferment-forward esters and spice phenolics extract fast; lowering thermal energy and coarsening prevents harsh boozy bite.',
+        'Ferment-forward esters and spice phenolics extract fast; moderating extraction prevents harsh boozy bite.',
       deltaSummary: isCold
         ? `+${grindShift} µm, gentle`
         : `-2.5°F, +${grindShift} µm, gentle`,
@@ -2477,7 +2864,9 @@ export function synthesizeBrewRecipe(request: BrewRecipeRequest): BrewRecipe {
     wantsActiveAgitation = true;
     reasons.push({
       factor: `Flavor Extraction Goal (${flavorGoal.matchedNotes.slice(0, 3).join(', ')})`,
-      summary: flavorGoal.summary,
+      summary: isCold
+        ? 'Bright Fruit & Sugar Balance: finer cold-steep grind and wider ratio dissolve balancing sugars against fruit acids.'
+        : flavorGoal.summary,
       detail:
         'Bright organic acids dissolve early; pushing extraction slightly deeper brings slower-dissolving sugars into balance against citrus/berry acidity.',
       deltaSummary: isCold
@@ -2493,9 +2882,11 @@ export function synthesizeBrewRecipe(request: BrewRecipeRequest): BrewRecipe {
     addRatioDelta(rShift);
     reasons.push({
       factor: `Flavor Extraction Goal (${flavorGoal.matchedNotes.slice(0, 3).join(', ')})`,
-      summary: flavorGoal.summary,
+      summary: isCold
+        ? 'Plush Chocolate & Nutty Body: tighter ratio and slightly coarser grind build syrupy cold-brew sweetness.'
+        : flavorGoal.summary,
       detail:
-        'Tighter ratio lifts tactile body while slightly cooler, coarser extraction stops late bitter phenylindanes from drying out cocoa sweetness.',
+        'Tighter ratio lifts tactile body while slightly moderated extraction stops late bitter phenylindanes from drying out cocoa sweetness.',
       deltaSummary: isCold
         ? `+${grindShift} µm, ${rShift} ratio`
         : `-1.5°F, +${grindShift} µm, ${rShift} ratio`,
@@ -2506,7 +2897,7 @@ export function synthesizeBrewRecipe(request: BrewRecipeRequest): BrewRecipe {
       factor: 'Flavor Extraction Goal (Balanced Notes)',
       summary: flavorGoal.summary,
       detail:
-        `Bag notes (${coffee.bagNotes.slice(0, 3).join(', ')}) span balanced sweetness and acidity — keeping core extraction physics centered with zero artificial bias.`,
+        `Bag notes (${coffee.bagNotes.slice(0, 3).join(', ')}) span balanced sweetness and acidity, keeping core extraction physics centered with zero artificial bias.`,
       deltaSummary: 'Baseline (0 shift)',
       evidenceTier: 'physics_model',
     });
@@ -2536,28 +2927,30 @@ export function synthesizeBrewRecipe(request: BrewRecipeRequest): BrewRecipe {
   }
 
   // Axis 1B: Cation Speciation (Mg²⁺ vs Ca²⁺ binding affinity — Hendon et al. 2014 J. Agric. Food Chem.)
-  if (
-    waterProfile.mgPpm !== undefined &&
-    waterProfile.caPpm !== undefined &&
-    waterProfile.ghPpm > 30
-  ) {
+  let cationSpeciationNote = '';
+  if (waterProfile.mgPpm !== undefined && waterProfile.caPpm !== undefined) {
     const mgGh = waterProfile.mgPpm * 4.116;
     const caGh = waterProfile.caPpm * 2.497;
     const totalSpecGh = mgGh + caGh;
     if (totalSpecGh > 0) {
       const mgShare = mgGh / totalSpecGh;
-      if (mgShare >= 0.72) {
+      const mgPct = Math.round(mgShare * 100);
+      const caPct = 100 - mgPct;
+      cationSpeciationNote = `Mineral breakout: ${waterProfile.mgPpm} mg/L Mg²⁺ (${mgPct}% GH, binds bright fruity/floral aromatics) vs ${waterProfile.caPpm} mg/L Ca²⁺ (${caPct}% GH, rounds creamy body)`;
+      if (waterProfile.ghPpm > 30 && mgShare >= 0.72) {
         const mgShift = isEspresso ? 1 : 2;
         waterGrindDelta += mgShift;
         waterAxisNotes.push(
-          `Mg²⁺-dominant hardness (${Math.round(mgShare * 100)}% Mg²⁺) binds bright aromatics efficiently (+${mgShift} µm cleaner)`,
+          `${cationSpeciationNote}; Mg²⁺-dominant binding (+${mgShift} µm cleaner)`,
         );
-      } else if (mgShare <= 0.28) {
+      } else if (waterProfile.ghPpm > 30 && mgShare <= 0.28) {
         const caShift = isEspresso ? -1 : -2;
         waterGrindDelta += caShift;
         waterAxisNotes.push(
-          `Ca²⁺-dominant hardness (${Math.round((1 - mgShare) * 100)}% Ca²⁺) favors creamy body (${caShift} µm to preserve sparkle)`,
+          `${cationSpeciationNote}; Ca²⁺-heavy rounding (${caShift} µm to preserve sparkle)`,
         );
+      } else {
+        waterAxisNotes.push(cationSpeciationNote);
       }
     }
   }
@@ -2586,7 +2979,7 @@ export function synthesizeBrewRecipe(request: BrewRecipeRequest): BrewRecipe {
     );
     if (waterProfile.khPpm >= 80) {
       warnings.push(
-        `High water alkalinity (${waterProfile.khPpm} ppm KH) can mute bright acidity — consider filtered or remineralized water.`,
+        `High water alkalinity (${waterProfile.khPpm} ppm KH) can mute bright acidity; consider filtered or remineralized water.`,
       );
     }
   } else if (waterProfile.khPpm < 40) {
@@ -2614,7 +3007,9 @@ export function synthesizeBrewRecipe(request: BrewRecipeRequest): BrewRecipe {
       factor: `Water Chemistry (${waterProfile.name})`,
       summary:
         waterProfile.ghPpm <= 30 && waterProfile.khPpm >= 80
-          ? 'Softened high-alkalinity water: finer grind + higher temp to counter missing minerals AND bicarbonate buffering.'
+          ? isCold
+            ? 'Softened high-alkalinity water: finer grind to counter missing minerals AND bicarbonate buffering.'
+            : 'Softened high-alkalinity water: finer grind + higher temp to counter missing minerals AND bicarbonate buffering.'
           : waterProfile.khPpm >= 80
             ? 'Extraction bump to cut through high-alkalinity acid buffering.'
             : waterProfile.ghPpm <= 30
@@ -2624,6 +3019,15 @@ export function synthesizeBrewRecipe(request: BrewRecipeRequest): BrewRecipe {
                 : 'Subtle extraction calibration for moderate water alkalinity.',
       detail: `${waterAxisNotes.join('; ')}.`,
       deltaSummary: deltaTokens.join(', '),
+      evidenceTier: 'peer_reviewed',
+      citation: 'Hendon et al. (2014) J. Agric. Food Chem.; Colonna-Dashwood & Hendon (2015)',
+    });
+  } else if (cationSpeciationNote) {
+    reasons.push({
+      factor: `Water Chemistry (${waterProfile.name})`,
+      summary: `Balanced SCA target (${waterProfile.ghPpm} ppm GH / ${waterProfile.khPpm} ppm KH), zero corrective shift needed.`,
+      detail: `${cationSpeciationNote}.`,
+      deltaSummary: `${waterProfile.ghPpm} GH / ${waterProfile.khPpm} KH`,
       evidenceTier: 'peer_reviewed',
       citation: 'Hendon et al. (2014) J. Agric. Food Chem.; Colonna-Dashwood & Hendon (2015)',
     });
@@ -2673,7 +3077,7 @@ export function synthesizeBrewRecipe(request: BrewRecipeRequest): BrewRecipe {
         materialThermalCompF = 4.0;
         materialSlurryDropExtraF = 6.5;
         warnings.push(
-          'Unpreheated ceramic brewer steals heavy thermal energy — bumped kettle +4°F (a boiling rinse is strongly recommended!).',
+          'Unpreheated ceramic brewer steals heavy thermal energy: bumped kettle +4°F (a boiling rinse is strongly recommended).',
         );
       } else if (pre === 'warm_rinse') {
         materialThermalCompF = 2.0;
@@ -2687,7 +3091,7 @@ export function synthesizeBrewRecipe(request: BrewRecipeRequest): BrewRecipe {
         materialThermalCompF = 3.0;
         materialSlurryDropExtraF = 5.0;
         warnings.push(
-          'Unpreheated glass brewer absorbs slurry heat — bumped kettle +3°F (rinse with hot water first!).',
+          'Unpreheated glass brewer absorbs slurry heat: bumped kettle +3°F (rinse with hot water first).',
         );
       } else if (pre === 'warm_rinse') {
         materialThermalCompF = 1.5;
@@ -2726,11 +3130,13 @@ export function synthesizeBrewRecipe(request: BrewRecipeRequest): BrewRecipe {
   const grinderProfile = getGrinderProfile(request.grinderId);
   if (isEspresso && grinderProfile.filterOnly) {
     warnings.push(
-      `${grinderProfile.name} is a filter-only grinder — cannot grind true espresso.`,
+      grinderProfile.burrType === 'blade'
+        ? `${grinderProfile.name} cannot grind uniform fine espresso because blade mills create boulders and dust that choke or channel 9-bar shots.`
+        : `${grinderProfile.name} is a filter-only grinder and cannot grind true espresso.`,
     );
   } else if (isEspresso && grinderProfile.id === 'timemore-s3') {
     warnings.push(
-      'Timemore Chestnut S3 is optimized as a filter grinder — Espresso settings (Dial 0.0–1.5) require tight zeroing and high torque.',
+      'Timemore Chestnut S3 is optimized as a filter grinder; Espresso settings (Dial 0.0–1.5) require tight zeroing and high torque.',
     );
   }
 
@@ -2963,11 +3369,11 @@ export function synthesizeBrewRecipe(request: BrewRecipeRequest): BrewRecipe {
     if (methodId === 'drip') {
       if (prelimWaterG < 280) {
         warnings.push(
-          `Shallow drip basket warning (${Math.round(prelimWaterG)}g): SCA Golden Cup requires 1–2 in bed depth — small batches drain fast and can taste thin unless ground finer.`,
+          `Shallow drip basket warning (${Math.round(prelimWaterG)}g): SCA Golden Cup requires 1–2 in bed depth; small batches drain fast and can taste thin unless ground finer.`,
         );
       } else if (prelimWaterG > 1150) {
         warnings.push(
-          `Deep drip basket warning (${Math.round(prelimWaterG)}g): beds deeper than 2 in compact under water weight — use a coarser grind to avoid basket overflow.`,
+          `Deep drip basket warning (${Math.round(prelimWaterG)}g): beds deeper than 2 in compact under water weight, so use a coarser grind to avoid basket overflow.`,
         );
       }
     }
@@ -3302,26 +3708,47 @@ export function synthesizeBrewRecipe(request: BrewRecipeRequest): BrewRecipe {
     clamp(grindUm, method.grindRangeUm[0], method.grindRangeUm[1]),
   );
 
-  // Dose & Water reconciliation — preserve user's exact targetWaterG (e.g. 250.0g / 500.0g)
-  // AND preserve exact target/locked ratio (never clobbering Gold-locked 16.4 due to 0.1g dose rounding).
+  // Dose & Water reconciliation — preserve user's exact targetWaterG (e.g. 250.0g / 500.0g),
+  // exact independent (targetDoseG + targetWaterG) pairs (e.g. 18.5g + 290g -> 0.0g drift!),
+  // AND exact target/locked ratio (never clobbering Gold-locked 16.4 due to 0.1g dose rounding).
   // Espresso guardrail (BT-047): cap unoverridden target yield to [18g, 90g] and basket dose to [7g, 32g]
   // so accidental filter-scale water carryover (e.g. 250g V60) NEVER creates an impossible 117g portafilter dose!
   let doseG: number;
   let waterG: number;
-  if (
-    request.targetDoseG !== undefined &&
-    Number.isFinite(request.targetDoseG) &&
-    request.targetDoseG > 0
-  ) {
-    doseG = r1(clamp(request.targetDoseG, 4, 250));
+  if (hasValidTargetDose && hasValidTargetWater && !hasDirectRatio) {
+    const minDose = isEspresso ? 7 : 4;
+    const maxDose = isEspresso ? 32 : 250;
+    const minWater = isEspresso ? 18 : 15;
+    const maxWater = isEspresso ? 90 : 3000;
+    doseG = r1(clamp(request.targetDoseG!, minDose, maxDose));
+    const clampedWater = r1(clamp(request.targetWaterG!, minWater, maxWater));
+    if (isEspresso && request.targetWaterG! > 90) {
+      warnings.push(
+        `Espresso target yield capped from ${Math.round(request.targetWaterG!)}g to ${clampedWater}g (realistic espresso range: 18–90g out).`,
+      );
+    }
+    const rawPairRatio = clampedWater / doseG;
+    if (rawPairRatio >= method.minRatio && rawPairRatio <= method.maxRatio) {
+      waterG = clampedWater;
+      ratio = Number(rawPairRatio.toFixed(2));
+    } else {
+      ratio = Number(
+        clamp(rawPairRatio, method.minRatio, method.maxRatio).toFixed(2),
+      );
+      waterG = r1(doseG * ratio);
+      warnings.push(
+        `Requested water/dose ratio (1:${rawPairRatio.toFixed(1)}) clamped to safe ${method.name} bounds (1:${ratio}).`,
+      );
+    }
+  } else if (hasValidTargetDose) {
+    doseG = r1(
+      clamp(request.targetDoseG!, isEspresso ? 7 : 4, isEspresso ? 32 : 250),
+    );
     waterG = r1(doseG * ratio);
   } else {
-    const requestedWater =
-      request.targetWaterG !== undefined &&
-      Number.isFinite(request.targetWaterG) &&
-      request.targetWaterG > 0
-        ? request.targetWaterG
-        : method.defaultWaterG;
+    const requestedWater = hasValidTargetWater
+      ? request.targetWaterG!
+      : method.defaultWaterG;
     if (isEspresso) {
       const clampedYield = r1(clamp(requestedWater, 18, 90));
       if (requestedWater > 90) {
@@ -3437,36 +3864,57 @@ export function synthesizeBrewRecipe(request: BrewRecipeRequest): BrewRecipe {
       );
     }
   }
-  const isFilterFocusedGrinder =
-    Boolean(grinderProfile.filterOnly) || grinderProfile.id === 'timemore-s3';
-  const nearZeroPoint =
-    mappedGrind.clamped ||
-    mappedGrind.setting <= grinderProfile.minSetting + 2 * grinderProfile.stepSize;
-
-  if (methodId === 'turkish' && (isFilterFocusedGrinder || nearZeroPoint)) {
-    warnings.push(
-      `Burr-rub limit: ${grinderProfile.name} is a filter-focused grinder — true powder-fine Turkish (~150 µm) sits at or below burr zero-point (${mappedGrind.label}); back off a few clicks or use a dedicated Turkish/espresso grinder to prevent burr contact.`,
-    );
-  } else if (isEspresso && nearZeroPoint && !grinderProfile.filterOnly && grinderProfile.id !== 'timemore-s3') {
-    warnings.push(
-      `Burr-rub limit: target espresso grind (${grindUm} µm) sits right at ${grinderProfile.name}'s zero-point (${mappedGrind.label}) — verify burr clearance before grinding.`,
-    );
-  } else if (mappedGrind.clamped) {
-    warnings.push(
-      `Target grind (${grindUm} µm) sits near the limit of ${mappedGrind.grinder.name} (${mappedGrind.label}).`,
-    );
-  }
-
   const predictedOpticalD50Um = predictOmniOpticalD50Um(
     mappedGrind.grinder.id,
     mappedGrind.setting,
     request.omniCalibration,
   );
+  const grindMicronLabel =
+    predictedOpticalD50Um !== undefined
+      ? `${predictedOpticalD50Um} µm D50`
+      : `${grindUm} µm`;
 
-  // Dynamic brew duration responding to dose/water batch size, grind resistance, process fines, roast & CO2 (BT-062)
+  const isFilterFocusedGrinder =
+    Boolean(grinderProfile.filterOnly) || grinderProfile.id === 'timemore-s3';
+  const atZeroTouchFloor =
+    grinderProfile.minSetting <= 1 && mappedGrind.setting <= grinderProfile.minSetting;
+
+  if (methodId === 'turkish' && grinderProfile.burrType === 'blade') {
+    warnings.push(
+      `Blade grinder limit: ${grinderProfile.name} cannot produce true powder-fine Turkish (~150 µm); blade mills overheat beans and leave coarse boulders, so use a dedicated burr or Turkish mill.`,
+    );
+  } else if (methodId === 'turkish' && isFilterFocusedGrinder) {
+    warnings.push(
+      `Burr-rub limit: ${grinderProfile.name} is a filter-focused grinder, so powder-fine Turkish (~150 µm) sits at or below burr zero-point (${mappedGrind.label}); back off a few clicks or use a dedicated Turkish grinder to prevent burr contact.`,
+    );
+  } else if (
+    methodId === 'turkish' &&
+    (atZeroTouchFloor ||
+      (grinderProfile.minUm > 175 &&
+        (mappedGrind.clamped || mappedGrind.setting <= grinderProfile.minSetting)))
+  ) {
+    warnings.push(
+      `Burr-clearance limit: ${grinderProfile.name} bottoms out near ${grinderProfile.minUm} µm (${mappedGrind.label}); verify burr clearance before grinding powder-fine Turkish.`,
+    );
+  } else if (
+    isEspresso &&
+    !isFilterFocusedGrinder &&
+    (atZeroTouchFloor || (grinderProfile.minUm > 250 && mappedGrind.clamped))
+  ) {
+    warnings.push(
+      `Burr-rub limit: target espresso grind (${grindMicronLabel}) sits right at ${grinderProfile.name}'s zero-point (${mappedGrind.label}); verify burr clearance before grinding.`,
+    );
+  } else if (mappedGrind.clamped) {
+    warnings.push(
+      `Target grind (${grindMicronLabel}) sits near the limit of ${mappedGrind.grinder.name} (${mappedGrind.label}).`,
+    );
+  }
+
+  // Dynamic brew duration responding to dose/water batch size, grind resistance, process fines, roast & CO2 (BT-062 & BT-096)
   if (!isCold && !isEspresso) {
+    const volSlope = isGravityFilter ? 0.22 : 0.12;
     const volDeltaS = Math.round(
-      clamp((waterG - method.defaultWaterG) * 0.14, -28, 65),
+      clamp((waterG - method.defaultWaterG) * volSlope, -36, 75),
     );
     const grindDragS = Math.round(
       clamp((method.defaultGrindUm - grindUm) * 0.18, -22, 30),
@@ -3718,8 +4166,8 @@ export function synthesizeBrewRecipe(request: BrewRecipeRequest): BrewRecipe {
     : Number(clamp(tempF - totalSlurryDropF, 165, tempF).toFixed(1));
   const predictedSlurryTempC = fToC(predictedSlurryTempF);
 
-  // Generate authentic timed PourStep[] schedule
-  const steps = buildPourSteps({
+  // Generate authentic timed PourStep[] schedule & dry pre-brew prepTip
+  const stepParams: StepBuildParams = {
     methodId,
     techniqueId,
     doseG,
@@ -3736,9 +4184,20 @@ export function synthesizeBrewRecipe(request: BrewRecipeRequest): BrewRecipe {
     roastLevel: coffee.roastLevel,
     process: coffee.process,
     decaf: coffee.decaf,
-  });
+  };
+  const prepTip = buildPrepTip(stepParams);
+  const steps = buildPourSteps(stepParams);
 
   const finalStepEnd = steps[steps.length - 1]?.endTimeS ?? totalTimeS;
+  const resolvedTotalTimeS = Math.max(totalTimeS, finalStepEnd);
+  const kettleFill = computeKettleFillPrediction({
+    methodId,
+    hotWaterG,
+    tempF,
+    altitudeBoilCapF,
+    totalTimeS: resolvedTotalTimeS,
+    filterMedium: effectiveFilterMedium,
+  });
 
   return {
     methodId,
@@ -3749,6 +4208,7 @@ export function synthesizeBrewRecipe(request: BrewRecipeRequest): BrewRecipe {
     iceG,
     ratio,
     expectedYieldG,
+    kettleFill,
     tempF,
     tempC,
     predictedSlurryTempF,
@@ -3764,7 +4224,8 @@ export function synthesizeBrewRecipe(request: BrewRecipeRequest): BrewRecipe {
     grinderSettingLabel: mappedGrind.label,
     bloomWaterG,
     bloomTimeS,
-    totalTimeS: Math.max(totalTimeS, finalStepEnd),
+    totalTimeS: resolvedTotalTimeS,
+    prepTip,
     steps,
     predictedTdsPct,
     predictedEyPct: eyResult.eyPct,
@@ -3802,6 +4263,7 @@ export function applyRecipeDialInDeltas(
   recipe: BrewRecipe,
   deltas: RecipeDialInDeltaInput,
   calibration?: UserGrinderCalibration,
+  omniCalibration?: OmniParticleCalibration,
 ): BrewRecipe {
   const grindDelta = Number.isFinite(deltas.grindDeltaUm) ? deltas.grindDeltaUm : 0;
   const tempDelta = Number.isFinite(deltas.tempDeltaF) ? deltas.tempDeltaF : 0;
@@ -3871,16 +4333,36 @@ export function applyRecipeDialInDeltas(
     minTimeS,
     Math.round(recipe.totalTimeS + timeDelta),
   );
+  const nextKettleFill = computeKettleFillPrediction({
+    methodId: recipe.methodId,
+    hotWaterG: recipe.hotWaterG,
+    tempF: nextTempF,
+    altitudeBoilCapF: recipe.altitudeBoilCapF,
+    totalTimeS: nextTotalTimeS,
+    filterMedium: recipe.effectiveFilterMedium,
+  });
+
+  const nextOpticalD50Um =
+    omniCalibration !== undefined
+      ? predictOmniOpticalD50Um(recipe.grinderId, mapped.setting, omniCalibration)
+      : recipe.predictedOpticalD50Um !== undefined
+        ? predictOmniOpticalD50Um(recipe.grinderId, mapped.setting, {
+            dial: recipe.grinderSettingLabel,
+            d50Um: recipe.predictedOpticalD50Um,
+          })
+        : undefined;
 
   return {
     ...recipe,
     grindUm: nextGrindUm,
+    predictedOpticalD50Um: nextOpticalD50Um,
     grinderSetting: mapped.setting,
     grinderSettingLabel: mapped.label,
     tempF: nextTempF,
     tempC: nextTempC,
     predictedSlurryTempF: nextSlurryTempF,
     predictedSlurryTempC: nextSlurryTempC,
+    kettleFill: nextKettleFill,
     totalTimeS: nextTotalTimeS,
     steps: syncedSteps,
   };
@@ -4527,12 +5009,20 @@ export function buildRecipeCoaching(
   const procText = humanProcessLabel(coffee.process);
   const durText = formatBrewDuration(recipe.totalTimeS);
   const isCold = recipe.methodId === 'cold';
+  const grindDisplay =
+    recipe.predictedOpticalD50Um !== undefined
+      ? `${recipe.predictedOpticalD50Um} µm D50`
+      : `~${recipe.grindUm} µm`;
+  const expertGrindDisplay =
+    recipe.predictedOpticalD50Um !== undefined
+      ? `${recipe.predictedOpticalD50Um} µm D50`
+      : `${recipe.grindUm} µm`;
 
   // --- LEVEL 1: NEWBIE (Warm, zero-jargon everyday kitchen English) ---
   if (level === 'newbie') {
     let headline: string;
     if (recipe.adaptedFromHistory.source === 'locked_gold') {
-      headline = `Your saved Gold Cup for ${coffeeLabel} — pour calmly and enjoy.`;
+      headline = `Your saved Gold Cup for ${coffeeLabel}: pour calmly and enjoy.`;
     } else if (coffee.decaf) {
       headline = `Gentle ${method.shortName} recipe tuned so decaf stays sweet, never muddy.`;
     } else if (coffee.roastLevel === 'light' || coffee.roastLevel === 'medium_light') {
@@ -4543,17 +5033,51 @@ export function buildRecipeCoaching(
       headline = `Balanced ${method.shortName} recipe tailored for ${coffeeLabel}.`;
     }
 
+    const isPaperBrewer =
+      recipe.methodId === 'v60' ||
+      recipe.methodId === 'kalita' ||
+      recipe.methodId === 'chemex' ||
+      recipe.methodId === 'switch' ||
+      recipe.methodId === 'clever' ||
+      recipe.methodId === 'aeropress' ||
+      recipe.methodId === 'drip';
     let quickTip: string;
     if (recipe.co2FreshnessStage === 'peak_degas' && recipe.co2FreshnessDays !== null) {
-      quickTip = `These beans are only ${recipe.co2FreshnessDays} days off roast — let the bubbly bloom rest a full ${recipe.bloomTimeS} seconds before pouring more.`;
+      if (recipe.methodId === 'espresso') {
+        quickTip = `These beans are only ${recipe.co2FreshnessDays} days off roast; fresh gas makes espresso extra foamy, so resting them a few more days helps sweeten the shot.`;
+      } else if (isCold || recipe.bloomTimeS <= 0) {
+        quickTip = `These beans are super fresh (${recipe.co2FreshnessDays} days off roast): stir the grounds well in the first minute so trapped bubbles escape cleanly.`;
+      } else {
+        quickTip = `These beans are only ${recipe.co2FreshnessDays} days off roast: let the bubbly bloom rest a full ${recipe.bloomTimeS} seconds before pouring more.`;
+      }
     } else if (coffee.decaf) {
-      quickTip = `Pour slowly and skip swirling — decaf beans crumble more easily and can slow down paper filters.`;
+      quickTip = isPaperBrewer
+        ? `Pour slowly and skip swirling, since decaf beans crumble more easily and can slow down paper filters.`
+        : `Decaf beans release flavor quickly, so gentle heat and calm handling keep your ${method.shortName} cup smooth, never muddy.`;
     } else if (recipe.wasBoilCapped) {
       quickTip = `Water boils a little cooler at your elevation (${recipe.altitudeBoilCapF}°F), so we ground a notch finer to keep the cup sweet.`;
     } else if (isCold) {
       quickTip = `Stir once so every coarse ground is wet, steep ${durText}, and strain through a wet paper filter for a clean concentrate.`;
     } else if (recipe.methodId === 'espresso') {
       quickTip = `Set ${recipe.grinderName} to ${recipe.grinderSettingLabel}, tamp level, and stop the shot right at ${recipe.expectedYieldG}g in the cup.`;
+    } else if (recipe.methodId === 'moka') {
+      quickTip = `Set ${recipe.grinderName} to ${recipe.grinderSettingLabel}, fill the base with warm water below the valve, level grounds loosely, and pull off heat before sputtering.`;
+    } else if (recipe.methodId === 'turkish') {
+      quickTip = `Stir powder-fine grounds into warm water before heating, simmer slowly over low flame, and lift right before boiling to keep the velvety foam.`;
+    } else if (recipe.methodId === 'press') {
+      quickTip = `Set ${recipe.grinderName} to ${recipe.grinderSettingLabel}, steep calmly, skim off top foam, and wait 5 minutes before resting the screen at the surface to pour.`;
+    } else if (recipe.methodId === 'clever') {
+      quickTip = `Pour hot water into your rinsed Clever first, add grounds on top, steep covered, then place onto your mug to drain cleanly.`;
+    } else if (recipe.methodId === 'aeropress') {
+      quickTip = `Set ${recipe.grinderName} to ${recipe.grinderSettingLabel}, seal the plunger right after pouring, steep calmly, and stop pressing at the soft air hiss.`;
+    } else if (recipe.methodId === 'drip') {
+      quickTip = `Set ${recipe.grinderName} to ${recipe.grinderSettingLabel}, rinse the basket filter, level the grounds flat, and swirl the carafe when the brew finishes.`;
+    } else if (recipe.methodId === 'siphon') {
+      quickTip = `Let hot water rise to the upper globe, fold grounds in gently with your paddle, then remove heat so vacuum draws a crisp cup.`;
+    } else if (recipe.methodId === 'phin') {
+      quickTip = `Set the gravity press gently over your grounds, bloom briefly, cap the lid, and let it drip slowly (~1 drop per second).`;
+    } else if (recipe.methodId === 'kalita') {
+      quickTip = `Set ${recipe.grinderName} to ${recipe.grinderSettingLabel}, pour in calm nickel-sized center circles without flooding the rim, and aim to finish around ${durText}.`;
     } else {
       quickTip = `Set ${recipe.grinderName} to ${recipe.grinderSettingLabel}, pour in calm circular spirals, and aim to finish around ${durText}.`;
     }
@@ -4607,11 +5131,13 @@ export function buildRecipeCoaching(
     const headline =
       recipe.adaptedFromHistory.source === 'locked_gold'
         ? `Gold Cup Replay · ${method.name} 1:${recipe.ratio} (${recipe.grinderSettingLabel})`
-        : `${method.name} · 1:${recipe.ratio} at ${recipe.tempF}°F — ${roastText} ${procText} dial`;
+        : `${method.name} · 1:${recipe.ratio} at ${recipe.tempF}°F · ${roastText} ${procText} dial`;
 
     const quickTip = recipe.adaptedFromHistory.applied
-      ? `${recipe.adaptedFromHistory.summary} Target ${recipe.grinderSettingLabel} (~${recipe.grindUm} µm) and finish near ${durText}.`
-      : `Set ${recipe.grinderName} to ${recipe.grinderSettingLabel} (~${recipe.grindUm} µm), keep slurry steady around ${recipe.tempF}°F, and aim for a ${durText} total brew.`;
+      ? `${recipe.adaptedFromHistory.summary} Target ${recipe.grinderSettingLabel} (${grindDisplay}) and finish near ${durText}.`
+      : isCold
+        ? `Set ${recipe.grinderName} to ${recipe.grinderSettingLabel} (${grindDisplay}), steep cool around ${recipe.tempF}°F, and aim for a ${durText} total brew.`
+        : `Set ${recipe.grinderName} to ${recipe.grinderSettingLabel} (${grindDisplay}), brew with ${recipe.tempF}°F water (slurry ~${Math.round(recipe.predictedSlurryTempF)}°F), and aim for a ${durText} total brew.`;
 
     const whyBullets = recipe.reasons
       .slice(0, 4)
@@ -4634,7 +5160,7 @@ export function buildRecipeCoaching(
         ? 'Hybrid'
         : 'Beverage-mass';
 
-  const headline = `Target ${recipe.predictedEyPct}% EY (${basisTag}) · ${recipe.predictedTdsPct}% TDS · ${recipe.grindUm} µm (${recipe.grinderSettingLabel})`;
+  const headline = `Target ${recipe.predictedEyPct}% EY (${basisTag}) · ${recipe.predictedTdsPct}% TDS · ${expertGrindDisplay} (${recipe.grinderSettingLabel})`;
 
   let quickTip: string;
   if (recipe.adaptedFromHistory.applied) {
@@ -4645,7 +5171,7 @@ export function buildRecipeCoaching(
   } else if (recipe.wasBoilCapped) {
     quickTip = `Altitude Clausius-Clapeyron cap active (${recipe.altitudeBoilCapC}°C / ${recipe.altitudeBoilCapF}°F); grind auto-compensated finer to hold ${recipe.predictedEyPct}% EY.`;
   } else {
-    quickTip = `Expected beverage yield ${recipe.expectedYieldG}g (LRR ${method.retentionRatio} g/g) at 1:${recipe.ratio} — tune ±35 µm if actual drawdown drifts >15s from ${durText}.`;
+    quickTip = `Expected beverage yield ${recipe.expectedYieldG}g (LRR ${method.retentionRatio} g/g) at 1:${recipe.ratio}; tune ±35 µm if actual drawdown drifts >15s from ${durText}.`;
   }
 
   const whyBullets: string[] = recipe.reasons.slice(0, 5).map((r) => {

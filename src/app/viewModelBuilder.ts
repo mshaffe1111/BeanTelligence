@@ -71,6 +71,7 @@ export interface ExtendedUiViewModel extends UiViewModel {
   readonly waterProfileKey: WaterProfileKey;
   readonly manualRatio: number | null;
   readonly manualDoseG: number | null;
+  readonly ratioLocked: boolean;
   readonly omniCalibration: OmniParticleCalibration | null;
   readonly buildId: string;
 }
@@ -85,6 +86,7 @@ export interface ExtendedUiActions extends UiActions {
   onSetWaterProfile(profileKey: WaterProfileKey): void;
   onSetRatioOverride(ratio: number | null): void;
   onSetDoseOverride(doseG: number | null): void;
+  onSetRatioLocked(locked: boolean): void;
   onSetCameraPreset(preset: CameraPreset): void;
   onBarIntentFocus(intent: BarIntentFocus): void;
   onSaveShopDrink(input: ShopDrinkInput): void;
@@ -165,16 +167,8 @@ function computeRecipeForState(
   const baseSpec = BREW_METHODS[methodId];
   const dialOverride = overrides?.dialInOverride ?? null;
   const combinedRatioDelta = (overrides?.ratioDelta ?? 0) + (dialOverride?.ratioDelta ?? 0);
-  const baseRatio = manualRatio ?? baseSpec.defaultRatio;
-  const effectiveRatio =
-    manualRatio !== null || combinedRatioDelta !== 0
-      ? Math.max(
-          baseSpec.minRatio,
-          Math.min(baseSpec.maxRatio, Number((baseRatio + combinedRatioDelta).toFixed(2))),
-        )
-      : undefined;
 
-  const request: BrewRecipeRequest & { filterMedium?: ActiveFilterMedium } = {
+  const baseRequest: BrewRecipeRequest & { filterMedium?: ActiveFilterMedium } = {
     coffee,
     methodId,
     techniqueId,
@@ -184,7 +178,7 @@ function computeRecipeForState(
     ...(filterMedium ? { filterMedium } : {}),
     targetWaterG: targetWaterG > 0 ? targetWaterG : baseSpec.defaultWaterG,
     targetDoseG: manualDoseG ?? undefined,
-    targetRatio: effectiveRatio,
+    targetRatio: manualRatio ?? undefined,
     altitudeFt,
     waterProfile: getWaterProfile(waterProfileKey),
     brewerMaterial: state.workspace.prefs.gear.brewerMaterial,
@@ -196,7 +190,20 @@ function computeRecipeForState(
     experienceLevel: state.experienceLevel,
   };
 
-  const rawRecipe = synthesizeBrewRecipe(request);
+  let rawRecipe = synthesizeBrewRecipe(baseRequest);
+  if (combinedRatioDelta !== 0) {
+    // Anchor dial-in ratio deltas to the roast/cultivar-adapted base ratio (NOT flat method defaultRatio!)
+    // so Light Roast (+0.4 sour) lengthens 16.6 -> 17.0 instead of regressing to 16.0 + 0.4 = 16.4!
+    const anchoredBaseRatio = manualRatio ?? rawRecipe.ratio;
+    const adjustedRatio = Math.max(
+      baseSpec.minRatio,
+      Math.min(baseSpec.maxRatio, Number((anchoredBaseRatio + combinedRatioDelta).toFixed(2))),
+    );
+    rawRecipe = synthesizeBrewRecipe({
+      ...baseRequest,
+      targetRatio: adjustedRatio,
+    });
+  }
 
   if (!dialOverride) {
     return { coffee, rawRecipe, recipe: rawRecipe };
@@ -398,6 +405,7 @@ export function buildUiViewModel(
     waterProfileKey: state.waterProfileKey,
     manualRatio: state.manualRatio,
     manualDoseG: state.manualDoseG,
+    ratioLocked: state.ratioLocked,
     omniCalibration: state.workspace.prefs.gear.omniCalibration ?? null,
     buildId: getCurrentBuildId(),
     pulse46: state.pulse46,
@@ -437,6 +445,7 @@ export interface UiActionsBundle {
     manualDoseG?: number | null;
     pulse46?: Pulse46Options;
     iceSharePct?: number;
+    statusMessage?: string;
   }): void;
   clearToast(): void;
   dispose(): void;
@@ -527,6 +536,7 @@ export function createUiActions(params: {
       activeRecipe: recipe,
       timer: latestTimer,
       scene3d: latestTimer.scene3d,
+      ...(overrides?.statusMessage !== undefined ? { statusMessage: overrides.statusMessage } : {}),
     });
     stage3d.updateState(latestTimer.scene3d);
     stage3d.setScaleReadout(latestTimer.liveTargetWaterG, latestTimer.elapsedS);
@@ -776,7 +786,9 @@ export function createUiActions(params: {
         targetWaterG: bounds.defaultG,
         manualRatio: null,
         manualDoseG: null,
+        ratioLocked: true,
       });
+      store.setState({ ratioLocked: true });
       recomputeActiveRecipe({
         methodId,
         techniqueId: validTech,
@@ -796,8 +808,12 @@ export function createUiActions(params: {
       });
     },
     onSelectTechnique(techniqueId: BrewTechniqueId): void {
-      workspace.updateSessionMeta({ activeTechniqueId: techniqueId });
-      recomputeActiveRecipe({ techniqueId });
+      const spec = BREW_METHODS[store.getState().activeMethodId];
+      const safeTech: BrewTechniqueId = spec.supportsTechniques.includes(techniqueId)
+        ? techniqueId
+        : "standard";
+      workspace.updateSessionMeta({ activeTechniqueId: safeTech });
+      recomputeActiveRecipe({ techniqueId: safeTech });
     },
     onSelectGrinder(grinderId: string): void {
       const resolved = resolveGrinderId(grinderId);
@@ -816,22 +832,51 @@ export function createUiActions(params: {
       recomputeActiveRecipe({ grinderId: resolved });
     },
     onSetTargetWater(waterG: number): void {
-      // BT-047: Clamp against the active method's real bounds (Espresso 18..90g, Filter 150..1000g, etc.)
-      const methodId = store.getState().activeMethodId;
+      if (!Number.isFinite(waterG)) return;
+      // BT-047 & BT-096: Clamp against active method bounds (`1g` precision) and respect `ratioLocked`.
+      const state = store.getState();
+      const methodId = state.activeMethodId;
       const clamped = clampMethodWaterG(methodId, waterG);
-      workspace.updateSessionMeta({ targetWaterG: clamped });
-      recomputeActiveRecipe({ targetWaterG: clamped });
+
+      if (state.ratioLocked) {
+        // Ratio Locked: clear `manualDoseG` so brewEngine derives exact reactive `doseG = r1(water / ratio)`
+        // (eliminates the previous deadlock where an earlier `manualDoseG` overrode `targetWaterG`!)
+        workspace.updateSessionMeta({ targetWaterG: clamped, manualDoseG: null });
+        recomputeActiveRecipe({ targetWaterG: clamped, manualDoseG: null });
+        return;
+      }
+
+      // Independent Coffee g & Water g: keep current coffee dose fixed & compute live `manualRatio`
+      const baseRatio = state.activeRecipe?.ratio ?? state.manualRatio ?? BREW_METHODS[methodId].defaultRatio;
+      const fixedDose =
+        state.manualDoseG ??
+        state.activeRecipe?.doseG ??
+        Number(Math.max(4, Math.min(250, clamped / baseRatio)).toFixed(1));
+      const nextRatio = Number(Math.max(1.2, Math.min(24, clamped / fixedDose)).toFixed(2));
+      workspace.updateSessionMeta({
+        targetWaterG: clamped,
+        manualDoseG: fixedDose,
+        manualRatio: nextRatio,
+      });
+      recomputeActiveRecipe({
+        targetWaterG: clamped,
+        manualDoseG: fixedDose,
+        manualRatio: nextRatio,
+      });
     },
     onSetAltitudeFt(altitudeFt: number): void {
+      // BT-085: Guard NaN/partial input during live typing & collapse state writes so typing '5280' never steals focus
+      if (!Number.isFinite(altitudeFt)) return;
       const clamped = Math.max(0, Math.min(15000, Math.round(altitudeFt)));
+      if (clamped === store.getState().altitudeFt) return;
       workspace.updatePreferences({
         gear: {
           ...workspace.getWorkspace().prefs.gear,
           altitudeFt: clamped,
         },
       });
-      recomputeActiveRecipe({ altitudeFt: clamped });
-      store.setState({
+      recomputeActiveRecipe({
+        altitudeFt: clamped,
         statusMessage: `Altitude set to ${clamped} ft.`,
       });
     },
@@ -857,13 +902,61 @@ export function createUiActions(params: {
       workspace.updateSessionMeta({ manualRatio: nextRatio });
       recomputeActiveRecipe({ manualRatio: nextRatio });
     },
+    onSetRatioLocked(locked: boolean): void {
+      const nextLocked = Boolean(locked);
+      if (nextLocked === store.getState().ratioLocked) return;
+      workspace.updateSessionMeta({ ratioLocked: nextLocked });
+      store.setState({
+        ratioLocked: nextLocked,
+        statusMessage: nextLocked
+          ? "Ratio locked — coffee and water scale together."
+          : "Ratio unlocked — edit coffee g and water g independently.",
+      });
+    },
     onSetDoseOverride(doseG: number | null): void {
-      const nextDose =
-        doseG === null || !Number.isFinite(doseG)
-          ? null
-          : Number(Math.max(5, Math.min(250, doseG)).toFixed(1));
-      workspace.updateSessionMeta({ manualDoseG: nextDose });
-      recomputeActiveRecipe({ manualDoseG: nextDose });
+      if (doseG === null) {
+        workspace.updateSessionMeta({ manualDoseG: null });
+        recomputeActiveRecipe({ manualDoseG: null });
+        return;
+      }
+      // BT-096: Guard partial/NaN typing cleanly without stealing input focus
+      if (!Number.isFinite(doseG) || doseG <= 0) return;
+      const nextDose = Number(Math.max(4, Math.min(250, doseG)).toFixed(1));
+      const state = store.getState();
+
+      if (state.ratioLocked) {
+        const currentEffectiveRatio =
+          state.activeRecipe?.ratio ??
+          state.manualRatio ??
+          BREW_METHODS[state.activeMethodId].defaultRatio;
+        const scaledWater = clampMethodWaterG(
+          state.activeMethodId,
+          Math.round(nextDose * currentEffectiveRatio),
+        );
+        if (nextDose === state.manualDoseG && scaledWater === Math.round(state.targetWaterG)) {
+          return;
+        }
+        workspace.updateSessionMeta({ manualDoseG: nextDose, targetWaterG: scaledWater });
+        recomputeActiveRecipe({ manualDoseG: nextDose, targetWaterG: scaledWater });
+        return;
+      }
+
+      // Independent Coffee g & Water g: keep current water fixed & compute live `manualRatio`
+      const fixedWater = state.activeRecipe?.waterG ?? state.targetWaterG;
+      const nextRatio = Number(Math.max(1.2, Math.min(24, fixedWater / nextDose)).toFixed(2));
+      if (nextDose === state.manualDoseG && nextRatio === state.manualRatio) {
+        return;
+      }
+      workspace.updateSessionMeta({
+        manualDoseG: nextDose,
+        manualRatio: nextRatio,
+        targetWaterG: fixedWater,
+      });
+      recomputeActiveRecipe({
+        manualDoseG: nextDose,
+        manualRatio: nextRatio,
+        targetWaterG: fixedWater,
+      });
     },
     onSetPulse46(options: Pulse46Options): void {
       recomputeActiveRecipe({ pulse46: options });
@@ -1001,7 +1094,11 @@ export function createUiActions(params: {
         // NEVER wind up invisibly past physical bounds (e.g. 210°F cap -> Too Bitter drops to 206°F immediately!)
         const existing = workspace.getDialInOverride(coffee.coffeeId);
         const baseSpec = BREW_METHODS[state.activeMethodId];
-        const baseRatio = state.manualRatio ?? baseSpec.defaultRatio;
+        const { rawRecipe: unadjustedBase } = computeRecipeForState(state, {
+          coffeeId: coffee.id,
+          dialInOverride: null,
+        });
+        const baseRatio = state.manualRatio ?? unadjustedBase.ratio;
         const clampedNextRatio = Math.max(
           baseSpec.minRatio,
           Math.min(

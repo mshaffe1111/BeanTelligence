@@ -24,10 +24,14 @@ import { describe, expect, it } from 'vitest';
 import {
   ALL_BREW_METHOD_IDS,
   ALL_BREW_TECHNIQUE_IDS,
+  ALL_DIAL_IN_SYMPTOM_IDS,
   BREW_METHODS,
+  buildRecipeCoaching,
   classifyFlavorExtractionGoal,
   classifyVarietalPhysics,
   computeExtractionYield,
+  computeKettleFillPrediction,
+  diagnoseBrew,
   exportSaveV6Json,
   findGrinderByNameOrId,
   getWaterProfile,
@@ -38,6 +42,7 @@ import {
   parseGrinderSettingLabel,
   predictOmniOpticalD50Um,
   synthesizeBrewRecipe,
+  techniquesForMethod,
   WATER_PROFILES,
   type BrewMethodId,
   type CoffeeBag,
@@ -959,6 +964,367 @@ describe('S7-STAGE2-SCI-UPGRADE — Extraction-Order Flavor, Cultivar, Species, 
     // Light-roast espresso at 7 days emits Smrke rest warning!
     const freshLightEsp = synthesizeBrewRecipe({ coffee: { ...base, roastLevel: 'light', roastDate: '2026-12-23' }, methodId: 'espresso', techniqueId: 'standard', grinderId: 'timemore-s3', brewDate });
     expect(freshLightEsp.warnings.some((w) => /12–21 days|smrke/i.test(w))).toBe(true);
+  });
+
+  it('S7-WAVE3-SCI-VERIFY: proves all 28 grinders × 14 brewers (392 combos) are strictly monotonic, in-bounds, and emit honest filter-only/blade/burr-rub warnings', () => {
+    const medBag = makeBag({ roastLevel: 'medium', process: 'washed', elevationClass: 'mid', elevationM: 1450 });
+    expect(GRINDER_PROFILES.length).toBe(28);
+    expect(ALL_BREW_METHOD_IDS.length).toBe(14);
+
+    let totalCombos = 0;
+    const expectedFilterOnly = new Set([
+      'baratza-encore',
+      'fellow-ode-gen2',
+      'oxo-brew-conical',
+      'hario-skerton-pro',
+      'hario-mss1dtb',
+      'kalita-kh3',
+      'generic-blade',
+    ]);
+
+    for (const grinder of GRINDER_PROFILES) {
+      const settingsByMethod = new Map<BrewMethodId, number>();
+
+      for (const methodId of ALL_BREW_METHOD_IDS) {
+        const rec = synthesizeBrewRecipe({
+          coffee: medBag,
+          methodId,
+          techniqueId: 'standard',
+          grinderId: grinder.id,
+          brewDate,
+        });
+        totalCombos++;
+        expect(Number.isFinite(rec.grinderSetting)).toBe(true);
+        expect(rec.grinderSetting).toBeGreaterThanOrEqual(grinder.minSetting);
+        expect(rec.grinderSetting).toBeLessThanOrEqual(grinder.maxSetting);
+        expect(rec.grinderSettingLabel.trim().length).toBeGreaterThan(0);
+        expect(rec.grinderSettingLabel).not.toMatch(/NaN|undefined|null/i);
+        settingsByMethod.set(methodId, rec.grinderSetting);
+
+        if (expectedFilterOnly.has(grinder.id)) {
+          expect(grinder.filterOnly).toBe(true);
+          if (methodId === 'espresso') {
+            expect(rec.warnings.some((w) => /filter-only|cannot grind/i.test(w))).toBe(true);
+          }
+          if (methodId === 'turkish') {
+            expect(rec.warnings.some((w) => /burr-rub|blade grinder limit/i.test(w))).toBe(true);
+            if (grinder.burrType === 'blade') {
+              expect(rec.warnings.some((w) => /burr-rub/i.test(w))).toBe(false);
+            }
+          }
+        }
+      }
+
+      // Strict physical coarseness progression across every grinder!
+      const order: BrewMethodId[] = ['turkish', 'espresso', 'aeropress', 'v60', 'chemex', 'press', 'cold'];
+      for (let i = 1; i < order.length; i++) {
+        const prev = settingsByMethod.get(order[i - 1]!)!;
+        const curr = settingsByMethod.get(order[i]!)!;
+        expect(curr).toBeGreaterThanOrEqual(prev);
+      }
+      // Every grinder must genuinely differentiate powder-fine Turkish from coarse Cold Brew
+      expect(settingsByMethod.get('cold')!).toBeGreaterThan(settingsByMethod.get('turkish')!);
+    }
+
+    // Baratza Encore Turkish bottoms cleanly near Setting 1 (never hovering at Setting 7!)
+    const encoreTurk = synthesizeBrewRecipe({
+      coffee: medBag,
+      methodId: 'turkish',
+      techniqueId: 'standard',
+      grinderId: 'baratza-encore',
+      brewDate,
+    });
+    expect(encoreTurk.grinderSetting).toBeLessThanOrEqual(2);
+    expect(totalCombos).toBe(392);
+  });
+
+  it('S7-WAVE3-SCI-VERIFY: proves all 14 brewers × compatible techniques (37 pairs) have exact pour conservation, clean barista copy, zero rinse-onto-ice bugs, and valid 3-level coaching', () => {
+    const bag = makeBag({ roastLevel: 'light', process: 'washed', elevationClass: 'high', elevationM: 1950 });
+    let pairCount = 0;
+
+    for (const methodId of ALL_BREW_METHOD_IDS) {
+      for (const tech of techniquesForMethod(methodId)) {
+        pairCount++;
+        const rec = synthesizeBrewRecipe({
+          coffee: bag,
+          methodId,
+          techniqueId: tech.id,
+          grinderId: 'timemore-s3',
+          brewDate,
+        });
+
+        expect(rec.steps.length).toBeGreaterThanOrEqual(3);
+        let pourSum = 0;
+        let prevEnd = -1;
+        let prevCum = -1;
+        let sawIceStep = false;
+
+        for (const s of rec.steps) {
+          expect(s.endTimeS).toBeGreaterThan(s.startTimeS);
+          expect(s.startTimeS).toBeGreaterThanOrEqual(prevEnd);
+          expect(s.cumulativeWaterG).toBeGreaterThanOrEqual(prevCum);
+          prevEnd = s.endTimeS;
+          prevCum = s.cumulativeWaterG;
+          pourSum += s.pourWaterG;
+
+          // Zero broken tokens, zero duplicated words, zero 0g pours!
+          expect(s.label).not.toMatch(/NaN|undefined|null|\b0°F\b/i);
+          expect(s.instruction).not.toMatch(/NaN|undefined|null|\b0°F\b|\bbalanced balance\b|\bpour 0g\b/i);
+
+          // On Flash Iced, NEVER tell the user to rinse a filter AFTER placing ice in the server!
+          if (tech.id === 'flash' && sawIceStep) {
+            expect(s.instruction).not.toMatch(/\brinse\b.{0,35}\b(paper|filter|cone|wave|generously)\b/i);
+          }
+          if (s.isIceStep) sawIceStep = true;
+        }
+
+        // Exact water conservation
+        const expectedPourTotal = methodId === 'espresso' ? rec.expectedYieldG : rec.hotWaterG;
+        expect(Math.abs(pourSum - expectedPourTotal)).toBeLessThanOrEqual(0.2);
+
+        // 3-level coaching sanity + zero lab acronyms / non-pour-over spiral bugs in Newbie coaching
+        const newbie = buildRecipeCoaching(rec, bag, 'newbie');
+        const enthusiast = buildRecipeCoaching(rec, bag, 'enthusiast');
+        const expert = buildRecipeCoaching(rec, bag, 'expert');
+        expect(newbie.headline.trim().length).toBeGreaterThan(4);
+        expect(enthusiast.headline.trim().length).toBeGreaterThan(4);
+        expect(expert.headline.trim().length).toBeGreaterThan(4);
+        const newbieBlob = `${newbie.headline} ${newbie.quickTip} ${newbie.whyBullets.join(' ')}`;
+        expect(newbieBlob).not.toMatch(/\b(EY|TDS|LRR|Clausius|Darcy)\b/);
+        expect(newbieBlob).not.toMatch(/\b0 seconds\b|NaN|undefined/i);
+        if (['press', 'moka', 'turkish', 'drip', 'cold', 'espresso', 'aeropress', 'clever', 'siphon', 'phin'].includes(methodId)) {
+          expect(newbie.quickTip).not.toMatch(/circular spirals/i);
+        }
+      }
+    }
+
+    // Verify ultra-fresh peak_degas & decaf Newbie coaching NEVER say "0 seconds" on cold/espresso or "paper filters" on non-paper brewers!
+    const freshBag = makeBag({ roastLevel: 'light', roastDate: '2026-12-28' });
+    const decafBag = makeBag({ roastLevel: 'medium', decaf: true, decafProcess: 'swiss_water' });
+    for (const m of ['cold', 'espresso', 'moka', 'turkish', 'press'] as BrewMethodId[]) {
+      const freshRec = synthesizeBrewRecipe({ coffee: freshBag, methodId: m, techniqueId: 'standard', grinderId: 'timemore-s3', brewDate });
+      const freshCoach = buildRecipeCoaching(freshRec, freshBag, 'newbie');
+      expect(freshCoach.quickTip).not.toMatch(/\b0 seconds\b/i);
+
+      const decafRec = synthesizeBrewRecipe({ coffee: decafBag, methodId: m, techniqueId: 'standard', grinderId: 'timemore-s3', brewDate });
+      const decafCoach = buildRecipeCoaching(decafRec, decafBag, 'newbie');
+      if (m !== 'cold') {
+        expect(decafCoach.quickTip).not.toMatch(/paper filter/i);
+      }
+    }
+
+    expect(pairCount).toBe(37);
+  });
+
+  it('Wave 5 Frontier Physics: resolves Cafec T-92 (Light Roast = slow paper_thick) vs T-90 (Medium-Dark = fast paper_fast), Coffea eugenioides (~1:15 cooler/coarser vs Gesha ~1:17), and Colombian Pink Bourbon/Chiroso Ethiopian-landrace DNA fines guard', () => {
+    const base = makeBag({ origin: 'Colombia', varietal: 'Caturra', roastLevel: 'light', process: 'washed' });
+
+    // 1. Cafec T-92 ("Light Roast Paper") vs Cafec T-90 ("Medium-Dark Paper") crêpe paradox!
+    expect(parseFilterMedium('Cafec T-92')).toBe('paper_thick');
+    expect(parseFilterMedium('Cafec Light Roast Paper')).toBe('paper_thick');
+    expect(parseFilterMedium('Light Roast Paper')).toBe('paper_thick');
+    expect(parseFilterMedium('Cafec T-90')).toBe('paper_fast');
+    expect(parseFilterMedium('Cafec Medium-Dark Roast Paper')).toBe('paper_fast');
+    expect(parseFilterMedium('Sibarist FAST')).toBe('paper_fast');
+
+    const v60T90 = synthesizeBrewRecipe({
+      coffee: base,
+      methodId: 'v60',
+      techniqueId: 'standard',
+      grinderId: 'timemore-s3',
+      filterMedium: parseFilterMedium('Cafec T-90'),
+      brewDate,
+    });
+    const v60T92 = synthesizeBrewRecipe({
+      coffee: base,
+      methodId: 'v60',
+      techniqueId: 'standard',
+      grinderId: 'timemore-s3',
+      filterMedium: parseFilterMedium('Cafec Light Roast Paper'),
+      brewDate,
+    });
+    expect(v60T92.grindUm).toBeGreaterThan(v60T90.grindUm + 50);
+
+    // 2. Coffea eugenioides (Matt Winton 2021 WBrC: tighter ratio, cooler water, coarser grind than washed Panama Gesha!)
+    expect(classifyVarietalPhysics('Eugenioides', 'Colombia').profile).toBe('eugenioides_sweet');
+    const panamaGesha = synthesizeBrewRecipe({
+      coffee: { ...base, origin: 'Panama', varietal: 'Gesha' },
+      methodId: 'v60',
+      techniqueId: 'standard',
+      grinderId: 'timemore-s3',
+      brewDate,
+    });
+    const eugenioides = synthesizeBrewRecipe({
+      coffee: { ...base, origin: 'Colombia', varietal: 'Eugenioides' },
+      methodId: 'v60',
+      techniqueId: 'standard',
+      grinderId: 'timemore-s3',
+      brewDate,
+    });
+    expect(eugenioides.ratio).toBeLessThan(panamaGesha.ratio - 0.6);
+    expect(eugenioides.tempF).toBeLessThan(panamaGesha.tempF - 2.5);
+    expect(eugenioides.grindUm).toBeGreaterThan(panamaGesha.grindUm + 10);
+
+    // 3. Colombian Pink Bourbon & Chiroso DNA Ethiopian-landrace micro-fines protection (Montagnon / RD2 Vision 2023)
+    const pbClass = classifyVarietalPhysics('Pink Bourbon', 'Colombia');
+    const chirosoClass = classifyVarietalPhysics('Chiroso', 'Colombia');
+    expect(pbClass.profile).toBe('gesha_delicate');
+    expect(pbClass.isEthiopianFinesProne).toBe(true);
+    expect(chirosoClass.profile).toBe('gesha_delicate');
+    expect(chirosoClass.isEthiopianFinesProne).toBe(true);
+
+    const colombiaPinkBourbonV60 = synthesizeBrewRecipe({
+      coffee: { ...base, origin: 'Colombia Huila', varietal: 'Pink Bourbon' },
+      methodId: 'v60',
+      techniqueId: 'standard',
+      grinderId: 'timemore-s3',
+      brewDate,
+    });
+    // Pink Bourbon grown in Colombia receives the +22um Ethiopian landrace paper-fines guard over non-Ethiopian Panama Gesha!
+    expect(colombiaPinkBourbonV60.grindUm).toBeGreaterThan(panamaGesha.grindUm + 15);
+  });
+
+  it('BT-096: models Clausius-Clapeyron kettle evaporation + Gagné spout/thermal heel + filter rinse across all 14 brewers, Flash Iced hotWaterG, altitude boil proximity, and batch dose/water scaling', () => {
+    const lightBag = makeBag({ roastLevel: 'light', process: 'washed' });
+    const darkBag = makeBag({ roastLevel: 'dark', process: 'washed' });
+
+    // 1. Method honesty: null on cold, espresso, drip, moka, turkish, siphon; populated on all 8 kettle-poured hot methods!
+    const nonKettleMethods: BrewMethodId[] = ['cold', 'espresso', 'drip', 'moka', 'turkish', 'siphon'];
+    const kettleMethods: BrewMethodId[] = ['v60', 'kalita', 'chemex', 'switch', 'clever', 'aeropress', 'press', 'phin'];
+
+    for (const m of nonKettleMethods) {
+      const rec = synthesizeBrewRecipe({ coffee: lightBag, methodId: m, techniqueId: 'standard', grinderId: 'timemore-s3', brewDate });
+      expect(rec.kettleFill, m).toBeNull();
+    }
+    for (const m of kettleMethods) {
+      const rec = synthesizeBrewRecipe({ coffee: lightBag, methodId: m, techniqueId: 'standard', grinderId: 'timemore-s3', brewDate });
+      expect(rec.kettleFill, m).not.toBeNull();
+      expect(rec.kettleFill!.applicable).toBe(true);
+      expect(rec.kettleFill!.pourWaterG).toBeCloseTo(rec.hotWaterG, 1);
+      expect(rec.kettleFill!.recommendedFillG).toBe(
+        Math.round(rec.kettleFill!.pourWaterG + rec.kettleFill!.evapLossG + rec.kettleFill!.pourBufferG),
+      );
+      expect(rec.kettleFill!.withRinseFillG).toBe(
+        Math.round(rec.kettleFill!.pourWaterG + rec.kettleFill!.evapLossG + rec.kettleFill!.pourBufferG + rec.kettleFill!.filterRinseG),
+      );
+    }
+
+    // 2. Vapor-pressure evaporation scaling: Near-boil Light V60 (~16–24g) > Mid V60 (~11–16g) > Cool Dark AeroPress (~6–10g)
+    const v60Hot = synthesizeBrewRecipe({ coffee: lightBag, methodId: 'v60', techniqueId: 'standard', grinderId: 'timemore-s3', brewDate });
+    const v60Mid = computeKettleFillPrediction({
+      methodId: 'v60',
+      hotWaterG: 288,
+      tempF: 198,
+      altitudeBoilCapF: 212,
+      totalTimeS: 190,
+      filterMedium: 'paper_cone',
+    })!;
+    const aeroCool = synthesizeBrewRecipe({ coffee: darkBag, methodId: 'aeropress', techniqueId: 'standard', grinderId: 'timemore-s3', brewDate });
+
+    expect(v60Hot.kettleFill!.evapLossG).toBeGreaterThanOrEqual(16);
+    expect(v60Hot.kettleFill!.evapLossG).toBeLessThanOrEqual(24);
+    expect(v60Mid.evapLossG).toBeGreaterThanOrEqual(11);
+    expect(v60Mid.evapLossG).toBeLessThanOrEqual(16);
+    expect(aeroCool.kettleFill!.evapLossG).toBeGreaterThanOrEqual(6);
+    expect(aeroCool.kettleFill!.evapLossG).toBeLessThanOrEqual(11);
+    expect(v60Hot.kettleFill!.evapLossG).toBeGreaterThan(v60Mid.evapLossG);
+    expect(v60Mid.evapLossG).toBeGreaterThan(aeroCool.kettleFill!.evapLossG);
+
+    // High-altitude boil proximity (7,000 ft, boil ~199°F): 198°F right at local boil evaporates MORE than 198°F at sea level!
+    const v60HighAlt = computeKettleFillPrediction({
+      methodId: 'v60',
+      hotWaterG: 288,
+      tempF: 198,
+      altitudeBoilCapF: 198.8,
+      totalTimeS: 190,
+      filterMedium: 'paper_cone',
+    })!;
+    expect(v60HighAlt.evapLossG).toBeGreaterThan(v60Mid.evapLossG + 3);
+
+    // Filter rinse allowance: Chemex 3-ply (60g) > V60 cone (45g) > French Press metal mesh (0g)
+    const chemex = synthesizeBrewRecipe({ coffee: lightBag, methodId: 'chemex', techniqueId: 'standard', grinderId: 'timemore-s3', brewDate });
+    const press = synthesizeBrewRecipe({ coffee: lightBag, methodId: 'press', techniqueId: 'standard', grinderId: 'timemore-s3', brewDate });
+    expect(chemex.kettleFill!.filterRinseG).toBe(60);
+    expect(v60Hot.kettleFill!.filterRinseG).toBe(45);
+    expect(press.kettleFill!.filterRinseG).toBe(0);
+
+    // Flash Iced uses actual hotWaterG (NOT total waterG + iceG!)
+    const flashV60 = synthesizeBrewRecipe({ coffee: lightBag, methodId: 'v60', techniqueId: 'flash', grinderId: 'timemore-s3', targetWaterG: 300, iceSharePct: 40, brewDate });
+    expect(flashV60.hotWaterG).toBeCloseTo(180, 1);
+    expect(flashV60.kettleFill!.pourWaterG).toBeCloseTo(180, 1);
+
+    // 3. Custom Dose / Water Reactivity & Batch Drawdown Time Scaling (12g/192g single cup vs 32g/512g 2-cup batch)
+    const smallCup = synthesizeBrewRecipe({ coffee: lightBag, methodId: 'v60', techniqueId: 'standard', grinderId: 'timemore-s3', targetDoseG: 12, targetRatio: 16, brewDate });
+    const stdCup = synthesizeBrewRecipe({ coffee: lightBag, methodId: 'v60', techniqueId: 'standard', grinderId: 'timemore-s3', targetDoseG: 18, targetRatio: 16, brewDate });
+    const largeBatch = synthesizeBrewRecipe({ coffee: lightBag, methodId: 'v60', techniqueId: 'standard', grinderId: 'timemore-s3', targetDoseG: 32, targetRatio: 16, brewDate });
+
+    expect(smallCup.waterG).toBeCloseTo(192, 1);
+    expect(largeBatch.waterG).toBeCloseTo(512, 1);
+    expect(stdCup.totalTimeS - smallCup.totalTimeS).toBeGreaterThanOrEqual(12);
+    expect(largeBatch.totalTimeS - stdCup.totalTimeS).toBeGreaterThanOrEqual(20);
+    expect(largeBatch.grindUm).toBeGreaterThan(smallCup.grindUm + 50);
+    expect(Math.abs(smallCup.steps[smallCup.steps.length - 1]!.cumulativeWaterG - smallCup.hotWaterG)).toBeLessThanOrEqual(0.1);
+    expect(Math.abs(largeBatch.steps[largeBatch.steps.length - 1]!.cumulativeWaterG - largeBatch.hotWaterG)).toBeLessThanOrEqual(0.1);
+    expect(largeBatch.kettleFill!.recommendedFillG).toBeGreaterThan(smallCup.kettleFill!.recommendedFillG + 300);
+  });
+
+  it('S7-M4-CORE-HUMAN-BARISTA-VOICE: enforces crisp <=25-word whole-gram barista pour steps, fractional 0.1g dose display, prepTip separation, and zero em-dash (—) AI-slop across recipes, coaching & dialIn', () => {
+    const bag = makeBag({
+      name: 'Huila Pink Bourbon',
+      origin: 'Colombia',
+      varietal: 'Pink Bourbon',
+      process: 'thermal_shock',
+      roastLevel: 'light',
+      roastDate: '2026-12-26',
+      bagNotes: ['Jasmine', 'Hibiscus'],
+    });
+
+    for (const methodId of ALL_BREW_METHOD_IDS) {
+      for (const tech of techniquesForMethod(methodId)) {
+        const rec = synthesizeBrewRecipe({
+          coffee: bag,
+          methodId,
+          techniqueId: tech.id,
+          grinderId: 'timemore-s3',
+          targetDoseG: 17.3,
+          brewDate,
+        });
+
+        expect(rec.prepTip).toBeDefined();
+        expect(rec.prepTip!.trim().length).toBeGreaterThanOrEqual(25);
+        expect(rec.prepTip!).not.toContain('—');
+
+        for (const s of rec.steps) {
+          const wordCount = s.instruction.trim().split(/\s+/).length;
+          expect(wordCount, `${methodId}/${tech.id}: ${s.instruction}`).toBeLessThanOrEqual(25);
+          expect(s.instruction).not.toContain('—');
+          if (s.agitationCue) expect(s.agitationCue).not.toContain('—');
+          // Active pour water grams in prose use whole grams (never "Pour 53.7g" or "to 182.6g")
+          expect(s.instruction, s.instruction).not.toMatch(/\b(?:Pour|to|reach)\s+\d+\.\d+g\b/i);
+        }
+
+        for (const r of rec.reasons) {
+          expect(`${r.summary} ${r.detail}`).not.toContain('—');
+        }
+        for (const w of rec.warnings) {
+          expect(w).not.toContain('—');
+        }
+        if (rec.kettleFill) {
+          expect(rec.kettleFill.summary).not.toContain('—');
+        }
+        for (const lvl of ['newbie', 'enthusiast', 'expert'] as const) {
+          const c = buildRecipeCoaching(rec, bag, lvl);
+          expect(`${c.headline} ${c.quickTip} ${c.whyBullets.join(' ')}`).not.toContain('—');
+        }
+      }
+    }
+
+    for (const sym of ALL_DIAL_IN_SYMPTOM_IDS) {
+      for (const m of ['v60', 'kalita', 'chemex', 'moka', 'press', 'espresso', 'cold'] as BrewMethodId[]) {
+        const adv = diagnoseBrew(sym, undefined, { methodId: m });
+        expect(`${adv.plainSummary} ${adv.likelyCause}`).not.toContain('—');
+      }
+    }
   });
 });
 

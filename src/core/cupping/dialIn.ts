@@ -40,19 +40,19 @@ export const DIAL_IN_SYMPTOM_META: Record<DialInSymptomId, SymptomMeta> = {
   great: {
     id: 'great',
     label: 'Tastes Great!',
-    shortHint: 'Balanced, sweet, clean — lock this as your Gold Cup.',
+    shortHint: 'Balanced, sweet, and clean. Lock this as your Gold Cup.',
     category: 'positive',
   },
   sour: {
     id: 'sour',
     label: 'Too Sour / Sharp',
-    shortHint: 'Pinchy lemon/vinegar tang, thin finish — classic under-extraction.',
+    shortHint: 'Pinchy lemon or vinegar tang with a thin finish (classic under-extraction).',
     category: 'extraction',
   },
   bitter: {
     id: 'bitter',
     label: 'Too Bitter / Harsh',
-    shortHint: 'Heavy lingering bitterness — over-extracted or brewed too concentrated.',
+    shortHint: 'Heavy lingering bitterness from over-extraction or overly tight ratio.',
     category: 'extraction',
   },
   astringent: {
@@ -76,7 +76,7 @@ export const DIAL_IN_SYMPTOM_META: Record<DialInSymptomId, SymptomMeta> = {
   hollow: {
     id: 'hollow',
     label: 'Hollow / Empty Middle',
-    shortHint: 'Initial bright hit that drops off to nothing — lacking mid-palate sweetness.',
+    shortHint: 'Initial bright hit that drops off quickly, lacking mid-palate sweetness.',
     category: 'extraction',
   },
   muted: {
@@ -100,7 +100,7 @@ export const DIAL_IN_SYMPTOM_META: Record<DialInSymptomId, SymptomMeta> = {
   uneven: {
     id: 'uneven',
     label: 'Sour & Bitter Together',
-    shortHint: 'Both sharp sourness and dry bitterness — hallmark of bed channeling.',
+    shortHint: 'Both sharp sourness and dry bitterness, a hallmark of bed channeling.',
     category: 'flow',
   },
   choked: {
@@ -820,7 +820,7 @@ export function diagnoseBrew(
         symptom,
         symptomLabel: meta.label,
         plainSummary: isKalita
-          ? 'Kalita 3-hole stall! Wet paper sagged & fines sealed the 3 drain holes — coarsen decisively, pour shallower pulses (~1.5 cm head), and skip swirling.'
+          ? 'Kalita 3-hole stall! Wet paper sagged and fines sealed the 3 drain holes: coarsen decisively, pour shallower pulses (~1.5 cm head), and skip swirling.'
           : isChemex
             ? 'Chemex air-channel stall! Verify the thick 3-ply fold is aligned directly over the front glass spout (air vent) and coarsen decisively.'
             : isClever
@@ -928,7 +928,7 @@ export function diagnoseBrew(
           ? methodId === 'chemex'
             ? 'Flush the thick 3-ply Chemex bonded filter thoroughly with 150g+ hot water (and dump the rinse!) before dosing coffee.'
             : 'Rinse your paper filter thoroughly with hot water (and dump the rinse water!) before dosing coffee.'
-          : `${method.name} uses no paper filter — papery/cardboard flavor here points to bean lipid oxidation (staling). Check roast date & airtight storage.`,
+          : `${method.name} uses no paper filter, so papery or cardboard flavor here points to bean lipid oxidation (staling). Check roast date and airtight storage.`,
         likelyCause: usesPaperFilter
           ? 'Unbleached/thick paper filters leach woody cellulose flavor unless flushed with 80–150g hot water; can also signal early bean staling.'
           : 'Oxidized coffee lipids (aldehydes like hexanal/trans-2-nonenal) create dry cardboard notes in aged or unsealed beans.',
@@ -1037,7 +1037,7 @@ export function diagnoseBrew(
       return {
         symptom,
         symptomLabel: meta.label,
-        plainSummary: 'Brew quality looks solid — this bean’s origin/process character simply isn’t your favorite style. Logged so BeanTelligence learns your taste!',
+        plainSummary: 'Brew quality looks solid, so this bean’s origin or process character simply is not your favorite style. Logged so BeanTelligence learns your taste!',
         likelyCause: 'Bean-intrinsic flavor chemistry (e.g., funky anaerobic ferment, floral gesha, or earthy dark roast) rather than a brewing flaw.',
         adjustments: [
           {
@@ -1211,7 +1211,7 @@ export function mapTastePadToDialIn(
       inSweetSpot: true,
       zoneLabel: 'Sweet Spot',
       plainHint:
-        'Clean sweetness, lively balance, and effortless finish — right in the pocket to lock as a Gold Cup.',
+        'Clean sweetness, lively balance, and effortless finish: right in the pocket to lock as a Gold Cup.',
       padXY,
     };
   }
@@ -1226,7 +1226,7 @@ export function mapTastePadToDialIn(
       inSweetSpot: false,
       zoneLabel: 'Bitter & Harsh',
       plainHint:
-        'Late bitter compounds are taking over the finish — open the grind a step coarser and cool the water slightly.',
+        'Late bitter compounds are taking over the finish. Open the grind a step coarser and cool the water slightly.',
       padXY,
     };
   }
@@ -1238,7 +1238,7 @@ export function mapTastePadToDialIn(
       inSweetSpot: false,
       zoneLabel: radius >= 0.72 ? 'Heavy & Roasty' : 'Rich & Bitter',
       plainHint:
-        'Intense roast bitterness with thick weight — drop water temperature, coarsen the grind, and keep pours gentle.',
+        'Intense roast bitterness with thick weight. Drop water temperature, coarsen the grind, and keep pours gentle.',
       padXY,
     };
   }
@@ -1251,8 +1251,8 @@ export function mapTastePadToDialIn(
       inSweetSpot: false,
       zoneLabel: isMuddy ? 'Heavy & Muddy' : 'Strong & Dense',
       plainHint: isMuddy
-        ? 'Suspended fines and heavy strength are blurring clarity — coarsen slightly and let the bed settle calmly.'
-        : 'Bold, concentrated cup — add a little more brew water per gram to open up the fruit and aromatics.',
+        ? 'Suspended fines and heavy strength are blurring clarity. Coarsen slightly and let the bed settle calmly.'
+        : 'Bold, concentrated cup. Add a little more brew water per gram to open up the fruit and aromatics.',
       padXY,
     };
   }
@@ -1264,7 +1264,7 @@ export function mapTastePadToDialIn(
       inSweetSpot: false,
       zoneLabel: 'Dense & Sharp',
       plainHint:
-        'Strong intensity fighting a sharp sour edge — lengthen the ratio slightly and keep your pour level so the bed extracts evenly.',
+        'Strong intensity fighting a sharp sour edge. Lengthen the ratio slightly and keep your pour level so the bed extracts evenly.',
       padXY,
     };
   }
@@ -1276,7 +1276,7 @@ export function mapTastePadToDialIn(
       inSweetSpot: false,
       zoneLabel: 'Sour & Sharp',
       plainHint:
-        'Crisp acids landed early before sweetness caught up — nudge the grind finer or bump brew temp a few degrees.',
+        'Crisp acids landed early before sweetness caught up. Nudge the grind finer or bump brew temp a few degrees.',
       padXY,
     };
   }
@@ -1288,7 +1288,7 @@ export function mapTastePadToDialIn(
       inSweetSpot: false,
       zoneLabel: 'Thin & Sharp',
       plainHint:
-        'Bright sip that drops off to an empty middle — tighten your ratio slightly and grind finer to pull out caramel sweetness.',
+        'Bright sip that drops off to an empty middle. Tighten your ratio slightly and grind finer to pull out caramel sweetness.',
       padXY,
     };
   }
@@ -1300,7 +1300,7 @@ export function mapTastePadToDialIn(
       inSweetSpot: false,
       zoneLabel: 'Tea-Like & Thin',
       plainHint:
-        'Clean flavor, just feeling a bit light on the palate — use a touch more coffee per cup for fuller body.',
+        'Clean flavor, just feeling a bit light on the palate. Use a touch more coffee per cup for fuller body.',
       padXY,
     };
   }
@@ -1311,7 +1311,7 @@ export function mapTastePadToDialIn(
     inSweetSpot: false,
     zoneLabel: 'Thin & Dry',
     plainHint:
-      'Light body paired with a mouth-drying finish points to bed channeling — coarsen the grind slightly and pour slower and closer.',
+      'Light body paired with a mouth-drying finish points to bed channeling. Coarsen the grind slightly and pour slower and closer.',
     padXY,
   };
 }

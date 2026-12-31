@@ -41,7 +41,8 @@ export function generateUniversalCoffeePrompt(
   const coffeeName = (options.coffeeName ?? '').trim();
   const roaster = (options.roaster ?? '').trim();
   const extraHint = (options.extraHint ?? '').trim();
-  const mode = options.mode ?? 'either';
+  const rawMode = (options.mode ?? 'either') as string;
+  const mode = rawMode === 'photo' ? 'bag_photo' : rawMode;
 
   let subjectBlock: string;
   if (coffeeName || roaster) {
@@ -49,27 +50,27 @@ export function generateUniversalCoffeePrompt(
     if (roaster) parts.push(`Roaster / Brand: ${roaster}`);
     if (coffeeName) parts.push(`Coffee Name: ${coffeeName}`);
     if (extraHint) parts.push(`Extra Info: ${extraHint}`);
-    subjectBlock = `COFFEE TO LOOK UP (and/or inspect the attached bag photo if provided):\n${parts.join('\n')}`;
+    subjectBlock = `COFFEE TO LOOK UP (also read the attached bag photo if provided):\n${parts.join('\n')}`;
   } else if (mode === 'bag_photo') {
     subjectBlock =
-      'COFFEE TO LOOK UP: Read the attached coffee bag photo (front, back, and roast date stamp if visible), then search the web for any details not printed on the bag.';
+      'COFFEE TO LOOK UP: Read the attached coffee bag photo (front label, back details, and roast date stamp if visible), then search the web for any specs missing from the bag.';
   } else if (mode === 'name_lookup') {
     subjectBlock =
       'COFFEE TO LOOK UP: [TYPE ROASTER + COFFEE NAME HERE]';
   } else {
     subjectBlock =
-      'COFFEE TO LOOK UP: Inspect my attached bag photo OR the coffee name & roaster I paste below: [PASTE COFFEE NAME + ROASTER HERE, OR ATTACH BAG PHOTO]';
+      'COFFEE TO LOOK UP: Inspect my attached bag photo OR look up the coffee name and roaster I enter here: [PASTE COFFEE NAME + ROASTER HERE, OR ATTACH BAG PHOTO]';
   }
 
   return [
-    'You are a specialty coffee research assistant. Help me log a coffee into BeanTelligence so it can calculate an accurate brew recipe.',
+    'You are a specialty coffee research assistant. Help me log this coffee into BeanTelligence so it can calculate an accurate brew recipe.',
     '',
     subjectBlock,
     '',
     'INSTRUCTIONS:',
-    '1. First read any visible details on the bag photo (if attached).',
-    '2. Search the web (official roaster product page, importer lot sheet, or verified specialty coffee listings) to fill in EVERY field below that affects coffee extraction (roast level, processing method, origin, elevation, varietal, species, decaf process, tasting notes, bag size, price).',
-    '3. Do NOT guess or fabricate facts. If a field cannot be verified from the bag or web search, write "Unknown".',
+    '1. First read every visible detail on the bag photo (if attached).',
+    '2. Search the web (official roaster product page, importer or producer lot sheet, and verified specialty coffee listings) to fill in EVERY field below that affects coffee extraction (roast level, processing method, origin, region or farm, elevation in meters, varietal, species, decaf process, tasting notes, bag size, and price).',
+    '3. Never guess or invent facts. Only fill Roast Date if it is printed on the bag photo or given by me (never copy a webpage publish date). If any field cannot be verified, write "Unknown".',
     '4. Reply ONLY with the clean key-value block below (no extra commentary before or after):',
     '',
     '```text',
@@ -84,7 +85,7 @@ export function generateUniversalCoffeePrompt(
     'Single Origin or Blend: [Single Origin / Blend / Unknown]',
     'Decaf: [No / Yes]',
     'Decaf Process: [None / Swiss Water / Mountain Water / EA Sugarcane / CO2 / Unknown]',
-    'Elevation: [meters e.g. 1850m or 1800-2000m, or Unknown]',
+    'Elevation: [meters/masl e.g. 1850m or 1800-2000m, or Unknown]',
     'Roast Date: [YYYY-MM-DD if visible on bag, else Unknown]',
     'Tasting Notes: [comma-separated list]',
     'Bag Weight: [e.g. 340g or 12 oz, or Unknown]',
@@ -109,10 +110,15 @@ function isUnknownToken(value: string | undefined): boolean {
 }
 
 function stripInlineCitations(text: string): string {
-  return text
-    .replace(/\s*\[\d+(?:\s*,\s*\d+)*\]/g, '')
+  const hadCitation =
+    /\[\^?(?:\d+|web:\d+|source\s*\d+)(?:\s*[,–-]\s*\d+)*\]|【\d+[^】]*】/i.test(text);
+  const stripped = text
+    .replace(/\s*\[\^?(?:\d+|web:\d+|source\s*\d+)(?:\s*[,–-]\s*\d+)*\]/gi, '')
+    .replace(/\s*【\d+[^】]*】/g, '')
     .replace(/\s*\((?:source|verified|per roaster|from roaster)[^)]*\)/gi, '')
     .trim();
+  // Clean orphaned trailing period left after stripping sentence-end citations like "Sey Coffee [1][2]."
+  return hadCitation ? stripped.replace(/\s+\.$/, '').replace(/\.$/, (m) => (/^\d/.test(stripped) ? m : '')).trim() : stripped;
 }
 
 function stripMarkdownLinks(text: string): string {
@@ -121,9 +127,10 @@ function stripMarkdownLinks(text: string): string {
 
 function stripMarkdownFormatting(text: string): string {
   return text
-    // Strip real markdown list bullets without eating opening `**bold**` markers!
-    .replace(/^\s*(?:[-•‣▸▹✓✔➤➢]+|\*(?!\*))\s+/, '')
-    .replace(/^\s*[-•‣▸▹✓✔➤➢]+\s*/, '')
+    .replace(/^\s*>\s*/, '')
+    // Strip real & nested markdown list bullets (+, -, *, •, ◦, ▪, ▫) without eating opening `**bold**` markers!
+    .replace(/^\s*(?:[-+•◦▪▫‣▸▹✓✔➤➢]+|\*(?!\*))\s+/, '')
+    .replace(/^\s*[-+•◦▪▫‣▸▹✓✔➤➢]+\s*/, '')
     .replace(/^\s*\d+[.)]\s+/, '')
     .replace(/\*\*([^*]+)\*\*/g, '$1')
     .replace(/__([^_]+)__/g, '$1')
@@ -1015,21 +1022,45 @@ function extractRawBagHeuristics(text: string): Partial<CoffeeBag> {
     }
   }
 
-  // Headline heuristic for "Roaster — Coffee Name" or casual unlabelled line ("Counter Culture Hologram washed Ethiopia...")
+  // Headline heuristic for "Roaster — Coffee Name", "Roaster — Lot — Process",
+  // OR "Colombia Pink Bourbon — Thermal Shock" (Origin/Varietal — Process without roaster!)
+  const descriptorOnlyRe =
+    /^(?:(?:fully\s+)?washed|natural(?:\s+process)?|(?:white|yellow|red|black)?\s*honey(?:\s+process)?|anaerobic(?:\s+(?:washed|natural|honey))?|thermal\s+shock(?:\s+(?:washed|natural|co[-\s]?ferment))?|carbonic(?:\s+maceration)?|co[-\s]?ferment(?:ed)?|wet[-\s]?hulled|giling\s+basah|(?:nordic\s+)?light(?:\s+roast)?|medium(?:[-\s]?(?:light|dark))?(?:\s+roast)?|dark(?:\s+roast)?|filter\s+roast|espresso\s+roast|omni(?:\s+roast)?|decaf(?:feinated)?)$/i;
+  const startsWithOriginRe = new RegExp(
+    `^(?:${KNOWN_ORIGINS.map((c) => c.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|')})\\b`,
+    'i',
+  );
+
   const firstLine = text
     .split(/\r?\n/)
-    .map((l) => stripMarkdownFormatting(l))
+    .map((l) => stripInlineCitations(stripMarkdownFormatting(l)))
     .find((l) => l.length > 3);
   if (firstLine) {
     const headSegment = firstLine.split(/[.!?](?:\s|$)/)[0] ?? firstLine;
-    const sepMatch = headSegment.match(/^([^—|:-]{2,45})\s*(?:—|\||–| - )\s*([^.\n]{2,70})/);
-    if (sepMatch) {
-      const left = sepMatch[1]!.trim();
-      const right = sepMatch[2]!.trim();
-      // Only use if left doesn't look like a sentence
-      if (left.split(/\s+/).length <= 6 && right.split(/\s+/).length <= 10) {
-        found.roaster = left;
-        found.name = right;
+    const dashParts = headSegment
+      .split(/\s*(?:—|\||–| - )\s*/)
+      .map((p) => p.trim())
+      .filter((p) => p.length >= 2);
+
+    if (dashParts.length >= 2 && !firstLine.includes(':')) {
+      const p0 = dashParts[0]!;
+      const p1 = dashParts[1]!;
+      if (
+        dashParts.length >= 3 &&
+        descriptorOnlyRe.test(dashParts[dashParts.length - 1]!) &&
+        !startsWithOriginRe.test(p0)
+      ) {
+        // e.g. "Sey Coffee — Colombia Pink Bourbon — Thermal Shock"
+        if (p0.split(/\s+/).length <= 6) found.roaster = p0;
+        found.name = dashParts.slice(1, -1).join(' — ');
+      } else if (descriptorOnlyRe.test(p1) || startsWithOriginRe.test(p0)) {
+        // e.g. "Colombia Pink Bourbon — Thermal Shock" (p0 is Coffee Title, NOT Roaster!)
+        if (p0.split(/\s+/).length <= 10) {
+          found.name = p0;
+        }
+      } else if (p0.split(/\s+/).length <= 6 && p1.split(/\s+/).length <= 10) {
+        found.roaster = p0;
+        found.name = dashParts.slice(1).join(' — ');
       }
     } else if (!firstLine.includes(':') && !firstLine.includes('|')) {
       // Casual single-line unlabelled input: take leading title words before the first process/roast/origin keyword
@@ -1275,6 +1306,15 @@ function applyStructuredPairs(
         if (g !== undefined) {
           bag.bagWeightG = g;
           parsedFields.add('bagWeightG');
+        }
+        // Also capture inline combined price when formatted as "12 oz / $22.50" in a single Size/Weight cell
+        if (bag.price === undefined && /[$€£¥]|\b(?:USD|EUR|GBP|CAD|AUD)\b/i.test(val)) {
+          const inlinePrice = parsePriceText(val);
+          if (inlinePrice.price !== undefined) {
+            bag.price = inlinePrice.price;
+            bag.currency = inlinePrice.currency ?? '$';
+            parsedFields.add('price');
+          }
         }
         break;
       }
@@ -1528,26 +1568,54 @@ export function parseCoffeeAiResponse(input: string): AiCoffeeParseResult {
       if (!trimmedLine) continue;
 
       if (trimmedLine.includes('|')) {
-        const isMarkdownTable = trimmedLine.startsWith('|');
-        const cells = trimmedLine
+        const unquoted = trimmedLine.replace(/^\s*>\s*/, '');
+        const isMarkdownTable = unquoted.startsWith('|');
+        const cells = unquoted
           .replace(/^\|/, '')
           .replace(/\|$/, '')
           .split('|')
           .map((c) => stripMarkdownFormatting(c))
           .filter(Boolean);
 
-        if (
-          isMarkdownTable &&
-          cells.length >= 2 &&
-          !/^[-:\s]+$/.test(cells[0]!) &&
-          !/^[-:\s]+$/.test(cells[1]!)
-        ) {
-          const mapped = parseKeyAndUnitHint(cells[0]!);
+        // Skip Markdown table divider rows like `| --- | :---: |` or `--- | ---`
+        if (cells.length >= 1 && cells.every((c) => /^[-:\s]+$/.test(c))) {
+          continue;
+        }
+
+        const tryTableRow = (keyCell: string, valCell: string): boolean => {
+          const pairedCellKey = keyCell.match(/^([^/]{2,30}?)\s*\/\s*([^/]{2,30})$/);
+          const pairedCellVal = valCell.match(/^([^/]+?)\s*\/\s*(.+)$/);
+          if (pairedCellKey && pairedCellVal) {
+            const leftM = parseKeyAndUnitHint(pairedCellKey[1]!.trim());
+            const rightM = parseKeyAndUnitHint(pairedCellKey[2]!.trim());
+            if (leftM && rightM && leftM.field !== rightM.field) {
+              pairs.push([leftM.field, pairedCellVal[1]!.trim(), leftM.unitHint]);
+              pairs.push([rightM.field, pairedCellVal[2]!.trim(), rightM.unitHint]);
+              return true;
+            }
+          }
+          const mapped = parseKeyAndUnitHint(keyCell);
           if (mapped) {
-            pairs.push([mapped.field, cells[1]!.trim(), mapped.unitHint]);
+            pairs.push([mapped.field, valCell.trim(), mapped.unitHint]);
+            return true;
+          }
+          return false;
+        };
+
+        if (isMarkdownTable && cells.length >= 2) {
+          if (tryTableRow(cells[0]!, cells[1]!)) {
             continue;
           }
         } else if (!isMarkdownTable && cells.length >= 2) {
+          // Support borderless 2-column GFM tables (`**Roaster** | Sey Coffee`) when cells have no colons
+          if (
+            (cells.length === 2 || cells.length === 3) &&
+            !cells[0]!.includes(':') &&
+            !/^[A-Za-z ]+:/.test(cells[1]!) &&
+            tryTableRow(cells[0]!, cells[1]!)
+          ) {
+            continue;
+          }
           // Single-line pipe summary — handles both "Finca El Paraiso | Roaster: Dak..."
           // AND conversational intro text: "Here's your coffee breakdown! Roaster: Dak | Coffee: Milky Cake..."
           for (let ci = 0; ci < cells.length; ci++) {
@@ -1694,12 +1762,12 @@ export function parseCoffeeAiResponse(input: string): AiCoffeeParseResult {
 
   if (missingRecommendedFields.includes('roastLevel')) {
     warnings.push(
-      'Roast level not detected — recipe will use balanced medium baseline until selected.',
+      'Roast level not detected; recipe uses a balanced medium baseline until selected.',
     );
   }
   if (missingRecommendedFields.includes('process')) {
     warnings.push(
-      'Processing method not detected — solubility defaults to washed baseline.',
+      'Processing method not detected; solubility defaults to a washed baseline.',
     );
   }
 

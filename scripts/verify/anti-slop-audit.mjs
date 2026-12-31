@@ -11,8 +11,9 @@ const AUDIT_SCOPE = scopeArg ? scopeArg.slice("--scope=".length) : "all";
 const UNIVERSAL_RULES = [
   {
     id: "pill-border-radius",
-    label: "Pill-slop border-radius (999px/9999px)",
-    regex: /border-radius\s*:\s*(?:999|9999)px|borderRadius\s*=\s*["'](?:999|9999)px["']/gi,
+    label: "BT-097 Pillbox/stadium border-radius banned (999px / 9999px / 50px / 100vmax)",
+    regex:
+      /border-radius\s*:\s*(?:(?:999|9999|50)px|100vmax)\b|borderRadius\s*=\s*["'](?:(?:999|9999|50)px|100vmax)["']/gi,
   },
   {
     id: "radius-pill-token",
@@ -77,6 +78,44 @@ const UI_AND_STYLE_RULES = [
   },
 ];
 
+const STYLE_ONLY_SLOP_RULES = [
+  {
+    id: "left-border-callout-stripe",
+    label: "Level-2 AI-slop colored left-border callout stripe cliché (inset 3-4px 0 0 / border-left: 3-6px solid)",
+    regex: /\binset\s+[34]px\s+0\s+0\b|\bborder-left\s*:\s*[3-6]px\s+solid\b/gi,
+  },
+];
+
+const UI_ONLY_SLOP_RULES = [
+  {
+    id: "robot-punctuation-stitch",
+    label: "Level-2 AI-slop robot punctuation stitch (`. —` or `&mdash;` spam in UI copy)",
+    regex: /\.\s*—|&mdash;/gi,
+  },
+  {
+    id: "unicode-status-dot-eyebrow",
+    label: "S7-M4 AI-slop unicode status-dot eyebrow (`● LABEL` / `\\u25CF LABEL`)",
+    regex: /●\s*[A-Za-z0-9]|\\u25[Cc][Ff]\s*[A-Z]{3,}/g,
+  },
+  {
+    id: "llm-buzzword-copy",
+    label: "S7-M4 AI-slop hype buzzword copy (`elevate your`, `unlock your`, `empower your`, `next-level`, `seamlessly`, `game-changer`, `ai-powered`)",
+    regex:
+      /\b(?:elevate\s+your|unlock\s+your|empower\s+your|next-level|seamlessly|game-changer|ai-powered)\b/gi,
+  },
+  {
+    id: "nested-button-in-button",
+    label: "Level-2 accessibility & AI-slop violation: nested <button> inside <button>",
+    regex: /<button\b(?:(?!<\/button>)[\s\S])*?<button\b/gi,
+  },
+  {
+    id: "nested-pill-inside-choice-card",
+    label: "Level-2 AI-slop nested pill/badge box inside clickable .bt-home-choice / .bt-intent-btn card",
+    regex:
+      /<button\b[^>]*class\s*=\s*["'][^"']*\b(?:bt-home-choice|bt-intent-btn)\b[^"']*["'](?:(?!<\/button>)[\s\S])*?\b(?:bt-pill|bt-badge|bt-chip|kp-tag|kp-badge)\b/gi,
+  },
+];
+
 const HOME_SHELF_RULES = [
   {
     id: "home-stale-scene3d-line",
@@ -130,6 +169,36 @@ function lineNumberAt(text, index) {
   return text.slice(0, index).split("\n").length;
 }
 
+/**
+ * S7-M4: Ban sub-11px (`< 0.6875rem`) tracked-out `text-transform: uppercase` micro-labels
+ * in `src/styles/**` CSS declaration blocks.
+ */
+function findMicroUppercaseEyebrows(text, relPath) {
+  const hits = [];
+  const blockRegex = /([^{}@;][^{}]*?)\{([^{}]*)\}/g;
+  let match = blockRegex.exec(text);
+  while (match !== null) {
+    const selector = match[1].replace(/\s+/g, " ").trim();
+    const body = match[2];
+    if (/\btext-transform\s*:\s*uppercase\b/i.test(body)) {
+      const fsMatch = /\bfont-size\s*:\s*(\d*(?:\.\d+)?)(px|rem)\b/i.exec(body);
+      if (fsMatch) {
+        const num = Number.parseFloat(fsMatch[1]);
+        const unit = fsMatch[2].toLowerCase();
+        const px = unit === "rem" ? num * 16 : num;
+        if (Number.isFinite(px) && px > 0 && px < 10.99) {
+          const line = lineNumberAt(text, match.index + match[1].length + 1 + fsMatch.index);
+          hits.push(
+            `${relPath}:${line} [micro-uppercase-eyebrow] Sub-11px uppercase micro-label on "${selector}" -> "${fsMatch[0]}" (${px.toFixed(1)}px < 11px floor)`,
+          );
+        }
+      }
+    }
+    match = blockRegex.exec(text);
+  }
+  return hits;
+}
+
 function main() {
   const files = walkFiles(SRC_DIR);
   const indexHtml = path.normalize(path.join(ROOT, "index.html"));
@@ -146,6 +215,8 @@ function main() {
       normalizedRel === "src/main.ts" ||
       normalizedRel.startsWith("src/app/");
 
+    const isStyleFile = normalizedRel.startsWith("src/styles/") && normalizedRel.endsWith(".css");
+    const isUiFile = normalizedRel.startsWith("src/ui/");
     const isUiOrStyle =
       normalizedRel.startsWith("src/styles/") ||
       normalizedRel.startsWith("src/ui/") ||
@@ -158,6 +229,8 @@ function main() {
 
     const activeRules = [...UNIVERSAL_RULES];
     if (isUiOrStyle) activeRules.push(...UI_AND_STYLE_RULES);
+    if (isStyleFile) activeRules.push(...STYLE_ONLY_SLOP_RULES);
+    if (isUiFile) activeRules.push(...UI_ONLY_SLOP_RULES);
     if (isHomeShelf) activeRules.push(...HOME_SHELF_RULES);
     if (isStageOrHtml) activeRules.push(...NO_CREEPY_BEAN_RULES);
 
@@ -175,6 +248,16 @@ function main() {
           failures.push(msg);
         }
         match = rule.regex.exec(text);
+      }
+    }
+
+    if (isStyleFile) {
+      for (const msg of findMicroUppercaseEyebrows(text, relPath)) {
+        if (AUDIT_SCOPE === "app" && !inAppScope) {
+          deferredPeerFindings.push(msg);
+        } else {
+          failures.push(msg);
+        }
       }
     }
   }

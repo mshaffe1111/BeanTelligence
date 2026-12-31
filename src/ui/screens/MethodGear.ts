@@ -1,13 +1,15 @@
 /**
- * BeanTelligence — Screen 3: Make Coffee Setup (`gear`)
- *  - Reusable 190-coffee-proof Searchable Coffee Dropdown with clean `⋯` Overflow Action Sheet (BT-079)
- *  - 14 canonical brew methods with bespoke 56x56 studio miniature PNGs on borderless #FFFFFF cards
- *  - 4 Technique Pour-Flow Wave Sparkline Cards (`renderTechniquePourSparkline`)
- *  - Fellow-style Active Grinder Vernier Strip + collapsible searchable 26-grinder sheet
- *  - ZERO native <select> controls (BT-078): Custom tactile Water Profile cards + Filter Medium selector
- *  - Elevated Borderless Recipe Preview + 1-sentence coaching note (`buildRecipeCoaching`)
+ * BeanTelligence — Screen 3: Make Coffee (`gear`) — 2-Column Live Brewing Console (BT-097)
+ *  - Desktop (>=1024px): Left column = Coffee Bar + Compact Brewer Grid + Joined 4-Key Technique Rocker
+ *    + Single Unified Dose & Water Console + Collapsed 1-Line Water/Filter/Altitude Bar;
+ *    Right sticky column = ONE cohesive #183628 Matte Forest Hardware Deck housing the 88x88 SVG
+ *    Rotary Grinder Dial, Live Recipe specs, Kettle Fill buffer, Flavor Compass, Beanjamin note,
+ *    and primary 3D-lipped Start Brewing paddle (hiding the redundant floating dock on desktop!).
+ *  - ZERO duplicate Brew Size controls, ZERO duplicate Lab Dose Override, ZERO 4-paragraph technique walls,
+ *    ZERO pillbox confetti on read-only metadata, and step="1" exact slider sync.
  */
 
+import type { BrewRecipe } from '../../core/contracts.ts';
 import {
   getMethodWaterBounds,
   WATER_PROFILES,
@@ -21,10 +23,9 @@ import {
 } from '../../core/index.ts';
 import { createCoffeePickerDropdown } from '../components/CoffeePickerDropdown.ts';
 import { renderBrewMethodIcon, renderUiIcon } from '../icons/customIcons.ts';
-import type { ScreenController, UiActions, UiViewModel } from '../types.ts';
+import type { KettleFillInfo, ScreenController, UiActions, UiViewModel } from '../types.ts';
 import {
   escapeHtml,
-  formatCategoryLabel,
   formatRatio,
   formatTemp,
 } from '../utils/formatters.ts';
@@ -77,31 +78,98 @@ const FILTER_MEDIUM_OPTIONS: ReadonlyArray<{ id: FilterMedium | ''; label: strin
   { id: '', label: 'Brewer Default' },
   { id: 'paper_fast', label: 'Fast Abaca' },
   { id: 'paper_cone', label: 'Standard Paper' },
-  { id: 'paper_flat', label: 'Flat Wave Paper' },
+  { id: 'paper_flat', label: 'Flat Wave' },
   { id: 'paper_thick', label: 'Thick 3-Ply' },
   { id: 'cloth', label: 'Cloth' },
   { id: 'metal_mesh', label: 'Metal Mesh' },
 ];
 
+const TECH_SHORT_NAMES: Record<BrewTechniqueId, string> = {
+  standard: 'Standard',
+  pulse: '4:6 Pulse',
+  flash: 'Flash Iced',
+  iceafter: 'Iced After',
+};
+
+const LOCK_SVG =
+  '<svg viewBox="0 0 18 18" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="8" width="11" height="7.5" rx="2"/><path d="M6 8V5.5a3 3 0 0 1 6 0V8"/></svg>';
+
+const UNLOCK_SVG =
+  '<svg viewBox="0 0 18 18" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3.5" y="8" width="11" height="7.5" rx="2"/><path d="M6 8V5.5a3 3 0 0 1 5.6-1.4"/></svg>';
+
 function formatFilterMediumLabel(medium: FilterMedium): string {
   switch (medium) {
     case 'paper_fast':
-      return 'Fast Abaca Paper';
+      return 'Fast Abaca';
     case 'paper_cone':
-      return 'Standard Cone Paper';
+      return 'Cone Paper';
     case 'paper_flat':
-      return 'Flat-Bottom Paper';
+      return 'Flat Wave';
     case 'paper_thick':
-      return 'Thick 3-Ply Bonded';
+      return '3-Ply Bonded';
     case 'cloth':
-      return 'Cloth Filter';
+      return 'Cloth';
     case 'metal_mesh':
       return 'Metal Mesh';
     case 'pressurized_basket':
-      return 'Pressurized Basket';
+      return 'Pressurized';
     case 'none':
       return 'Unfiltered';
   }
+}
+
+function readKettleFill(recipe: BrewRecipe | null): KettleFillInfo | null {
+  if (!recipe) return null;
+  const kf = (recipe as BrewRecipe & { kettleFill?: KettleFillInfo | null }).kettleFill;
+  return kf && kf.applicable ? kf : null;
+}
+
+function renderRotaryGrinderDialSvg(grindUm: number): string {
+  const clamped = Math.max(200, Math.min(1100, Number.isFinite(grindUm) ? grindUm : 600));
+  const norm = (clamped - 200) / 900;
+  const angleDeg = Math.round(-135 + norm * 270);
+  const ticks: string[] = [];
+  for (let i = 0; i <= 18; i++) {
+    const deg = -135 + i * 15;
+    const isMajor = i % 3 === 0;
+    const rad = ((deg - 90) * Math.PI) / 180;
+    const rOuter = 40;
+    const rInner = isMajor ? 33.5 : 36;
+    const x1 = (44 + rInner * Math.cos(rad)).toFixed(1);
+    const y1 = (44 + rInner * Math.sin(rad)).toFixed(1);
+    const x2 = (44 + rOuter * Math.cos(rad)).toFixed(1);
+    const y2 = (44 + rOuter * Math.sin(rad)).toFixed(1);
+    ticks.push(
+      `<line x1="${x1}" y1="${y1}" x2="${x2}" y2="${y2}" stroke="${isMajor ? '#f6f3ec' : 'rgba(246,243,236,0.42)'}" stroke-width="${isMajor ? '2' : '1.2'}" stroke-linecap="round"/>`,
+    );
+  }
+  return `
+    <svg viewBox="0 0 88 88" width="88" height="88" role="img" aria-label="Rotary grinder dial at ${Math.round(clamped)} microns">
+      <circle cx="44" cy="44" r="42" fill="#0d2017"/>
+      ${ticks.join('')}
+      <circle cx="44" cy="44" r="28" fill="#1f4734"/>
+      <circle cx="44" cy="44" r="24" fill="#183628"/>
+      <g transform="rotate(${angleDeg} 44 44)">
+        <line x1="44" y1="44" x2="44" y2="21.5" stroke="#f5be4f" stroke-width="3.2" stroke-linecap="round"/>
+        <circle cx="44" cy="24" r="2.2" fill="#c84620"/>
+      </g>
+      <circle cx="44" cy="44" r="6" fill="#f6f3ec"/>
+      <circle cx="44" cy="44" r="2.5" fill="#183628"/>
+    </svg>
+  `;
+}
+
+function computeFlavorCompass(ratio: number, tempF: number): { pct: number; label: string } {
+  const ratioNorm = Math.max(0, Math.min(1, (17.5 - ratio) / 5.5));
+  const tempNorm = Math.max(0, Math.min(1, (tempF - 192) / 18));
+  const pct = Math.round(Math.max(8, Math.min(92, (ratioNorm * 0.72 + tempNorm * 0.28) * 100)));
+  const label =
+    pct <= 36
+      ? 'Bright & Floral'
+      : pct >= 66
+        ? 'Rich & Syrupy'
+        : 'Balanced & Sweet';
+  return { pct, label };
 }
 
 function matchesCategory(cat: BrewMethodCategory, filter: CategoryFilter): boolean {
@@ -119,15 +187,18 @@ export function createMethodGearScreen(
   const root = document.createElement('section');
   root.className = 'bt-container';
   root.dataset.screen = 'gear';
-  root.setAttribute('aria-label', 'Make Coffee — Select Coffee, Brewer, and Grinder');
+  root.setAttribute('aria-label', 'Make Coffee: Select Coffee, Brewer, and Grinder');
 
   let categoryFilter: CategoryFilter = 'all';
+  let showAllMethods = false;
   let grinderSheetOpen = false;
   let grinderSearch = '';
+  let scienceDrawerOpen = false;
+  let localRatioLocked = true;
   let latestVm: UiViewModel | null = null;
 
   const coffeePicker = createCoffeePickerDropdown({
-    label: 'Which coffee are you making?',
+    label: '',
     onSelectCoffee: (coffeeId) => actions.onSelectCoffee(coffeeId, 'gear'),
     onAddNewCoffee: () => actions.onNavigate('entry'),
     onEditCoffee,
@@ -140,159 +211,215 @@ export function createMethodGearScreen(
   });
 
   root.innerHTML = `
-    <div class="bt-screen-head">
-      <div class="bt-screen-head__copy">
-        <h1>Make Coffee</h1>
-        <p class="kp-hint">Pick your beans, brewer, and water size — we dial in the recipe automatically.</p>
-      </div>
-      <div class="bt-row">
-        <button type="button" class="bt-btn bt-btn--mist" data-gear-add-coffee="1">
-          <span>+ Add a Coffee</span>
-        </button>
-        <button type="button" class="bt-btn bt-btn--terracotta" data-gear-go-brew="1">
-          <span>Start Brewing</span>
-          ${renderUiIcon('chevronRight', { size: 18 })}
-        </button>
-      </div>
-    </div>
-
-    <div data-gear-picker-slot="1"></div>
-
-    <div class="kp-panel bt-stack">
-      <div class="bt-row bt-row--between">
-        <h2>1. Brew Method</h2>
-        <div class="bt-underline-index" style="width:auto;" role="group" aria-label="Filter brew methods">
-          <button type="button" class="bt-underline-index__tab" data-method-cat="all" aria-pressed="true">All 14</button>
-          <button type="button" class="bt-underline-index__tab" data-method-cat="pourover" aria-pressed="false">Pour-over</button>
-          <button type="button" class="bt-underline-index__tab" data-method-cat="hybrid_immersion" aria-pressed="false">Steep</button>
-          <button type="button" class="bt-underline-index__tab" data-method-cat="pressure_cold" aria-pressed="false">Pressure &amp; cold</button>
+    <div class="bt-gear-workspace">
+      <div class="bt-gear-controls">
+        <div class="bt-row bt-row--between" style="flex-wrap:nowrap;gap:8px;">
+          <h1 style="font-size:clamp(1.35rem,3vw,1.65rem);">Make Coffee</h1>
+          <button type="button" class="kp-ticket kp-ticket--btn" data-gear-add-coffee="1">
+            <span>+ Add Coffee</span>
+          </button>
         </div>
-      </div>
-      <div class="bt-method-grid" data-method-grid="1"></div>
-      <div class="kp-hidden" data-legacy-philips="1"></div>
-    </div>
+        <div data-gear-picker-slot="1"></div>
 
-    <div class="kp-panel bt-stack">
-      <div class="bt-row bt-row--between">
-        <h2>2. Pour Technique</h2>
-        <span class="kp-hint">4 extraction styles</span>
-      </div>
-      <div class="bt-tech-wave-grid" data-technique-stations="1"></div>
-      <div class="kp-hidden" data-pulse46-panel="1"></div>
-      <div class="kp-hidden" data-ice-panel="1"></div>
-    </div>
+        <div class="kp-panel bt-stack">
+          <div class="bt-row bt-row--between">
+            <h2>1. Brew Method</h2>
+            <div class="bt-underline-index" style="width:auto;" role="group" aria-label="Filter brew methods">
+              <button type="button" class="bt-underline-index__tab" data-method-cat="all" aria-pressed="true">All 14</button>
+              <button type="button" class="bt-underline-index__tab" data-method-cat="pourover" aria-pressed="false">Pour-over</button>
+              <button type="button" class="bt-underline-index__tab" data-method-cat="hybrid_immersion" aria-pressed="false">Steep</button>
+              <button type="button" class="bt-underline-index__tab" data-method-cat="pressure_cold" aria-pressed="false">Pressure</button>
+            </div>
+          </div>
+          <div class="bt-method-grid" data-method-grid="1"></div>
+          <button type="button" class="bt-btn bt-btn--mist bt-btn--compact kp-hidden" data-toggle-all-methods="1" aria-expanded="false">
+            <span data-all-methods-label="1">Show all 14 brewers</span>
+            ${renderUiIcon('chevronDown', { size: 15 })}
+          </button>
+          <div class="kp-hidden" data-legacy-philips="1"></div>
+        </div>
 
-    <div class="kp-panel bt-stack">
-      <h2>3. Grinder &amp; Brew Size</h2>
+        <div class="kp-panel bt-stack">
+          <div class="bt-row bt-row--between">
+            <h2>2. Pour Technique</h2>
+            <span class="kp-hint">4 extraction styles</span>
+          </div>
+          <div class="bt-tech-rocker" role="group" aria-label="Pour technique" data-technique-stations="1"></div>
+          <p class="bt-tech-summary-line" data-tech-summary="1"></p>
+          <div class="kp-hidden" data-pulse46-panel="1"></div>
+          <div class="kp-hidden" data-ice-panel="1"></div>
+        </div>
 
-      <div class="bt-grinder-strip">
-        <div class="bt-grinder-strip__info">
-          <span class="kp-hint" data-active-grinder-name="1">Calibrated grinder</span>
-          <span class="bt-grinder-strip__val" data-active-grinder-setting="1">Medium</span>
-          <span class="kp-ticket bt-tnum kp-hidden" style="width:fit-content;margin-top:4px;" data-gear-omni-badge="1"></span>
-        </div>
-        <button type="button" class="bt-btn bt-btn--compact bt-btn--clay" data-toggle-grinder-sheet="1" aria-expanded="false">
-          <span data-grinder-toggle-label="1">Change grinder</span>
-          ${renderUiIcon('chevronDown', { size: 16 })}
-        </button>
-      </div>
-
-      <div class="bt-grinder-sheet kp-hidden" data-grinder-sheet="1">
-        <div class="bt-search-wrap">
-          <span class="bt-search-wrap__icon">${renderUiIcon('search', { size: 18 })}</span>
-          <label class="kp-sr-only" for="bt-grinder-search">Search calibrated grinders</label>
-          <input id="bt-grinder-search" class="kp-input" type="search" placeholder="Search 26 grinders (Timemore S3, Comandante, Fellow Ode, Baratza, 1Zpresso...)" autocomplete="off" />
-        </div>
-        <div class="bt-grinder-list" data-grinder-list="1"></div>
-      </div>
-
-      <div class="kp-vernier" style="padding-top:6px;">
-        <div class="kp-vernier__header">
-          <label class="kp-label" for="bt-water-vernier" data-water-label="1">Brew Size (Total Water)</label>
-          <span class="kp-vernier__value kp-tnum" data-water-readout="1">250 g</span>
-        </div>
-        <div class="kp-vernier__track-wrap">
-          <input id="bt-water-vernier" class="kp-vernier__range" type="range" min="150" max="900" step="25" value="250" />
-        </div>
-        <div class="bt-row" data-water-presets="1">
-          <button type="button" class="kp-ticket kp-ticket--btn kp-tnum" data-water-preset="200">200g Solo</button>
-          <button type="button" class="kp-ticket kp-ticket--btn kp-tnum" data-water-preset="250">250g Cup</button>
-          <button type="button" class="kp-ticket kp-ticket--btn kp-tnum" data-water-preset="350">350g Mug</button>
-          <button type="button" class="kp-ticket kp-ticket--btn kp-tnum" data-water-preset="500">500g Carafe</button>
-        </div>
-      </div>
-    </div>
-
-    <div class="bt-science-panel kp-hidden" data-science-panel="1">
-      <div class="bt-row bt-row--between">
-        <div>
-          <h2 style="font-size:1.125rem;" data-science-heading="1">4. Craft Brew Calibration</h2>
-          <p class="kp-hint" data-science-sub="1">Fine-tune altitude boil cap, water chemistry, filter paper, and brew ratio.</p>
-        </div>
-        <button type="button" class="bt-btn bt-btn--text bt-btn--compact kp-hidden" data-reset-overrides="1">Reset to Auto</button>
-      </div>
-
-      <div class="kp-field">
-        <div class="bt-row bt-row--between">
-          <span class="kp-label">Water Chemistry</span>
-          <span class="kp-hint bt-tnum" style="font-size:0.8125rem;" data-lab-water-detail="1">68 GH · 40 KH ppm</span>
-        </div>
-        <div class="bt-water-grid" role="group" aria-label="Water chemistry profile" data-water-profile-grid="1">
-          ${WATER_PROFILE_OPTIONS.map(
-            (wp) => `
-              <button type="button" class="bt-water-card" data-select-water-profile="${wp.key}" aria-pressed="${wp.key === 'sca_ideal' ? 'true' : 'false'}">
-                <span class="bt-water-card__name">${escapeHtml(wp.label)}</span>
-                <span class="bt-water-card__spec bt-tnum">${escapeHtml(wp.spec)}</span>
+        <div class="kp-panel bt-stack">
+          <div class="bt-row bt-row--between">
+            <h2>3. Dose &amp; Water</h2>
+            <div class="bt-row" style="gap:6px;">
+              <button type="button" class="bt-ratio-lock-btn bt-tnum" data-toggle-ratio-lock="1" aria-pressed="true">
+                <span data-ratio-lock-icon="1">${LOCK_SVG}</span>
+                <span data-ratio-lock-label="1">Ratio Locked · 1:16</span>
               </button>
-            `,
-          ).join('')}
+              <button type="button" class="bt-quiet-link kp-hidden" data-reset-gram-auto="1">Auto</button>
+            </div>
+          </div>
+
+          <div class="bt-dose-water-console">
+            <div class="bt-gram-grid">
+              <div class="kp-field">
+                <label class="kp-label" for="bt-direct-dose">Coffee Dose</label>
+                <div class="bt-gram-stepper">
+                  <button type="button" class="bt-gram-step-btn" data-step-dose="-0.5" aria-label="Decrease coffee dose by 0.5 grams">&minus;</button>
+                  <div class="bt-gram-input-wrap">
+                    <input id="bt-direct-dose" class="kp-input bt-tnum" type="number" min="5" max="120" step="0.1" value="15.0" />
+                    <span class="bt-gram-unit" aria-hidden="true">g</span>
+                  </div>
+                  <button type="button" class="bt-gram-step-btn" data-step-dose="0.5" aria-label="Increase coffee dose by 0.5 grams">+</button>
+                </div>
+              </div>
+
+              <div class="kp-field">
+                <label class="kp-label" id="bt-direct-water-label" for="bt-direct-water" data-direct-water-label="1">Brew Water</label>
+                <div class="bt-gram-stepper">
+                  <button type="button" class="bt-gram-step-btn" data-step-water="-10" aria-label="Decrease brew water by 10 grams">&minus;</button>
+                  <div class="bt-gram-input-wrap">
+                    <input id="bt-direct-water" class="kp-input bt-tnum" type="number" min="30" max="1500" step="1" value="250" />
+                    <span class="bt-gram-unit" aria-hidden="true">g</span>
+                  </div>
+                  <button type="button" class="bt-gram-step-btn" data-step-water="10" aria-label="Increase brew water by 10 grams">+</button>
+                </div>
+              </div>
+            </div>
+
+            <div class="kp-vernier">
+              <div class="kp-vernier__track-wrap">
+                <input id="bt-water-vernier" class="kp-vernier__range" type="range" min="150" max="900" step="1" value="250" aria-labelledby="bt-direct-water-label" />
+              </div>
+              <div class="bt-row bt-row--between" style="gap:6px;">
+                <div class="bt-row" data-water-presets="1">
+                  <button type="button" class="kp-ticket kp-ticket--btn kp-tnum" data-water-preset="200">200g Solo</button>
+                  <button type="button" class="kp-ticket kp-ticket--btn kp-tnum" data-water-preset="250">250g Cup</button>
+                  <button type="button" class="kp-ticket kp-ticket--btn kp-tnum" data-water-preset="350">350g Mug</button>
+                  <button type="button" class="kp-ticket kp-ticket--btn kp-tnum" data-water-preset="500">500g Carafe</button>
+                </div>
+                <span class="kp-hint bt-tnum kp-sr-only" data-water-readout="1">250 g</span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="bt-stack bt-stack--sm kp-hidden" data-science-wrap="1">
+          <button type="button" class="bt-science-summary-toggle" data-science-drawer-toggle="1" aria-expanded="false">
+            <span class="bt-science-summary-toggle__copy">
+              <span class="bt-science-summary-toggle__title" data-science-heading="1">Water, Filter &amp; Altitude</span>
+              <span class="bt-science-summary-toggle__spec bt-tnum" data-science-summary-spec="1">68 GH · Brewer default · 0 ft</span>
+            </span>
+            ${renderUiIcon('chevronDown', { size: 18 })}
+          </button>
+
+          <div class="bt-science-panel kp-hidden" data-science-panel="1">
+            <div class="bt-row bt-row--between">
+              <p class="kp-hint" data-science-sub="1">Fine-tune water chemistry, filter paper, and altitude boil cap.</p>
+              <button type="button" class="bt-btn bt-btn--text bt-btn--compact kp-hidden" data-reset-overrides="1">Reset to Auto</button>
+            </div>
+
+            <div class="kp-field">
+              <div class="bt-row bt-row--between">
+                <span class="kp-label">Water Chemistry</span>
+                <span class="kp-hint bt-tnum" style="font-size:0.8125rem;" data-lab-water-detail="1">68 GH · 40 KH ppm</span>
+              </div>
+              <div class="bt-water-grid" role="group" aria-label="Water chemistry profile" data-water-profile-grid="1">
+                ${WATER_PROFILE_OPTIONS.map(
+                  (wp) => `
+                    <button type="button" class="bt-water-card" data-select-water-profile="${wp.key}" aria-pressed="${wp.key === 'sca_ideal' ? 'true' : 'false'}">
+                      <span class="bt-water-card__name">${escapeHtml(wp.label)}</span>
+                      <span class="bt-water-card__spec bt-tnum">${escapeHtml(wp.spec)}</span>
+                    </button>
+                  `,
+                ).join('')}
+              </div>
+            </div>
+
+            <div class="kp-field" data-filter-medium-section="1">
+              <div class="bt-row bt-row--between">
+                <span class="kp-label">Filter Paper / Medium</span>
+                <span class="kp-hint" style="font-size:0.8125rem;" data-filter-medium-active="1">Brewer default</span>
+              </div>
+              <div class="kp-rocker kp-rocker--wrap" role="group" aria-label="Filter paper or mesh medium">
+                ${FILTER_MEDIUM_OPTIONS.map(
+                  (opt) =>
+                    `<button type="button" class="kp-rocker__key" data-select-filter-medium="${opt.id}" aria-pressed="${opt.id === '' ? 'true' : 'false'}">${escapeHtml(opt.label)}</button>`,
+                ).join('')}
+              </div>
+            </div>
+
+            <div class="kp-field">
+              <label class="kp-label" for="bt-sci-altitude">Brewing Altitude (ft)</label>
+              <input id="bt-sci-altitude" class="kp-input bt-tnum" type="number" min="0" max="15000" step="50" value="0" />
+            </div>
+          </div>
         </div>
       </div>
 
-      <div class="kp-field" data-filter-medium-section="1">
-        <div class="bt-row bt-row--between">
-          <span class="kp-label">Filter Paper / Medium</span>
-          <span class="kp-hint" style="font-size:0.8125rem;" data-filter-medium-active="1">Brewer default</span>
-        </div>
-        <div class="kp-rocker kp-rocker--wrap" role="group" aria-label="Filter paper or mesh medium">
-          ${FILTER_MEDIUM_OPTIONS.map(
-            (opt) =>
-              `<button type="button" class="kp-rocker__key" data-select-filter-medium="${opt.id}" aria-pressed="${opt.id === '' ? 'true' : 'false'}">${escapeHtml(opt.label)}</button>`,
-          ).join('')}
-        </div>
-      </div>
+      <aside class="bt-gear-sticky-col" aria-label="Live tailored recipe and grinder deck">
+        <div class="bt-hardware-deck">
+          <div class="bt-hardware-deck__head">
+            <div class="bt-hardware-deck__dial-row">
+              <div class="bt-rotary-dial" data-rotary-dial="1">${renderRotaryGrinderDialSvg(600)}</div>
+              <div style="min-width:0;display:flex;flex-direction:column;gap:2px;">
+                <span class="bt-hardware-deck__grinder-name" data-active-grinder-name="1">Calibrated grinder</span>
+                <span class="bt-hardware-deck__grinder-val" data-active-grinder-setting="1">Medium</span>
+                <span class="kp-hint bt-tnum kp-hidden" style="color:var(--ink-on-forest-muted);font-size:0.75rem;" data-gear-omni-badge="1"></span>
+              </div>
+            </div>
+            <button type="button" class="bt-btn bt-btn--compact bt-btn--clay" data-toggle-grinder-sheet="1" aria-expanded="false">
+              <span data-grinder-toggle-label="1">Grinder</span>
+              ${renderUiIcon('chevronDown', { size: 15 })}
+            </button>
+          </div>
 
-      <div class="bt-science-grid">
-        <div class="kp-field">
-          <label class="kp-label" for="bt-sci-altitude">Brewing Altitude (ft)</label>
-          <input id="bt-sci-altitude" class="kp-input bt-tnum" type="number" min="0" max="15000" step="50" value="0" />
-        </div>
-        <div class="kp-field">
-          <label class="kp-label" for="bt-sci-ratio">Ratio Override (1:X)</label>
-          <input id="bt-sci-ratio" class="kp-input bt-tnum" type="number" min="1.5" max="24" step="0.5" placeholder="Auto" />
-        </div>
-      </div>
+          <div class="bt-grinder-sheet kp-hidden" data-grinder-sheet="1">
+            <div class="bt-search-wrap">
+              <span class="bt-search-wrap__icon">${renderUiIcon('search', { size: 18 })}</span>
+              <label class="kp-sr-only" for="bt-grinder-search">Search calibrated grinders</label>
+              <input id="bt-grinder-search" class="kp-input" type="search" placeholder="Search 28 grinders (Timemore S3, Comandante, Fellow Ode, Baratza...)" autocomplete="off" />
+            </div>
+            <div class="bt-grinder-list" data-grinder-list="1"></div>
+          </div>
 
-      <div class="bt-form-grid kp-hidden" data-lab-extra-row="1">
-        <div class="kp-field">
-          <label class="kp-label" for="bt-sci-dose">Lab Dose Override (g)</label>
-          <input id="bt-sci-dose" class="kp-input bt-tnum" type="number" min="5" max="120" step="0.5" placeholder="Auto from ratio" />
+          <div class="bt-stack" data-gear-preview="1"></div>
+
+          <button type="button" class="bt-btn bt-btn--terracotta kp-btn--lg bt-gear-desktop-start" data-gear-go-brew="1">
+            <span>Start Brewing</span>
+            ${renderUiIcon('chevronRight', { size: 18 })}
+          </button>
         </div>
-      </div>
+      </aside>
     </div>
 
-    <div class="bt-recipe-card" data-gear-preview="1"></div>
+    <div class="bt-gear-dock kp-hidden" data-gear-dock="1" role="region" aria-label="Live tailored brew recipe">
+      <div class="bt-gear-dock__info">
+        <span class="bt-gear-dock__meta bt-tnum" data-dock-meta="1">V60 · Medium</span>
+        <span class="bt-gear-dock__numbers bt-tnum" data-dock-numbers="1">15.0g · 250g · 200&deg;F</span>
+      </div>
+      <button type="button" class="bt-btn bt-btn--terracotta bt-gear-dock__cta" data-gear-go-brew="1">
+        <span>Start Brewing</span>
+        ${renderUiIcon('chevronRight', { size: 17 })}
+      </button>
+    </div>
   `;
 
   const pickerSlot = root.querySelector('[data-gear-picker-slot]') as HTMLElement;
   pickerSlot.appendChild(coffeePicker.element);
 
   const methodGridEl = root.querySelector('[data-method-grid]') as HTMLElement;
+  const toggleAllMethodsBtn = root.querySelector('[data-toggle-all-methods]') as HTMLButtonElement;
+  const allMethodsLabelEl = root.querySelector('[data-all-methods-label]') as HTMLElement;
   const legacyPhilipsEl = root.querySelector('[data-legacy-philips]') as HTMLElement;
   const techStationsEl = root.querySelector('[data-technique-stations]') as HTMLElement;
+  const techSummaryEl = root.querySelector('[data-tech-summary]') as HTMLElement;
   const pulse46PanelEl = root.querySelector('[data-pulse46-panel]') as HTMLElement;
   const icePanelEl = root.querySelector('[data-ice-panel]') as HTMLElement;
 
+  const rotaryDialEl = root.querySelector('[data-rotary-dial]') as HTMLElement;
   const grinderNameEl = root.querySelector('[data-active-grinder-name]') as HTMLElement;
   const grinderSettingEl = root.querySelector('[data-active-grinder-setting]') as HTMLElement;
   const gearOmniBadgeEl = root.querySelector('[data-gear-omni-badge]') as HTMLElement;
@@ -302,47 +429,87 @@ export function createMethodGearScreen(
   const grinderSearchInput = root.querySelector('#bt-grinder-search') as HTMLInputElement;
   const grinderListEl = root.querySelector('[data-grinder-list]') as HTMLElement;
 
-  const waterLabelEl = root.querySelector('[data-water-label]') as HTMLLabelElement;
+  const ratioLockBtn = root.querySelector('[data-toggle-ratio-lock]') as HTMLButtonElement;
+  const ratioLockIconEl = root.querySelector('[data-ratio-lock-icon]') as HTMLElement;
+  const ratioLockLabelEl = root.querySelector('[data-ratio-lock-label]') as HTMLElement;
+  const resetGramAutoBtn = root.querySelector('[data-reset-gram-auto]') as HTMLButtonElement;
+  const directDoseInput = root.querySelector('#bt-direct-dose') as HTMLInputElement;
+  const directWaterInput = root.querySelector('#bt-direct-water') as HTMLInputElement;
+  const directWaterLabelEl = root.querySelector('[data-direct-water-label]') as HTMLLabelElement;
+
   const waterRangeEl = root.querySelector('#bt-water-vernier') as HTMLInputElement;
   const waterReadoutEl = root.querySelector('[data-water-readout]') as HTMLElement;
   const waterPresetsEl = root.querySelector('[data-water-presets]') as HTMLElement;
   let lastWaterMethodId: BrewMethodId | null = null;
 
+  const scienceWrapEl = root.querySelector('[data-science-wrap]') as HTMLElement;
+  const scienceToggleBtn = root.querySelector('[data-science-drawer-toggle]') as HTMLButtonElement;
+  const scienceSummarySpecEl = root.querySelector('[data-science-summary-spec]') as HTMLElement;
   const sciencePanelEl = root.querySelector('[data-science-panel]') as HTMLElement;
   const scienceHeadingEl = root.querySelector('[data-science-heading]') as HTMLElement;
   const scienceSubEl = root.querySelector('[data-science-sub]') as HTMLElement;
   const resetOverridesBtn = root.querySelector('[data-reset-overrides]') as HTMLButtonElement;
   const altitudeInput = root.querySelector('#bt-sci-altitude') as HTMLInputElement;
-  const ratioOverrideInput = root.querySelector('#bt-sci-ratio') as HTMLInputElement;
-  const labExtraRowEl = root.querySelector('[data-lab-extra-row]') as HTMLElement;
-  const doseOverrideInput = root.querySelector('#bt-sci-dose') as HTMLInputElement;
   const labWaterDetailEl = root.querySelector('[data-lab-water-detail]') as HTMLElement;
   const filterMediumSectionEl = root.querySelector('[data-filter-medium-section]') as HTMLElement;
   const filterMediumActiveEl = root.querySelector('[data-filter-medium-active]') as HTMLElement;
 
   const previewEl = root.querySelector('[data-gear-preview]') as HTMLElement;
+  const dockEl = root.querySelector('[data-gear-dock]') as HTMLElement;
+  const dockMetaEl = root.querySelector('[data-dock-meta]') as HTMLElement;
+  const dockNumbersEl = root.querySelector('[data-dock-numbers]') as HTMLElement;
+  let lastDockSig = '';
+  let dockPulseTimer: ReturnType<typeof setTimeout> | null = null;
 
   const setGrinderSheetOpen = (open: boolean): void => {
     grinderSheetOpen = open;
     grinderToggleBtn.setAttribute('aria-expanded', open ? 'true' : 'false');
-    grinderToggleLabel.textContent = open ? 'Hide grinders' : 'Change grinder';
+    grinderToggleLabel.textContent = open ? 'Done' : 'Grinder';
     grinderSheetEl.classList.toggle('kp-hidden', !open);
     if (open) grinderSearchInput.focus();
   };
 
+  const setScienceDrawerOpen = (open: boolean): void => {
+    scienceDrawerOpen = open;
+    scienceToggleBtn.setAttribute('aria-expanded', open ? 'true' : 'false');
+    sciencePanelEl.classList.toggle('kp-hidden', !open);
+  };
+
+  const CORE_METHOD_IDS = new Set<BrewMethodId>([
+    'v60',
+    'chemex',
+    'kalita',
+    'aeropress',
+    'press',
+    'espresso',
+  ]);
+
   const renderMethods = (vm: UiViewModel): void => {
-    const methods = vm.brewMethods.filter((m) => matchesCategory(m.category, categoryFilter));
-    methodGridEl.innerHTML = methods
+    const filtered = vm.brewMethods.filter((m) => matchesCategory(m.category, categoryFilter));
+    const canCollapse = categoryFilter === 'all' && filtered.length > 6;
+    const visible =
+      canCollapse && !showAllMethods
+        ? filtered.filter((m) => CORE_METHOD_IDS.has(m.id) || m.id === vm.activeMethodId)
+        : filtered;
+
+    toggleAllMethodsBtn.classList.toggle('kp-hidden', !canCollapse);
+    if (canCollapse) {
+      toggleAllMethodsBtn.setAttribute('aria-expanded', showAllMethods ? 'true' : 'false');
+      allMethodsLabelEl.textContent = showAllMethods
+        ? 'Show top brewers'
+        : `Show all ${filtered.length} brewers`;
+    }
+
+    methodGridEl.innerHTML = visible
       .map((m) => {
         const active = m.id === vm.activeMethodId;
         return `
           <button type="button" class="bt-method-tile" data-select-method="${m.id}" aria-pressed="${active ? 'true' : 'false'}">
-            <div class="bt-method-tile__head">
-              <img src="./art/brewers/${m.id}.png" class="bt-brewer-art" alt="" width="56" height="56" loading="lazy" decoding="async" />
-              <span class="bt-method-tile__cat">${escapeHtml(formatCategoryLabel(m.category))}</span>
-            </div>
-            <span class="bt-method-tile__name">${escapeHtml(m.shortName)}</span>
-            <span class="kp-hint kp-tnum">${formatRatio(m.defaultRatio)} · ${formatBrewDuration(m.defaultBrewTimeS)}</span>
+            <img src="./art/brewers/${m.id}.png" class="bt-brewer-art" alt="" width="40" height="40" loading="lazy" decoding="async" />
+            <span class="bt-method-tile__copy">
+              <span class="bt-method-tile__name">${escapeHtml(m.shortName)}</span>
+              <span class="bt-method-tile__meta kp-tnum">${formatRatio(m.defaultRatio)} · ${formatBrewDuration(m.defaultBrewTimeS)}</span>
+            </span>
           </button>
         `;
       })
@@ -354,7 +521,7 @@ export function createMethodGearScreen(
       legacyPhilipsEl.innerHTML = `
         <div class="kp-band bt-row">
           ${renderBrewMethodIcon('philips5500', { size: 28 })}
-          <span class="kp-hint"><strong>Philips 5500 LatteGo</strong> detected in your saved gear — historical brews stay preserved losslessly.</span>
+          <span class="kp-hint"><strong>Philips 5500 LatteGo</strong> detected in your saved gear. Historical brews stay preserved losslessly.</span>
         </div>
       `;
     } else {
@@ -368,14 +535,18 @@ export function createMethodGearScreen(
         const active = t.id === vm.activeTechniqueId;
         const supported = t.compatibleMethods.includes(vm.activeMethodId);
         return `
-          <button type="button" class="bt-tech-wave-card" data-select-technique="${t.id}" aria-pressed="${active ? 'true' : 'false'}" ${supported ? '' : 'disabled'}>
-            <div class="bt-tech-wave-card__svg">${renderTechniquePourSparkline(t.id)}</div>
-            <strong style="font-size:0.95rem;">${escapeHtml(t.name)}</strong>
-            <span class="kp-hint" style="font-size:0.8125rem;">${escapeHtml(supported ? t.description : 'Not used with this brewer')}</span>
+          <button type="button" class="bt-tech-rocker__key" data-select-technique="${t.id}" aria-pressed="${active ? 'true' : 'false'}" ${supported ? '' : 'disabled'}>
+            <span class="bt-tech-rocker__svg">${renderTechniquePourSparkline(t.id)}</span>
+            <span class="bt-tech-rocker__title">${escapeHtml(TECH_SHORT_NAMES[t.id] ?? t.name)}</span>
           </button>
         `;
       })
       .join('');
+
+    const activeTech = vm.techniques.find((t) => t.id === vm.activeTechniqueId) ?? vm.techniques[0];
+    techSummaryEl.textContent = activeTech
+      ? `${activeTech.name}: ${activeTech.description}`
+      : '';
 
     if (vm.activeTechniqueId === 'pulse') {
       pulse46PanelEl.classList.remove('kp-hidden');
@@ -427,27 +598,43 @@ export function createMethodGearScreen(
 
   const renderGrinders = (vm: UiViewModel): void => {
     const activeGrinder = vm.grinders.find((g) => g.id === vm.activeGrinderId);
+    const activeRecipe = vm.activeRecipe;
+    const predD50 = activeRecipe?.predictedOpticalD50Um;
+    const effectiveDisplayUm = activeRecipe
+      ? Math.round(typeof predD50 === 'number' && Number.isFinite(predD50) ? predD50 : activeRecipe.grindUm)
+      : 600;
+    const umUnit = typeof predD50 === 'number' && Number.isFinite(predD50) ? 'µm D50' : 'µm';
+
+    rotaryDialEl.innerHTML = renderRotaryGrinderDialSvg(effectiveDisplayUm);
     grinderNameEl.textContent = activeGrinder
-      ? `${activeGrinder.name} (${activeGrinder.brand} · ${activeGrinder.umPerStep} µm/step)`
+      ? `${activeGrinder.name} (${activeGrinder.umPerStep} µm/step)`
       : 'Select your grinder';
-    grinderSettingEl.textContent = vm.activeRecipe
-      ? vm.experienceLevel === 'expert'
-        ? `${vm.activeRecipe.grinderSettingLabel} · ${Math.round(vm.activeRecipe.grindUm)} µm`
-        : vm.activeRecipe.grinderSettingLabel
+
+    const hasUmInSetting = Boolean(
+      activeRecipe && /µm|um\b/i.test(activeRecipe.grinderSettingLabel),
+    );
+    grinderSettingEl.textContent = activeRecipe
+      ? vm.experienceLevel === 'expert' && !hasUmInSetting
+        ? `${activeRecipe.grinderSettingLabel} · ${effectiveDisplayUm} ${umUnit}`
+        : activeRecipe.grinderSettingLabel
       : 'Calibrated';
 
-    // BT-069: Active DiFluid Omni optical calibration badge
     const omni = vm.omniCalibration;
-    const predD50 = vm.activeRecipe?.predictedOpticalD50Um;
     const anchorD50 = omni?.d50Um;
-    if (omni?.dial || typeof anchorD50 === 'number' || typeof predD50 === 'number') {
-      const dialText = omni?.dial ? `Dial ${omni.dial}` : 'Calibrated';
-      const d50Val = typeof anchorD50 === 'number' ? anchorD50 : predD50;
-      const d50Text =
-        typeof d50Val === 'number' && Number.isFinite(d50Val)
-          ? ` (${Math.round(d50Val)} µm D50)`
+    if (typeof predD50 === 'number' && Number.isFinite(predD50)) {
+      const refPart =
+        omni?.dial && typeof anchorD50 === 'number' && Number.isFinite(anchorD50)
+          ? ` (ref Dial ${omni.dial} = ${Math.round(anchorD50)} µm)`
           : '';
-      gearOmniBadgeEl.textContent = `DiFluid Omni · ${dialText}${d50Text}`;
+      gearOmniBadgeEl.textContent = `DiFluid Omni calibrated · ${Math.round(predD50)} µm D50${refPart}`;
+      gearOmniBadgeEl.classList.remove('kp-hidden');
+    } else if (omni?.dial || typeof anchorD50 === 'number') {
+      const dialText = omni?.dial ? `Dial ${omni.dial}` : 'Calibrated';
+      const d50Text =
+        typeof anchorD50 === 'number' && Number.isFinite(anchorD50)
+          ? ` (${Math.round(anchorD50)} µm D50)`
+          : '';
+      gearOmniBadgeEl.textContent = `DiFluid Omni anchor · ${dialText}${d50Text}`;
       gearOmniBadgeEl.classList.remove('kp-hidden');
     } else {
       gearOmniBadgeEl.classList.add('kp-hidden');
@@ -477,17 +664,18 @@ export function createMethodGearScreen(
 
   const renderScienceControls = (vm: UiViewModel): void => {
     const showScience = vm.experienceLevel === 'enthusiast' || vm.experienceLevel === 'expert';
-    sciencePanelEl.classList.toggle('kp-hidden', !showScience);
+    scienceWrapEl.classList.toggle('kp-hidden', !showScience);
     if (!showScience) return;
 
     const isLab = vm.experienceLevel === 'expert';
-    scienceHeadingEl.textContent = isLab ? '4. Lab Physics Calibration' : '4. Craft Brew Calibration';
+    scienceHeadingEl.textContent = isLab ? 'Water, Filter & Lab Physics' : 'Water, Filter & Altitude';
     scienceSubEl.textContent = isLab
-      ? 'Full altitude boiling cap, GH/KH water buffering, filter permeability, ratio, and dose overrides.'
-      : 'Dial in your water profile, filter paper, brewing altitude, and preferred brew ratio.';
+      ? 'Altitude boiling cap, GH/KH water buffering, and filter permeability.'
+      : 'Dial in your water profile, filter paper, and brewing altitude.';
 
+    const altVal = Math.round(vm.altitudeFt ?? 0);
     if (document.activeElement !== altitudeInput) {
-      altitudeInput.value = String(Math.round(vm.altitudeFt ?? 0));
+      altitudeInput.value = String(altVal);
     }
 
     const wpKey: WaterProfileKey =
@@ -504,6 +692,10 @@ export function createMethodGearScreen(
       : '';
     labWaterDetailEl.textContent = `${wp.ghPpm} GH · ${wp.khPpm} KH ppm${boilCap}`;
 
+    const effectiveMedium = vm.activeRecipe?.effectiveFilterMedium;
+    const filterShort = effectiveMedium ? formatFilterMediumLabel(effectiveMedium) : 'Default filter';
+    scienceSummarySpecEl.textContent = `${wp.ghPpm} GH · ${filterShort} · ${altVal.toLocaleString()} ft`;
+
     const showFilterPicker = Boolean(actions.onSelectFilterMedium);
     filterMediumSectionEl.classList.toggle('kp-hidden', !showFilterPicker);
     if (showFilterPicker) {
@@ -516,25 +708,9 @@ export function createMethodGearScreen(
             (btn.dataset.selectFilterMedium ?? '') === selectedFilter ? 'true' : 'false',
           );
         });
-      const effectiveMedium = vm.activeRecipe?.effectiveFilterMedium;
       filterMediumActiveEl.textContent = effectiveMedium
         ? `${selectedFilter ? 'Custom' : 'Default'}: ${formatFilterMediumLabel(effectiveMedium)}`
         : 'Brewer default';
-    }
-
-    if (document.activeElement !== ratioOverrideInput) {
-      ratioOverrideInput.value =
-        typeof vm.manualRatio === 'number' && Number.isFinite(vm.manualRatio)
-          ? String(vm.manualRatio)
-          : '';
-    }
-
-    labExtraRowEl.classList.toggle('kp-hidden', !isLab);
-    if (isLab && document.activeElement !== doseOverrideInput) {
-      doseOverrideInput.value =
-        typeof vm.manualDoseG === 'number' && Number.isFinite(vm.manualDoseG)
-          ? String(vm.manualDoseG)
-          : '';
     }
 
     const hasManual =
@@ -545,12 +721,47 @@ export function createMethodGearScreen(
   const renderPreview = (vm: UiViewModel): void => {
     const r = vm.activeRecipe;
     if (!r) {
+      dockEl.classList.add('kp-hidden');
       previewEl.innerHTML =
-        '<p class="kp-hint">Select a coffee and brewer above to calculate your tailored recipe.</p>';
+        '<p style="color:var(--ink-on-forest-muted);font-size:0.875rem;">Select a coffee and brewer to calculate your tailored recipe.</p>';
       return;
     }
 
+    const activeMethod = vm.brewMethods.find((m) => m.id === r.methodId);
+    const methodLabel = activeMethod?.shortName ?? r.methodId;
+    const tempStr = formatTemp(r.tempF, r.tempC, vm.tempUnit);
+    const waterSummary = r.iceG > 0 ? `${Math.round(r.hotWaterG)}+${Math.round(r.iceG)}g` : `${Math.round(r.waterG)}g`;
+    const dockMeta = `${methodLabel} · ${r.grinderSettingLabel}`;
+    const dockNumbers = `${r.doseG.toFixed(1)}g · ${waterSummary} · ${tempStr}`;
+    const nextDockSig = `${dockMeta}|${dockNumbers}`;
+
+    dockEl.classList.remove('kp-hidden');
+    if (dockMetaEl.textContent !== dockMeta) dockMetaEl.textContent = dockMeta;
+    if (dockNumbersEl.textContent !== dockNumbers) dockNumbersEl.textContent = dockNumbers;
+    if (lastDockSig && lastDockSig !== nextDockSig) {
+      dockNumbersEl.classList.remove('is-pulsing');
+      void dockNumbersEl.offsetWidth;
+      dockNumbersEl.classList.add('is-pulsing');
+      if (dockPulseTimer !== null) clearTimeout(dockPulseTimer);
+      dockPulseTimer = setTimeout(() => {
+        dockPulseTimer = null;
+        dockNumbersEl.classList.remove('is-pulsing');
+      }, 210);
+    }
+    lastDockSig = nextDockSig;
+
     const coaching = buildRecipeCoaching(r);
+    const compass = computeFlavorCompass(r.ratio, r.tempF);
+    const kf = readKettleFill(r);
+    const kettleFillHtml = kf
+      ? `<div class="bt-kettle-fill-strip" data-gear-kettle-fill="1">
+          <span class="bt-kettle-fill-strip__icon">${renderUiIcon('brewer', { size: 20 })}</span>
+          <div class="bt-kettle-fill-strip__body">
+            <span class="bt-kettle-fill-strip__title bt-tnum">Fill Kettle to ${Math.round(kf.recommendedFillG)} g</span>
+            <span class="bt-kettle-fill-strip__detail bt-tnum">${Math.round(kf.pourWaterG)}g pour + ~${Math.round(kf.evapLossG)}g steam evap + ${Math.round(kf.pourBufferG)}g buffer${kf.filterRinseG > 0 ? ` · ${Math.round(kf.withRinseFillG)}g w/ rinse` : ''}</span>
+          </div>
+        </div>`
+      : '';
     const warningsHtml =
       r.warnings.length > 0
         ? `<div class="bt-warning-list" role="note" aria-label="Recipe advisory warnings" data-gear-warnings="1">
@@ -564,12 +775,8 @@ export function createMethodGearScreen(
         : '';
 
     previewEl.innerHTML = `
-      <div class="bt-row bt-row--between">
-        <h3>Tailored Recipe Ready</h3>
-        <span class="kp-ticket ${r.adaptedFromHistory.applied ? 'kp-ticket--matcha' : ''} kp-tnum">${escapeHtml(r.grinderSettingLabel)}</span>
-      </div>
       ${warningsHtml}
-      <div class="bt-stat-strip">
+      <div class="bt-stat-strip" style="grid-template-columns:repeat(2,minmax(0,1fr));">
         <div class="bt-metric-cell">
           <span class="bt-metric-cell__label">Coffee Dose</span>
           <span class="bt-metric-cell__value">${r.doseG.toFixed(1)} g</span>
@@ -587,37 +794,66 @@ export function createMethodGearScreen(
           <span class="bt-metric-cell__value">${formatBrewDuration(r.totalTimeS)}</span>
         </div>
       </div>
+      ${kettleFillHtml}
+      <div class="bt-flavor-compass">
+        <div class="bt-flavor-compass__head">
+          <span>Flavor Compass</span>
+          <span class="kp-ticket">${escapeHtml(compass.label)}</span>
+        </div>
+        <div class="bt-flavor-compass__track" role="img" aria-label="Flavor compass: ${escapeHtml(compass.label)}">
+          <span class="bt-flavor-compass__marker" style="left:${compass.pct}%;"></span>
+        </div>
+        <div class="bt-flavor-compass__poles">
+          <span>Bright &amp; Floral</span>
+          <span>Balanced</span>
+          <span>Rich &amp; Syrupy</span>
+        </div>
+      </div>
       <div class="bt-coaching-note">
-        <img src="./art/beanjamin/mug.png" class="bt-bean-companion" alt="Beanjamin" width="44" height="44" decoding="async" />
+        <img src="./art/beanjamin/mug.png" class="bt-bean-companion bt-bean-companion--sm" alt="Beanjamin" width="52" height="52" decoding="async" />
         <p>${escapeHtml(coaching)}</p>
       </div>
-      <div class="bt-row bt-row--between">
-        <span class="kp-hint kp-tnum">Ratio ${formatRatio(r.ratio)}${vm.experienceLevel === 'expert' ? ` · ${Math.round(r.grindUm)} µm · EY ${r.predictedEyPct.toFixed(1)}% (${escapeHtml(r.eyBasisLabel)}) · TDS ${r.predictedTdsPct.toFixed(2)}%` : ''}</span>
-        <button type="button" class="bt-btn bt-btn--terracotta kp-btn--lg" data-gear-go-brew="1">
-          ${renderUiIcon('play', { size: 18 })}
-          <span>Start Brewing</span>
-        </button>
-      </div>
+      <span class="bt-hardware-deck__foot kp-tnum">Ratio ${formatRatio(r.ratio)}${vm.experienceLevel === 'expert' ? ` · ${Math.round(typeof r.predictedOpticalD50Um === 'number' && Number.isFinite(r.predictedOpticalD50Um) ? r.predictedOpticalD50Um : r.grindUm)} ${typeof r.predictedOpticalD50Um === 'number' && Number.isFinite(r.predictedOpticalD50Um) ? 'µm D50' : 'µm'} · EY ${r.predictedEyPct.toFixed(1)}% · TDS ${r.predictedTdsPct.toFixed(2)}%` : ''}</span>
     `;
   };
 
   const update = (vm: UiViewModel): void => {
     latestVm = vm;
 
-    // BT-047: Method-aware water/yield slider bounds, step, label, and quick presets
     const bounds = getMethodWaterBounds(vm.activeMethodId);
     if (lastWaterMethodId !== vm.activeMethodId) {
       lastWaterMethodId = vm.activeMethodId;
-      waterLabelEl.textContent = bounds.label;
       waterRangeEl.min = String(bounds.minG);
       waterRangeEl.max = String(bounds.maxG);
-      waterRangeEl.step = String(bounds.stepG);
+      waterRangeEl.step = '1';
       waterPresetsEl.innerHTML = bounds.presets
         .map(
           (preset) =>
             `<button type="button" class="kp-ticket kp-ticket--btn kp-tnum" data-water-preset="${preset.grams}">${escapeHtml(preset.label)}</button>`,
         )
         .join('');
+    }
+
+    const isLocked = vm.ratioLocked ?? localRatioLocked;
+    ratioLockBtn.setAttribute('aria-pressed', isLocked ? 'true' : 'false');
+    ratioLockIconEl.innerHTML = isLocked ? LOCK_SVG : UNLOCK_SVG;
+    const ratioDisplay = vm.activeRecipe ? formatRatio(vm.activeRecipe.ratio) : '1:16';
+    ratioLockLabelEl.textContent = isLocked ? `Ratio Locked · ${ratioDisplay}` : 'Independent g';
+    resetGramAutoBtn.classList.toggle(
+      'kp-hidden',
+      vm.manualDoseG == null && vm.manualRatio == null,
+    );
+
+    const activeDoseG = vm.activeRecipe?.doseG ?? vm.manualDoseG ?? 15;
+    if (document.activeElement !== directDoseInput) {
+      directDoseInput.value = activeDoseG.toFixed(1);
+    }
+    directWaterLabelEl.textContent =
+      vm.activeMethodId === 'espresso' ? 'Target Yield' : 'Brew Water';
+    directWaterInput.min = String(bounds.minG);
+    directWaterInput.max = String(bounds.maxG);
+    if (document.activeElement !== directWaterInput) {
+      directWaterInput.value = String(Math.round(vm.targetWaterG));
     }
 
     const clampedWater = Math.max(bounds.minG, Math.min(bounds.maxG, Math.round(vm.targetWaterG)));
@@ -645,10 +881,76 @@ export function createMethodGearScreen(
     if (latestVm) renderGrinders(latestVm);
   };
 
+  const applyDirectDose = (nextDose: number): void => {
+    const clamped = Math.round(Math.max(5, Math.min(120, nextDose)) * 10) / 10;
+    const isLocked = latestVm?.ratioLocked ?? localRatioLocked;
+    actions.onSetDoseOverride?.(clamped);
+    if (isLocked && !actions.onSetRatioLocked && latestVm?.activeRecipe) {
+      const bounds = getMethodWaterBounds(latestVm.activeMethodId);
+      const scaledWater = Math.max(
+        bounds.minG,
+        Math.min(bounds.maxG, Math.round(clamped * latestVm.activeRecipe.ratio)),
+      );
+      actions.onSetTargetWater(scaledWater);
+    }
+  };
+
+  const applyDirectWater = (nextWater: number): void => {
+    const bounds = latestVm ? getMethodWaterBounds(latestVm.activeMethodId) : { minG: 30, maxG: 1500 };
+    const clamped = Math.max(bounds.minG, Math.min(bounds.maxG, Math.round(nextWater)));
+    actions.onSetTargetWater(clamped);
+  };
+
+  const onDirectDoseInput = (): void => {
+    const val = Number(directDoseInput.value);
+    if (Number.isFinite(val) && val >= 5 && val <= 120) {
+      applyDirectDose(val);
+    }
+  };
+
+  const onDirectDoseBlur = (): void => {
+    const raw = directDoseInput.value.trim();
+    const val = raw ? Number(raw) : NaN;
+    if (!Number.isFinite(val) || val < 5 || val > 120) {
+      const fallbackDose = latestVm?.activeRecipe?.doseG ?? latestVm?.manualDoseG ?? 15;
+      directDoseInput.value = fallbackDose.toFixed(1);
+    } else {
+      const snapped = Math.round(val * 10) / 10;
+      directDoseInput.value = snapped.toFixed(1);
+      applyDirectDose(snapped);
+    }
+  };
+
+  const onDirectWaterInput = (): void => {
+    const bounds = latestVm ? getMethodWaterBounds(latestVm.activeMethodId) : { minG: 30, maxG: 1500 };
+    const val = Number(directWaterInput.value);
+    if (Number.isFinite(val) && val >= bounds.minG && val <= bounds.maxG) {
+      applyDirectWater(val);
+    }
+  };
+
+  const onDirectWaterBlur = (): void => {
+    const bounds = latestVm ? getMethodWaterBounds(latestVm.activeMethodId) : { minG: 30, maxG: 1500 };
+    const raw = directWaterInput.value.trim();
+    const val = raw ? Number(raw) : NaN;
+    if (!Number.isFinite(val) || val < bounds.minG || val > bounds.maxG) {
+      const fallbackWater = latestVm?.activeRecipe?.waterG ?? latestVm?.targetWaterG ?? 250;
+      const clamped = Math.max(bounds.minG, Math.min(bounds.maxG, Math.round(fallbackWater)));
+      directWaterInput.value = String(clamped);
+      waterRangeEl.value = String(clamped);
+    } else {
+      const snapped = Math.round(val);
+      directWaterInput.value = String(snapped);
+      waterRangeEl.value = String(snapped);
+      applyDirectWater(snapped);
+    }
+  };
+
   const onWaterInput = (): void => {
     const val = Number(waterRangeEl.value);
     waterRangeEl.setAttribute('aria-valuetext', `${Math.round(val)} grams of water`);
     waterReadoutEl.textContent = `${Math.round(val)} g`;
+    directWaterInput.value = String(Math.round(val));
     actions.onSetTargetWater(val);
   };
 
@@ -656,30 +958,6 @@ export function createMethodGearScreen(
     const val = Number(altitudeInput.value);
     if (Number.isFinite(val) && val >= 0) {
       actions.onSetAltitudeFt?.(Math.min(15000, Math.round(val)));
-    }
-  };
-
-  const onRatioOverrideChange = (): void => {
-    const raw = ratioOverrideInput.value.trim();
-    if (!raw) {
-      actions.onSetRatioOverride?.(null);
-      return;
-    }
-    const val = Number(raw);
-    if (Number.isFinite(val) && val >= 1.5 && val <= 24) {
-      actions.onSetRatioOverride?.(val);
-    }
-  };
-
-  const onDoseOverrideChange = (): void => {
-    const raw = doseOverrideInput.value.trim();
-    if (!raw) {
-      actions.onSetDoseOverride?.(null);
-      return;
-    }
-    const val = Number(raw);
-    if (Number.isFinite(val) && val >= 5 && val <= 120) {
-      actions.onSetDoseOverride?.(val);
     }
   };
 
@@ -710,9 +988,52 @@ export function createMethodGearScreen(
       return;
     }
 
+    if (target.closest('[data-science-drawer-toggle]')) {
+      setScienceDrawerOpen(!scienceDrawerOpen);
+      return;
+    }
+
+    if (target.closest('[data-toggle-ratio-lock]')) {
+      const current = latestVm?.ratioLocked ?? localRatioLocked;
+      const next = !current;
+      localRatioLocked = next;
+      if (actions.onSetRatioLocked) {
+        actions.onSetRatioLocked(next);
+      } else if (latestVm) {
+        update(latestVm);
+      }
+      return;
+    }
+
+    if (target.closest('[data-reset-gram-auto]')) {
+      actions.onSetRatioOverride?.(null);
+      actions.onSetDoseOverride?.(null);
+      return;
+    }
+
+    const doseStepBtn = target.closest<HTMLElement>('[data-step-dose]');
+    if (doseStepBtn && doseStepBtn.dataset.stepDose) {
+      const delta = Number(doseStepBtn.dataset.stepDose);
+      const base = Number(directDoseInput.value) || latestVm?.activeRecipe?.doseG || 15;
+      const next = Math.round(Math.max(5, Math.min(120, base + delta)) * 10) / 10;
+      directDoseInput.value = next.toFixed(1);
+      applyDirectDose(next);
+      return;
+    }
+
+    const waterStepBtn = target.closest<HTMLElement>('[data-step-water]');
+    if (waterStepBtn && waterStepBtn.dataset.stepWater) {
+      const delta = Number(waterStepBtn.dataset.stepWater);
+      const bounds = latestVm ? getMethodWaterBounds(latestVm.activeMethodId) : { minG: 30, maxG: 1500 };
+      const stepDelta = bounds.maxG <= 100 ? Math.sign(delta) * 2 : delta;
+      const base = Number(directWaterInput.value) || latestVm?.targetWaterG || 250;
+      const next = Math.max(bounds.minG, Math.min(bounds.maxG, Math.round(base + stepDelta)));
+      directWaterInput.value = String(next);
+      applyDirectWater(next);
+      return;
+    }
+
     if (target.closest('[data-reset-overrides]')) {
-      ratioOverrideInput.value = '';
-      doseOverrideInput.value = '';
       actions.onSetRatioOverride?.(null);
       actions.onSetDoseOverride?.(null);
       actions.onSelectFilterMedium?.(null);
@@ -729,6 +1050,12 @@ export function createMethodGearScreen(
     if (filterBtn && filterBtn.dataset.selectFilterMedium !== undefined) {
       const val = filterBtn.dataset.selectFilterMedium;
       actions.onSelectFilterMedium?.(val ? (val as FilterMedium) : null);
+      return;
+    }
+
+    if (target.closest('[data-toggle-all-methods]')) {
+      showAllMethods = !showAllMethods;
+      if (latestVm) renderMethods(latestVm);
       return;
     }
 
@@ -783,31 +1110,52 @@ export function createMethodGearScreen(
     if (presetBtn && presetBtn.dataset.waterPreset) {
       const val = Number(presetBtn.dataset.waterPreset);
       waterRangeEl.value = String(val);
+      directWaterInput.value = String(val);
       waterReadoutEl.textContent = `${val} g`;
       actions.onSetTargetWater(val);
     }
   };
 
+  const onKeyDown = (ev: KeyboardEvent): void => {
+    if (ev.key === 'Escape' && grinderSheetOpen) {
+      setGrinderSheetOpen(false);
+      grinderToggleBtn.focus();
+    }
+  };
+
   grinderSearchInput.addEventListener('input', onGrinderSearch);
+  directDoseInput.addEventListener('input', onDirectDoseInput);
+  directDoseInput.addEventListener('blur', onDirectDoseBlur);
+  directDoseInput.addEventListener('change', onDirectDoseBlur);
+  directWaterInput.addEventListener('input', onDirectWaterInput);
+  directWaterInput.addEventListener('blur', onDirectWaterBlur);
+  directWaterInput.addEventListener('change', onDirectWaterBlur);
   waterRangeEl.addEventListener('input', onWaterInput);
+  altitudeInput.addEventListener('input', onAltitudeChange);
   altitudeInput.addEventListener('change', onAltitudeChange);
-  ratioOverrideInput.addEventListener('change', onRatioOverrideChange);
-  doseOverrideInput.addEventListener('change', onDoseOverrideChange);
   root.addEventListener('input', onInput);
   root.addEventListener('click', onClick);
+  root.addEventListener('keydown', onKeyDown);
 
   return {
     element: root,
     update,
     dispose(): void {
+      if (dockPulseTimer !== null) clearTimeout(dockPulseTimer);
+      coffeePicker.dispose();
       grinderSearchInput.removeEventListener('input', onGrinderSearch);
+      directDoseInput.removeEventListener('input', onDirectDoseInput);
+      directDoseInput.removeEventListener('blur', onDirectDoseBlur);
+      directDoseInput.removeEventListener('change', onDirectDoseBlur);
+      directWaterInput.removeEventListener('input', onDirectWaterInput);
+      directWaterInput.removeEventListener('blur', onDirectWaterBlur);
+      directWaterInput.removeEventListener('change', onDirectWaterBlur);
       waterRangeEl.removeEventListener('input', onWaterInput);
+      altitudeInput.removeEventListener('input', onAltitudeChange);
       altitudeInput.removeEventListener('change', onAltitudeChange);
-      ratioOverrideInput.removeEventListener('change', onRatioOverrideChange);
-      doseOverrideInput.removeEventListener('change', onDoseOverrideChange);
       root.removeEventListener('input', onInput);
       root.removeEventListener('click', onClick);
-      coffeePicker.dispose();
+      root.removeEventListener('keydown', onKeyDown);
     },
   };
 }

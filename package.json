@@ -1,6 +1,6 @@
 {
   "name": "beantelligence",
-  "version": "2.0.0-alpha.1",
+  "version": "1.1.0",
   "private": true,
   "type": "module",
   "scripts": {
@@ -11,6 +11,7 @@
     "lint": "oxlint",
     "test": "vitest run",
     "test:watch": "vitest",
+    "verify:git": "node scripts/verify/git-hygiene-audit.mjs",
     "verify:dead-exports": "node --disable-warning=ExperimentalWarning scripts/verify/dead-export-audit.mjs",
     "verify:anti-slop": "node scripts/verify/anti-slop-audit.mjs",
     "verify:flagship": "node scripts/verify/phase2-flagship-audit.mjs",

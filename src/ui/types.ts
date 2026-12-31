@@ -75,6 +75,14 @@ export interface ShopDrinkInput {
   readonly howOrdered?: string;
   readonly strength?: string;
   readonly sweetness?: string;
+  readonly caffeine?: string;
+  readonly iceLevel?: string;
+  readonly serveTemp?: string;
+  readonly foam?: string;
+  readonly sugarFree?: boolean;
+  readonly sweetnessLevel?: string;
+  readonly sweetener?: string;
+  readonly rating?: number;
 }
 
 export interface UiTimerState {
@@ -120,6 +128,17 @@ export interface UiCuppingSubmission {
   goToDialInAfter?: boolean;
 }
 
+export interface KettleFillInfo {
+  readonly applicable: boolean;
+  readonly pourWaterG: number;
+  readonly evapLossG: number;
+  readonly pourBufferG: number;
+  readonly filterRinseG: number;
+  readonly recommendedFillG: number;
+  readonly withRinseFillG: number;
+  readonly summary?: string;
+}
+
 export interface UiViewModel {
   route: UiRoute;
   experienceLevel: ExperienceLevel;
@@ -153,6 +172,7 @@ export interface UiViewModel {
   waterProfileKey?: WaterProfileKey;
   manualRatio?: number | null;
   manualDoseG?: number | null;
+  ratioLocked?: boolean;
   pulse46: Pulse46Options;
   iceSharePct: number;
 
@@ -197,6 +217,7 @@ export interface UiActions {
   onSetWaterProfile?(profileKey: WaterProfileKey): void;
   onSetRatioOverride?(ratio: number | null): void;
   onSetDoseOverride?(doseG: number | null): void;
+  onSetRatioLocked?(locked: boolean): void;
   onSetPulse46(options: Pulse46Options): void;
   onSetIceShare(icePct: number): void;
 

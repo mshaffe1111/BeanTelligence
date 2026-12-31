@@ -5,7 +5,6 @@
  */
 
 import type {
-  BrewMethodCategory,
   CoffeeBag,
   EvidenceTier,
   ProcessMethod,
@@ -201,11 +200,11 @@ export function formatRoastLabel(level: RoastLevel): string {
     case 'light':
       return 'Light';
     case 'medium_light':
-      return 'Med-light';
+      return 'Med-Light';
     case 'medium':
       return 'Medium';
     case 'medium_dark':
-      return 'Med-dark';
+      return 'Med-Dark';
     case 'dark':
       return 'Dark';
     default:
@@ -233,21 +232,6 @@ export function formatProcessLabel(process: ProcessMethod): string {
       return 'Thermal shock';
     default:
       return '';
-  }
-}
-
-export function formatCategoryLabel(cat: BrewMethodCategory): string {
-  switch (cat) {
-    case 'percolation':
-      return 'Pour-over';
-    case 'hybrid':
-      return 'Hybrid';
-    case 'immersion':
-      return 'Immersion';
-    case 'pressure':
-      return 'Pressure';
-    case 'cold':
-      return 'Cold';
   }
 }
 

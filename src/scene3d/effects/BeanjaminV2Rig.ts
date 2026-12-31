@@ -38,6 +38,8 @@ export interface BeanjaminV2UpdateParams {
   readonly anchorY: number;
   readonly anchorZ: number;
   readonly baseRotY: number;
+  /** Smoothly hides figurine during tight macro Scale / Solo Pour close-ups so he is never half-sliced at edge (`S7-M4-3D-POLISH`). */
+  readonly hideForMacro?: boolean;
 }
 
 const FRONT_DOOR_HEIGHT = 1.04;
@@ -191,13 +193,22 @@ export class BeanjaminV2Rig {
       return;
     }
 
-    this.root.visible = true;
     this._lastIsBrewMode = p.isBrewMode;
 
-    // Smoothly ease figurine in when newly loaded (zero abrupt pop!)
-    this._appear01 = p.reducedMotion
-      ? 1
-      : Math.min(1, this._appear01 + p.dtSec * 3.8);
+    // Smoothly ease figurine in/out (zero abrupt pop, zero half-sliced left edge during tight macro close-ups!)
+    const targetAppear = p.hideForMacro ? 0 : 1;
+    if (p.reducedMotion) {
+      this._appear01 = targetAppear;
+    } else if (targetAppear > this._appear01) {
+      this._appear01 = Math.min(1, this._appear01 + p.dtSec * 4.8);
+    } else if (targetAppear < this._appear01) {
+      this._appear01 = Math.max(0, this._appear01 - p.dtSec * 6.5);
+    }
+    if (this._appear01 <= 0.015) {
+      this.root.visible = false;
+      return;
+    }
+    this.root.visible = true;
     const appearEase = 1 - Math.pow(1 - this._appear01, 3);
 
     // Position cleanly at Front Door or active brewer's collision-free left barista spot

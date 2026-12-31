@@ -294,10 +294,12 @@ function parseV6JsonObject(
  */
 export function importMultiPartBackup(rawText: string): SavedWorkspaceSnapshot {
   const clean = rawText.replace(/^\uFEFF/, '');
+  const exportedAtMatch = clean.match(/^#\s*Exported:\s*([^\r\n]+)/im);
+  const exportedAt = exportedAtMatch?.[1]?.trim() || undefined;
   const sections = new Map<string, string>();
 
   const markerRe =
-    /^(?:===\s*)?(#PART(?::|\s+)([A-Za-z0-9_.:-]+)(?:[^\r\n]*)?|#END(?:[^\r\n]*))(?:\r?\n|$)/gim;
+    /^(?:===\s*)?(#PART(?::|\s+)([A-Za-z0-9_.:-]+)(?:[^\r\n]*)?|#END(?:[^\r\n]*))(?:\r\n|\r|\n|$)/gim;
 
   let currentName: string | null = null;
   let contentStart = 0;
@@ -310,7 +312,7 @@ export function importMultiPartBackup(rawText: string): SavedWorkspaceSnapshot {
       let body = clean.slice(contentStart, match.index);
       // Strip single trailing line break immediately preceding #END / next #PART marker
       if (body.endsWith('\r\n')) body = body.slice(0, -2);
-      else if (body.endsWith('\n')) body = body.slice(0, -1);
+      else if (body.endsWith('\n') || body.endsWith('\r')) body = body.slice(0, -1);
       sections.set(currentName, body);
       currentName = null;
     }
@@ -377,6 +379,7 @@ export function importMultiPartBackup(rawText: string): SavedWorkspaceSnapshot {
   }
 
   return assembleSnapshot({
+    exportedAt,
     sourceFormat: 'multipart_txt',
     tastings: parsedHistory.tastings,
     priceBags: parsedPrices.priceBags,
@@ -408,25 +411,29 @@ export function importNb1BackupCode(code: string): SavedWorkspaceSnapshot {
 /**
  * Universal auto-detecting save file importer.
  * Accepts v6 JSON, standalone History/Prices/Shops CSV, `#PART` text backups, or `NB1:` codes.
+ * Resilient to BOMs, `\r\n` / `\n` / classic `\r` line endings, Excel empty footer rows,
+ * unclosed CSV quotes, and malformed partial rows; throws clean descriptive Errors on
+ * corrupted top-level JSON or invalid `NB1:` Base64 so callers never silently overwrite user saves.
  */
 export function importSaveData(rawText: string): SavedWorkspaceSnapshot {
-  const format = detectSaveFormat(rawText);
+  const safeRaw = typeof rawText === 'string' ? rawText : '';
+  const format = detectSaveFormat(safeRaw);
 
   if (format === 'nb1_code') {
-    return importNb1BackupCode(rawText);
+    return importNb1BackupCode(safeRaw);
   }
   if (format === 'multipart_txt') {
-    return importMultiPartBackup(rawText);
+    return importMultiPartBackup(safeRaw);
   }
   if (format === 'v6_json') {
-    const parsed = JSON.parse(rawText.replace(/^\uFEFF/, '')) as Record<
-      string,
-      unknown
-    >;
-    return parseV6JsonObject(parsed, 'v6_json');
+    const parsed = JSON.parse(safeRaw.replace(/^\uFEFF/, ''));
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      throw new Error('Invalid save JSON: root value must be an object');
+    }
+    return parseV6JsonObject(parsed as Record<string, unknown>, 'v6_json');
   }
   if (format === 'prices_csv') {
-    const parsedPrices = parsePricesCsv(rawText);
+    const parsedPrices = parsePricesCsv(safeRaw);
     return assembleSnapshot({
       sourceFormat: 'prices_csv',
       tastings: [],
@@ -434,14 +441,17 @@ export function importSaveData(rawText: string): SavedWorkspaceSnapshot {
       shopDrinks: [],
       prefs: createDefaultPreferences(),
       historyHeaders: [...HISTORY_CANONICAL_COLUMNS],
-      pricesHeaders: parsedPrices.headers,
+      pricesHeaders:
+        parsedPrices.headers.length > 0
+          ? parsedPrices.headers
+          : [...PRICES_CANONICAL_COLUMNS],
       shopsHeaders: [...SHOPS_CANONICAL_COLUMNS],
-      preservedKeys: { [STORAGE_KEYS.prices]: rawText },
+      preservedKeys: { [STORAGE_KEYS.prices]: safeRaw },
       preservedExtraKeys: {},
     });
   }
   if (format === 'shops_csv') {
-    const parsedShops = parseShopsCsv(rawText);
+    const parsedShops = parseShopsCsv(safeRaw);
     return assembleSnapshot({
       sourceFormat: 'shops_csv',
       tastings: [],
@@ -450,24 +460,30 @@ export function importSaveData(rawText: string): SavedWorkspaceSnapshot {
       prefs: createDefaultPreferences(),
       historyHeaders: [...HISTORY_CANONICAL_COLUMNS],
       pricesHeaders: [...PRICES_CANONICAL_COLUMNS],
-      shopsHeaders: parsedShops.headers,
-      preservedKeys: { [STORAGE_KEYS.shops]: rawText },
+      shopsHeaders:
+        parsedShops.headers.length > 0
+          ? parsedShops.headers
+          : [...SHOPS_CANONICAL_COLUMNS],
+      preservedKeys: { [STORAGE_KEYS.shops]: safeRaw },
       preservedExtraKeys: {},
     });
   }
 
   // Default: standalone History CSV (111 Build-145 cols, 129 v6 cols, or 129+ cols)
-  const parsedHistory = parseHistoryCsv(rawText);
+  const parsedHistory = parseHistoryCsv(safeRaw);
   return assembleSnapshot({
     sourceFormat: 'history_csv',
     tastings: parsedHistory.tastings,
     priceBags: [],
     shopDrinks: [],
     prefs: createDefaultPreferences(),
-    historyHeaders: parsedHistory.headers,
+    historyHeaders:
+      parsedHistory.headers.length > 0
+        ? parsedHistory.headers
+        : [...HISTORY_CANONICAL_COLUMNS],
     pricesHeaders: [...PRICES_CANONICAL_COLUMNS],
     shopsHeaders: [...SHOPS_CANONICAL_COLUMNS],
-    preservedKeys: { [STORAGE_KEYS.history]: rawText },
+    preservedKeys: safeRaw ? { [STORAGE_KEYS.history]: safeRaw } : {},
     preservedExtraKeys: {},
   });
 }

@@ -1,16 +1,16 @@
 /**
- * BeanTelligence — Screen 1: Calm 2-Door Zero-Scroll Front Door (`home`)
- *  - Zero coffee-list wall, zero creepy bean mascot, zero box clutter.
- *  - Seamless #F9F7F3 (oklch(0.978 0.007 78)) live 3D studio stage (`getHomeStageMount()`).
- *  - Clear Primary/Secondary visual hierarchy:
- *      1. Make Coffee      (Terracotta Hero CTA #C24D2C -> #/gear)
- *      2. At a Coffee Shop (Elevated White Card #FFFFFF + quiet Sage icon -> #/shop)
- *  - Hovering/focusing either door subtly cues the 3D scene (`onBarIntentFocus`).
- *  - One quiet footer line linking to Cup a recent brew + collection counts (or backup restore).
+ * BeanTelligence — Screen 1: Two Physical Roastery Objects on the Bar (`home`)
+ *  - Seamless #F6F3EC live 3D studio stage (`getHomeStageMount()`).
+ *  - Object 1: Barista Brew Clipboard (`Make Coffee` — Persimmon-Terracotta 3D lip)
+ *    showing live loaded bag + ready spec (`<Coffee> · <Method> · <Temp>`).
+ *  - Object 2: Stamped Café Tasting Passport (`At a Coffee Shop` — Midnight Slate-Teal 3D lip)
+ *    with a `-2deg` rotated Marigold rubber ink stamp showing live café stamp count.
+ *  - Zero coffee-list wall, zero export clutter, zero vertical scroll.
  */
 
 import { renderUiIcon } from '../icons/customIcons.ts';
 import type { ScreenController, UiActions, UiViewModel } from '../types.ts';
+import { formatTemp } from '../utils/formatters.ts';
 
 export interface HomeShelfController extends ScreenController {
   getHomeStageMount(): HTMLElement;
@@ -18,9 +18,9 @@ export interface HomeShelfController extends ScreenController {
 
 function buildTimeSubline(): string {
   const hour = new Date().getHours();
-  if (hour < 12) return 'Good morning — choose where your cup starts.';
-  if (hour < 17) return 'Good afternoon — choose where your cup starts.';
-  return 'Good evening — choose where your cup starts.';
+  if (hour < 12) return 'Good morning. Pick up your kettle or stamp your café passport.';
+  if (hour < 17) return 'Good afternoon. Pick up your kettle or stamp your café passport.';
+  return 'Good evening. Pick up your kettle or stamp your café passport.';
 }
 
 export function createHomeShelfScreen(
@@ -32,7 +32,7 @@ export function createHomeShelfScreen(
   root.dataset.screen = 'home';
   root.setAttribute('aria-label', 'BeanTelligence Front Door');
 
-  // ---- 1. Seamless Live 3D Craft Studio Stage (0px Seam into #F4F8F8) ----
+  // ---- 1. Seamless Live 3D Craft Studio Stage (0px Seam into #F6F3EC) ----
   const stageWrap = document.createElement('div');
   stageWrap.className = 'bt-home-stage';
 
@@ -43,7 +43,7 @@ export function createHomeShelfScreen(
 
   stageWrap.appendChild(stageCanvasHost);
 
-  // ---- 2. Calm Question + 2 Unmistakable Doors ----
+  // ---- 2. Calm Question + Two Tactile Roastery Bar Objects ----
   const choicesCol = document.createElement('div');
   choicesCol.className = 'bt-home-choices';
   choicesCol.innerHTML = `
@@ -54,21 +54,23 @@ export function createHomeShelfScreen(
 
     <div class="bt-intent-stack" role="navigation" aria-label="Choose your coffee experience">
       <button type="button" class="bt-intent-btn bt-intent-btn--brew" data-home-go="gear" data-intent-focus="make">
-        <span class="bt-intent-btn__badge">${renderUiIcon('brewer', { size: 24 })}</span>
+        <span class="bt-intent-btn__glyph">${renderUiIcon('brewer', { size: 28 })}</span>
         <span class="bt-intent-btn__copy">
           <span class="bt-intent-btn__title">Make Coffee</span>
-          <span class="bt-intent-btn__sub">Pick from your saved beans or add a new bag</span>
+          <span class="bt-intent-btn__sub bt-tnum" data-home-brew-spec="1">Load your first specialty bag</span>
         </span>
-        ${renderUiIcon('chevronRight', { size: 20 })}
+        <span class="bt-intent-btn__arrow" aria-hidden="true">${renderUiIcon('chevronRight', { size: 22 })}</span>
       </button>
 
       <button type="button" class="bt-intent-btn bt-intent-btn--shop" data-home-go="shop" data-intent-focus="shop">
-        <span class="bt-intent-btn__badge">${renderUiIcon('cafeShop', { size: 24 })}</span>
+        <span class="bt-intent-btn__glyph">${renderUiIcon('cafeShop', { size: 28 })}</span>
         <span class="bt-intent-btn__copy">
           <span class="bt-intent-btn__title">At a Coffee Shop</span>
-          <span class="bt-intent-btn__sub">Log a café drink or browse places you loved</span>
+          <span class="bt-intent-btn__sub">Log a café drink or flip your tasting passport</span>
         </span>
-        ${renderUiIcon('chevronRight', { size: 20 })}
+        <span class="bt-intent-btn__tail">
+          <span class="bt-passport-stamp bt-tnum" data-home-shop-stamp="1">STAMP #1</span>
+        </span>
       </button>
     </div>
 
@@ -78,20 +80,55 @@ export function createHomeShelfScreen(
   root.append(stageWrap, choicesCol);
 
   const sublineEl = choicesCol.querySelector('[data-home-subline]') as HTMLElement;
+  const brewSpecEl = choicesCol.querySelector('[data-home-brew-spec]') as HTMLElement;
+  const shopStampEl = choicesCol.querySelector('[data-home-shop-stamp]') as HTMLElement;
   const footEl = choicesCol.querySelector('[data-home-foot]') as HTMLElement;
 
   let lastFootKey = '';
+  let lastSpecText = '';
+  let lastStampText = '';
 
   const update = (vm: UiViewModel): void => {
-    const rawSub = vm.homeGreetingLine?.trim() ?? '';
+    const rawSub = (vm.homeGreetingLine?.trim() ?? '').replace(/\s*\u2014\s*/g, ' · ');
     const safeSub =
       rawSub.length > 0 && !/beanjamin/i.test(rawSub) ? rawSub : buildTimeSubline();
     if (sublineEl.textContent !== safeSub) {
       sublineEl.textContent = safeSub;
     }
 
-    const coffeeCount = vm.coffees.length;
+    const activeBag =
+      vm.coffees.find((c) => c.id === vm.activeCoffeeId || c.coffeeId === vm.activeCoffeeId) ??
+      vm.coffees[0] ??
+      null;
+    const activeMethod = vm.brewMethods.find((m) => m.id === vm.activeMethodId);
+    const recipe = vm.activeRecipe;
+    const nextSpec = activeBag
+      ? [
+          activeBag.name,
+          activeMethod?.shortName ?? vm.activeMethodId,
+          recipe ? formatTemp(recipe.tempF, recipe.tempC, vm.tempUnit) : '',
+        ]
+          .filter(Boolean)
+          .join(' · ')
+      : 'Load your first specialty bag';
+    if (nextSpec !== lastSpecText) {
+      lastSpecText = nextSpec;
+      brewSpecEl.textContent = nextSpec;
+    }
+
     const cafeCount = vm.counts.cafeCount ?? 0;
+    const nextStamp =
+      cafeCount <= 0
+        ? 'STAMP #1'
+        : cafeCount === 1
+          ? '1 STAMP'
+          : `${cafeCount} STAMPS`;
+    if (nextStamp !== lastStampText) {
+      lastStampText = nextStamp;
+      shopStampEl.textContent = nextStamp;
+    }
+
+    const coffeeCount = vm.coffees.length;
     const footKey = `${coffeeCount}|${cafeCount}`;
     if (footKey !== lastFootKey) {
       lastFootKey = footKey;
@@ -99,18 +136,20 @@ export function createHomeShelfScreen(
         footEl.innerHTML =
           '<button type="button" class="bt-quiet-link" data-home-restore="1">Have a BeanTelligence save file? Restore backup</button>';
       } else {
-        const parts: string[] = [];
+        const links: string[] = [
+          '<button type="button" class="bt-quiet-link" data-home-go="cupping">Cup a recent brew</button>',
+        ];
         if (coffeeCount > 0) {
-          parts.push(`${coffeeCount} ${coffeeCount === 1 ? 'coffee' : 'coffees'}`);
+          links.push(
+            `<button type="button" class="bt-quiet-link bt-tnum" data-home-go="gear">${coffeeCount} ${coffeeCount === 1 ? 'coffee' : 'coffees'}</button>`,
+          );
         }
         if (cafeCount > 0) {
-          parts.push(`${cafeCount} ${cafeCount === 1 ? 'café drink' : 'café drinks'}`);
+          links.push(
+            `<button type="button" class="bt-quiet-link bt-tnum" data-home-go="shop">${cafeCount} ${cafeCount === 1 ? 'café drink' : 'café drinks'}</button>`,
+          );
         }
-        footEl.innerHTML = `
-          <button type="button" class="bt-quiet-link" data-home-go="cupping">Cup a recent brew</button>
-          <span aria-hidden="true">&middot;</span>
-          <span class="bt-tnum">${parts.join(' · ')}</span>
-        `;
+        footEl.innerHTML = links.join('<span aria-hidden="true">&middot;</span>');
       }
     }
   };

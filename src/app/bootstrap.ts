@@ -13,7 +13,7 @@ import { createBleHardwareSeam } from "./hardware/bleAdapter.ts";
 import type { AppHardwarePort } from "./hardware/bleAdapter.ts";
 import { createLocalPersistence, isQaSandboxSearch } from "./persistence.ts";
 import type { PersistenceAdapter } from "./persistence.ts";
-import { APP_ROUTES, createAppRouter } from "./router.ts";
+import { APP_ROUTES, createAppRouter, runGracefulViewTransition } from "./router.ts";
 import type { AppRouter } from "./router.ts";
 import { createStage3DBridge, preloadStudioAssets } from "./stageBridge.ts";
 import type { Stage3DBridge } from "./stageBridge.ts";
@@ -69,6 +69,190 @@ function scrollToTopSafe(): void {
   } catch {
     win.scrollTo(0, 0);
   }
+}
+
+function isTextEntryElement(el: Element | null): el is HTMLElement {
+  if (!el || !(el instanceof HTMLElement)) return false;
+  if (el.isContentEditable) return true;
+  if (el.tagName === "TEXTAREA") return true;
+  if (el.tagName === "INPUT") {
+    const type = (el.getAttribute("type") ?? "text").toLowerCase();
+    return (
+      type !== "range" &&
+      type !== "button" &&
+      type !== "submit" &&
+      type !== "reset" &&
+      type !== "checkbox" &&
+      type !== "radio" &&
+      type !== "file" &&
+      type !== "hidden"
+    );
+  }
+  return false;
+}
+
+/**
+ * BT-087: Single canonical owner for real-phone OS virtual keyboard handling.
+ * Supports BOTH:
+ *  - iOS Safari overlay mode (`resizes-visual`): `window.innerHeight` stays fixed while
+ *    `visualViewport.height` shrinks → publishes `--kb-inset: <overlayPx>px` + `bt-kb-open`.
+ *  - Android Chrome `interactive-widget=resizes-content`: BOTH `window.innerHeight` and
+ *    `visualViewport.height` shrink together (`layoutShrink = baselineHeight - layoutH > 100`)
+ *    → toggles `bt-kb-open` while keeping `--kb-inset: 0px` (zero redundant blank void!).
+ * Also handles immediate mobile `focusin`, `80ms` debounced `focusout` (no bottom-nav flash
+ * when hopping between inputs), orientation flips, and smooth `140ms` scroll-into-view.
+ */
+function attachMobileKeyboardViewportGuard(
+  appHostEl: HTMLElement,
+  reducedMotion: boolean,
+): () => void {
+  const win = globalThis.window;
+  const doc = globalThis.document;
+  if (!win || !doc) return () => undefined;
+
+  const rootEl = doc.documentElement;
+  let scrollTimer: ReturnType<typeof setTimeout> | null = null;
+  let focusOutTimer: ReturnType<typeof setTimeout> | null = null;
+  let baselineWidth = win.innerWidth || 0;
+  let baselineHeight = win.innerHeight || 0;
+  let keyboardWasMeasuredOpen = false;
+  let keyboardDismissedWhileFocused = false;
+
+  const clearScrollTimer = (): void => {
+    if (scrollTimer !== null) {
+      clearTimeout(scrollTimer);
+      scrollTimer = null;
+    }
+  };
+
+  const clearFocusOutTimer = (): void => {
+    if (focusOutTimer !== null) {
+      clearTimeout(focusOutTimer);
+      focusOutTimer = null;
+    }
+  };
+
+  const scheduleScrollIntoViewIfObscured = (target: HTMLElement): void => {
+    const vv = win.visualViewport;
+    const viewportTop = vv?.offsetTop ?? 0;
+    const viewportHeight = vv?.height ?? win.innerHeight;
+    if (viewportHeight <= 0) return;
+
+    const fieldEl = target.closest<HTMLElement>(".kp-field") ?? target;
+    const rect = target.getBoundingClientRect();
+    const visibleBottom = viewportTop + viewportHeight - 16;
+    if (rect.bottom > visibleBottom || rect.top < viewportTop + 56) {
+      clearScrollTimer();
+      scrollTimer = setTimeout(() => {
+        scrollTimer = null;
+        if (doc.activeElement !== target) return;
+        const scrollTarget = typeof target.scrollIntoView === "function" ? target : fieldEl;
+        if (typeof scrollTarget.scrollIntoView === "function") {
+          scrollTarget.scrollIntoView({
+            block: "center",
+            behavior: reducedMotion ? "auto" : "smooth",
+          });
+        }
+      }, 140);
+    }
+  };
+
+  const syncKeyboardState = (): void => {
+    const vv = win.visualViewport;
+    const layoutW = win.innerWidth || baselineWidth;
+    const layoutH = win.innerHeight || baselineHeight;
+
+    // Reset baseline cleanly on orientation flip or desktop window width change
+    if (Math.abs(layoutW - baselineWidth) > 80) {
+      baselineWidth = layoutW;
+      baselineHeight = layoutH;
+      keyboardWasMeasuredOpen = false;
+      keyboardDismissedWhileFocused = false;
+    } else if (layoutH > baselineHeight) {
+      baselineHeight = layoutH;
+    }
+
+    const vvOverlayInset = vv
+      ? Math.max(0, Math.round(layoutH - vv.height - vv.offsetTop))
+      : 0;
+    const layoutShrink = Math.max(0, Math.round(baselineHeight - layoutH));
+    const keyboardHeight = Math.max(vvOverlayInset, layoutShrink);
+    const textFocused = isTextEntryElement(doc.activeElement);
+    const isMobileViewport = layoutW > 0 && layoutW <= 768;
+
+    let kbOpen = false;
+    if (textFocused) {
+      if (keyboardHeight > 100) {
+        keyboardWasMeasuredOpen = true;
+        keyboardDismissedWhileFocused = false;
+        kbOpen = true;
+      } else if (keyboardWasMeasuredOpen || keyboardDismissedWhileFocused) {
+        // Keyboard dismissed via Done / Android Back while input still holds focus
+        keyboardWasMeasuredOpen = false;
+        keyboardDismissedWhileFocused = true;
+        kbOpen = false;
+      } else if (isMobileViewport) {
+        // Immediate hide before OS keyboard animation completes on narrow mobile
+        kbOpen = true;
+      }
+    } else {
+      keyboardWasMeasuredOpen = false;
+      keyboardDismissedWhileFocused = false;
+      kbOpen = false;
+    }
+
+    const cssInsetPx = kbOpen && vvOverlayInset > 100 ? vvOverlayInset : 0;
+    rootEl.classList.toggle("bt-kb-open", kbOpen);
+    appHostEl.querySelector<HTMLElement>(".bt-app")?.classList.toggle("bt-kb-open", kbOpen);
+    rootEl.style.setProperty("--kb-inset", `${cssInsetPx}px`);
+
+    if (kbOpen && doc.activeElement instanceof HTMLElement) {
+      scheduleScrollIntoViewIfObscured(doc.activeElement);
+    }
+  };
+
+  const onViewportEvent = (): void => {
+    syncKeyboardState();
+  };
+
+  const onFocusIn = (): void => {
+    clearFocusOutTimer();
+    if (isTextEntryElement(doc.activeElement)) {
+      keyboardWasMeasuredOpen = false;
+      keyboardDismissedWhileFocused = false;
+      syncKeyboardState();
+    }
+  };
+
+  const onFocusOut = (): void => {
+    clearFocusOutTimer();
+    // 80ms debounce prevents bottom-nav flash when hopping between adjacent form inputs
+    focusOutTimer = setTimeout(() => {
+      focusOutTimer = null;
+      syncKeyboardState();
+    }, 80);
+  };
+
+  const vv = win.visualViewport;
+  vv?.addEventListener("resize", onViewportEvent);
+  vv?.addEventListener("scroll", onViewportEvent);
+  win.addEventListener("resize", onViewportEvent);
+  doc.addEventListener("focusin", onFocusIn);
+  doc.addEventListener("focusout", onFocusOut);
+  syncKeyboardState();
+
+  return () => {
+    clearScrollTimer();
+    clearFocusOutTimer();
+    vv?.removeEventListener("resize", onViewportEvent);
+    vv?.removeEventListener("scroll", onViewportEvent);
+    win.removeEventListener("resize", onViewportEvent);
+    doc.removeEventListener("focusin", onFocusIn);
+    doc.removeEventListener("focusout", onFocusOut);
+    rootEl.classList.remove("bt-kb-open");
+    appHostEl.querySelector<HTMLElement>(".bt-app")?.classList.remove("bt-kb-open");
+    rootEl.style.removeProperty("--kb-inset");
+  };
 }
 
 export function bootstrapApp(rootEl: HTMLElement): AppRuntime {
@@ -190,17 +374,39 @@ export function bootstrapApp(rootEl: HTMLElement): AppRuntime {
   // Attach shared 3D craft studio into the active route's mount
   syncSharedStageToRoute(store.getState().route);
 
+  // BT-087: Track real-phone virtual keyboard via visualViewport so inputs are never hidden
+  const detachKeyboardGuard = attachMobileKeyboardViewportGuard(rootEl, reducedMotion);
+
   const unsubStore = store.subscribe((next, prev) => {
     if (disposed) return;
-    uiShell?.update(buildUiViewModel(next, workspace.getShopHomePlace()));
     if (next.route !== prev.route) {
-      syncSharedStageToRoute(next.route);
+      const targetRoute = next.route;
+      runGracefulViewTransition(
+        () => {
+          if (disposed) return;
+          scrollToTopSafe();
+          const latest = store.getState();
+          uiShell?.update(buildUiViewModel(latest, workspace.getShopHomePlace()));
+          syncSharedStageToRoute(latest.route);
+        },
+        {
+          reducedMotion,
+          onFinished: () => {
+            if (disposed) return;
+            const currentRoute = store.getState().route;
+            if (currentRoute === targetRoute && (currentRoute === "home" || currentRoute === "brew")) {
+              stage3d.resizeToHost();
+            }
+          },
+        },
+      );
+      return;
     }
+    uiShell?.update(buildUiViewModel(next, workspace.getShopHomePlace()));
   });
 
   const unsubRoute = router.subscribe((route) => {
     if (!isValidUiRoute(route)) return;
-    scrollToTopSafe();
     // BT-029: Clear any lingering toast immediately on route navigation
     actionsBundle.clearToast();
     store.setState({ route });
@@ -249,7 +455,7 @@ export function bootstrapApp(rootEl: HTMLElement): AppRuntime {
 
   if (globalThis.window) {
     globalThis.window.__BEANTELLIGENCE_READY__ = {
-      version: "2.0.0-alpha.3",
+      version: "1.1.0",
       buildId: getCurrentBuildId(),
       mountedAt: new Date().toISOString(),
       qaSandbox: persistence.isSandboxed(),
@@ -282,6 +488,7 @@ export function bootstrapApp(rootEl: HTMLElement): AppRuntime {
       unsubHardware();
       unsubTimer();
       unsubWorkspace();
+      detachKeyboardGuard();
       actionsBundle.dispose();
       uiShell?.dispose();
       uiShell = null;

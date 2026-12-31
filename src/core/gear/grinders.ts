@@ -13,6 +13,7 @@ import type {
   OmniParticleCalibration,
   UserGrinderCalibration,
 } from '../contracts';
+import { normalizeCoffeeSearchText } from '../storage/schema';
 
 export const GRINDER_PROFILES: readonly GrinderProfile[] = [
   {
@@ -143,10 +144,11 @@ export const GRINDER_PROFILES: readonly GrinderProfile[] = [
     maxSetting: 45,
     stepSize: 1,
     umPerStep: 30,
-    minUm: 150,
+    minUm: 120,
     maxUm: 1350,
-    // Standard published Nitro Blade ~30 um/click calibration
+    // Standard published Nitro Blade ~30 um/click calibration (Click 4 = ~120 um, 4 safe clicks above zero)
     anchors: [
+      { setting: 4, microns: 120, label: 'Extra-Fine Turkish' },
       { setting: 5, microns: 165, label: 'Turkish' },
       { setting: 9, microns: 255, label: 'Espresso' },
       { setting: 14, microns: 410, label: 'Moka' },
@@ -289,6 +291,7 @@ export const GRINDER_PROFILES: readonly GrinderProfile[] = [
     maxUm: 1300,
     // Official Baratza Encore (original filter grinder): Esp ~8 (filter-focused), Moka/Aero 12-14, V60 15-20, FP 28, Cold 34
     anchors: [
+      { setting: 1, microns: 170 },
       { setting: 8, microns: 250 },
       { setting: 11, microns: 420 },
       { setting: 13, microns: 510 },
@@ -414,7 +417,7 @@ export const GRINDER_PROFILES: readonly GrinderProfile[] = [
     settingTemplate: 'Dial {v}',
     dialNotation: 'third_detent',
     filterOnly: true,
-    notes: '64mm Gen 2 flat burrs with 31 detents (1, 1.1, 1.2 ... 11). Filter-only grinder — cannot grind true 9-bar espresso.',
+    notes: '64mm Gen 2 flat burrs with 31 detents (1, 1.1, 1.2 ... 11). Filter-only grinder: cannot grind true 9-bar espresso.',
   },
   {
     id: 'fellow-opus',
@@ -634,6 +637,8 @@ export const GRINDER_PROFILES: readonly GrinderProfile[] = [
     ],
     finesFactor: 1.18,
     settingTemplate: 'Click {v}',
+    filterOnly: true,
+    notes: 'Entry ceramic burr hand mill with wide stepping (filter-only); shaft play prevents uniform 9-bar espresso or Turkish.',
   },
   {
     id: 'hario-mss1dtb',
@@ -659,6 +664,8 @@ export const GRINDER_PROFILES: readonly GrinderProfile[] = [
     ],
     finesFactor: 1.16,
     settingTemplate: 'Click {v}',
+    filterOnly: true,
+    notes: 'Compact entry ceramic burr hand mill (filter-only); wide click gaps cannot dial in true 9-bar espresso or Turkish.',
   },
   {
     id: 'kalita-kh3',
@@ -684,6 +691,8 @@ export const GRINDER_PROFILES: readonly GrinderProfile[] = [
     ],
     finesFactor: 1.15,
     settingTemplate: 'Notch {v}',
+    filterOnly: true,
+    notes: 'Traditional cast-iron hand mill (filter-only); coarse notch spacing cannot dial in true espresso or Turkish.',
   },
   {
     id: 'breville-smart-grinder-pro',
@@ -790,7 +799,8 @@ export const GRINDER_PROFILES: readonly GrinderProfile[] = [
     ],
     finesFactor: 1.38,
     settingTemplate: 'Coarseness {v}',
-    notes: 'Blade mills create wide bimodal fines; shake gently during short 2-second pulses for better uniformity.',
+    filterOnly: true,
+    notes: 'Blade mills create wide bimodal fines and boulders (unsuitable for espresso or Turkish); shake gently during short 2-second pulses for immersion or coarse drip.',
   },
 ];
 
@@ -805,36 +815,78 @@ export function getGrinderProfile(grinderId: string): GrinderProfile {
   );
 }
 
+function normalizeGrinderQueryTokens(raw: string): {
+  spaced: string;
+  compact: string;
+} {
+  const spaced = normalizeCoffeeSearchText(raw.replace(/\+/g, ' plus '));
+  return {
+    spaced,
+    compact: spaced.replace(/\s+/g, ''),
+  };
+}
+
 export function findGrinderByNameOrId(
   query: string | undefined,
 ): GrinderProfile | undefined {
   if (!query || !query.trim()) return undefined;
-  const q = query.trim().toLowerCase();
-  const direct = GRINDER_BY_ID.get(q);
+  const qRaw = query.trim().toLowerCase();
+  const direct = GRINDER_BY_ID.get(qRaw);
   if (direct) return direct;
 
-  // Prefer exact name or exact alias matches before substring matches
-  const exact = GRINDER_PROFILES.find(
-    (g) =>
-      g.name.toLowerCase() === q ||
-      g.aliases.some((a) => a.toLowerCase() === q),
-  );
-  if (exact) return exact;
+  const { spaced: qSpaced, compact: qCompact } = normalizeGrinderQueryTokens(query);
+  if (!qCompact) return undefined;
 
-  // For substring matches, pick the longest matching alias so "baratza encore esp"
-  // ALWAYS beats "encore" and "timemore c3 esp" ALWAYS beats "timemore c3"!
-  let best: GrinderProfile | undefined;
-  let bestLen = 0;
+  // 1. Prefer exact normalized or compact ID, name, brand+alias, or alias match
   for (const g of GRINDER_PROFILES) {
-    for (const alias of g.aliases) {
-      const al = alias.toLowerCase();
-      if (q.includes(al) && al.length > bestLen) {
-        best = g;
-        bestLen = al.length;
+    const candidates = [
+      g.id,
+      g.name,
+      `${g.brand} ${g.name}`,
+      ...g.aliases,
+      ...g.aliases.map((a) => `${g.brand} ${a}`),
+    ];
+    for (const cand of candidates) {
+      const { spaced, compact } = normalizeGrinderQueryTokens(cand);
+      if (spaced === qSpaced || compact === qCompact) {
+        return g;
       }
     }
   }
-  return best;
+
+  // 2. Word-boundary longest alias/name match (e.g. "baratza encore esp" > "encore",
+  // "timemore c3 esp" > "timemore c3", "Fellow Ode 2 grinder" -> fellow-ode-gen2)
+  let bestWord: GrinderProfile | undefined;
+  let bestWordLen = 0;
+  const paddedQuery = ` ${qSpaced} `;
+  for (const g of GRINDER_PROFILES) {
+    for (const cand of [g.name, ...g.aliases]) {
+      const { spaced } = normalizeGrinderQueryTokens(cand);
+      if (spaced && paddedQuery.includes(` ${spaced} `) && spaced.length > bestWordLen) {
+        bestWord = g;
+        bestWordLen = spaced.length;
+      }
+    }
+  }
+  if (bestWord) return bestWord;
+
+  // 3. Fallback compact substring match for collapsed shorthands >= 3 chars (e.g. "my1zpressojxpro")
+  let bestCompact: GrinderProfile | undefined;
+  let bestCompactLen = 0;
+  for (const g of GRINDER_PROFILES) {
+    for (const cand of [g.name, ...g.aliases]) {
+      const { compact } = normalizeGrinderQueryTokens(cand);
+      if (
+        compact.length >= 3 &&
+        qCompact.includes(compact) &&
+        compact.length > bestCompactLen
+      ) {
+        bestCompact = g;
+        bestCompactLen = compact.length;
+      }
+    }
+  }
+  return bestCompact;
 }
 
 function roundToStep(value: number, step: number): number {
@@ -983,7 +1035,7 @@ export function predictOmniOpticalD50Um(
   setting: number,
   omni?: OmniParticleCalibration,
 ): number | undefined {
-  if (!omni || omni.d50Um === undefined || !Number.isFinite(omni.d50Um) || omni.d50Um <= 50) {
+  if (!omni || omni.d50Um === undefined || !Number.isFinite(omni.d50Um) || omni.d50Um <= 4) {
     return undefined;
   }
   const grinder = getGrinderProfile(grinderId);
@@ -1002,7 +1054,7 @@ export function predictOmniOpticalD50Um(
 
   const denom = Math.max(0.5, sRef - zeroRef);
   const numer = Math.max(0.25, sCur - zeroRef);
-  return Math.round(clamp(omni.d50Um * (numer / denom), 90, 1600));
+  return Math.round(clamp(omni.d50Um * (numer / denom), 5, 1600));
 }
 
 /**

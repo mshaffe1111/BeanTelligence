@@ -12,7 +12,7 @@ import {
 import { buildHomeGreetingLine } from "../../src/app/greetings.ts";
 import { createBleHardwareSeam } from "../../src/app/hardware/bleAdapter.ts";
 import { createLocalPersistence, isQaSandboxSearch } from "../../src/app/persistence.ts";
-import { APP_ROUTES, createAppRouter } from "../../src/app/router.ts";
+import { APP_ROUTES, createAppRouter, runGracefulViewTransition } from "../../src/app/router.ts";
 import { createStage3DBridge } from "../../src/app/stageBridge.ts";
 import type { BrewStage3D } from "../../src/scene3d/index.ts";
 import { createAppStore, createInitialAppState } from "../../src/app/store.ts";
@@ -25,8 +25,14 @@ import {
   getShopDrinkId,
   importSaveData,
   isShopDrinkFavorite,
+  parseGrinderSettingLabel,
+  predictOmniOpticalD50Um,
   synthesizeBrewRecipe,
 } from "../../src/core/index.ts";
+
+function hasLocalFixture(fixturePath: string): boolean {
+  return process.env.CI_SKIP_LOCAL_FIXTURES !== "1" && existsSync(fixturePath);
+}
 
 describe("App Platform & Sprint 3 Integration", () => {
   afterEach(() => {
@@ -114,7 +120,7 @@ describe("App Platform & Sprint 3 Integration", () => {
     let initialCafeCount = 0;
     let expectedCity = "";
 
-    if (existsSync(fixturePath)) {
+    if (hasLocalFixture(fixturePath)) {
       const rawFixture = readFileSync(fixturePath, "utf8");
       const imported = await controller.importRawSaveText(rawFixture, "shop-fixture");
       initialCafeCount = imported.counts.cafeCount;
@@ -186,7 +192,8 @@ describe("App Platform & Sprint 3 Integration", () => {
     timer.start();
     expect(timer.getSnapshot().status).toBe("running");
     expect(timer.getSnapshot().scene3d.phase).toBe("bloom");
-    expect(cueSpy).toHaveBeenCalledTimes(1);
+    expect(cueSpy).toHaveBeenCalledTimes(2);
+    expect(cueSpy).toHaveBeenNthCalledWith(1, "click");
     expect(cueSpy).toHaveBeenLastCalledWith("bloom");
 
     clockMs += 22_500;
@@ -194,14 +201,15 @@ describe("App Platform & Sprint 3 Integration", () => {
     expect(midBloom.activeStepIndex).toBe(0);
     expect(midBloom.scene3d.slurryBloom01).toBeGreaterThan(0.8);
     expect(midBloom.liveTargetWaterG).toBe(v60Plan.steps[0]!.cumulativeWaterG);
-    expect(cueSpy).toHaveBeenCalledTimes(1);
+    expect(cueSpy).toHaveBeenCalledTimes(2);
 
     clockMs = 1000 + 67_500;
     const midPour = timer.tick(clockMs);
     expect(midPour.activeStepIndex).toBe(1);
     expect(midPour.scene3d.phase).toBe("pour");
     expect(midPour.scene3d.pourFlowRate01).toBeGreaterThan(0.4);
-    expect(cueSpy).toHaveBeenCalledTimes(2);
+    expect(cueSpy).toHaveBeenCalledTimes(3);
+    expect(cueSpy).toHaveBeenLastCalledWith("step");
 
     timer.pause();
     const pausedElapsed = timer.getSnapshot().elapsedS;
@@ -282,7 +290,7 @@ describe("App Platform & Sprint 3 Integration", () => {
     let baselineHistoryCols = 0;
     let baselineGoldCount = 0;
 
-    if (existsSync(fixturePath)) {
+    if (hasLocalFixture(fixturePath)) {
       const rawFixture = readFileSync(fixturePath, "utf8");
       const imported = await runtime.workspace.importRawSaveText(rawFixture, "e2e-v6");
       baselineCoffeeCount = imported.counts.coffeeCount;
@@ -660,7 +668,7 @@ describe("App Platform & Sprint 3 Integration", () => {
     const runtime1 = bootstrapApp(root1);
 
     const fixturePath = resolve(process.cwd(), ".local-fixtures/user-save-v6.json");
-    if (existsSync(fixturePath)) {
+    if (hasLocalFixture(fixturePath)) {
       const rawFixture = readFileSync(fixturePath, "utf8");
       const mockFile = { name: "user-save-v6.json", text: async () => rawFixture } as File;
       await runtime1.uiActions.onImportSaveFile(mockFile);
@@ -1020,7 +1028,7 @@ describe("App Platform & Sprint 3 Integration", () => {
     expect(runtime1.getUiViewModel().activeGrinderId).toBe("comandante-c40");
 
     const fixturePath = resolve(process.cwd(), ".local-fixtures/user-save-v6.json");
-    if (existsSync(fixturePath)) {
+    if (hasLocalFixture(fixturePath)) {
       const rawFixture = readFileSync(fixturePath, "utf8");
       const mockFile = { name: "user-save-v6.json", text: async () => rawFixture } as File;
       await runtime1.uiActions.onImportSaveFile(mockFile);
@@ -1516,5 +1524,1777 @@ describe("App Platform & Sprint 3 Integration", () => {
     runtime2.uiActions.onSelectMethod("espresso");
     expect(runtime2.getUiViewModel().activeFilterMedium).toBeNull();
     runtime2.dispose();
+  });
+
+  it("S7-WAVE3-FEEL-AUDIO: warm acoustic marimba/ceramic-bell chimes (zero square/sawtooth), 45ms timer click, strict mute in off mode, and graceful View Transitions", async () => {
+    interface RecordedOsc {
+      type: OscillatorType;
+      freq: number;
+      startAt: number;
+      stopAt: number;
+    }
+    interface RecordedGain {
+      peak: number;
+      linearRamps: number;
+      expRamps: number;
+    }
+
+    const oscs: RecordedOsc[] = [];
+    const gains: RecordedGain[] = [];
+    const lowpassFreqs: number[] = [];
+    let ctxCreated = 0;
+
+    class MockAudioContext {
+      currentTime = 1.0;
+      state: AudioContextState = "running";
+      destination = {} as AudioDestinationNode;
+
+      constructor() {
+        ctxCreated += 1;
+      }
+
+      resume(): Promise<void> {
+        return Promise.resolve();
+      }
+
+      close(): Promise<void> {
+        return Promise.resolve();
+      }
+
+      createBiquadFilter() {
+        const filter = {
+          type: "lowpass" as BiquadFilterType,
+          frequency: {
+            setValueAtTime: (val: number) => {
+              lowpassFreqs.push(val);
+            },
+          },
+          Q: { setValueAtTime: vi.fn() },
+          connect: vi.fn(),
+        };
+        return filter as unknown as BiquadFilterNode;
+      }
+
+      createGain() {
+        const record: RecordedGain = { peak: 0, linearRamps: 0, expRamps: 0 };
+        gains.push(record);
+        return {
+          gain: {
+            setValueAtTime: (val: number) => {
+              record.peak = Math.max(record.peak, val);
+            },
+            linearRampToValueAtTime: (val: number) => {
+              record.linearRamps += 1;
+              record.peak = Math.max(record.peak, val);
+            },
+            exponentialRampToValueAtTime: (val: number) => {
+              record.expRamps += 1;
+              record.peak = Math.max(record.peak, val);
+            },
+          },
+          connect: vi.fn(),
+        } as unknown as GainNode;
+      }
+
+      createOscillator() {
+        const rec: RecordedOsc = { type: "sine", freq: 0, startAt: 0, stopAt: 0 };
+        oscs.push(rec);
+        const osc = {
+          get type() {
+            return rec.type;
+          },
+          set type(next: OscillatorType) {
+            rec.type = next;
+          },
+          frequency: {
+            setValueAtTime: (val: number) => {
+              rec.freq = val;
+            },
+          },
+          connect: vi.fn(),
+          start: (t: number) => {
+            rec.startAt = t;
+          },
+          stop: (t: number) => {
+            rec.stopAt = t;
+          },
+        };
+        return osc as unknown as OscillatorNode;
+      }
+    }
+
+    const originalAudioContext = window.AudioContext;
+    Object.defineProperty(window, "AudioContext", {
+      value: MockAudioContext,
+      configurable: true,
+      writable: true,
+    });
+
+    try {
+      // 1. Strictly muted in 'off' mode — zero AudioContext or oscillators
+      const mutedAudio = createAudioCueController("off");
+      mutedAudio.playCue("click");
+      mutedAudio.playCue("step");
+      mutedAudio.playCue("finish");
+      expect(ctxCreated).toBe(0);
+      expect(oscs.length).toBe(0);
+      mutedAudio.dispose();
+
+      // 2. Warm tactile 45ms wood click + marimba step + ceramic major-ninth finish fanfare
+      const audio = createAudioCueController("chime");
+      audio.playCue("click");
+      expect(oscs.length).toBeGreaterThanOrEqual(2);
+      const clickOscs = [...oscs];
+      const maxClickDurS = Math.max(...clickOscs.map((o) => o.stopAt - o.startAt));
+      expect(maxClickDurS).toBeLessThanOrEqual(0.065);
+      expect(gains[0]?.peak).toBeLessThanOrEqual(0.05);
+      expect(clickOscs.every((o) => o.type === "sine")).toBe(true);
+
+      const beforeFinishCount = oscs.length;
+      audio.playCue("finish");
+      const finishOscs = oscs.slice(beforeFinishCount);
+      // C5 -> G5 -> D6 staggered 3-note ceramic bell fanfare with harmonic partials
+      expect(finishOscs.length).toBeGreaterThanOrEqual(8);
+      expect(finishOscs.every((o) => o.type === "sine")).toBe(true);
+      expect(new Set(finishOscs.map((o) => Math.round(o.startAt * 1000))).size).toBe(3);
+      expect(lowpassFreqs.length).toBeGreaterThanOrEqual(4);
+      expect(gains.some((g) => g.linearRamps > 0 && g.expRamps > 0)).toBe(true);
+
+      // 3. BrewTimer plays tactile 'click' on start/pause/resume
+      const cueLog: string[] = [];
+      const spyAudio = {
+        ...audio,
+        playCue: (kind: "step" | "bloom" | "finish" | "alert" | "click") => {
+          cueLog.push(kind);
+          audio.playCue(kind);
+        },
+        playVoiceClip: vi.fn(),
+      };
+      let fakeNow = 1000;
+      const timer = createBrewTimer({ audio: spyAudio, now: () => fakeNow });
+      timer.start();
+      fakeNow += 2000;
+      timer.pause();
+      fakeNow += 1000;
+      timer.resume();
+      expect(cueLog.filter((c) => c === "click").length).toBe(3);
+      expect(cueLog.includes("bloom")).toBe(true);
+      timer.dispose();
+      audio.dispose();
+    } finally {
+      Object.defineProperty(window, "AudioContext", {
+        value: originalAudioContext,
+        configurable: true,
+        writable: true,
+      });
+    }
+
+    // 4. Graceful document.startViewTransition helper: respects reduced-motion, swallows AbortError, falls back cleanly
+    let commits = 0;
+    let finishedCount = 0;
+
+    // 4a. Reduced motion MUST bypass startViewTransition and commit synchronously
+    const startVtSpy = vi.fn((cb: () => void) => {
+      cb();
+      return { finished: Promise.resolve() };
+    });
+    const usedOnReduced = runGracefulViewTransition(
+      () => {
+        commits += 1;
+      },
+      {
+        doc: { visibilityState: "visible", startViewTransition: startVtSpy },
+        reducedMotion: true,
+        allowInTestMode: true,
+        onFinished: () => {
+          finishedCount += 1;
+        },
+      },
+    );
+    expect(usedOnReduced).toBe(false);
+    expect(startVtSpy).not.toHaveBeenCalled();
+    expect(commits).toBe(1);
+    expect(finishedCount).toBe(1);
+
+    // 4b. Normal motion calls startViewTransition and swallows AbortError rejections cleanly
+    const abortErr = Object.assign(new Error("Transition skipped"), { name: "AbortError" });
+    const abortingDoc = {
+      visibilityState: "visible",
+      startViewTransition: vi.fn((cb: () => void) => {
+        cb();
+        return {
+          ready: Promise.reject(abortErr),
+          updateCallbackDone: Promise.resolve(),
+          finished: Promise.reject(abortErr),
+        };
+      }),
+    };
+    const usedOnSupported = runGracefulViewTransition(
+      () => {
+        commits += 1;
+      },
+      {
+        doc: abortingDoc,
+        reducedMotion: false,
+        allowInTestMode: true,
+        onFinished: () => {
+          finishedCount += 1;
+        },
+      },
+    );
+    expect(usedOnSupported).toBe(true);
+    expect(abortingDoc.startViewTransition).toHaveBeenCalledTimes(1);
+    expect(commits).toBe(2);
+    await Promise.resolve();
+    await Promise.resolve();
+    expect(finishedCount).toBe(2);
+
+    // 4c. Throwing startViewTransition falls back synchronously without losing the DOM commit
+    const throwingDoc = {
+      visibilityState: "visible",
+      startViewTransition: () => {
+        throw new Error("InvalidStateError");
+      },
+    };
+    const usedOnThrow = runGracefulViewTransition(
+      () => {
+        commits += 1;
+      },
+      {
+        doc: throwingDoc,
+        reducedMotion: false,
+        allowInTestMode: true,
+        onFinished: () => {
+          finishedCount += 1;
+        },
+      },
+    );
+    expect(usedOnThrow).toBe(false);
+    expect(commits).toBe(3);
+    expect(finishedCount).toBe(3);
+
+    // 5. BT-085: Live altitude keystroke input (5 -> 52 -> 528 -> 5280) preserves input focus, ignores NaN, and updates boil cap live
+    const rootAlt = document.createElement("div");
+    document.body.appendChild(rootAlt);
+    const runtimeAlt = bootstrapApp(rootAlt);
+    runtimeAlt.uiActions.onSetExperienceLevel("enthusiast");
+    runtimeAlt.uiActions.onNavigate("gear");
+
+    const altInput = rootAlt.querySelector<HTMLInputElement>("#bt-sci-altitude");
+    expect(altInput).not.toBeNull();
+    altInput!.focus();
+    expect(document.activeElement).toBe(altInput);
+
+    // Partial NaN input during typing MUST NOT corrupt altitudeFt
+    runtimeAlt.uiActions.onSetAltitudeFt(Number.NaN);
+    expect(Number.isFinite(runtimeAlt.getUiViewModel().altitudeFt)).toBe(true);
+
+    for (const typed of ["5", "52", "528", "5280"]) {
+      altInput!.value = typed;
+      runtimeAlt.uiActions.onSetAltitudeFt(Number(typed));
+      expect(document.activeElement).toBe(altInput);
+      expect(altInput!.value).toBe(typed);
+    }
+    expect(runtimeAlt.getUiViewModel().altitudeFt).toBe(5280);
+    expect(runtimeAlt.getUiViewModel().activeRecipe!.altitudeBoilCapF).toBeLessThanOrEqual(203);
+    runtimeAlt.dispose();
+
+    // 6. BT-087: Single-owner real-phone virtual keyboard guard (iOS overlay + Android resizes-content + debounced focusout)
+    const indexHtml = readFileSync(resolve(process.cwd(), "index.html"), "utf8");
+    expect(indexHtml).toContain("interactive-widget=resizes-content");
+    expect(indexHtml).toContain('content="#183628"');
+    expect(indexHtml).toContain("background-color:#F6F3EC");
+
+    const vvListeners = new Map<string, Set<() => void>>();
+    const mockVv = {
+      height: 844,
+      offsetTop: 0,
+      addEventListener: (ev: string, fn: () => void) => {
+        if (!vvListeners.has(ev)) vvListeners.set(ev, new Set());
+        vvListeners.get(ev)!.add(fn);
+      },
+      removeEventListener: (ev: string, fn: () => void) => {
+        vvListeners.get(ev)?.delete(fn);
+      },
+    };
+    const origInnerWidth = window.innerWidth;
+    const origInnerHeight = window.innerHeight;
+    const origVv = window.visualViewport;
+    Object.defineProperty(window, "innerWidth", { value: 390, configurable: true, writable: true });
+    Object.defineProperty(window, "innerHeight", { value: 844, configurable: true, writable: true });
+    Object.defineProperty(window, "visualViewport", { value: mockVv, configurable: true });
+
+    vi.useFakeTimers();
+    try {
+      const rootKb = document.createElement("div");
+      document.body.appendChild(rootKb);
+      const runtimeKb = bootstrapApp(rootKb);
+      runtimeKb.uiActions.onSetExperienceLevel("enthusiast");
+      runtimeKb.uiActions.onNavigate("gear");
+
+      const kbInput = rootKb.querySelector<HTMLInputElement>("#bt-sci-altitude")!;
+      const scrollSpy = vi.fn();
+      kbInput.scrollIntoView = scrollSpy;
+      kbInput.getBoundingClientRect = () =>
+        ({ top: 640, bottom: 688, left: 16, right: 340, width: 324, height: 48, x: 16, y: 640, toJSON: () => ({}) }) as DOMRect;
+      kbInput.focus();
+
+      // 6a. iOS Safari overlay mode: innerHeight stays 844, visualViewport shrinks 844 -> 524
+      mockVv.height = 524;
+      for (const fn of vvListeners.get("resize") ?? []) fn();
+      await vi.advanceTimersByTimeAsync(160);
+
+      expect(document.documentElement.classList.contains("bt-kb-open")).toBe(true);
+      expect(document.documentElement.style.getPropertyValue("--kb-inset")).toBe("320px");
+      expect(scrollSpy).toHaveBeenCalledTimes(1);
+
+      // iOS Safari keyboard closes (844 restored) -> bt-kb-open clears cleanly
+      mockVv.height = 844;
+      for (const fn of vvListeners.get("resize") ?? []) fn();
+      expect(document.documentElement.classList.contains("bt-kb-open")).toBe(false);
+      expect(document.documentElement.style.getPropertyValue("--kb-inset")).toBe("0px");
+
+      // 6b. Android Chrome `interactive-widget=resizes-content`: BOTH innerHeight AND vv.height shrink 844 -> 524
+      Object.defineProperty(window, "innerHeight", { value: 524, configurable: true, writable: true });
+      mockVv.height = 524;
+      window.dispatchEvent(new Event("resize"));
+      for (const fn of vvListeners.get("resize") ?? []) fn();
+      await vi.advanceTimersByTimeAsync(160);
+
+      expect(document.documentElement.classList.contains("bt-kb-open")).toBe(true);
+      expect(document.documentElement.style.getPropertyValue("--kb-inset")).toBe("0px");
+      expect(scrollSpy).toHaveBeenCalledTimes(2);
+
+      // Android keyboard closes (both restore to 844) -> bt-kb-open clears cleanly
+      Object.defineProperty(window, "innerHeight", { value: 844, configurable: true, writable: true });
+      mockVv.height = 844;
+      window.dispatchEvent(new Event("resize"));
+      for (const fn of vvListeners.get("resize") ?? []) fn();
+      expect(document.documentElement.classList.contains("bt-kb-open")).toBe(false);
+      expect(document.documentElement.style.getPropertyValue("--kb-inset")).toBe("0px");
+
+      runtimeKb.dispose();
+    } finally {
+      vi.useRealTimers();
+      Object.defineProperty(window, "innerWidth", { value: origInnerWidth, configurable: true });
+      Object.defineProperty(window, "innerHeight", { value: origInnerHeight, configurable: true });
+      Object.defineProperty(window, "visualViewport", { value: origVv, configurable: true });
+    }
+  });
+
+  it("BT-089: forwards all 8 café modifiers + rawExtra losslessly on add/update/clear and highlights Shop (not Brew) on direct #/shop cold-load & hashchange/popstate", () => {
+    localStorage.clear();
+    sessionStorage.clear();
+
+    // 1. Direct cold-boot on #/shop highlights Shop and NOT Brew
+    const prevHash = window.location.hash;
+    window.location.hash = "#/shop";
+    const rootShop = document.createElement("div");
+    document.body.appendChild(rootShop);
+    const runtime = bootstrapApp(rootShop);
+
+    try {
+      expect(runtime.router.parseHash("#/shop")).toBe("shop");
+      expect(runtime.router.parseHash("#/shop?qa=1")).toBe("shop");
+      expect(runtime.router.parseHash("#shop")).toBe("shop");
+      expect(runtime.router.parseHash("#/shop/")).toBe("shop");
+      expect(runtime.router.current()).toBe("shop");
+      expect(runtime.getUiViewModel().route).toBe("shop");
+
+      const shopNavBtn = rootShop.querySelector<HTMLButtonElement>('[data-nav-route="shop"]');
+      const gearNavBtn = rootShop.querySelector<HTMLButtonElement>('[data-nav-route="gear"]');
+      expect(shopNavBtn).not.toBeNull();
+      expect(gearNavBtn).not.toBeNull();
+      expect(shopNavBtn!.getAttribute("aria-current")).toBe("page");
+      expect(shopNavBtn!.classList.contains("is-active")).toBe(true);
+      expect(gearNavBtn!.getAttribute("aria-current")).toBe("false");
+      expect(gearNavBtn!.classList.contains("is-active")).toBe(false);
+
+      // Navigate to #/gear, then directly mutate hash -> #/shop and fire hashchange
+      runtime.uiActions.onNavigate("gear");
+      expect(gearNavBtn!.getAttribute("aria-current")).toBe("page");
+      expect(shopNavBtn!.getAttribute("aria-current")).toBe("false");
+
+      window.location.hash = "#/shop";
+      window.dispatchEvent(new HashChangeEvent("hashchange"));
+      expect(runtime.router.current()).toBe("shop");
+      expect(shopNavBtn!.getAttribute("aria-current")).toBe("page");
+      expect(shopNavBtn!.classList.contains("is-active")).toBe(true);
+      expect(gearNavBtn!.getAttribute("aria-current")).toBe("false");
+      expect(gearNavBtn!.classList.contains("is-active")).toBe(false);
+
+      // Also verify popstate navigation highlights Shop cleanly
+      runtime.uiActions.onNavigate("gear");
+      window.history.replaceState(null, "", "#/shop");
+      window.dispatchEvent(new PopStateEvent("popstate"));
+      expect(runtime.router.current()).toBe("shop");
+      expect(shopNavBtn!.getAttribute("aria-current")).toBe("page");
+      expect(shopNavBtn!.classList.contains("is-active")).toBe(true);
+      expect(gearNavBtn!.getAttribute("aria-current")).toBe("false");
+      expect(gearNavBtn!.classList.contains("is-active")).toBe(false);
+
+      // 2. Lossless addShopDrink with all 8 optional café modifiers + unknown rawExtra
+      runtime.uiActions.onSaveShopDrink({
+        shop: "Sey Coffee",
+        city: "Brooklyn",
+        region: "NY",
+        country: "USA",
+        drink: "Latte",
+        menuName: "Honey Oat Cortado",
+        hotOrIced: "Iced",
+        size: "12 oz",
+        price: 6.75,
+        milk: "Oat",
+        extraShots: "1",
+        flavor: "Honey",
+        caffeine: "Half-Caf",
+        iceLevel: "Light Ice",
+        serveTemp: "Warm",
+        foam: "Light Foam",
+        sugarFree: true,
+        sweetnessLevel: "Half Sweet",
+        sweetener: "Monk Fruit",
+        rating: 4.5,
+        rawExtra: { bar_seat: "window-3" },
+      });
+
+      const created = runtime.getUiViewModel().shopDrinks.find((d) => d.shop === "Sey Coffee");
+      expect(created).toBeDefined();
+      expect(created!.rawExtra.caffeine).toBe("Half-Caf");
+      expect(created!.rawExtra.ice_level).toBe("Light Ice");
+      expect(created!.rawExtra.serve_temp).toBe("Warm");
+      expect(created!.rawExtra.foam).toBe("Light Foam");
+      expect(created!.rawExtra.sugar_free).toBe("yes");
+      expect(created!.rawExtra.sweetness_level).toBe("Half Sweet");
+      expect(created!.rawExtra.sweetener).toBe("Monk Fruit");
+      expect(created!.rawExtra.rating).toBe("4.5");
+      expect(created!.rawExtra.bar_seat).toBe("window-3");
+
+      // 3. Export -> re-import v6 JSON round-trip preserves every modifier + 26 canonical columns
+      const exportedJson = exportSaveV6Json(runtime.workspace.getWorkspace(), { pretty: false });
+      const reimported = importSaveData(exportedJson);
+      const reimportedDrink = reimported.shopDrinks.find((d) => d.shop === "Sey Coffee");
+      expect(reimportedDrink).toBeDefined();
+      expect(reimportedDrink!.rawExtra.caffeine).toBe("Half-Caf");
+      expect(reimportedDrink!.rawExtra.ice_level).toBe("Light Ice");
+      expect(reimportedDrink!.rawExtra.serve_temp).toBe("Warm");
+      expect(reimportedDrink!.rawExtra.foam).toBe("Light Foam");
+      expect(reimportedDrink!.rawExtra.sugar_free).toBe("yes");
+      expect(reimportedDrink!.rawExtra.sweetness_level).toBe("Half Sweet");
+      expect(reimportedDrink!.rawExtra.sweetener).toBe("Monk Fruit");
+      expect(reimportedDrink!.rawExtra.rating).toBe("4.5");
+      expect(reimportedDrink!.rawExtra.bar_seat).toBe("window-3");
+
+      // 4. updateShopDrink: updates changed modifiers, clears explicitly emptied ones, preserves untouched & unknown rawExtra
+      runtime.uiActions.onUpdateShopDrink(created!.row, {
+        shop: "Sey Coffee",
+        drink: "Latte",
+        caffeine: "",
+        iceLevel: "No Ice",
+        sugarFree: false,
+        sweetener: "",
+        rating: 5,
+      });
+
+      const updated = runtime.getUiViewModel().shopDrinks.find((d) => d.row === created!.row);
+      expect(updated).toBeDefined();
+      expect(updated!.rawExtra.caffeine).toBeUndefined();
+      expect(updated!.rawExtra.ice_level).toBe("No Ice");
+      expect(updated!.rawExtra.serve_temp).toBe("Warm");
+      expect(updated!.rawExtra.foam).toBe("Light Foam");
+      expect(updated!.rawExtra.sugar_free).toBeUndefined();
+      expect(updated!.rawExtra.sweetness_level).toBe("Half Sweet");
+      expect(updated!.rawExtra.sweetener).toBeUndefined();
+      expect(updated!.rawExtra.rating).toBe("5");
+      expect(updated!.rawExtra.bar_seat).toBe("window-3");
+    } finally {
+      runtime.dispose();
+      window.location.hash = prevHash;
+    }
+  });
+
+  it("BT-096: bidirectional Coffee g <-> Water g reactivity works seamlessly in both Ratio-Locked and Independent modes", () => {
+    localStorage.clear();
+    sessionStorage.clear();
+
+    const root = document.createElement("div");
+    document.body.appendChild(root);
+    const runtime = bootstrapApp(root);
+
+    try {
+      runtime.uiActions.onSelectMethod("v60");
+      const baseVm = runtime.getUiViewModel();
+      expect(baseVm.ratioLocked).toBe(true);
+      const baseRatio = baseVm.activeRecipe!.ratio;
+
+      // 1. Ratio-Locked: editing Coffee g scales Water g, pour steps, bed-depth grind & kettleFill synchronously
+      runtime.uiActions.onSetDoseOverride(Number.NaN); // partial typing guard
+      runtime.uiActions.onSetDoseOverride(17.3);
+      const afterDoseLocked = runtime.getUiViewModel();
+      expect(afterDoseLocked.activeRecipe!.doseG).toBe(17.3);
+      const expectedWaterAt173 = Number((17.3 * baseRatio).toFixed(1));
+      expect(Math.abs(afterDoseLocked.activeRecipe!.waterG - expectedWaterAt173)).toBeLessThanOrEqual(0.5);
+      expect(afterDoseLocked.activeRecipe!.steps.at(-1)!.cumulativeWaterG).toBeCloseTo(
+        afterDoseLocked.activeRecipe!.waterG,
+        0,
+      );
+      const kettleAt173 = afterDoseLocked.activeRecipe!.kettleFill!.recommendedFillG;
+
+      // 2. Ratio-Locked: editing Water g AFTER setting Coffee g MUST NOT deadlock (clears manualDoseG & scales dose)
+      runtime.uiActions.onSetTargetWater(500);
+      const afterWaterLocked = runtime.getUiViewModel();
+      expect(afterWaterLocked.manualDoseG).toBeNull();
+      expect(afterWaterLocked.activeRecipe!.waterG).toBe(500);
+      expect(afterWaterLocked.activeRecipe!.doseG).toBeCloseTo(500 / baseRatio, 1);
+      expect(afterWaterLocked.activeRecipe!.steps.at(-1)!.cumulativeWaterG).toBe(500);
+      expect(afterWaterLocked.activeRecipe!.kettleFill!.recommendedFillG).toBeGreaterThan(kettleAt173);
+      // Deeper coffee bed at 500g water shifts grind coarser than at ~277g water
+      expect(afterWaterLocked.activeRecipe!.grindUm).toBeGreaterThan(afterDoseLocked.activeRecipe!.grindUm);
+
+      // 3. Independent mode (`ratioLocked = false`): Coffee g keeps Water g fixed & updates ratio live
+      runtime.uiActions.onSetTargetWater(290);
+      runtime.uiActions.onSetRatioLocked(false);
+      expect(runtime.getUiViewModel().ratioLocked).toBe(false);
+
+      runtime.uiActions.onSetDoseOverride(18.5);
+      const afterIndepDose = runtime.getUiViewModel();
+      expect(afterIndepDose.activeRecipe!.doseG).toBe(18.5);
+      expect(Math.abs(afterIndepDose.activeRecipe!.waterG - 290)).toBeLessThanOrEqual(0.2);
+      expect(afterIndepDose.activeRecipe!.ratio).toBeCloseTo(290 / 18.5, 1);
+      expect(afterIndepDose.manualRatio).toBeCloseTo(290 / 18.5, 1);
+
+      // 4. Independent mode: Water g keeps Coffee g fixed & updates ratio, pour steps & kettleFill live
+      const kettleAt290 = afterIndepDose.activeRecipe!.kettleFill!.recommendedFillG;
+      runtime.uiActions.onSetTargetWater(310);
+      const afterIndepWater = runtime.getUiViewModel();
+      expect(afterIndepWater.activeRecipe!.doseG).toBe(18.5);
+      expect(Math.abs(afterIndepWater.activeRecipe!.waterG - 310)).toBeLessThanOrEqual(0.2);
+      expect(afterIndepWater.activeRecipe!.ratio).toBeCloseTo(310 / 18.5, 1);
+      expect(afterIndepWater.activeRecipe!.steps.at(-1)!.cumulativeWaterG).toBeCloseTo(310, 0);
+      expect(afterIndepWater.activeRecipe!.kettleFill!.recommendedFillG).toBeGreaterThan(kettleAt290);
+
+      // 5. Re-locking ratio works cleanly
+      runtime.uiActions.onSetRatioLocked(true);
+      expect(runtime.getUiViewModel().ratioLocked).toBe(true);
+      runtime.uiActions.onSetTargetWater(250);
+      expect(runtime.getUiViewModel().manualDoseG).toBeNull();
+      expect(runtime.getUiViewModel().activeRecipe!.waterG).toBe(250);
+    } finally {
+      runtime.dispose();
+    }
+  });
+
+  it("Milestone 4 E2E Torture (BT-090, BT-091, BT-096): live bean switching on #/brew & #/dial-in, edit-mode AI enrichment preserving id/coffeeId/createdAt/tastings, and full KettleFillPrediction method matrix", () => {
+    localStorage.clear();
+    sessionStorage.clear();
+
+    const root = document.createElement("div");
+    document.body.appendChild(root);
+    const runtime = bootstrapApp(root);
+
+    try {
+      const lightGeisha = {
+        id: "bt-m4-geisha",
+        coffeeId: "bt-m4-geisha",
+        roaster: "La Cabra",
+        name: "Finca Hartmann Geisha",
+        origin: "Panama",
+        species: "arabica" as const,
+        blend: false,
+        roastLevel: "light" as const,
+        process: "washed" as const,
+        decaf: false,
+        elevationClass: "very_high" as const,
+        elevationM: 2050,
+        bagNotes: ["Jasmine", "Bergamot", "White Peach"],
+        createdAt: "2026-01-10T09:00:00.000Z",
+      };
+      const darkBrazil = {
+        id: "bt-m4-brazil",
+        coffeeId: "bt-m4-brazil",
+        roaster: "Stumptown",
+        name: "Hair Bender Reserve",
+        origin: "Brazil",
+        species: "arabica" as const,
+        blend: true,
+        roastLevel: "dark" as const,
+        process: "natural" as const,
+        decaf: false,
+        elevationClass: "low" as const,
+        elevationM: 1100,
+        bagNotes: ["Dark Chocolate", "Toffee", "Roasted Hazelnut"],
+        createdAt: "2026-01-12T10:30:00.000Z",
+      };
+
+      runtime.uiActions.onSaveCoffee(lightGeisha, false);
+      runtime.uiActions.onSaveCoffee(darkBrazil, false);
+      runtime.uiActions.onSelectCoffee(lightGeisha.id);
+      runtime.uiActions.onSelectMethod("v60");
+
+      // 1. BT-091: Live bean switching directly on #/brew updates activeRecipe, kettleFill & timer plan without leaving #/brew
+      runtime.uiActions.onNavigate("brew");
+      expect(runtime.getUiViewModel().route).toBe("brew");
+      const geishaBrewVm = runtime.getUiViewModel();
+      const geishaTempF = geishaBrewVm.activeRecipe!.tempF;
+      expect(geishaBrewVm.activeRecipe!.kettleFill).not.toBeNull();
+      expect(geishaBrewVm.scene3d.roastLevel).toBe("light");
+
+      runtime.uiActions.onSelectCoffee(darkBrazil.id);
+      const brazilBrewVm = runtime.getUiViewModel();
+      expect(brazilBrewVm.route).toBe("brew");
+      expect(brazilBrewVm.activeCoffeeId).toBe(darkBrazil.id);
+      expect(brazilBrewVm.activeRecipe!.tempF).toBeLessThan(geishaTempF);
+      expect(brazilBrewVm.activeRecipe!.kettleFill).not.toBeNull();
+      expect(brazilBrewVm.scene3d.roastLevel).toBe("dark");
+      expect(runtime.timer.getSnapshot().totalWaterG).toBeCloseTo(brazilBrewVm.activeRecipe!.waterG, 0);
+
+      // 2. BT-091: Live bean switching directly on #/dial-in recomputes recipe & clears unattached symptom cleanly
+      runtime.uiActions.onNavigate("dial-in");
+      runtime.uiActions.onSelectDialInSymptom("sour");
+      expect(runtime.getUiViewModel().dialInAdvice).not.toBeNull();
+
+      runtime.uiActions.onSelectCoffee(lightGeisha.id);
+      const switchedDialVm = runtime.getUiViewModel();
+      expect(switchedDialVm.route).toBe("dial-in");
+      expect(switchedDialVm.activeCoffeeId).toBe(lightGeisha.id);
+      expect(switchedDialVm.activeRecipe!.tempF).toBe(geishaTempF);
+      expect(switchedDialVm.selectedSymptom).toBe("");
+      expect(switchedDialVm.dialInAdvice).toBeNull();
+
+      // 3. BT-090: Edit-Mode AI enrichment preserves id, coffeeId, createdAt & linked tasting history with ZERO duplicate bags
+      runtime.uiActions.onSaveTasting({
+        scoreKind: "quick",
+        coffeeId: lightGeisha.id,
+        ratingStars: 4.5,
+        makeAgain: "yes",
+        quickAreas: { taste: "good", acidity: "good", sweetness: "good" },
+        flavorsLiked: ["Jasmine", "Bergamot"],
+        flavorsNotLiked: [],
+        symptom: "great",
+        generalNotes: "Crisp floral clarity.",
+      });
+      const countBeforeEdit = runtime.getUiViewModel().coffees.length;
+      const tastingsBeforeEdit = runtime.getUiViewModel().tastings.filter(
+        (t) => t.coffeeId === lightGeisha.coffeeId,
+      ).length;
+      expect(tastingsBeforeEdit).toBe(1);
+
+      const aiEnrichReply = [
+        "Roaster: La Cabra",
+        "Coffee Name: Finca Hartmann Geisha",
+        "Origin: Panama (Boquete)",
+        "Varietal: Gesha",
+        "Process: Washed",
+        "Roast Level: Light",
+        "Elevation: 2120 m",
+        "Tasting Notes: Jasmine, Bergamot, Honey, White Peach",
+      ].join("\n");
+      const parsed = runtime.uiActions.onParseAiReply(aiEnrichReply);
+      expect(parsed.parsedFields.length).toBeGreaterThanOrEqual(4);
+
+      const existingBeforeEdit = runtime.getUiViewModel().coffees.find((c) => c.id === lightGeisha.id)!;
+      runtime.uiActions.onUpdateCoffee({
+        ...existingBeforeEdit,
+        origin: parsed.bag.origin || "Panama (Boquete)",
+        varietal: parsed.bag.varietal || "Gesha",
+        elevationM: parsed.bag.elevationM ?? 2120,
+        bagNotes: parsed.bag.bagNotes?.length ? parsed.bag.bagNotes : ["Jasmine", "Bergamot", "Honey"],
+        createdAt: "2099-01-01T00:00:00.000Z", // attempt to clobber createdAt MUST be ignored!
+      });
+
+      const afterEditVm = runtime.getUiViewModel();
+      expect(afterEditVm.coffees.length).toBe(countBeforeEdit);
+      const enriched = afterEditVm.coffees.find((c) => c.id === lightGeisha.id);
+      expect(enriched).toBeDefined();
+      expect(enriched!.id).toBe(lightGeisha.id);
+      expect(enriched!.coffeeId).toBe(lightGeisha.coffeeId);
+      expect(enriched!.createdAt).toBe("2026-01-10T09:00:00.000Z");
+      expect(enriched!.origin).toContain("Panama");
+      expect(enriched!.elevationM).toBe(2120);
+      expect(afterEditVm.tastings.filter((t) => t.coffeeId === lightGeisha.coffeeId).length).toBe(1);
+      expect(afterEditVm.dialInTrail.length).toBe(1);
+
+      // 4. BT-096: KettleFillPrediction applicability matrix (Kettle-poured vs strict null non-kettle/cold methods)
+      for (const kettleMethod of ["v60", "chemex", "aeropress"] as const) {
+        runtime.uiActions.onSelectMethod(kettleMethod);
+        const rec = runtime.getUiViewModel().activeRecipe!;
+        expect(rec.kettleFill).not.toBeNull();
+        expect(rec.kettleFill!.applicable).toBe(true);
+        expect(rec.kettleFill!.recommendedFillG).toBeGreaterThan(rec.hotWaterG);
+      }
+
+      for (const nonKettleMethod of ["cold", "espresso", "drip", "moka", "turkish", "siphon"] as const) {
+        runtime.uiActions.onSelectMethod(nonKettleMethod);
+        expect(runtime.getUiViewModel().activeRecipe!.kettleFill).toBeNull();
+      }
+
+      // Live KettleFillPrediction reaction to 17.3g Ratio-Locked and Independent gram edits
+      runtime.uiActions.onSelectMethod("v60");
+      runtime.uiActions.onSetRatioLocked(true);
+      runtime.uiActions.onSetDoseOverride(17.3);
+      const kfLocked = runtime.getUiViewModel().activeRecipe!.kettleFill!;
+      expect(kfLocked).not.toBeNull();
+      expect(kfLocked.pourWaterG).toBeCloseTo(runtime.getUiViewModel().activeRecipe!.hotWaterG, 1);
+
+      runtime.uiActions.onSetRatioLocked(false);
+      runtime.uiActions.onSetDoseOverride(18.5);
+      const kfIndepDose = runtime.getUiViewModel().activeRecipe!.kettleFill!;
+      expect(kfIndepDose.recommendedFillG).toBeGreaterThan(runtime.getUiViewModel().activeRecipe!.hotWaterG);
+
+      runtime.uiActions.onSetTargetWater(310);
+      const kfIndepWater = runtime.getUiViewModel().activeRecipe!.kettleFill!;
+      expect(kfIndepWater.pourWaterG).toBeCloseTo(310, 0);
+      expect(kfIndepWater.recommendedFillG).toBeGreaterThan(kfIndepDose.recommendedFillG);
+    } finally {
+      runtime.dispose();
+    }
+  });
+
+  it("S7-M4-PLATFORM-POLISH: Escape closes Settings & CoffeePickerDropdown, aria-current tracks all sub-routes, prefers-reduced-motion skips View Transitions synchronously, and prepTip surfaces at idle 00:00", () => {
+    localStorage.clear();
+    sessionStorage.clear();
+
+    // 1. prepTip idle cue support in createDefaultBrewPlan & createPlanFromRecipe without breaking snapshot shape
+    const prepText = "Rinse paper filter with hot water before dosing.";
+    const defaultWithPrep = createDefaultBrewPlan("v60", "standard", "light", prepText);
+    const prepTimer = createBrewTimer({ initialPlan: defaultWithPrep, tickIntervalMs: 10_000 });
+    expect(prepTimer.getSnapshot().status).toBe("idle");
+    expect(prepTimer.getSnapshot().elapsedS).toBe(0);
+    expect(prepTimer.getSnapshot().prepTip).toBe(prepText);
+    expect(prepTimer.getSnapshot().scene3d.beanjaminLine).toBe(prepText);
+
+    // Once pouring starts, active step instruction takes over cleanly
+    prepTimer.start();
+    expect(prepTimer.getSnapshot().status).toBe("running");
+    expect(prepTimer.getSnapshot().scene3d.beanjaminLine).not.toBe(prepText);
+    prepTimer.dispose();
+
+    // Recipe-level prepTip flows through createPlanFromRecipe cleanly
+    const sampleRecipe = synthesizeBrewRecipe({
+      coffee: {
+        id: "bt-prep-bag",
+        coffeeId: "bt-prep-bag",
+        roaster: "Onyx",
+        name: "Geometry",
+        origin: "Ethiopia",
+        species: "arabica",
+        blend: true,
+        roastLevel: "light",
+        process: "washed",
+        decaf: false,
+        elevationClass: "high",
+        bagNotes: ["Bergamot", "Peach"],
+      },
+      methodId: "v60",
+      techniqueId: "standard",
+      grinderId: "timemore-s3",
+    });
+    const planFromRecipeWithPrep = createPlanFromRecipe(
+      { ...sampleRecipe, prepTip: prepText },
+      "light",
+    );
+    const recipePrepTimer = createBrewTimer({ initialPlan: planFromRecipeWithPrep, tickIntervalMs: 10_000 });
+    expect(recipePrepTimer.getSnapshot().scene3d.beanjaminLine).toBe(prepText);
+    expect(recipePrepTimer.getSnapshot().prepTip).toBe(prepText);
+    recipePrepTimer.dispose();
+
+    // 2. prefers-reduced-motion: reduce skips View Transitions synchronously + Escape closes Settings & CoffeePickerDropdown + aria-current tracks all routes
+    const origMatchMedia = window.matchMedia;
+    const origStartVt = (document as unknown as { startViewTransition?: unknown }).startViewTransition;
+    const startVtSpy = vi.fn((cb: () => void) => {
+      cb();
+      return { ready: Promise.resolve(), updateCallbackDone: Promise.resolve(), finished: Promise.resolve() };
+    });
+
+    Object.defineProperty(window, "matchMedia", {
+      configurable: true,
+      writable: true,
+      value: (query: string) => ({
+        matches: query.includes("prefers-reduced-motion"),
+        media: query,
+        onchange: null,
+        addListener: () => undefined,
+        removeListener: () => undefined,
+        addEventListener: () => undefined,
+        removeEventListener: () => undefined,
+        dispatchEvent: () => false,
+      }),
+    });
+    Object.defineProperty(document, "startViewTransition", {
+      configurable: true,
+      writable: true,
+      value: startVtSpy,
+    });
+
+    const prevHash = window.location.hash;
+    window.location.hash = "#/home";
+    const root = document.createElement("div");
+    document.body.appendChild(root);
+    const runtime = bootstrapApp(root);
+
+    try {
+      // 2a. Escape closes Settings drawer and restores focus to trigger
+      const settingsBtn = root.querySelector<HTMLButtonElement>("[data-open-settings]")!;
+      const settingsDrawer = root.querySelector<HTMLElement>(".bt-settings-drawer")!;
+      expect(settingsBtn).not.toBeNull();
+      expect(settingsDrawer.classList.contains("kp-hidden")).toBe(true);
+
+      settingsBtn.click();
+      expect(settingsBtn.getAttribute("aria-expanded")).toBe("true");
+      expect(settingsDrawer.classList.contains("kp-hidden")).toBe(false);
+
+      document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+      expect(settingsBtn.getAttribute("aria-expanded")).toBe("false");
+      expect(settingsDrawer.classList.contains("kp-hidden")).toBe(true);
+      expect(document.activeElement).toBe(settingsBtn);
+
+      // 2b. aria-current="page" tracks EVERY sub-route accurately while reduced-motion skips View Transitions
+      const expectedHighlights: ReadonlyArray<{ route: "gear" | "shop" | "cupping" | "dial-in" | "brew" | "entry" | "home"; nav: string }> = [
+        { route: "gear", nav: "gear" },
+        { route: "shop", nav: "shop" },
+        { route: "cupping", nav: "cupping" },
+        { route: "dial-in", nav: "dial-in" },
+        { route: "brew", nav: "gear" },
+        { route: "entry", nav: "gear" },
+        { route: "home", nav: "home" },
+      ];
+      for (const { route, nav } of expectedHighlights) {
+        runtime.uiActions.onNavigate(route);
+        const navButtons = [...root.querySelectorAll<HTMLButtonElement>("[data-nav-route]")];
+        expect(navButtons.length).toBe(5);
+        for (const btn of navButtons) {
+          const shouldBeActive = btn.dataset.navRoute === nav;
+          expect(btn.getAttribute("aria-current")).toBe(shouldBeActive ? "page" : "false");
+          expect(btn.classList.contains("is-active")).toBe(shouldBeActive);
+        }
+      }
+      // Reduced motion MUST have bypassed document.startViewTransition synchronously on every route hop!
+      expect(startVtSpy).not.toHaveBeenCalled();
+
+      // 2c. Escape closes open CoffeePickerDropdown on #/gear and restores focus to trigger
+      runtime.uiActions.onSaveCoffee(
+        {
+          id: "bt-a11y-bag",
+          coffeeId: "bt-a11y-bag",
+          roaster: "Onyx",
+          name: "Geometry",
+          origin: "Ethiopia",
+          species: "arabica",
+          blend: true,
+          roastLevel: "light",
+          process: "washed",
+          decaf: false,
+          elevationClass: "high",
+          bagNotes: ["Bergamot", "Peach"],
+        },
+        false,
+      );
+      runtime.uiActions.onNavigate("gear");
+      const pickerToggle = root.querySelector<HTMLButtonElement>('[data-screen="gear"] [data-cp-toggle]')!;
+      expect(pickerToggle).not.toBeNull();
+      expect(pickerToggle.getAttribute("aria-expanded")).toBe("false");
+
+      pickerToggle.click();
+      expect(pickerToggle.getAttribute("aria-expanded")).toBe("true");
+
+      document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+      expect(pickerToggle.getAttribute("aria-expanded")).toBe("false");
+      expect(document.activeElement).toBe(pickerToggle);
+    } finally {
+      runtime.dispose();
+      window.location.hash = prevHash;
+      Object.defineProperty(window, "matchMedia", {
+        configurable: true,
+        writable: true,
+        value: origMatchMedia,
+      });
+      if (origStartVt === undefined) {
+        delete (document as unknown as { startViewTransition?: unknown }).startViewTransition;
+      } else {
+        Object.defineProperty(document, "startViewTransition", {
+          configurable: true,
+          writable: true,
+          value: origStartVt,
+        });
+      }
+    }
+  });
+
+  it("S7-M4-CONTRAST-AND-STATE-AUDIT: self-heals corrupt sessionMeta/prefs/storage JSON with 0 exceptions while preserving 100% of user CSV coffee records, and cleanly handles dirty-save mid-brew reloads", () => {
+    localStorage.clear();
+    sessionStorage.clear();
+
+    // 1. Seed a real workspace with saved coffee + tasting CSV, then corrupt sessionMeta & prefs JSON inside localStorage
+    const seedRoot = document.createElement("div");
+    document.body.appendChild(seedRoot);
+    const seedRuntime = bootstrapApp(seedRoot);
+    seedRuntime.uiActions.onSaveCoffee(
+      {
+        id: "bt-resilient-bean",
+        coffeeId: "bt-resilient-bean",
+        roaster: "Heart Roasters",
+        name: "Stereo Blend",
+        origin: "Ethiopia, Colombia",
+        species: "arabica",
+        blend: true,
+        roastLevel: "medium",
+        process: "washed",
+        decaf: false,
+        elevationClass: "high",
+        bagNotes: ["Milk Chocolate", "Honeycrisp"],
+      },
+      false,
+    );
+    seedRuntime.uiActions.onSaveTasting({
+      scoreKind: "quick",
+      coffeeId: "bt-resilient-bean",
+      ratingStars: 5,
+      makeAgain: "yes",
+      quickAreas: { taste: "good", sweetness: "good", acidity: "good" },
+      flavorsLiked: ["Milk Chocolate"],
+      flavorsNotLiked: [],
+      symptom: "great",
+      generalNotes: "Balanced and syrupy.",
+    });
+    seedRuntime.dispose();
+
+    const rawStored = localStorage.getItem("beantelligence:workspace:v6");
+    expect(rawStored).toBeTruthy();
+
+    // 1a. Corrupt JSON strings inside sessionMeta AND prefs-mirror while leaving history CSV intact
+    const parsedCorrupt = JSON.parse(rawStored!) as {
+      data?: Record<string, string | null>;
+      extra?: Record<string, string | null>;
+    };
+    const corruptA = structuredClone(parsedCorrupt);
+    if (corruptA.data) corruptA.data["brew-and-cup-prefs-mirror-v1"] = "{BROKEN_PREFS_JSON!!!";
+    corruptA.extra = {
+      ...corruptA.extra,
+      "beantelligence-session-v1": "{BROKEN_SESSION_META_JSON!!!",
+    };
+    localStorage.setItem("beantelligence:workspace:v6", JSON.stringify(corruptA));
+
+    const rootA = document.createElement("div");
+    document.body.appendChild(rootA);
+    let runtimeA: ReturnType<typeof bootstrapApp> | null = null;
+    expect(() => {
+      runtimeA = bootstrapApp(rootA);
+    }).not.toThrow();
+    expect(runtimeA!.getUiViewModel().coffees.some((c) => c.name === "Stereo Blend")).toBe(true);
+    expect(runtimeA!.getUiViewModel().tastings.length).toBe(1);
+    expect(runtimeA!.getUiViewModel().activeRecipe).not.toBeNull();
+    runtimeA!.dispose();
+
+    // 1b. Structurally valid JSON but hostile/corrupt enum & numeric types in sessionMeta
+    const corruptB = structuredClone(parsedCorrupt);
+    corruptB.extra = {
+      ...corruptB.extra,
+      "beantelligence-session-v1": JSON.stringify({
+        activeMethodId: "alien_warp_brewer",
+        activeTechniqueId: "zero_g_pour",
+        targetWaterG: "not-a-number",
+        manualRatio: "invalid",
+        ratioLocked: "yes",
+      }),
+    };
+    localStorage.setItem("beantelligence:workspace:v6", JSON.stringify(corruptB));
+
+    const rootB = document.createElement("div");
+    document.body.appendChild(rootB);
+    let runtimeB: ReturnType<typeof bootstrapApp> | null = null;
+    expect(() => {
+      runtimeB = bootstrapApp(rootB);
+    }).not.toThrow();
+    expect(runtimeB!.getUiViewModel().activeMethodId).toBe("v60");
+    expect(runtimeB!.getUiViewModel().ratioLocked).toBe(true);
+    expect(runtimeB!.getUiViewModel().coffees.some((c) => c.name === "Stereo Blend")).toBe(true);
+    expect(runtimeB!.getUiViewModel().tastings.length).toBe(1);
+
+    // 2. Dirty-save mid-brew reload: active running timer on #/brew reloads cleanly into idle 00:00 (waterLevel01 === 0)
+    runtimeB!.uiActions.onSelectMethod("chemex");
+    runtimeB!.uiActions.onNavigate("brew");
+    runtimeB!.uiActions.onTimerToggle();
+    expect(runtimeB!.getUiViewModel().timer.running).toBe(true);
+    runtimeB!.dispose();
+
+    const prevHash = window.location.hash;
+    window.location.hash = "#/home";
+    const rootReload = document.createElement("div");
+    document.body.appendChild(rootReload);
+    const runtimeReload = bootstrapApp(rootReload);
+    try {
+      expect(runtimeReload.getUiViewModel().route).toBe("home");
+      expect(runtimeReload.getUiViewModel().activeMethodId).toBe("chemex");
+      expect(runtimeReload.getUiViewModel().timer.running).toBe(false);
+      expect(runtimeReload.getUiViewModel().timer.elapsedS).toBe(0);
+      expect(runtimeReload.getUiViewModel().scene3d.waterLevel01).toBe(0);
+      expect(runtimeReload.getUiViewModel().coffees.some((c) => c.name === "Stereo Blend")).toBe(true);
+    } finally {
+      runtimeReload.dispose();
+      window.location.hash = prevHash;
+    }
+
+    // 3. Completely truncated garbage in top-level workspace key boots gracefully with 0 uncaught exceptions
+    localStorage.setItem("beantelligence:workspace:v6", "<<<CORRUPT_TRUNCATED_BYTES");
+    const rootGarbage = document.createElement("div");
+    document.body.appendChild(rootGarbage);
+    let runtimeGarbage: ReturnType<typeof bootstrapApp> | null = null;
+    expect(() => {
+      runtimeGarbage = bootstrapApp(rootGarbage);
+    }).not.toThrow();
+    expect(runtimeGarbage!.getUiViewModel().activeRecipe).not.toBeNull();
+    runtimeGarbage!.dispose();
+  });
+
+  it("S7-M4-DRAWER-SCROLLLOCK-AUDIT: every overlay/drawer opens and closes cleanly with 0 stuck backdrops, 0 orphaned shell classes, and 0 listener leaks on dispose", () => {
+    localStorage.clear();
+    sessionStorage.clear();
+
+    const docAdds = new Map<string, Set<EventListenerOrEventListenerObject>>();
+    const winAdds = new Map<string, Set<EventListenerOrEventListenerObject>>();
+    const origDocAdd = document.addEventListener.bind(document);
+    const origDocRemove = document.removeEventListener.bind(document);
+    const origWinAdd = window.addEventListener.bind(window);
+    const origWinRemove = window.removeEventListener.bind(window);
+
+    const docAddSpy = vi.spyOn(document, "addEventListener").mockImplementation((type, listener, opts) => {
+      if (listener) {
+        if (!docAdds.has(type)) docAdds.set(type, new Set());
+        docAdds.get(type)!.add(listener);
+      }
+      origDocAdd(type, listener, opts);
+    });
+    const docRemoveSpy = vi.spyOn(document, "removeEventListener").mockImplementation((type, listener, opts) => {
+      if (listener) docAdds.get(type)?.delete(listener);
+      origDocRemove(type, listener, opts);
+    });
+    const winAddSpy = vi.spyOn(window, "addEventListener").mockImplementation((type, listener, opts) => {
+      if (listener) {
+        if (!winAdds.has(type)) winAdds.set(type, new Set());
+        winAdds.get(type)!.add(listener);
+      }
+      origWinAdd(type, listener, opts);
+    });
+    const winRemoveSpy = vi.spyOn(window, "removeEventListener").mockImplementation((type, listener, opts) => {
+      if (listener) winAdds.get(type)?.delete(listener);
+      origWinRemove(type, listener, opts);
+    });
+
+    const root = document.createElement("div");
+    document.body.appendChild(root);
+    const runtime = bootstrapApp(root);
+
+    try {
+      // Seed 1 coffee so CoffeePickerDropdown switch & action sheets activate cleanly
+      runtime.uiActions.onSaveCoffee(
+        {
+          id: "bt-drawer-bean",
+          coffeeId: "bt-drawer-bean",
+          roaster: "La Cabra",
+          name: "Potosi Sidra",
+          origin: "Colombia",
+          species: "arabica",
+          blend: false,
+          roastLevel: "light",
+          process: "washed",
+          decaf: false,
+          elevationClass: "high",
+          bagNotes: ["Jasmine", "Red Currant"],
+        },
+        false,
+      );
+
+      const shellEl = root.querySelector<HTMLElement>(".bt-app")!;
+      const settingsBtn = root.querySelector<HTMLButtonElement>("[data-open-settings]")!;
+      const settingsCloseBtn = root.querySelector<HTMLButtonElement>("[data-close-settings]")!;
+      const settingsBackdrop = root.querySelector<HTMLElement>(".bt-drawer-backdrop")!;
+      const settingsDrawer = root.querySelector<HTMLElement>(".bt-settings-drawer")!;
+
+      // 1. Settings drawer: click close, backdrop close, AND Escape close
+      settingsBtn.click();
+      expect(shellEl.classList.contains("bt-app--drawer-open")).toBe(true);
+      expect(settingsDrawer.classList.contains("kp-hidden")).toBe(false);
+      expect(settingsBackdrop.classList.contains("kp-hidden")).toBe(false);
+      settingsCloseBtn.click();
+      expect(shellEl.classList.contains("bt-app--drawer-open")).toBe(false);
+      expect(settingsDrawer.classList.contains("kp-hidden")).toBe(true);
+      expect(settingsBackdrop.classList.contains("kp-hidden")).toBe(true);
+
+      settingsBtn.click();
+      settingsBackdrop.click();
+      expect(shellEl.classList.contains("bt-app--drawer-open")).toBe(false);
+      expect(settingsBackdrop.classList.contains("kp-hidden")).toBe(true);
+
+      settingsBtn.click();
+      document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+      expect(shellEl.classList.contains("bt-app--drawer-open")).toBe(false);
+      expect(settingsDrawer.classList.contains("kp-hidden")).toBe(true);
+      expect(settingsBackdrop.classList.contains("kp-hidden")).toBe(true);
+
+      // 2. CoffeePickerDropdown switch sheet & overflow action sheet on #/gear
+      runtime.uiActions.onNavigate("gear");
+      const gearEl = root.querySelector<HTMLElement>('[data-screen="gear"]')!;
+      const cpToggle = gearEl.querySelector<HTMLButtonElement>("[data-cp-toggle]")!;
+      const cpMore = gearEl.querySelector<HTMLButtonElement>("[data-cp-more]")!;
+      const cpBackdrop = gearEl.querySelector<HTMLElement>("[data-cp-backdrop]")!;
+
+      cpToggle.click();
+      expect(cpToggle.getAttribute("aria-expanded")).toBe("true");
+      expect(cpBackdrop.classList.contains("kp-hidden")).toBe(false);
+      cpBackdrop.click();
+      expect(cpToggle.getAttribute("aria-expanded")).toBe("false");
+      expect(cpBackdrop.classList.contains("kp-hidden")).toBe(true);
+
+      cpMore.click();
+      expect(cpMore.getAttribute("aria-expanded")).toBe("true");
+      expect(cpBackdrop.classList.contains("kp-hidden")).toBe(false);
+      document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+      expect(cpMore.getAttribute("aria-expanded")).toBe("false");
+      expect(cpBackdrop.classList.contains("kp-hidden")).toBe(true);
+
+      // 3. #/entry AI Prompt Preview & Lab Specs drawers
+      runtime.uiActions.onNavigate("entry");
+      const entryEl = root.querySelector<HTMLElement>('[data-screen="entry"]')!;
+      const aiPreviewBtn = entryEl.querySelector<HTMLButtonElement>("[data-ai-preview-toggle]")!;
+      const labDrawerBtn = entryEl.querySelector<HTMLButtonElement>("[data-lab-drawer-btn]")!;
+      const labDrawerEl = entryEl.querySelector<HTMLElement>("[data-lab-drawer]")!;
+
+      aiPreviewBtn.click();
+      expect(aiPreviewBtn.getAttribute("aria-expanded")).toBe("true");
+      aiPreviewBtn.click();
+      expect(aiPreviewBtn.getAttribute("aria-expanded")).toBe("false");
+
+      labDrawerBtn.click();
+      expect(labDrawerBtn.getAttribute("aria-expanded")).toBe("true");
+      expect(labDrawerEl.classList.contains("kp-hidden")).toBe(false);
+      labDrawerBtn.click();
+      expect(labDrawerBtn.getAttribute("aria-expanded")).toBe("false");
+      expect(labDrawerEl.classList.contains("kp-hidden")).toBe(true);
+
+      // 4. #/shop Extras & Location drawers
+      runtime.uiActions.onNavigate("shop");
+      const shopEl = root.querySelector<HTMLElement>('[data-screen="shop"]')!;
+      const shopExtrasBtn = shopEl.querySelector<HTMLButtonElement>("[data-shop-extras-toggle]")!;
+      const shopExtrasBody = shopEl.querySelector<HTMLElement>("[data-shop-extras-body]")!;
+      const shopLocBtn = shopEl.querySelector<HTMLButtonElement>("[data-shop-loc-toggle]")!;
+      const shopLocFields = shopEl.querySelector<HTMLElement>("[data-shop-loc-fields]")!;
+
+      shopExtrasBtn.click();
+      expect(shopExtrasBtn.getAttribute("aria-expanded")).toBe("true");
+      expect(shopExtrasBody.classList.contains("kp-hidden")).toBe(false);
+
+      shopLocBtn.click();
+      expect(shopLocBtn.getAttribute("aria-expanded")).toBe("true");
+      expect(shopLocFields.classList.contains("kp-hidden")).toBe(false);
+
+      shopLocBtn.click();
+      shopExtrasBtn.click();
+      expect(shopLocFields.classList.contains("kp-hidden")).toBe(true);
+      expect(shopExtrasBody.classList.contains("kp-hidden")).toBe(true);
+
+      // 5. #/brew Why These Numbers & Physics SCA Chart drawers
+      runtime.uiActions.onNavigate("brew");
+      const brewEl = root.querySelector<HTMLElement>('[data-screen="brew"]')!;
+      const whyBtn = brewEl.querySelector<HTMLButtonElement>("[data-why-toggle]")!;
+      const whyBody = brewEl.querySelector<HTMLElement>("[data-why-body]")!;
+      const scaChartWrap = brewEl.querySelector<HTMLElement>(".bt-sca-chart-wrap")!;
+      const physicsBtn = scaChartWrap.previousElementSibling as HTMLButtonElement | null;
+
+      whyBtn.click();
+      expect(whyBtn.getAttribute("aria-expanded")).toBe("true");
+      expect(whyBody.classList.contains("kp-hidden")).toBe(false);
+      whyBtn.click();
+      expect(whyBtn.getAttribute("aria-expanded")).toBe("false");
+      expect(whyBody.classList.contains("kp-hidden")).toBe(true);
+
+      expect(physicsBtn).not.toBeNull();
+      physicsBtn!.click();
+      expect(physicsBtn!.getAttribute("aria-expanded")).toBe("true");
+      expect(scaChartWrap.classList.contains("kp-hidden")).toBe(false);
+      physicsBtn!.click();
+      expect(physicsBtn!.getAttribute("aria-expanded")).toBe("false");
+      expect(scaChartWrap.classList.contains("kp-hidden")).toBe(true);
+    } finally {
+      runtime.dispose();
+      docAddSpy.mockRestore();
+      docRemoveSpy.mockRestore();
+      winAddSpy.mockRestore();
+      winRemoveSpy.mockRestore();
+    }
+
+    // 6. Zero orphaned root classes and zero leaked document/window listeners after dispose()!
+    expect(document.documentElement.classList.contains("bt-kb-open")).toBe(false);
+    expect(root.querySelector(".bt-app--drawer-open")).toBeNull();
+    const leakedDoc = [...docAdds.entries()].filter(([, set]) => set.size > 0).map(([k, s]) => `${k}(${s.size})`);
+    const leakedWin = [...winAdds.entries()].filter(([, set]) => set.size > 0).map(([k, s]) => `${k}(${s.size})`);
+    expect(leakedDoc).toEqual([]);
+    expect(leakedWin).toEqual([]);
+  });
+
+  it("S7-M4-AUDIO-AND-PWA-CACHE-AUDIT: checkForAppUpdate uses no-store, avoids blind reload when up-to-date, flushes SW/CacheStorage while preserving 100% of localStorage, and 50-step audio stress disconnects 100% of nodes cleanly", async () => {
+    localStorage.clear();
+    sessionStorage.clear();
+
+    // 1. Seed user coffee & shop save keys into localStorage before update checks
+    const sentinelWorkspace = '{"schema":"beantelligence-save-v6","coffees":[{"id":"c1","name":"Saved Bean"}]}';
+    const sentinelShops = 'row,shop,drink\r\nhome,,,\r\nd1,Verve,Cortado';
+    localStorage.setItem("beantelligence:workspace:v6", sentinelWorkspace);
+    localStorage.setItem("brew-and-cup-shops-v1", sentinelShops);
+
+    const deletedCaches: string[] = [];
+    let swUnregistered = 0;
+    const origCaches = globalThis.caches;
+    const origSwDesc = Object.getOwnPropertyDescriptor(navigator, "serviceWorker");
+    const mockCaches = {
+      keys: vi.fn(async () => ["beantelligence-static-v1", "beantelligence-runtime-v1"]),
+      delete: vi.fn(async (name: string) => {
+        deletedCaches.push(name);
+        return true;
+      }),
+    };
+    Object.defineProperty(globalThis, "caches", { configurable: true, writable: true, value: mockCaches });
+    Object.defineProperty(navigator, "serviceWorker", {
+      configurable: true,
+      value: {
+        getRegistrations: vi.fn(async () => [
+          {
+            unregister: vi.fn(async () => {
+              swUnregistered += 1;
+              return true;
+            }),
+          },
+        ]),
+      },
+    });
+
+    try {
+      const currentBuildId = getCurrentBuildId();
+      const fetchCalls: Array<{ input: RequestInfo | URL; init?: RequestInit }> = [];
+
+      // 1a. Up-to-date check: MUST pass cache: "no-store", MUST NOT flush caches/SW, MUST preserve localStorage
+      const upToDateRes = await checkForAppUpdate((async (input: RequestInfo | URL, init?: RequestInit) => {
+        fetchCalls.push({ input, init });
+        return {
+          ok: true,
+          json: async () => ({ version: "2.0.0-alpha.1", buildId: currentBuildId, builtAt: "2026-12-31T00:00:00Z" }),
+        } as Response;
+      }) as typeof fetch);
+
+      expect(upToDateRes.status).toBe("up-to-date");
+      expect(fetchCalls[0]?.init?.cache).toBe("no-store");
+      expect(String(fetchCalls[0]?.input)).toContain("./version.json");
+      expect(deletedCaches).toEqual([]);
+      expect(swUnregistered).toBe(0);
+      expect(localStorage.getItem("beantelligence:workspace:v6")).toBe(sentinelWorkspace);
+      expect(localStorage.getItem("brew-and-cup-shops-v1")).toBe(sentinelShops);
+
+      // 1b. Update-available check: flushes CacheStorage & SW registrations while preserving 100% of localStorage!
+      const updateRes = await checkForAppUpdate((async (input: RequestInfo | URL, init?: RequestInit) => {
+        fetchCalls.push({ input, init });
+        return {
+          ok: true,
+          json: async () => ({ version: "2.0.0-alpha.2", buildId: `${currentBuildId}-next`, builtAt: "2026-12-31T01:00:00Z" }),
+        } as Response;
+      }) as typeof fetch);
+
+      expect(updateRes.status).toBe("update-available");
+      expect(fetchCalls[1]?.init?.cache).toBe("no-store");
+      expect(deletedCaches).toEqual(["beantelligence-static-v1", "beantelligence-runtime-v1"]);
+      expect(swUnregistered).toBe(1);
+      expect(localStorage.getItem("beantelligence:workspace:v6")).toBe(sentinelWorkspace);
+      expect(localStorage.getItem("brew-and-cup-shops-v1")).toBe(sentinelShops);
+    } finally {
+      Object.defineProperty(globalThis, "caches", { configurable: true, writable: true, value: origCaches });
+      if (origSwDesc) {
+        Object.defineProperty(navigator, "serviceWorker", origSwDesc);
+      } else {
+        delete (navigator as unknown as { serviceWorker?: unknown }).serviceWorker;
+      }
+    }
+
+    // 2. 50-Step Rapid Audio & Timer Stress Test: suspended AudioContext, onended node cleanup, unavailable fallback, strict off silence
+    const origAudioCtx = window.AudioContext;
+    const createdOscs: Array<{ onended: (() => void) | null; disconnected: boolean }> = [];
+    const createdGains: Array<{ disconnected: boolean }> = [];
+    const createdFilters: Array<{ disconnected: boolean }> = [];
+
+    class StressMockAudioContext {
+      state: AudioContextState = "suspended";
+      currentTime = 0;
+      destination = {} as AudioDestinationNode;
+      resume = vi.fn(() => Promise.reject(new Error("Autoplay blocked")));
+      close = vi.fn(() => {
+        this.state = "closed";
+        return Promise.resolve();
+      });
+      createGain() {
+        const g = {
+          disconnected: false,
+          gain: {
+            setValueAtTime: vi.fn(),
+            linearRampToValueAtTime: vi.fn(),
+            exponentialRampToValueAtTime: vi.fn(),
+          },
+          connect: vi.fn(),
+          disconnect: vi.fn(() => {
+            g.disconnected = true;
+          }),
+        };
+        createdGains.push(g);
+        return g as unknown as GainNode;
+      }
+      createBiquadFilter() {
+        const f = {
+          disconnected: false,
+          type: "lowpass" as BiquadFilterType,
+          frequency: { setValueAtTime: vi.fn() },
+          Q: { setValueAtTime: vi.fn() },
+          connect: vi.fn(),
+          disconnect: vi.fn(() => {
+            f.disconnected = true;
+          }),
+        };
+        createdFilters.push(f);
+        return f as unknown as BiquadFilterNode;
+      }
+      createOscillator() {
+        const o = {
+          type: "sine" as OscillatorType,
+          frequency: { setValueAtTime: vi.fn() },
+          onended: null as (() => void) | null,
+          disconnected: false,
+          connect: vi.fn(),
+          start: vi.fn(),
+          stop: vi.fn(),
+          disconnect: vi.fn(() => {
+            o.disconnected = true;
+          }),
+        };
+        createdOscs.push(o);
+        return o as unknown as OscillatorNode;
+      }
+    }
+
+    Object.defineProperty(window, "AudioContext", {
+      configurable: true,
+      writable: true,
+      value: StressMockAudioContext,
+    });
+
+    try {
+      const audio = createAudioCueController("chime");
+      const cues = ["click", "step", "bloom", "finish", "alert"] as const;
+      const modes = ["chime", "voice", "off"] as const;
+      let oscCountBeforeOff = 0;
+
+      for (let i = 0; i < 50; i += 1) {
+        const mode = modes[i % modes.length]!;
+        audio.setMode(mode);
+        if (mode === "off") {
+          oscCountBeforeOff = createdOscs.length;
+        }
+        audio.playCue(cues[i % cues.length]!);
+        if (mode === "off") {
+          expect(createdOscs.length).toBe(oscCountBeforeOff);
+        }
+      }
+
+      expect(createdOscs.length).toBeGreaterThan(50);
+      // Fire every oscillator's onended callback -> 100% of oscillators, gains & filters MUST disconnect!
+      for (const osc of createdOscs) {
+        expect(typeof osc.onended).toBe("function");
+        osc.onended?.();
+      }
+      expect(createdOscs.every((o) => o.disconnected)).toBe(true);
+      expect(createdGains.every((g) => g.disconnected)).toBe(true);
+      expect(createdFilters.every((f) => f.disconnected)).toBe(true);
+
+      // Disposing closes AudioContext cleanly; subsequent cues when AudioContext is unavailable throw 0 exceptions
+      audio.dispose();
+
+      Object.defineProperty(window, "AudioContext", {
+        configurable: true,
+        writable: true,
+        value: undefined,
+      });
+      const headlessAudio = createAudioCueController("chime");
+      expect(() => {
+        for (let i = 0; i < 10; i += 1) {
+          headlessAudio.playCue(cues[i % cues.length]!);
+        }
+      }).not.toThrow();
+      headlessAudio.dispose();
+    } finally {
+      Object.defineProperty(window, "AudioContext", {
+        configurable: true,
+        writable: true,
+        value: origAudioCtx,
+      });
+    }
+  });
+
+  it("S7-M4-PLATFORM-CLOSED-LOOP-E2E-HARDENING: full specialty coffee session (AI Paste -> #/gear -> Ratio/Independent g & KettleFill -> Timer -> Sour Quick Taste -> Dial-In & Reload -> Iced Shop #PART round-trip) with 0 console warnings/errors", () => {
+    localStorage.clear();
+    sessionStorage.clear();
+
+    const errSpy = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+
+    const root1 = document.createElement("div");
+    document.body.appendChild(root1);
+    let runtime1: ReturnType<typeof bootstrapApp> | null = bootstrapApp(root1);
+    let runtime2: ReturnType<typeof bootstrapApp> | null = null;
+
+    try {
+      // 1. AI Bag Lookup -> Parse -> Save & Pick Brewer -> routes to #/gear with bag selected
+      const prompt = runtime1.uiActions.onGenerateAiPrompt({
+        coffeeName: "Milky Cake",
+        roaster: "Dak Coffee Roasters",
+      });
+      expect(prompt).toContain("Milky Cake");
+
+      const aiPaste = [
+        "Roaster: Dak Coffee Roasters",
+        "Coffee Name: Milky Cake",
+        "Origin: Colombia",
+        "Varietal: Pink Bourbon",
+        "Process: Thermal Shock",
+        "Roast Level: Light",
+        "Elevation: 1950 m",
+        "Tasting Notes: Cardamom, Pistachio, Vanilla Cake",
+      ].join("\n");
+      const parsed = runtime1.uiActions.onParseAiReply(aiPaste);
+      expect(parsed.parsedFields.length).toBeGreaterThanOrEqual(5);
+
+      const newBag = {
+        id: "bt-e2e-milky-cake",
+        coffeeId: "bt-e2e-milky-cake",
+        roaster: parsed.bag.roaster || "Dak Coffee Roasters",
+        name: parsed.bag.name || "Milky Cake",
+        origin: parsed.bag.origin || "Colombia",
+        varietal: parsed.bag.varietal || "Pink Bourbon",
+        species: parsed.bag.species ?? ("arabica" as const),
+        blend: parsed.bag.blend ?? false,
+        roastLevel: parsed.bag.roastLevel ?? ("light" as const),
+        process: parsed.bag.process ?? ("washed" as const),
+        decaf: parsed.bag.decaf ?? false,
+        elevationClass: parsed.bag.elevationClass ?? ("high" as const),
+        elevationM: parsed.bag.elevationM ?? 1950,
+        bagNotes: parsed.bag.bagNotes?.length ? parsed.bag.bagNotes : ["Cardamom", "Pistachio"],
+      };
+      runtime1.uiActions.onSaveCoffee(newBag, true);
+      expect(runtime1.getUiViewModel().route).toBe("gear");
+      expect(runtime1.getUiViewModel().activeCoffeeId).toBe("bt-e2e-milky-cake");
+      expect(runtime1.getUiViewModel().coffees.some((c) => c.name === "Milky Cake")).toBe(true);
+
+      // 2. Ratio-Locked vs Independent gram tweaks + live KettleFillPrediction matrix
+      runtime1.uiActions.onSelectMethod("v60");
+      expect(runtime1.getUiViewModel().ratioLocked).toBe(true);
+      const v60BaseRatio = runtime1.getUiViewModel().activeRecipe!.ratio;
+
+      runtime1.uiActions.onSetDoseOverride(18.0);
+      const lockedVm = runtime1.getUiViewModel();
+      expect(lockedVm.activeRecipe!.doseG).toBe(18.0);
+      expect(Math.abs(lockedVm.activeRecipe!.waterG - 18.0 * v60BaseRatio)).toBeLessThanOrEqual(0.5);
+      expect(lockedVm.activeRecipe!.kettleFill).not.toBeNull();
+      expect(lockedVm.activeRecipe!.kettleFill!.recommendedFillG).toBeGreaterThan(
+        lockedVm.activeRecipe!.hotWaterG,
+      );
+
+      // Unlock ratio (Independent g) -> editing Water g preserves targetDoseG (0.0g drift) & updates ratio + kettleFill live
+      runtime1.uiActions.onSetRatioLocked(false);
+      runtime1.uiActions.onSetTargetWater(300);
+      const indepVm = runtime1.getUiViewModel();
+      expect(indepVm.activeRecipe!.doseG).toBe(18.0);
+      expect(indepVm.targetDoseG).toBe(18.0);
+      expect(Math.abs(indepVm.activeRecipe!.waterG - 300)).toBeLessThanOrEqual(0.2);
+      expect(indepVm.activeRecipe!.ratio).toBeCloseTo(300 / 18.0, 1);
+      expect(indepVm.activeRecipe!.kettleFill!.pourWaterG).toBeCloseTo(300, 0);
+      expect(indepVm.activeRecipe!.kettleFill!.recommendedFillG).toBeGreaterThan(300);
+
+      // Switching to non-kettle/cold methods strictly nulls KettleFillPrediction
+      runtime1.uiActions.onSelectMethod("cold");
+      expect(runtime1.getUiViewModel().activeRecipe!.kettleFill).toBeNull();
+      runtime1.uiActions.onSelectMethod("espresso");
+      expect(runtime1.getUiViewModel().activeRecipe!.kettleFill).toBeNull();
+
+      // Return to V60 for the closed-loop brew -> sour taste -> dial-in cycle
+      runtime1.uiActions.onSelectMethod("v60");
+      runtime1.uiActions.onSetRatioLocked(true);
+      const preDialRecipe = runtime1.getUiViewModel().activeRecipe!;
+      expect(preDialRecipe.kettleFill).not.toBeNull();
+
+      // 3. Complete brew timer (Start -> Pause -> Resume -> Complete) -> Quick Taste "sour" -> Apply Dial-In
+      runtime1.uiActions.onNavigate("brew");
+      expect(runtime1.getUiViewModel().route).toBe("brew");
+      runtime1.uiActions.onTimerToggle(); // start
+      expect(runtime1.getUiViewModel().timer.running).toBe(true);
+      runtime1.uiActions.onTimerToggle(); // pause
+      expect(runtime1.getUiViewModel().timer.running).toBe(false);
+      runtime1.uiActions.onTimerToggle(); // resume
+      expect(runtime1.getUiViewModel().timer.running).toBe(true);
+
+      for (let guard = 0; guard < 12 && !runtime1.getUiViewModel().timer.completed; guard += 1) {
+        runtime1.uiActions.onTimerNextStep();
+      }
+      expect(runtime1.getUiViewModel().timer.completed).toBe(true);
+
+      runtime1.uiActions.onFinishBrewToCup();
+      expect(runtime1.getUiViewModel().route).toBe("cupping");
+
+      runtime1.uiActions.onSaveTasting({
+        scoreKind: "quick",
+        coffeeId: "bt-e2e-milky-cake",
+        ratingStars: 2.5,
+        makeAgain: "maybe",
+        quickAreas: { taste: "notgood", acidity: "notgood", sweetness: "okay" },
+        flavorsLiked: ["Cardamom"],
+        flavorsNotLiked: ["Sharp Lemon"],
+        symptom: "sour",
+        generalNotes: "Bright but under-extracted sour finish.",
+        goToDialInAfter: true,
+      });
+
+      const dialVm = runtime1.getUiViewModel();
+      expect(dialVm.route).toBe("dial-in");
+      expect(dialVm.dialInAdvice).not.toBeNull();
+      expect(dialVm.dialInAdvice!.nextBrewDeltas.grindDeltaUm).toBeLessThan(0);
+
+      // Apply 1-Tap Dial-In Fix ("Apply & Brew Again") -> routes to #/brew with adapted recipe & idle 00:00 timer
+      runtime1.uiActions.onApplyDialIn("sour");
+      const adaptedVm = runtime1.getUiViewModel();
+      expect(adaptedVm.route).toBe("brew");
+      expect(adaptedVm.timer.running).toBe(false);
+      expect(adaptedVm.timer.elapsedS).toBe(0);
+      const adaptedRecipe = adaptedVm.activeRecipe!;
+      expect(adaptedRecipe.adaptedFromHistory.applied).toBe(true);
+      expect(adaptedRecipe.grindUm).toBeLessThan(preDialRecipe.grindUm);
+      expect(adaptedRecipe.tempF).toBeGreaterThanOrEqual(preDialRecipe.tempF);
+      expect(adaptedRecipe.ratio).toBeGreaterThanOrEqual(preDialRecipe.ratio);
+
+      // Dispose & Cold Reload -> adapted recipe MUST reconstruct identically from localStorage!
+      runtime1.dispose();
+      runtime1 = null;
+
+      const root2 = document.createElement("div");
+      document.body.appendChild(root2);
+      runtime2 = bootstrapApp(root2);
+      const reloadedVm = runtime2.getUiViewModel();
+      expect(reloadedVm.activeCoffeeId).toBe("bt-e2e-milky-cake");
+      expect(reloadedVm.activeMethodId).toBe("v60");
+      expect(reloadedVm.activeRecipe!.grindUm).toBe(adaptedRecipe.grindUm);
+      expect(reloadedVm.activeRecipe!.tempF).toBe(adaptedRecipe.tempF);
+      expect(reloadedVm.activeRecipe!.ratio).toBe(adaptedRecipe.ratio);
+      expect(reloadedVm.activeRecipe!.adaptedFromHistory.applied).toBe(true);
+
+      // 4. Log an Iced café drink on #/shop -> export #PART multi-part backup -> re-import with 0 lost fields
+      runtime2.uiActions.onNavigate("shop");
+      runtime2.uiActions.onSaveShopDrink({
+        shop: "Dayglow Coffee",
+        city: "Los Angeles",
+        region: "CA",
+        country: "USA",
+        drink: "Cold Brew",
+        menuName: "Kyoto Slow Drip",
+        hotOrIced: "Iced",
+        size: "16 oz",
+        price: 7.25,
+        overall: "Good",
+        orderAgain: "Yes",
+        worthThePrice: "Yes",
+        favorite: true,
+        iceLevel: "Light Ice",
+        caffeine: "Regular",
+        sugarFree: true,
+        rating: 4.5,
+        notes: "Silky florals over light ice.",
+      });
+
+      const loggedDrink = runtime2.getUiViewModel().shopDrinks.find((d) => d.shop === "Dayglow Coffee");
+      expect(loggedDrink).toBeDefined();
+      expect(loggedDrink!.hotOrIced).toBe("Iced");
+      expect(loggedDrink!.overall).toBe("Good");
+      expect(loggedDrink!.rawExtra.ice_level).toBe("Light Ice");
+      expect(loggedDrink!.rawExtra.rating).toBe("4.5");
+      expect(loggedDrink!.rawExtra.sugar_free).toBe("yes");
+
+      const multiPartText = exportMultiPartBackup(runtime2.workspace.getWorkspace());
+      expect(multiPartText).toContain("#PART");
+      const reimported = importSaveData(multiPartText);
+      expect(reimported.coffees.some((c) => c.name === "Milky Cake")).toBe(true);
+      expect(reimported.tastings.length).toBe(1);
+      const restoredDrink = reimported.shopDrinks.find((d) => d.shop === "Dayglow Coffee");
+      expect(restoredDrink).toBeDefined();
+      expect(restoredDrink!.drink).toBe("Cold Brew");
+      expect(restoredDrink!.hotOrIced).toBe("Iced");
+      expect(restoredDrink!.overall).toBe("Good");
+      expect(restoredDrink!.rawExtra.ice_level).toBe("Light Ice");
+      expect(restoredDrink!.rawExtra.rating).toBe("4.5");
+      expect(restoredDrink!.rawExtra.sugar_free).toBe("yes");
+
+      expect(errSpy).not.toHaveBeenCalled();
+      expect(warnSpy).not.toHaveBeenCalled();
+    } finally {
+      runtime1?.dispose();
+      runtime2?.dispose();
+      errSpy.mockRestore();
+      warnSpy.mockRestore();
+    }
+  });
+
+  it("S7-M4-PLATFORM-GLB-PRELOAD-AND-14-BREWER-SWITCH-TORTURE: preloads both GLBs in index.html, prevents V60 Independent-g 300g leak into Espresso, and validates all 14 brewers x 4 techniques x 28 grinders in AppStore", () => {
+    localStorage.clear();
+    sessionStorage.clear();
+
+    // 1. Both sculpted GLBs are preloaded via relative ./models/ links (GitHub Pages subpath safe)
+    const indexHtml = readFileSync(resolve(process.cwd(), "index.html"), "utf8");
+    expect(indexHtml).toContain('<link rel="preload" href="./models/kettle.glb" as="fetch" crossorigin />');
+    expect(indexHtml).toContain('<link rel="preload" href="./models/beanjamin_v2.glb" as="fetch" crossorigin />');
+
+    const root = document.createElement("div");
+    document.body.appendChild(root);
+    const runtime = bootstrapApp(root);
+
+    try {
+      // 2. CRITICAL CHECK: V60 Independent g (18g dose, 300g water) + Flash Iced -> switching to Espresso
+      // MUST NOT leak 300g water, Independent overrides, or unsupported Flash Iced into Espresso!
+      runtime.uiActions.onSelectMethod("v60");
+      runtime.uiActions.onSelectTechnique("flash");
+      runtime.uiActions.onSetRatioLocked(false);
+      runtime.uiActions.onSetDoseOverride(18.0);
+      runtime.uiActions.onSetTargetWater(300);
+      expect(runtime.getUiViewModel().activeTechniqueId).toBe("flash");
+      expect(runtime.getUiViewModel().activeRecipe!.waterG).toBeCloseTo(300, 0);
+
+      runtime.uiActions.onSelectMethod("espresso");
+      const espVm = runtime.getUiViewModel();
+      expect(espVm.activeMethodId).toBe("espresso");
+      expect(espVm.activeTechniqueId).toBe("standard");
+      expect(espVm.ratioLocked).toBe(true);
+      expect(espVm.manualDoseG).toBeNull();
+      expect(espVm.manualRatio).toBeNull();
+      expect(espVm.targetWaterG).toBe(36);
+      expect(espVm.activeRecipe!.waterG).toBe(36);
+      expect(espVm.activeRecipe!.doseG).toBeGreaterThanOrEqual(7);
+      expect(espVm.activeRecipe!.doseG).toBeLessThanOrEqual(32);
+
+      // Directly requesting an unsupported technique on Espresso auto-heals to "standard"
+      runtime.uiActions.onSelectTechnique("flash");
+      expect(runtime.getUiViewModel().activeTechniqueId).toBe("standard");
+
+      // 3. Exhaustive 14 brewers x 4 techniques AppStore transition torture
+      const vmInit = runtime.getUiViewModel();
+      expect(vmInit.brewMethods.length).toBe(14);
+      expect(vmInit.techniques.length).toBe(4);
+      expect(vmInit.grinders.length).toBe(28);
+
+      for (const method of vmInit.brewMethods) {
+        runtime.uiActions.onSelectMethod(method.id);
+        for (const tech of vmInit.techniques) {
+          runtime.uiActions.onSelectTechnique(tech.id);
+          const cur = runtime.getUiViewModel();
+          const rec = cur.activeRecipe;
+          expect(rec).not.toBeNull();
+          expect(cur.activeMethodId).toBe(method.id);
+          expect(rec!.methodId).toBe(method.id);
+          if (method.supportsTechniques.includes(tech.id)) {
+            expect(cur.activeTechniqueId).toBe(tech.id);
+          } else {
+            expect(cur.activeTechniqueId).toBe("standard");
+          }
+          expect(Number.isFinite(rec!.doseG) && rec!.doseG > 0).toBe(true);
+          expect(Number.isFinite(rec!.waterG) && rec!.waterG > 0).toBe(true);
+          expect(Number.isFinite(rec!.grindUm) && rec!.grindUm > 0).toBe(true);
+          expect(Number.isFinite(rec!.tempF) && rec!.tempF > 30).toBe(true);
+          expect(rec!.steps.length).toBeGreaterThan(0);
+        }
+      }
+
+      // 4. Exhaustive 28-grinder switch torture (including .0/.1/.2 detents on Fellow Ode Gen 2 & Timemore Chestnut S3)
+      runtime.uiActions.onSelectMethod("v60");
+      let sawOdeGen2 = false;
+      let sawTimemoreS3 = false;
+      for (const grinder of vmInit.grinders) {
+        runtime.uiActions.onSelectGrinder(grinder.id);
+        const gVm = runtime.getUiViewModel();
+        const rec = gVm.activeRecipe!;
+        expect(gVm.activeGrinderId).toBe(grinder.id);
+        expect(rec.grinderId).toBe(grinder.id);
+        expect(rec.grinderSettingLabel.trim().length).toBeGreaterThan(0);
+        expect(Number.isFinite(rec.grinderSetting)).toBe(true);
+        if (/ode.*2/i.test(grinder.name) || grinder.id === "fellow-ode-gen2") {
+          sawOdeGen2 = true;
+          expect(rec.grinderSettingLabel).toMatch(/\d(?:\.[012])?/);
+        }
+        if (/timemore.*s3/i.test(grinder.name) || grinder.id === "timemore-s3") {
+          sawTimemoreS3 = true;
+          expect(rec.grinderSettingLabel).toMatch(/\d/);
+        }
+      }
+      expect(sawOdeGen2).toBe(true);
+      expect(sawTimemoreS3).toBe(true);
+    } finally {
+      runtime.dispose();
+    }
+  });
+
+  it("BT-101 Omni optical D50 calibration is exact at Dial 6.5 (565 um) and strictly monotonic across finer/coarser dial settings and live AppStore recipes", () => {
+    localStorage.clear();
+    sessionStorage.clear();
+
+    const omniCal = { dial: "6.5", dialNumber: 6.5, d50Um: 565 };
+    // 1. Direct monotonic optical D50 check across Timemore S3 dial labels with exact anchor at 6.5 -> 565
+    const dialLabels = ["4.0", "5.5", "6.5", "7.5", "8.5"] as const;
+    const d50Values = dialLabels.map((label) => {
+      const setting = parseGrinderSettingLabel("timemore-s3", label);
+      expect(setting).not.toBeNull();
+      return predictOmniOpticalD50Um("timemore-s3", setting!, omniCal);
+    });
+    expect(d50Values[2]).toBe(565);
+    for (let i = 1; i < d50Values.length; i += 1) {
+      expect(d50Values[i]).toBeDefined();
+      expect(d50Values[i - 1]).toBeDefined();
+      expect(d50Values[i]!).toBeGreaterThan(d50Values[i - 1]!);
+    }
+
+    // 2. Live AppStore / UiViewModel consistency across fine -> coarse brewers with Omni anchor configured
+    const root = document.createElement("div");
+    document.body.appendChild(root);
+    const runtime = bootstrapApp(root);
+    try {
+      const currentGear = runtime.workspace.getWorkspace().prefs.gear;
+      runtime.workspace.updatePreferences({
+        gear: {
+          ...currentGear,
+          grinderKey: "timemore-s3",
+          grinderName: "Timemore Chestnut S3",
+          omniCalibration: omniCal,
+        },
+      });
+      runtime.uiActions.onSelectGrinder("timemore-s3");
+      expect(runtime.getUiViewModel().omniCalibration?.d50Um).toBe(565);
+
+      const samples: Array<{ method: string; setting: number; d50: number }> = [];
+      for (const methodId of ["espresso", "aeropress", "v60", "press", "cold"] as const) {
+        runtime.uiActions.onSelectMethod(methodId);
+        const rec = runtime.getUiViewModel().activeRecipe!;
+        expect(rec.predictedOpticalD50Um).toBeDefined();
+        expect(Number.isFinite(rec.predictedOpticalD50Um)).toBe(true);
+        samples.push({
+          method: methodId,
+          setting: rec.grinderSetting,
+          d50: rec.predictedOpticalD50Um!,
+        });
+      }
+      // Sort by dial setting: strictly coarser setting MUST yield strictly larger optical D50!
+      const bySetting = [...samples].sort((a, b) => a.setting - b.setting);
+      for (let i = 1; i < bySetting.length; i += 1) {
+        if (bySetting[i]!.setting > bySetting[i - 1]!.setting) {
+          expect(bySetting[i]!.d50).toBeGreaterThan(bySetting[i - 1]!.d50);
+        }
+      }
+    } finally {
+      runtime.dispose();
+    }
   });
 });

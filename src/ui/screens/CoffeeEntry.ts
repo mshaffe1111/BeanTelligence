@@ -42,6 +42,8 @@ const ROAST_STEPS: ReadonlyArray<{ id: RoastLevel; label: string; swatch: string
   { id: 'dark', label: 'Dark', swatch: 'var(--color-roast-dark)' },
 ];
 
+const PRIMARY_PROCESS_IDS = new Set<ProcessMethod>(['washed', 'natural', 'honey', 'anaerobic']);
+
 const PROCESS_OPTIONS: ReadonlyArray<{ id: ProcessMethod; label: string }> = [
   { id: 'washed', label: 'Washed' },
   { id: 'natural', label: 'Natural' },
@@ -171,13 +173,15 @@ export function createCoffeeEntryScreen(actions: UiActions): CoffeeEntryControll
   let isBlend = false;
   let isFrozen = false;
   let labDrawerOpen = false;
+  let moreProcessOpen = false;
+  let editAiOpen = false;
   let lastParseResult: AiCoffeeParseResult | null = null;
 
   root.innerHTML = `
     <div class="bt-screen-head">
       <div class="bt-screen-head__copy">
         <h1 data-entry-heading="1">Add a Coffee</h1>
-        <p class="kp-hint" data-entry-sub="1">Look up a bag with any AI in 10 seconds, or enter the essentials yourself.</p>
+        <p class="kp-hint kp-hidden" data-entry-sub="1"></p>
       </div>
       <div class="bt-sliding-track" role="group" aria-label="Entry method" data-entry-mode-track="1">
         <button type="button" class="bt-sliding-track__opt" data-entry-tab="ai" aria-pressed="true">AI Bag Lookup</button>
@@ -187,10 +191,10 @@ export function createCoffeeEntryScreen(actions: UiActions): CoffeeEntryControll
 
     <div class="bt-ai-workshop" data-entry-ai-pane="1">
       <div class="bt-ai-workshop__head">
-        <img src="./art/beanjamin/wave.png" class="bt-bean-companion" data-entry-beanjamin="1" alt="Beanjamin" width="48" height="48" decoding="async" />
+        <img src="./art/beanjamin/wave.png" class="bt-bean-companion bt-bean-companion--lg" data-entry-beanjamin="1" alt="Beanjamin" width="80" height="80" decoding="async" />
         <div style="min-width:0;flex:1;">
           <h2>AI Bag Scanner</h2>
-          <p class="kp-hint" style="margin-top:2px;">Copy the prompt for ChatGPT, Claude, or Gemini — then paste the reply or any roaster page below.</p>
+          <p class="kp-hint" style="margin-top:2px;">Copy the prompt for ChatGPT, Claude, or Gemini, then paste the reply or any roaster page below.</p>
         </div>
       </div>
 
@@ -226,87 +230,114 @@ export function createCoffeeEntryScreen(actions: UiActions): CoffeeEntryControll
       <div class="bt-row" style="gap:8px;" data-ai-parse-feedback="1"></div>
     </div>
 
-    <form class="kp-panel bt-stack kp-hidden" data-entry-form="1" novalidate>
-      <div class="bt-bag-label-card" data-bag-preview="1" data-bag-roast="medium_light" aria-live="polite">
-        <div class="bt-bag-label-card__ribbon" aria-hidden="true"></div>
-        <div class="bt-bag-label-card__body">
-          <div class="bt-bag-label-card__top">
-            <span class="bt-bag-label-card__roaster" data-preview-roaster="1">ROASTER LABEL PREVIEW</span>
-            <span class="kp-ticket bt-tnum" data-preview-spec-badge="1">Med-light</span>
+    <form class="bt-stack kp-hidden" data-entry-form="1" novalidate>
+      <div class="bt-stack bt-stack--sm kp-hidden" data-edit-ai-wrap="1">
+        <button type="button" class="bt-drawer-toggle" data-edit-ai-toggle="1" aria-expanded="false">
+          <span>Update fields with AI prompt or bag text</span>
+          ${renderUiIcon('chevronDown', { size: 18 })}
+        </button>
+        <div class="bt-form-card kp-hidden" data-edit-ai-body="1">
+          <p class="kp-hint">Copy an AI prompt pre-filled with this coffee, or paste updated roaster text to enrich only newly parsed fields without losing brew history.</p>
+          <div class="bt-row">
+            <button type="button" class="bt-btn bt-btn--clay bt-btn--compact" data-edit-ai-copy="1">
+              ${renderUiIcon('copy', { size: 16 })}
+              <span>Copy AI Prompt</span>
+            </button>
+            <span class="kp-hint" data-edit-ai-copy-status="1"></span>
           </div>
-          <div class="bt-bag-label-card__name" data-preview-name="1">Your Next Specialty Coffee</div>
-          <div class="bt-bag-label-card__meta bt-tnum" data-preview-meta="1">Washed · Origin optional</div>
+          <div class="kp-field">
+            <label class="kp-label" for="bt-edit-ai-paste">Paste AI Reply or Bag Text</label>
+            <textarea id="bt-edit-ai-paste" class="kp-textarea" style="min-height:84px;" placeholder="Paste updated tasting notes, elevation, varietal, or AI reply..."></textarea>
+          </div>
+          <div class="bt-row">
+            <button type="button" class="bt-btn bt-btn--terracotta bt-btn--compact" data-edit-ai-parse="1">
+              ${renderUiIcon('paste', { size: 16 })}
+              <span>Merge Parsed Fields</span>
+            </button>
+            <button type="button" class="bt-btn bt-btn--text bt-btn--compact" data-edit-ai-clear="1">Clear</button>
+          </div>
+          <div class="bt-row" style="gap:6px;" data-edit-ai-feedback="1"></div>
+        </div>
+      </div>
+
+      <div class="bt-bag-label-card" data-bag-preview="1" data-bag-roast="medium_light" data-bag-poster="forest" data-bag-flipped="false" aria-live="polite">
+        <svg class="bt-bag-label-card__watermark" viewBox="0 0 160 160" aria-hidden="true">
+          <circle cx="115" cy="115" r="24" fill="none" stroke="currentColor" stroke-width="2"/>
+          <circle cx="115" cy="115" r="46" fill="none" stroke="currentColor" stroke-width="1.8" stroke-dasharray="6 5"/>
+          <circle cx="115" cy="115" r="70" fill="none" stroke="currentColor" stroke-width="1.5"/>
+          <path d="M22 140L64 82L96 116L124 74L154 140" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/>
+        </svg>
+        <div class="bt-bag-label-card__band">
+          <label class="kp-sr-only" for="bt-bag-roaster">Roaster</label>
+          <input id="bt-bag-roaster" class="bt-bag-label-card__roaster-input" type="text" list="bt-known-roasters" placeholder="ROASTER (OPTIONAL)" />
+          <datalist id="bt-known-roasters" data-roaster-datalist="1"></datalist>
+          <span class="bt-bag-label-card__spec bt-tnum" data-preview-spec-badge="1">Med-Light</span>
+        </div>
+        <div class="bt-bag-label-card__body">
+          <label class="kp-sr-only" for="bt-bag-name">Coffee Name *</label>
+          <input id="bt-bag-name" class="bt-bag-label-card__name-input" type="text" required list="bt-known-coffees" placeholder="Coffee Name *" />
+          <datalist id="bt-known-coffees" data-coffee-datalist="1"></datalist>
+          <div class="bt-row bt-row--between" style="flex-wrap:nowrap;gap:8px;align-items:center;">
+            <div class="bt-bag-label-card__meta bt-tnum" data-preview-meta="1">Washed · Origin optional</div>
+            <button type="button" class="bt-bag-flip-btn" data-lab-drawer-btn="1" aria-expanded="false">
+              <span data-bag-flip-label="1">Flip Specs &#8635;</span>
+            </button>
+          </div>
           <div class="bt-bag-label-card__notes" data-preview-notes="1"></div>
         </div>
       </div>
 
-      <div class="bt-row bt-row--between">
-        <h2>Bag Essentials</h2>
-        <span class="kp-hint">Only Coffee Name is required</span>
-      </div>
-
-      <div class="bt-form-grid">
+      <div class="bt-form-card" data-bag-front-fields="1">
         <div class="kp-field">
-          <label class="kp-label" for="bt-bag-name">Coffee Name *</label>
-          <input id="bt-bag-name" class="kp-input" type="text" required list="bt-known-coffees" placeholder="e.g. Guji Hambela Washed" />
-          <datalist id="bt-known-coffees" data-coffee-datalist="1"></datalist>
+          <div class="bt-row bt-row--between">
+            <span class="kp-label">Roast Level</span>
+            <button type="button" class="kp-ticket kp-ticket--btn" data-roast-unknown="1" aria-pressed="false">Not sure</button>
+          </div>
+          <div class="bt-roast-track" role="group" aria-label="Roast level">
+            ${ROAST_STEPS.map(
+              (step) => `
+                <button type="button" class="bt-roast-step" data-entry-roast="${step.id}" aria-pressed="${step.id === selectedRoast ? 'true' : 'false'}">
+                  <span class="bt-roast-step__swatch" style="background-color:${step.swatch};"></span>
+                  <span>${step.label}</span>
+                </button>
+              `,
+            ).join('')}
+          </div>
         </div>
+
         <div class="kp-field">
-          <label class="kp-label" for="bt-bag-roaster">Roaster</label>
-          <input id="bt-bag-roaster" class="kp-input" type="text" list="bt-known-roasters" placeholder="e.g. Metric Coffee" />
-          <datalist id="bt-known-roasters" data-roaster-datalist="1"></datalist>
+          <span class="kp-label">Process Method</span>
+          <div class="kp-rocker kp-rocker--wrap" role="group" aria-label="Process method">
+            ${PROCESS_OPTIONS.map(
+              (proc) =>
+                `<button type="button" class="kp-rocker__key ${PRIMARY_PROCESS_IDS.has(proc.id) ? '' : 'kp-hidden'}" data-entry-process="${proc.id}" ${PRIMARY_PROCESS_IDS.has(proc.id) ? '' : 'data-extra-proc="1"'} aria-pressed="${proc.id === selectedProcess ? 'true' : 'false'}">${proc.label}</button>`,
+            ).join('')}
+            <button type="button" class="kp-rocker__key" data-proc-more="1" aria-expanded="false">+ More</button>
+          </div>
         </div>
-      </div>
 
-      <div class="kp-field">
-        <div class="bt-row bt-row--between">
-          <span class="kp-label">Roast Level</span>
-          <button type="button" class="kp-ticket kp-ticket--btn" data-roast-unknown="1" aria-pressed="false">Not sure</button>
+        <div class="bt-form-grid">
+          <div class="kp-field">
+            <label class="kp-label" for="bt-bag-origin">Origin / Country</label>
+            <input id="bt-bag-origin" class="kp-input" type="text" placeholder="e.g. Ethiopia, Guji or Colombia" />
+          </div>
+          <div class="kp-field">
+            <label class="kp-label" for="bt-bag-roast-date">Roast Date (optional)</label>
+            <input id="bt-bag-roast-date" class="kp-input kp-tnum" type="date" />
+          </div>
         </div>
-        <div class="bt-roast-track" role="group" aria-label="Roast level">
-          ${ROAST_STEPS.map(
-            (step) => `
-              <button type="button" class="bt-roast-step" data-entry-roast="${step.id}" aria-pressed="${step.id === selectedRoast ? 'true' : 'false'}">
-                <span class="bt-roast-step__swatch" style="background-color:${step.swatch};"></span>
-                <span>${step.label}</span>
-              </button>
-            `,
-          ).join('')}
-        </div>
-      </div>
 
-      <div class="kp-field">
-        <span class="kp-label">Process Method</span>
-        <div class="kp-rocker kp-rocker--wrap" role="group" aria-label="Process method">
-          ${PROCESS_OPTIONS.map(
-            (proc) =>
-              `<button type="button" class="kp-rocker__key" data-entry-process="${proc.id}" aria-pressed="${proc.id === selectedProcess ? 'true' : 'false'}">${proc.label}</button>`,
-          ).join('')}
-        </div>
-      </div>
-
-      <div class="bt-form-grid">
         <div class="kp-field">
-          <label class="kp-label" for="bt-bag-origin">Origin / Country</label>
-          <input id="bt-bag-origin" class="kp-input" type="text" placeholder="e.g. Ethiopia, Guji or Colombia" />
-        </div>
-        <div class="kp-field">
-          <label class="kp-label" for="bt-bag-roast-date">Roast Date (optional)</label>
-          <input id="bt-bag-roast-date" class="kp-input kp-tnum" type="date" />
+          <label class="kp-label" for="bt-bag-notes">Tasting Notes on Bag</label>
+          <input id="bt-bag-notes" class="kp-input" type="text" placeholder="e.g. Peach, Clover Honey, Blueberry" />
         </div>
       </div>
 
-      <div class="kp-field">
-        <label class="kp-label" for="bt-bag-notes">Tasting Notes on Bag</label>
-        <input id="bt-bag-notes" class="kp-input" type="text" placeholder="e.g. Peach, Clover Honey, Blueberry" />
-      </div>
-
-      <button type="button" class="bt-drawer-toggle" data-lab-drawer-btn="1" aria-expanded="false">
-        <span>Extra details (elevation, varietal, decaf, frozen, price)</span>
-        ${renderUiIcon('chevronDown', { size: 18 })}
-      </button>
-
-      <div class="bt-stack kp-hidden" data-lab-drawer="1">
+      <div class="bt-form-card bt-bag-back-sheet kp-hidden" data-lab-drawer="1">
+        <div class="bt-row bt-row--between" style="padding-bottom:6px;box-shadow:inset 0 -1px 0 var(--hairline);">
+          <strong style="font-family:var(--font-display);font-size:1.05rem;">Back of Bag &middot; Lab Specs</strong>
+          <button type="button" class="bt-quiet-link" data-lab-drawer-btn="1">&larr; Bag Front</button>
+        </div>
         <div class="bt-form-grid">
           <div class="kp-field">
             <label class="kp-label" for="bt-bag-elev-m">Elevation (meters)</label>
@@ -403,9 +434,16 @@ export function createCoffeeEntryScreen(actions: UiActions): CoffeeEntryControll
   const aiPromptBox = root.querySelector('#bt-ai-prompt-box') as HTMLTextAreaElement;
   const aiCopyStatus = root.querySelector('[data-ai-copy-status]') as HTMLElement;
   const aiPasteEl = root.querySelector('#bt-ai-paste') as HTMLTextAreaElement;
+  const aiParseBtn = root.querySelector('[data-ai-parse]') as HTMLButtonElement;
   const aiFeedbackEl = root.querySelector('[data-ai-parse-feedback]') as HTMLElement;
 
   const form = root.querySelector('[data-entry-form]') as HTMLFormElement;
+  const editAiWrapEl = root.querySelector('[data-edit-ai-wrap]') as HTMLElement;
+  const editAiToggleBtn = root.querySelector('[data-edit-ai-toggle]') as HTMLButtonElement;
+  const editAiBodyEl = root.querySelector('[data-edit-ai-body]') as HTMLElement;
+  const editAiCopyStatusEl = root.querySelector('[data-edit-ai-copy-status]') as HTMLElement;
+  const editAiPasteEl = root.querySelector('#bt-edit-ai-paste') as HTMLTextAreaElement;
+  const editAiFeedbackEl = root.querySelector('[data-edit-ai-feedback]') as HTMLElement;
   const nameEl = root.querySelector('#bt-bag-name') as HTMLInputElement;
   const coffeeDatalistEl = root.querySelector('[data-coffee-datalist]') as HTMLDataListElement;
   const roasterEl = root.querySelector('#bt-bag-roaster') as HTMLInputElement;
@@ -420,7 +458,9 @@ export function createCoffeeEntryScreen(actions: UiActions): CoffeeEntryControll
   const blendSwitchEl = root.querySelector('[data-entry-blend]') as HTMLButtonElement;
   const frozenSwitchEl = root.querySelector('[data-entry-frozen]') as HTMLButtonElement;
   const errorEl = root.querySelector('[data-entry-error]') as HTMLElement;
+  const frontFieldsEl = root.querySelector('[data-bag-front-fields]') as HTMLElement;
   const drawerBtn = root.querySelector('[data-lab-drawer-btn]') as HTMLButtonElement;
+  const bagFlipLabelEl = root.querySelector('[data-bag-flip-label]') as HTMLElement;
   const drawerEl = root.querySelector('[data-lab-drawer]') as HTMLElement;
   const primaryLabelEl = root.querySelector('[data-entry-primary-label]') as HTMLElement;
   const saveOnlyBtn = root.querySelector('[data-save-only]') as HTMLButtonElement;
@@ -428,31 +468,47 @@ export function createCoffeeEntryScreen(actions: UiActions): CoffeeEntryControll
   const resetBtn = root.querySelector('[data-entry-reset]') as HTMLButtonElement;
 
   const bagPreviewEl = root.querySelector('[data-bag-preview]') as HTMLElement;
-  const previewRoasterEl = root.querySelector('[data-preview-roaster]') as HTMLElement;
   const previewSpecBadgeEl = root.querySelector('[data-preview-spec-badge]') as HTMLElement;
-  const previewNameEl = root.querySelector('[data-preview-name]') as HTMLElement;
   const previewMetaEl = root.querySelector('[data-preview-meta]') as HTMLElement;
   const previewNotesEl = root.querySelector('[data-preview-notes]') as HTMLElement;
+  const procMoreBtn = root.querySelector('[data-proc-more]') as HTMLButtonElement;
+
+  const setMoreProcessOpen = (open: boolean): void => {
+    moreProcessOpen = open;
+    procMoreBtn.setAttribute('aria-expanded', open ? 'true' : 'false');
+    procMoreBtn.textContent = open ? 'Less' : '+ More';
+    root.querySelectorAll<HTMLElement>('[data-extra-proc]').forEach((el) => {
+      el.classList.toggle('kp-hidden', !open);
+    });
+  };
 
   const updateBagPreview = (): void => {
     bagPreviewEl.dataset.bagRoast = selectedRoast;
-    const roaster = roasterEl.value.trim();
-    const name = nameEl.value.trim();
+    const posterTone =
+      selectedProcess === 'natural' ||
+      selectedProcess === 'honey' ||
+      selectedProcess === 'co_ferment'
+        ? 'terracotta'
+        : selectedProcess === 'anaerobic' ||
+            selectedProcess === 'thermal_shock' ||
+            selectedProcess === 'carbonic' ||
+            selectedProcess === 'wet_hulled'
+          ? 'slate'
+          : 'forest';
+    bagPreviewEl.dataset.bagPoster = posterTone;
     const origin = originEl.value.trim();
     const roastLabel = selectedRoast === 'unknown' ? 'Roast unset' : formatRoastLabel(selectedRoast);
     const procLabel = formatProcessLabel(selectedProcess) || 'Craft process';
     const weightRaw = weightEl.value.trim();
     const priceRaw = priceEl.value.trim();
 
-    previewRoasterEl.textContent = roaster ? roaster.toUpperCase() : 'ROASTER LABEL PREVIEW';
-    previewNameEl.textContent = name || 'Your Next Specialty Coffee';
-
     const badgeParts = [roastLabel];
     if (weightRaw && Number.isFinite(Number(weightRaw)) && Number(weightRaw) > 0) {
       badgeParts.push(`${Math.round(Number(weightRaw))}g`);
     }
     if (priceRaw && Number.isFinite(Number(priceRaw)) && Number(priceRaw) >= 0) {
-      badgeParts.push(`$${Number(priceRaw).toFixed(0)}`);
+      const p = Number(priceRaw);
+      badgeParts.push(Number.isInteger(p) ? `$${p}` : `$${p.toFixed(2)}`);
     }
     previewSpecBadgeEl.textContent = badgeParts.join(' · ');
 
@@ -461,16 +517,17 @@ export function createCoffeeEntryScreen(actions: UiActions): CoffeeEntryControll
     const parsedNotes = normalizeBagNotes(undefined, notesEl.value, 5);
     previewNotesEl.innerHTML =
       parsedNotes.length > 0
-        ? parsedNotes.map((n) => `<span class="kp-ticket">${escapeHtml(n)}</span>`).join('')
-        : '<span class="kp-hint" style="font-size:0.8125rem;">Add tasting notes to preview them on this bag label</span>';
+        ? escapeHtml(parsedNotes.join(' · '))
+        : '<span class="kp-hint" style="font-size:0.8125rem;">Add tasting notes below to stamp them on this bag</span>';
   };
 
   const syncTabUi = (forceShowForm = false): void => {
     const isEditing = editingBag !== null;
     headingEl.textContent = isEditing ? 'Edit Coffee' : 'Add a Coffee';
     subEl.textContent = isEditing
-      ? `Updating ${editingBag?.roaster ? `${editingBag.roaster} — ` : ''}${editingBag?.name ?? ''}`
-      : 'Look up a bag with any AI in 10 seconds, or enter the essentials yourself.';
+      ? `Updating ${editingBag?.roaster ? `${editingBag.roaster} · ` : ''}${editingBag?.name ?? ''}`
+      : '';
+    subEl.classList.toggle('kp-hidden', !isEditing);
     modeTrackEl.classList.toggle('kp-hidden', isEditing);
     primaryLabelEl.textContent = isEditing ? 'Save Changes' : 'Save & Pick Brewer';
     saveOnlyBtn.classList.toggle('kp-hidden', isEditing);
@@ -481,6 +538,7 @@ export function createCoffeeEntryScreen(actions: UiActions): CoffeeEntryControll
       b.setAttribute('aria-pressed', b.dataset.entryTab === entryTab ? 'true' : 'false');
     });
     aiPaneEl.classList.toggle('kp-hidden', isEditing || entryTab !== 'ai');
+    editAiWrapEl.classList.toggle('kp-hidden', !isEditing);
     form.classList.toggle('kp-hidden', !isEditing && entryTab !== 'manual' && !forceShowForm);
   };
 
@@ -500,6 +558,9 @@ export function createCoffeeEntryScreen(actions: UiActions): CoffeeEntryControll
   };
 
   const syncProcessUi = (): void => {
+    if (!PRIMARY_PROCESS_IDS.has(selectedProcess)) {
+      setMoreProcessOpen(true);
+    }
     root.querySelectorAll<HTMLElement>('[data-entry-process]').forEach((btn) => {
       btn.setAttribute(
         'aria-pressed',
@@ -535,7 +596,17 @@ export function createCoffeeEntryScreen(actions: UiActions): CoffeeEntryControll
   const setLabDrawer = (open: boolean): void => {
     labDrawerOpen = open;
     drawerBtn.setAttribute('aria-expanded', open ? 'true' : 'false');
+    bagPreviewEl.dataset.bagFlipped = open ? 'true' : 'false';
+    bagFlipLabelEl.textContent = open ? 'Bag Front ↺' : 'Flip Specs ↻';
+    frontFieldsEl.classList.toggle('kp-hidden', open);
     drawerEl.classList.toggle('kp-hidden', !open);
+  };
+
+  const setEditAiDrawer = (open: boolean): void => {
+    editAiOpen = open;
+    editAiToggleBtn.setAttribute('aria-expanded', open ? 'true' : 'false');
+    editAiBodyEl.classList.toggle('kp-hidden', !open);
+    if (open) editAiPasteEl.focus();
   };
 
   const refreshPromptPreview = (): string => {
@@ -602,36 +673,96 @@ export function createCoffeeEntryScreen(actions: UiActions): CoffeeEntryControll
     return touchedLab;
   };
 
-  const applyParsedBag = (result: AiCoffeeParseResult): void => {
-    lastParseResult = result;
-    const touchedLab = populateFormFromBag(result.bag);
-    if (touchedLab) setLabDrawer(true);
-
-    const chips: string[] = [];
-    if (result.parsedFields.length > 0) {
-      entryBeanjaminEl.src = './art/beanjamin/celebrate.png';
-      chips.push(
-        `<span class="kp-ticket kp-ticket--matcha">Auto-filled ${result.parsedFields.length} fields (${escapeHtml(result.confidence)} confidence)</span>`,
-      );
-      form.classList.remove('kp-hidden');
-    } else {
-      entryBeanjaminEl.src = './art/beanjamin/think.png';
-      chips.push(
-        '<span class="kp-ticket kp-ticket--berry">Could not parse bag fields — check pasted text or enter manually.</span>',
-      );
-    }
-    if (result.missingRecommendedFields.length > 0) {
-      chips.push(
-        `<span class="kp-ticket">Missing: ${escapeHtml(result.missingRecommendedFields.join(', '))}</span>`,
-      );
-    }
-    aiFeedbackEl.innerHTML = chips.join(' ');
-  };
-
   const clearInvalidHighlights = (): void => {
     for (const el of [nameEl, elevMEl, weightEl, priceEl, roastDateEl]) {
       el.classList.remove('kp-input--invalid');
       el.removeAttribute('aria-invalid');
+    }
+  };
+
+  const resetManualFieldsOnly = (): void => {
+    form.reset();
+    clearInvalidHighlights();
+    errorEl.classList.add('kp-hidden');
+    selectedRoast = 'medium_light';
+    selectedProcess = 'washed';
+    setMoreProcessOpen(false);
+    selectedElevClass = 'unknown';
+    selectedSpecies = 'arabica';
+    selectedDecaf = 'none';
+    isBlend = false;
+    isFrozen = false;
+    syncRoastUi();
+    syncProcessUi();
+    syncExtraControlsUi();
+  };
+
+  const applyParsedBag = (result: AiCoffeeParseResult): void => {
+    // Prevent prior bag's elevation/varietal/frozen/price from bleeding into a newly parsed bag
+    resetManualFieldsOnly();
+    setLabDrawer(false);
+    lastParseResult = result;
+    const touchedLab = populateFormFromBag(result.bag);
+    if (touchedLab) setLabDrawer(true);
+
+    if (result.parsedFields.length > 0) {
+      entryBeanjaminEl.src = './art/beanjamin/celebrate.png';
+      aiParseBtn.classList.remove('bt-btn--terracotta');
+      aiParseBtn.classList.add('bt-btn--clay');
+      form.classList.remove('kp-hidden');
+
+      const summaryChips: string[] = [];
+      const b = result.bag;
+      if (b.origin && b.origin.trim().toLowerCase() !== 'unknown') {
+        summaryChips.push(`Origin: ${b.origin.trim()}`);
+      }
+      if (typeof b.elevationM === 'number' && Number.isFinite(b.elevationM)) {
+        summaryChips.push(`Elevation: ${Math.round(b.elevationM)} m`);
+      } else if (b.elevationClass && b.elevationClass !== 'unknown') {
+        summaryChips.push(`Elevation: ${b.elevationClass.replace('_', ' ')}`);
+      }
+      if (b.process && b.process !== 'unknown') {
+        summaryChips.push(`Process: ${formatProcessLabel(b.process) || b.process}`);
+      }
+      if (b.varietal && b.varietal.trim()) {
+        summaryChips.push(`Varietal: ${b.varietal.trim()}`);
+      }
+      const parsedNotes = normalizeBagNotes(b.bagNotes, b.bagNotesRaw, 3);
+      if (parsedNotes.length > 0) {
+        summaryChips.push(`Notes: ${parsedNotes.join(', ')}`);
+      }
+
+      const missingHtml =
+        result.missingRecommendedFields.length > 0
+          ? `<span class="kp-hint" style="font-size:0.8125rem;">Optional to fill in: ${escapeHtml(result.missingRecommendedFields.join(', '))}</span>`
+          : '';
+
+      aiFeedbackEl.innerHTML = `
+        <div class="bt-ai-result-card" data-ai-result-summary="1">
+          <div class="bt-row bt-row--between">
+            <span class="kp-ticket kp-ticket--matcha">Auto-filled ${result.parsedFields.length} ${result.parsedFields.length === 1 ? 'field' : 'fields'} (${escapeHtml(result.confidence)} confidence)</span>
+            <button type="button" class="bt-btn bt-btn--terracotta bt-btn--compact" data-ai-review-scroll="1">
+              <span>Review &amp; Pick Brewer</span>
+              ${renderUiIcon('chevronRight', { size: 16 })}
+            </button>
+          </div>
+          ${
+            summaryChips.length > 0
+              ? `<div class="bt-ai-result-card__chips">${summaryChips.map((c) => `<span class="kp-ticket">${escapeHtml(c)}</span>`).join('')}</div>`
+              : ''
+          }
+          ${missingHtml}
+        </div>
+      `;
+      requestAnimationFrame(() => {
+        bagPreviewEl.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
+      });
+    } else {
+      entryBeanjaminEl.src = './art/beanjamin/think.png';
+      aiParseBtn.classList.add('bt-btn--terracotta');
+      aiParseBtn.classList.remove('bt-btn--clay');
+      aiFeedbackEl.innerHTML =
+        '<span class="kp-ticket kp-ticket--berry">Could not parse bag fields. Check pasted text or enter manually.</span>';
     }
   };
 
@@ -708,38 +839,90 @@ export function createCoffeeEntryScreen(actions: UiActions): CoffeeEntryControll
     };
   };
 
+  const mergeParsedBagIntoEdit = (result: AiCoffeeParseResult): void => {
+    if (result.parsedFields.length === 0) {
+      editAiFeedbackEl.innerHTML =
+        '<span class="kp-ticket kp-ticket--berry">Could not parse bag fields. Check pasted text and try again.</span>';
+      return;
+    }
+
+    const parsedSet = new Set(result.parsedFields.map((f) => f.toLowerCase()));
+    const b = result.bag;
+    const patch: Partial<CoffeeBag> = {};
+
+    if (b.name && b.name.trim() && (parsedSet.has('name') || parsedSet.has('coffee'))) {
+      patch.name = b.name.trim();
+    }
+    if (b.roaster && b.roaster.trim()) patch.roaster = b.roaster.trim();
+    if (b.origin && b.origin.trim() && b.origin.trim().toLowerCase() !== 'unknown') {
+      patch.origin = b.origin.trim();
+    }
+    if (b.roastDate && b.roastDate.trim()) patch.roastDate = b.roastDate.trim();
+    if (b.bagNotesRaw || (b.bagNotes && b.bagNotes.length > 0)) {
+      patch.bagNotes = b.bagNotes;
+      patch.bagNotesRaw = b.bagNotesRaw;
+    }
+    if (b.roastLevel && b.roastLevel !== 'unknown') patch.roastLevel = b.roastLevel;
+    if (b.process && b.process !== 'unknown') patch.process = b.process;
+    if (typeof b.elevationM === 'number' && Number.isFinite(b.elevationM)) {
+      patch.elevationM = b.elevationM;
+    }
+    if (b.elevationClass && b.elevationClass !== 'unknown') patch.elevationClass = b.elevationClass;
+    if (b.varietal && b.varietal.trim()) patch.varietal = b.varietal.trim();
+    if (b.species && b.species !== 'unknown' && parsedSet.has('species')) patch.species = b.species;
+    if (b.decaf) {
+      patch.decaf = true;
+      if (b.decafProcess) patch.decafProcess = b.decafProcess;
+    }
+    if (parsedSet.has('blend') && typeof b.blend === 'boolean') patch.blend = b.blend;
+    if (parsedSet.has('frozen') && typeof b.isFrozen === 'boolean') patch.isFrozen = b.isFrozen;
+    if (typeof b.bagWeightG === 'number' && Number.isFinite(b.bagWeightG)) {
+      patch.bagWeightG = b.bagWeightG;
+    }
+    if (typeof b.price === 'number' && Number.isFinite(b.price)) {
+      patch.price = b.price;
+    }
+
+    const touchedLab = populateFormFromBag(patch);
+    if (touchedLab) setLabDrawer(true);
+    editAiFeedbackEl.innerHTML = `<span class="kp-ticket kp-ticket--matcha">Merged ${result.parsedFields.length} ${result.parsedFields.length === 1 ? 'field' : 'fields'}. Review below and tap Save Changes.</span>`;
+    requestAnimationFrame(() => {
+      bagPreviewEl.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
+    });
+  };
+
   const resetForm = (): void => {
     editingBag = null;
-    form.reset();
+    lastParseResult = null;
     aiPasteEl.value = '';
     aiFeedbackEl.innerHTML = '';
+    editAiPasteEl.value = '';
+    editAiFeedbackEl.innerHTML = '';
+    editAiCopyStatusEl.textContent = '';
+    setEditAiDrawer(false);
+    aiParseBtn.classList.add('bt-btn--terracotta');
+    aiParseBtn.classList.remove('bt-btn--clay');
     entryBeanjaminEl.src = './art/beanjamin/wave.png';
-    clearInvalidHighlights();
-    errorEl.classList.add('kp-hidden');
-    selectedRoast = 'medium_light';
-    selectedProcess = 'washed';
-    selectedElevClass = 'unknown';
-    selectedSpecies = 'arabica';
-    selectedDecaf = 'none';
-    isBlend = false;
-    isFrozen = false;
-    syncRoastUi();
-    syncProcessUi();
-    syncExtraControlsUi();
+    resetManualFieldsOnly();
+    setLabDrawer(false);
     syncTabUi(false);
     refreshPromptPreview();
   };
 
   const startEditing = (bag: CoffeeBag): void => {
-    form.reset();
+    lastParseResult = null;
+    aiPasteEl.value = '';
+    aiFeedbackEl.innerHTML = '';
+    editAiPasteEl.value = '';
+    editAiFeedbackEl.innerHTML = '';
+    editAiCopyStatusEl.textContent = '';
+    setEditAiDrawer(false);
+    aiParseBtn.classList.add('bt-btn--terracotta');
+    aiParseBtn.classList.remove('bt-btn--clay');
+    entryBeanjaminEl.src = './art/beanjamin/wave.png';
+    resetManualFieldsOnly();
     editingBag = bag;
     entryTab = 'manual';
-    errorEl.classList.add('kp-hidden');
-    selectedElevClass = 'unknown';
-    selectedSpecies = 'arabica';
-    selectedDecaf = 'none';
-    isBlend = false;
-    isFrozen = false;
     const touchedLab = populateFormFromBag(bag);
     setLabDrawer(touchedLab);
     syncTabUi(true);
@@ -802,14 +985,14 @@ export function createCoffeeEntryScreen(actions: UiActions): CoffeeEntryControll
             promptPreviewOpen = true;
             aiPromptWrap.classList.remove('kp-hidden');
             aiPromptBox.select();
-            aiCopyStatus.textContent = 'Prompt ready below — select & copy.';
+            aiCopyStatus.textContent = 'Prompt ready below. Select and copy.';
           },
         );
       } else {
         promptPreviewOpen = true;
         aiPromptWrap.classList.remove('kp-hidden');
         aiPromptBox.select();
-        aiCopyStatus.textContent = 'Prompt ready below — press Ctrl+C.';
+        aiCopyStatus.textContent = 'Prompt ready below. Press Ctrl+C.';
       }
       return;
     }
@@ -830,6 +1013,60 @@ export function createCoffeeEntryScreen(actions: UiActions): CoffeeEntryControll
     if (target.closest('[data-ai-clear-paste]')) {
       aiPasteEl.value = '';
       aiFeedbackEl.innerHTML = '';
+      aiParseBtn.classList.add('bt-btn--terracotta');
+      aiParseBtn.classList.remove('bt-btn--clay');
+      entryBeanjaminEl.src = './art/beanjamin/wave.png';
+      return;
+    }
+
+    if (target.closest('[data-ai-review-scroll]')) {
+      form.classList.remove('kp-hidden');
+      bagPreviewEl.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
+      const targetFocus = nameEl.value.trim()
+        ? root.querySelector<HTMLElement>('[data-entry-primary-btn]')
+        : nameEl;
+      targetFocus?.focus();
+      return;
+    }
+
+    if (target.closest('[data-edit-ai-toggle]')) {
+      setEditAiDrawer(!editAiOpen);
+      return;
+    }
+
+    if (target.closest('[data-edit-ai-copy]')) {
+      const prompt = refreshPromptPreview();
+      if (navigator.clipboard?.writeText) {
+        void navigator.clipboard.writeText(prompt).then(
+          () => {
+            editAiCopyStatusEl.textContent = 'Copied! Paste into any AI, then paste reply below.';
+          },
+          () => {
+            editAiCopyStatusEl.textContent = 'Clipboard blocked. Copy from the AI Bag Lookup tab.';
+          },
+        );
+      } else {
+        editAiCopyStatusEl.textContent = 'Prompt generated for this coffee.';
+      }
+      return;
+    }
+
+    if (target.closest('[data-edit-ai-parse]')) {
+      const raw = editAiPasteEl.value.trim();
+      if (!raw) {
+        editAiFeedbackEl.innerHTML =
+          '<span class="kp-ticket">Paste an AI reply or bag text first.</span>';
+        editAiPasteEl.focus();
+        return;
+      }
+      const parsed = actions.onParseAiReply(raw);
+      mergeParsedBagIntoEdit(parsed);
+      return;
+    }
+
+    if (target.closest('[data-edit-ai-clear]')) {
+      editAiPasteEl.value = '';
+      editAiFeedbackEl.innerHTML = '';
       return;
     }
 
@@ -843,6 +1080,11 @@ export function createCoffeeEntryScreen(actions: UiActions): CoffeeEntryControll
     if (target.closest('[data-roast-unknown]')) {
       selectedRoast = 'unknown';
       syncRoastUi();
+      return;
+    }
+
+    if (target.closest('[data-proc-more]')) {
+      setMoreProcessOpen(!moreProcessOpen);
       return;
     }
 
@@ -931,9 +1173,15 @@ export function createCoffeeEntryScreen(actions: UiActions): CoffeeEntryControll
     updateBagPreview();
   };
 
+  const onAiPasteInput = (): void => {
+    aiParseBtn.classList.add('bt-btn--terracotta');
+    aiParseBtn.classList.remove('bt-btn--clay');
+  };
+
   syncExtraControlsUi();
   updateBagPreview();
 
+  aiPasteEl.addEventListener('input', onAiPasteInput);
   form.addEventListener('input', onFormFieldInput);
   form.addEventListener('submit', onSubmit);
   root.addEventListener('click', onClick);
@@ -968,9 +1216,6 @@ export function createCoffeeEntryScreen(actions: UiActions): CoffeeEntryControll
     } else if (!aiPromptBox.value) {
       refreshPromptPreview();
     }
-    if (vm.experienceLevel === 'expert' && !labDrawerOpen && !lastParseResult && !editingBag) {
-      setLabDrawer(true);
-    }
   };
 
   return {
@@ -979,6 +1224,7 @@ export function createCoffeeEntryScreen(actions: UiActions): CoffeeEntryControll
     startEditing,
     clearEditing,
     dispose(): void {
+      aiPasteEl.removeEventListener('input', onAiPasteInput);
       form.removeEventListener('input', onFormFieldInput);
       form.removeEventListener('submit', onSubmit);
       root.removeEventListener('click', onClick);

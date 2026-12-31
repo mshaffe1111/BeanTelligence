@@ -117,10 +117,10 @@ export function mountBeanTelligenceUI(
     actions.onNavigate('entry');
   };
   const gearScreen = createMethodGearScreen(actions, startEditCoffee);
-  const brewScreen = createBrewStudioScreen(actions);
+  const brewScreen = createBrewStudioScreen(actions, startEditCoffee);
   const shopScreen = createCoffeeShopScreen(actions);
   const cuppingScreen = createCuppingReviewScreen(actions, startEditCoffee);
-  const dialInScreen = createPerfectDialInScreen(actions);
+  const dialInScreen = createPerfectDialInScreen(actions, startEditCoffee);
 
   const screens: Record<UiRoute, ScreenController> = {
     home: homeScreen,
@@ -141,6 +141,7 @@ export function mountBeanTelligenceUI(
   const drawerBackdrop = document.createElement('div');
   drawerBackdrop.className = 'bt-drawer-backdrop kp-hidden';
   drawerBackdrop.dataset.closeSettings = '1';
+  drawerBackdrop.setAttribute('aria-hidden', 'true');
 
   const drawer = document.createElement('aside');
   drawer.className = 'bt-settings-drawer kp-hidden';
@@ -244,7 +245,7 @@ export function mountBeanTelligenceUI(
   let lastSoundMode: SoundMode | null = null;
   let lastToastId: string | null = null;
 
-  const setSettingsOpen = (open: boolean): void => {
+  const setSettingsOpen = (open: boolean, restoreKeyboardFocus = false): void => {
     settingsOpen = open;
     shell.classList.toggle('bt-app--drawer-open', open);
     drawerBackdrop.classList.toggle('kp-hidden', !open);
@@ -252,6 +253,10 @@ export function mountBeanTelligenceUI(
     settingsToggleBtn.setAttribute('aria-expanded', open ? 'true' : 'false');
     if (open) {
       drawer.querySelector<HTMLElement>('[data-close-settings]')?.focus();
+    } else if (restoreKeyboardFocus) {
+      settingsToggleBtn.focus();
+    } else {
+      settingsToggleBtn.blur();
     }
   };
 
@@ -263,6 +268,7 @@ export function mountBeanTelligenceUI(
         ctrl.element.hidden = routeId !== vm.route;
       }
       shell.classList.toggle('bt-app--home', vm.route === 'home');
+      shell.classList.toggle('bt-app--gear', vm.route === 'gear');
       mainCol.classList.toggle('bt-main--studio', vm.route === 'brew');
 
       const highlightedNav: UiRoute =
@@ -317,16 +323,16 @@ export function mountBeanTelligenceUI(
       drawerUpdateStatusEl.classList.remove('kp-hidden');
     }
 
-    // BT-069: Surface active DiFluid Omni optical calibration anchor in Settings drawer
+    // BT-069 / BT-101: Surface active DiFluid Omni optical calibration anchor in Settings drawer
     const omni = vm.omniCalibration;
     const opticalD50 = omni?.d50Um ?? vm.activeRecipe?.predictedOpticalD50Um;
     if (omni?.dial || typeof opticalD50 === 'number') {
-      const dialLabel = omni?.dial ? `Dial ${omni.dial}` : 'Optical anchor';
+      const dialLabel = omni?.dial ? `Dial ${omni.dial}` : 'Calibrated';
       const d50Label =
         typeof opticalD50 === 'number' && Number.isFinite(opticalD50)
           ? ` (${Math.round(opticalD50)} µm D50)`
           : '';
-      drawerOmniEl.textContent = `DiFluid Omni · ${dialLabel}${d50Label}`;
+      drawerOmniEl.textContent = `DiFluid Omni anchor · ${dialLabel}${d50Label}`;
       drawerOmniSectionEl.classList.remove('kp-hidden');
     } else {
       drawerOmniSectionEl.classList.add('kp-hidden');
@@ -452,11 +458,12 @@ export function mountBeanTelligenceUI(
 
   const onKeyDown = (ev: KeyboardEvent): void => {
     if (ev.key === 'Escape' && settingsOpen) {
-      setSettingsOpen(false);
-      settingsToggleBtn.focus();
+      setSettingsOpen(false, true);
     }
   };
 
+  // BT-087: Mobile virtual keyboard state (`html.bt-kb-open` & `--kb-inset`) is owned canonically
+  // by `src/app/bootstrap.ts` (`attachMobileKeyboardViewportGuard`) — zero duplicate listeners here.
   fileInput.addEventListener('change', onFileChange);
   shell.addEventListener('click', onShellClick);
   document.addEventListener('keydown', onKeyDown);

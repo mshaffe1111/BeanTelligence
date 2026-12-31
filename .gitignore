@@ -2,6 +2,7 @@
 .local-fixtures/
 .agents/
 AGENTS.md
+scripts/assets/
 node_modules/
 dist/
 coverage/

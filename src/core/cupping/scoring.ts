@@ -263,7 +263,7 @@ export function summarizeQuickTaste(quick: QuickTasteData): QuickTasteSummary {
   let headline = 'Solid Everyday Cup';
   if (delightIndex >= 90) headline = 'Gold-Cup Worthy';
   else if (delightIndex >= 80) headline = 'Delicious Cup';
-  else if (delightIndex >= 68) headline = 'Promising — Ready to Dial In';
+  else if (delightIndex >= 68) headline = 'Promising, Ready to Dial In';
   else if (delightIndex >= 50) headline = 'Needs a Recipe Tweak';
   else headline = 'Off-Balance Cup';
 

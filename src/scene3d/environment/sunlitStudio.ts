@@ -22,6 +22,7 @@
 import {
   Container3D,
   ContainerTexture,
+  CubeGeometry,
   FlatMaterial,
   Geometry3D,
   Material3D,
@@ -31,6 +32,7 @@ import {
   TorusGeometry,
 } from '@pixi/3d';
 import {
+  CompressedSource,
   Container,
   CubeTexture,
   Graphics,
@@ -79,18 +81,62 @@ function makeFaceCanvas(
   return Texture.from(canvas);
 }
 
+const RG11B10_MAX = 64512;
+const f32Scratch = new Float32Array(1);
+const u32Scratch = new Uint32Array(f32Scratch.buffer);
+
+/** IEEE-754 unsigned 11/10-bit float encoder matching `@pixi/3d`'s `equirectToCube` HDR IBL format. */
+function toRg11b10Ufloat(value: number, mantissaBits: number): number {
+  if (!(value > 0)) return 0;
+  f32Scratch[0] = Math.min(value, RG11B10_MAX);
+  const bits = u32Scratch[0];
+  const exponent = ((bits >>> 23) & 255) - 112;
+  if (exponent <= 0) return 0;
+  const shift = 23 - mantissaBits;
+  return (
+    ((exponent << mantissaBits) | ((bits >>> shift) & ((1 << mantissaBits) - 1))) +
+    ((bits >>> (shift - 1)) & 1)
+  );
+}
+
+function packRg11b10Face(rgb: Float32Array, texels: number): Uint32Array {
+  const out = new Uint32Array(texels);
+  for (let i = 0; i < texels; i++) {
+    out[i] =
+      (toRg11b10Ufloat(rgb[i * 3], 6) |
+        (toRg11b10Ufloat(rgb[i * 3 + 1], 6) << 11) |
+        (toRg11b10Ufloat(rgb[i * 3 + 2], 5) << 22)) >>>
+      0;
+  }
+  return out;
+}
+
+function halveHdrFaceInPlace(rgb: Float32Array, size: number): void {
+  const half = size >> 1;
+  for (let y = 0; y < half; y++) {
+    for (let x = 0; x < half; x++) {
+      const a = (y * 2 * size + x * 2) * 3;
+      const b = a + size * 3;
+      const o = (y * half + x) * 3;
+      for (let c = 0; c < 3; c++) {
+        rgb[o + c] = 0.25 * (rgb[a + c] + rgb[a + 3 + c] + rgb[b + c] + rgb[b + 3 + c]);
+      }
+    }
+  }
+}
+
 /**
- * Generates a 6-face Fellow/Acaia Product Studio IBL `CubeTexture` in memory
- * (zero network fetch, zero external HDR bloat).
+ * Generates a true **linear HDR `rg11b10ufloat`** 6-face Fellow/Acaia Product Studio IBL
+ * `CubeTexture` in memory (zero network fetch, zero external `.hdr` download, full mip chain
+ * down to `1×1` for alias-free GGX importance-sampled specular prefiltering on WebGL2 & WebGPU!):
  *
- * - `+X` (`right`): Tall vertical white strip softbox tightly bracketed by charcoal negative-fill cards (`#181A1C`)
- * - `-X` (`left`): Secondary warm-white vertical strip softbox + opposing charcoal negative-fill flag
- * - `+Y` (`top`): Wide overhead studio silk diffuser ("cloud") kissing glass rims & glossy ceramics
- * - `-Y` (`bottom`): Warm honed Roman travertine stone & walnut bounce
- * - `+Z` (`front`): Deep charcoal negative-fill center card framed by twin crisp vertical white
- *   strip softboxes giving clear borosilicate glass, matte-charcoal `kettle.glb`, and brushed
- *   metal razor-sharp gallery Fresnel contrast against `#F9F7F3`!
- * - `-Z` (`back`): Clean luminous warm-alabaster studio cyclorama fading into `#F9F7F3`
+ * - `+X` / `-X` flanks: Tall vertical white studio strip softboxes (`radiance 3.8–4.6`) tightly
+ *   bracketed by deep charcoal negative-fill flag cards (`0.022`) for crisp glass & metal rims!
+ * - `+Y` ceiling: Overhead studio silk diffuser cloud (`radiance 2.0–2.5`)
+ * - `-Y` floor: Warm honed Roman travertine stone bounce (`0.55–0.75`)
+ * - `+Z` camera panel: Charcoal negative-fill center card (`0.024`) framed by twin crisp HDR
+ *   vertical strip softboxes (`radiance 4.2–5.0`) + warm golden center catchlight!
+ * - `-Z` cyclorama: Luminous warm-alabaster gallery sweep (`1.0–1.25`)
  */
 export function createSunlitCafeEnvironmentCube(): {
   readonly cube: CubeTexture;
@@ -101,8 +147,147 @@ export function createSunlitCafeEnvironmentCube(): {
   }
   const S = 128;
 
-  // +X: Fellow/Acaia studio flank — razor-crisp vertical white strip softbox tightly framed by
-  // deep charcoal negative-fill flag cards (#16181A) -> draws sculptural bright rims & dark glass edges!
+  // Build true linear HDR float cube with full mip chain (`rg11b10ufloat` — native on WebGL2 + WebGPU!)
+  if (typeof CompressedSource === 'function') {
+    try {
+      const buildHdrFace = (
+        evalPixel: (u: number, v: number) => readonly [number, number, number],
+      ): CompressedSource => {
+        const rgb = new Float32Array(S * S * 3);
+        for (let y = 0; y < S; y++) {
+          const v = (y + 0.5) / S;
+          for (let x = 0; x < S; x++) {
+            const u = (x + 0.5) / S;
+            const [r, g, b] = evalPixel(u, v);
+            const o = (y * S + x) * 3;
+            rgb[o] = r;
+            rgb[o + 1] = g;
+            rgb[o + 2] = b;
+          }
+        }
+        const levels: Uint32Array[] = [packRg11b10Face(rgb, S * S)];
+        for (let size = S; size > 1; size >>= 1) {
+          halveHdrFaceInPlace(rgb, size);
+          levels.push(packRg11b10Face(rgb, (size >> 1) ** 2));
+        }
+        return new CompressedSource({
+          resource: levels,
+          format: 'rg11b10ufloat',
+          width: S,
+          height: S,
+          label: 'fellowAppleStudioHdrIBL',
+        });
+      };
+
+      const smoothstep = (e0: number, e1: number, x: number): number => {
+        const t = Math.max(0, Math.min(1, (x - e0) / (e1 - e0)));
+        return t * t * (3 - 2 * t);
+      };
+
+      // +X: Primary studio flank — HDR vertical strip softbox + charcoal negative-fill flag cards
+      const right = buildHdrFace((u, v) => {
+        let r = 0.88 - v * 0.44;
+        let g = 0.86 - v * 0.46;
+        let b = 0.84 - v * 0.48;
+        if ((u > 0.06 && u < 0.24 && v > 0.08 && v < 0.86) || (u > 0.76 && u < 0.92 && v > 0.08 && v < 0.86)) {
+          return [0.022, 0.024, 0.026];
+        }
+        if (u > 0.28 && u < 0.70 && v > 0.04 && v < 0.80) {
+          const edgeU = smoothstep(0.28, 0.34, u) * smoothstep(0.70, 0.64, u);
+          const edgeV = smoothstep(0.04, 0.10, v) * smoothstep(0.80, 0.70, v);
+          const lum = 1.0 + 3.6 * edgeU * edgeV;
+          r = lum * 1.02;
+          g = lum * 0.99;
+          b = lum * 0.94;
+        }
+        return [r, g, b];
+      });
+
+      // -X: Secondary studio flank — warm-white vertical strip softbox + opposing dark flag card
+      const left = buildHdrFace((u, v) => {
+        let r = 0.92 - v * 0.46;
+        let g = 0.88 - v * 0.48;
+        let b = 0.82 - v * 0.50;
+        if (u > 0.08 && u < 0.28 && v > 0.10 && v < 0.86) {
+          return [0.024, 0.026, 0.028];
+        }
+        if (u > 0.36 && u < 0.70 && v > 0.06 && v < 0.76) {
+          const edgeU = smoothstep(0.36, 0.42, u) * smoothstep(0.70, 0.64, u);
+          const edgeV = smoothstep(0.06, 0.12, v) * smoothstep(0.76, 0.68, v);
+          const lum = 1.0 + 2.9 * edgeU * edgeV;
+          r = lum * 1.05;
+          g = lum * 0.98;
+          b = lum * 0.88;
+        }
+        return [r, g, b];
+      });
+
+      // +Y: Overhead studio silk diffuser cloud kissing glass lips & brushed metal rims
+      const top = buildHdrFace((u, v) => {
+        const d = Math.hypot(u - 0.52, v - 0.48);
+        const cloud = 1 - smoothstep(0.08, 0.56, d);
+        const lum = 0.86 + 1.65 * cloud;
+        return [lum * 1.02, lum * 1.0, lum * 0.96];
+      });
+
+      // -Y: Warm honed Roman travertine stone bounce
+      const bottom = buildHdrFace((u, v) => {
+        const d = Math.hypot(u - 0.5, v - 0.5);
+        const k = 1 - smoothstep(0.05, 0.72, d);
+        return [0.34 + 0.42 * k, 0.30 + 0.38 * k, 0.25 + 0.33 * k];
+      });
+
+      // +Z: Camera-side studio reflection panel — charcoal negative-fill center card framed by
+      // twin HDR vertical strip softboxes -> razor-crisp Fellow/Acaia borosilicate glass reflections!
+      const front = buildHdrFace((u, v) => {
+        const bg = 0.055 - v * 0.032;
+        if (u > 0.74 && u < 0.90 && v > 0.04 && v < 0.80) {
+          const e = smoothstep(0.74, 0.77, u) * smoothstep(0.90, 0.87, u) * smoothstep(0.04, 0.10, v) * smoothstep(0.80, 0.72, v);
+          const lum = bg + 4.8 * e;
+          return [lum * 1.02, lum * 1.0, lum * 0.97];
+        }
+        if (u > 0.10 && u < 0.23 && v > 0.06 && v < 0.74) {
+          const e = smoothstep(0.10, 0.13, u) * smoothstep(0.23, 0.20, u) * smoothstep(0.06, 0.12, v) * smoothstep(0.74, 0.66, v);
+          const lum = bg + 3.6 * e;
+          return [lum * 1.02, lum * 0.99, lum * 0.94];
+        }
+        if (u > 0.45 && u < 0.55 && v > 0.08 && v < 0.44) {
+          const e = smoothstep(0.45, 0.48, u) * smoothstep(0.55, 0.52, u) * smoothstep(0.08, 0.14, v) * smoothstep(0.44, 0.36, v);
+          return [bg + 1.45 * e, bg + 1.24 * e, bg + 0.92 * e];
+        }
+        return [bg, bg * 1.02, bg * 1.06];
+      });
+
+      // -Z: Luminous warm-alabaster studio cyclorama
+      const back = buildHdrFace((_u, v) => {
+        const lum = 1.24 - v * 0.32;
+        return [lum * 1.01, lum * 0.99, lum * 0.95];
+      });
+
+      const cube = CubeTexture.from({
+        faces: { right, left, top, bottom, front, back },
+        label: 'fellowAppleStudioHdrCycloramaIBL',
+        mipLevelCount: right.mipLevelCount,
+      });
+
+      return {
+        cube,
+        dispose(): void {
+          cube.destroy(true);
+          right.destroy();
+          left.destroy();
+          top.destroy();
+          bottom.destroy();
+          front.destroy();
+          back.destroy();
+        },
+      };
+    } catch {
+      // Fall through cleanly to 8-bit canvas fallback if CompressedSource is unavailable
+    }
+  }
+
+  // Fallback 8-bit canvas cube (identical studio layout)
   const right = makeFaceCanvas(S, (ctx, s) => {
     const bg = ctx.createLinearGradient(0, 0, 0, s);
     bg.addColorStop(0, '#eef0f2');
@@ -110,22 +295,12 @@ export function createSunlitCafeEnvironmentCube(): {
     bg.addColorStop(1, '#8c8378');
     ctx.fillStyle = bg;
     ctx.fillRect(0, 0, s, s);
-
-    // Charcoal studio negative-fill card flanking the strip softbox
     ctx.fillStyle = '#181a1c';
     ctx.fillRect(s * 0.06, s * 0.08, s * 0.18, s * 0.78);
     ctx.fillRect(s * 0.76, s * 0.08, s * 0.16, s * 0.78);
-
-    // Tall vertical studio strip softbox (casts sweeping Apple/Fellow highlight streak!)
-    const strip = ctx.createLinearGradient(s * 0.28, s * 0.04, s * 0.72, s * 0.80);
-    strip.addColorStop(0, '#ffffff');
-    strip.addColorStop(0.65, '#fffaf0');
-    strip.addColorStop(1, '#f4e6cf');
-    ctx.fillStyle = strip;
+    ctx.fillStyle = '#ffffff';
     ctx.fillRect(s * 0.28, s * 0.04, s * 0.42, s * 0.76);
   });
-
-  // -X: Opposite studio flank — secondary vertical warm-cream strip softbox + negative-fill card
   const left = makeFaceCanvas(S, (ctx, s) => {
     const bg = ctx.createLinearGradient(0, 0, 0, s);
     bg.addColorStop(0, '#f4f0e8');
@@ -133,69 +308,28 @@ export function createSunlitCafeEnvironmentCube(): {
     bg.addColorStop(1, '#8e8478');
     ctx.fillStyle = bg;
     ctx.fillRect(0, 0, s, s);
-
-    // Negative-fill dark card for crisp opposing rim contrast on glass & brushed metal
     ctx.fillStyle = '#1a1d20';
     ctx.fillRect(s * 0.08, s * 0.10, s * 0.20, s * 0.76);
-
-    // Warm-white secondary strip softbox
-    const strip = ctx.createLinearGradient(s * 0.36, s * 0.06, s * 0.76, s * 0.74);
-    strip.addColorStop(0, '#ffffff');
-    strip.addColorStop(0.55, '#fff4df');
-    strip.addColorStop(1, '#f5dec0');
-    ctx.fillStyle = strip;
+    ctx.fillStyle = '#fffaf0';
     ctx.fillRect(s * 0.36, s * 0.06, s * 0.34, s * 0.70);
   });
-
-  // +Y: Wide overhead studio silk diffuser ("cloud") kissing glass rims & glossy ceramic tops
   const top = makeFaceCanvas(S, (ctx, s) => {
-    ctx.fillStyle = '#e8e2d8';
-    ctx.fillRect(0, 0, s, s);
-    const cloud = ctx.createRadialGradient(s * 0.52, s * 0.48, 8, s * 0.5, s * 0.5, s * 0.56);
-    cloud.addColorStop(0, '#ffffff');
-    cloud.addColorStop(0.65, '#fcf8f2');
-    cloud.addColorStop(1, '#d8d0c4');
-    ctx.fillStyle = cloud;
+    ctx.fillStyle = '#ffffff';
     ctx.fillRect(0, 0, s, s);
   });
-
-  // -Y: Warm honed Roman travertine stone & subtle walnut bounce
   const bottom = makeFaceCanvas(S, (ctx, s) => {
-    const grad = ctx.createRadialGradient(s * 0.5, s * 0.5, 4, s * 0.5, s * 0.5, s * 0.72);
-    grad.addColorStop(0, '#dcd4c6');
-    grad.addColorStop(0.62, '#b9ae9e');
-    grad.addColorStop(1, '#7a6c5d');
-    ctx.fillStyle = grad;
+    ctx.fillStyle = '#c4b9a8';
     ctx.fillRect(0, 0, s, s);
   });
-
-  // +Z: Camera-side studio reflection panel — deep charcoal negative-fill center card (#1D2024)
-  // framed by TWO razor-sharp vertical white strip softboxes -> authentic Fellow/Acaia glass depth!
   const front = makeFaceCanvas(S, (ctx, s) => {
-    const grad = ctx.createLinearGradient(0, 0, 0, s);
-    grad.addColorStop(0, '#363a3e');
-    grad.addColorStop(0.45, '#1d2024');
-    grad.addColorStop(1, '#141618');
-    ctx.fillStyle = grad;
+    ctx.fillStyle = '#1d2024';
     ctx.fillRect(0, 0, s, s);
-
-    // Twin razor-crisp vertical strip softboxes defining borosilicate edges & brushed metal grain
-    ctx.fillStyle = 'rgba(255, 255, 255, 0.98)';
+    ctx.fillStyle = '#ffffff';
     ctx.fillRect(s * 0.74, s * 0.04, s * 0.16, s * 0.76);
-    ctx.fillStyle = 'rgba(255, 252, 245, 0.86)';
     ctx.fillRect(s * 0.10, s * 0.06, s * 0.13, s * 0.68);
-    // Subtle warm golden center kicker catchlight
-    ctx.fillStyle = 'rgba(255, 232, 188, 0.42)';
-    ctx.fillRect(s * 0.45, s * 0.08, s * 0.10, s * 0.36);
   });
-
-  // -Z: Clean luminous warm-alabaster studio cyclorama fading seamlessly into `#F9F7F3`
   const back = makeFaceCanvas(S, (ctx, s) => {
-    const grad = ctx.createLinearGradient(0, 0, 0, s);
-    grad.addColorStop(0, '#ffffff');
-    grad.addColorStop(0.55, '#f9f7f3');
-    grad.addColorStop(1, '#ede6da');
-    ctx.fillStyle = grad;
+    ctx.fillStyle = '#f6f3ec';
     ctx.fillRect(0, 0, s, s);
   });
 
@@ -219,7 +353,7 @@ export function createSunlitCafeEnvironmentCube(): {
 }
 
 // ---------------------------------------------------------------------------
-// 2. Honed 512px Roman Travertine Ceramic-Stone PBR Maps
+// 2. Hand-Rubbed 512px Oiled American Walnut Barista Tabletop PBR Maps (`BT-082`)
 // ---------------------------------------------------------------------------
 
 function seededRand(seed: number): () => number {
@@ -233,8 +367,9 @@ function seededRand(seed: number): () => number {
 }
 
 /**
- * Generates paired 512×512 museum-grade **Honed Roman Travertine Ceramic-Stone**
- * tasting plinth albedo + delicate limestone micro-vein tangent normal maps (`BT-080`).
+ * Generates paired 512×512 museum-grade **Oiled American Walnut / Roasted Espresso-Wood**
+ * barista tabletop albedo (`#5C3B24` → `#3E2616`) + fine hand-rubbed horizontal wood-grain
+ * tangent normal maps (`BT-082`) so white porcelain, crystal glass, and paper filters POP!
  */
 function createNordicTerrazzoTextures(): {
   albedo: Texture;
@@ -257,8 +392,13 @@ function createNordicTerrazzoTextures(): {
 
   if (!aCtx || !nCtx) return null;
 
-  // Base sculpted honed Roman travertine stone `#EAE3D7`
-  aCtx.fillStyle = '#eae3d7';
+  // Base rich deep oiled American walnut plank tone (`#4A2C18` -> `#321B0D` — stays lush under HDR studio IBL!)
+  const baseGrad = aCtx.createLinearGradient(0, 0, 0, H);
+  baseGrad.addColorStop(0, '#4a2b17');
+  baseGrad.addColorStop(0.32, '#3d2312');
+  baseGrad.addColorStop(0.68, '#4e2f1a');
+  baseGrad.addColorStop(1, '#341d0f');
+  aCtx.fillStyle = baseGrad;
   aCtx.fillRect(0, 0, W, H);
 
   // Neutral tangent-space normal `(128, 128, 255)`
@@ -267,47 +407,53 @@ function createNordicTerrazzoTextures(): {
 
   const rand = seededRand(84109);
 
-  // 1. Soft horizontal Roman travertine sedimentary mineral strata (seamless wrap!)
-  for (let i = 0; i < 36; i++) {
+  // 1. Broad warm sapwood & deep espresso-walnut heartwood planks/strata (seamless X wrap!)
+  for (let i = 0; i < 42; i++) {
     const y0 = rand() * H;
-    const bandH = 8 + rand() * 26;
-    const warm = rand() > 0.45;
+    const bandH = 10 + rand() * 34;
+    const highlight = rand() > 0.56;
     const grad = aCtx.createLinearGradient(0, y0, 0, y0 + bandH);
-    grad.addColorStop(0, 'rgba(234, 227, 215, 0)');
+    grad.addColorStop(0, 'rgba(62, 36, 19, 0)');
     grad.addColorStop(
       0.5,
-      warm ? 'rgba(208, 195, 176, 0.28)' : 'rgba(255, 252, 246, 0.34)',
+      highlight ? 'rgba(98, 60, 34, 0.34)' : 'rgba(26, 13, 6, 0.48)',
     );
-    grad.addColorStop(1, 'rgba(234, 227, 215, 0)');
+    grad.addColorStop(1, 'rgba(62, 36, 19, 0)');
     aCtx.fillStyle = grad;
     aCtx.fillRect(0, y0, W, bandH);
   }
 
-  // 2. Delicate wavy limestone veining + gentle tactile surface relief
-  for (let i = 0; i < 160; i++) {
+  // 2. Flowing horizontal American walnut cathedral wood grain & satin fiber micro-relief
+  for (let i = 0; i < 240; i++) {
     const yBase = rand() * H;
-    const amp = 1.2 + rand() * 3.4;
+    const amp = 1.6 + rand() * 5.2;
     const freq = 1 + Math.floor(rand() * 2);
     const phase = rand() * Math.PI * 2;
-    const dark = rand() > 0.42;
+    const dark = rand() > 0.34;
     aCtx.strokeStyle = dark
-      ? `rgba(170, 154, 134, ${(0.07 + rand() * 0.11).toFixed(3)})`
-      : `rgba(255, 252, 247, ${(0.12 + rand() * 0.14).toFixed(3)})`;
-    aCtx.lineWidth = 0.7 + rand() * 1.8;
+      ? `rgba(34, 18, 9, ${(0.18 + rand() * 0.24).toFixed(3)})`
+      : `rgba(132, 88, 54, ${(0.12 + rand() * 0.16).toFixed(3)})`;
+    aCtx.lineWidth = 0.7 + rand() * 2.1;
     aCtx.beginPath();
-    for (let x = 0; x <= W; x += 16) {
-      const y = yBase + Math.sin((x / W) * Math.PI * 2 * freq + phase) * amp;
+    for (let x = 0; x <= W; x += 12) {
+      const y =
+        yBase +
+        Math.sin((x / W) * Math.PI * 2 * freq + phase) * amp +
+        Math.sin((x / W) * Math.PI * 4 * freq + phase * 1.7) * (amp * 0.22);
       if (x === 0) aCtx.moveTo(x, y);
       else aCtx.lineTo(x, y);
     }
     aCtx.stroke();
 
-    if (i % 4 === 0) {
-      nCtx.strokeStyle = dark ? 'rgb(128, 121, 252)' : 'rgb(128, 135, 252)';
-      nCtx.lineWidth = 0.9;
+    if (i % 3 === 0) {
+      nCtx.strokeStyle = dark ? 'rgb(128, 116, 250)' : 'rgb(128, 138, 250)';
+      nCtx.lineWidth = 1.0;
       nCtx.beginPath();
-      for (let x = 0; x <= W; x += 16) {
-        const y = yBase + Math.sin((x / W) * Math.PI * 2 * freq + phase) * amp;
+      for (let x = 0; x <= W; x += 12) {
+        const y =
+          yBase +
+          Math.sin((x / W) * Math.PI * 2 * freq + phase) * amp +
+          Math.sin((x / W) * Math.PI * 4 * freq + phase * 1.7) * (amp * 0.22);
         if (x === 0) nCtx.moveTo(x, y);
         else nCtx.lineTo(x, y);
       }
@@ -315,22 +461,30 @@ function createNordicTerrazzoTextures(): {
     }
   }
 
-  // 3. Subtle honed mineral pores & fine stone dust flecks
-  for (let i = 0; i < 1100; i++) {
+  // 3. Authentic fine open-grain walnut vessel pores (short horizontal dark streaks)
+  for (let i = 0; i < 1400; i++) {
     const x = rand() * W;
     const y = rand() * H;
-    const w = 1.2 + rand() * 4.5;
-    const h = 0.8 + rand() * 1.4;
+    const w = 3.0 + rand() * 11.0;
+    const h = 0.8 + rand() * 1.1;
     aCtx.fillStyle =
-      rand() > 0.35 ? 'rgba(156, 140, 120, 0.16)' : 'rgba(255, 254, 250, 0.28)';
+      rand() > 0.22 ? 'rgba(26, 13, 6, 0.26)' : 'rgba(138, 94, 58, 0.16)';
     aCtx.fillRect(x, y, w, h);
+    if (i % 5 === 0) {
+      nCtx.fillStyle = 'rgb(128, 114, 248)';
+      nCtx.fillRect(x, y, w, h);
+    }
   }
 
   const albedo = Texture.from(aCanvas);
   const normal = Texture.from(nCanvas);
+  albedo.source.autoGenerateMipmaps = true;
   albedo.source.style.addressMode = 'repeat';
+  albedo.source.style.maxAnisotropy = 8;
   albedo.source.style.update();
+  normal.source.autoGenerateMipmaps = true;
   normal.source.style.addressMode = 'repeat';
+  normal.source.style.maxAnisotropy = 8;
   normal.source.style.update();
 
   return { albedo, normal };
@@ -357,16 +511,16 @@ function createContactShadowTexture(): Texture | null {
 }
 
 /**
- * Generates a whisper-soft Apple/Fellow **Infinite Studio Cyclorama Halo** (`BT-080`):
- * Pure luminous warm-daylight gallery lift centered strictly behind the tasting plinth
- * and feathered to exact `alpha === 0` well inside the viewport (`radius = 0.44`),
- * guaranteeing ALL FOUR canvas borders stay 100.0% pixel-exact `#F9F7F3` with ZERO
- * vertical split seam against UI panels — and ZERO wooden dowel fence!
+ * Generates our lush 60-30-10 **Sunlit Tokyo/Amsterdam Specialty Roastery Arch Wash** (`Milestone 4`):
+ * Soft Botanical Sage-Celadon depth (`#B0D1C0` -> `#D2E5DA`) crossed by 3 gently feathered oblique
+ * morning window-light shafts (`-32°`, luminous pale morning gold `#FFF4DA`) and warm sunlit counter
+ * bounce, strictly masked to exact `alpha === 0` inside `radius = 0.44` so ALL FOUR outer canvas
+ * borders stay 100.0% pixel-exact `#F6F3EC` (`0.0px` seam)!
  */
 function createSunlitCafeWallTexture(): Texture | null {
   if (typeof document === 'undefined') return null;
-  const W = 512;
-  const H = 384;
+  const W = 640;
+  const H = 480;
   const canvas = document.createElement('canvas');
   canvas.width = W;
   canvas.height = H;
@@ -375,18 +529,102 @@ function createSunlitCafeWallTexture(): Texture | null {
 
   ctx.clearRect(0, 0, W, H);
 
-  // Soft elliptical sunlit cyclorama pool strictly fading to alpha 0 before any border!
+  // 1. Gentle sunlit Botanical Celadon-Sage studio atmosphere anchoring the walnut bar & white ceramic brewers
   ctx.save();
-  ctx.translate(W * 0.5, H * 0.48);
+  ctx.translate(W * 0.50, H * 0.52);
   ctx.scale(1, H / W);
-  const keyPool = ctx.createRadialGradient(0, 0, W * 0.04, 0, 0, W * 0.44);
-  keyPool.addColorStop(0, 'rgba(255, 255, 255, 0.78)');
-  keyPool.addColorStop(0.45, 'rgba(255, 254, 251, 0.36)');
-  keyPool.addColorStop(0.78, 'rgba(252, 250, 246, 0.08)');
-  keyPool.addColorStop(1, 'rgba(249, 247, 243, 0)');
-  ctx.fillStyle = keyPool;
+  const sageWash = ctx.createRadialGradient(0, 0, W * 0.04, 0, 0, W * 0.44);
+  sageWash.addColorStop(0, 'rgba(186, 214, 198, 0.78)');
+  sageWash.addColorStop(0.38, 'rgba(208, 227, 216, 0.60)');
+  sageWash.addColorStop(0.70, 'rgba(228, 238, 231, 0.28)');
+  sageWash.addColorStop(0.89, 'rgba(241, 242, 236, 0.09)');
+  sageWash.addColorStop(1, 'rgba(246, 243, 236, 0)');
+  ctx.fillStyle = sageWash;
   ctx.fillRect(-W * 0.5, -W * 0.5, W, W);
   ctx.restore();
+
+  // 2. Whisper-soft upper-right botanical depth (no cool grey blotch!)
+  ctx.save();
+  ctx.translate(W * 0.63, H * 0.45);
+  ctx.scale(1.05, H / W);
+  const depthPocket = ctx.createRadialGradient(0, 0, W * 0.02, 0, 0, W * 0.27);
+  depthPocket.addColorStop(0, 'rgba(176, 206, 190, 0.14)');
+  depthPocket.addColorStop(0.55, 'rgba(196, 220, 206, 0.07)');
+  depthPocket.addColorStop(1, 'rgba(246, 243, 236, 0)');
+  ctx.fillStyle = depthPocket;
+  ctx.fillRect(-W * 0.35, -W * 0.35, W * 0.7, W * 0.7);
+  ctx.restore();
+
+  // 3. Warm golden-cream morning window-light shafts (`-32°`) with softened subtle sage mullions (`S7-M4-3D-POLISH`):
+  const shafts: ReadonlyArray<{ x: number; halfW: number; peakAlpha: number }> = [
+    { x: -W * 0.17, halfW: W * 0.088, peakAlpha: 0.54 },
+    { x: W * 0.025, halfW: W * 0.102, peakAlpha: 0.44 },
+    { x: W * 0.215, halfW: W * 0.074, peakAlpha: 0.34 },
+  ];
+  ctx.save();
+  ctx.translate(W * 0.46, H * 0.46);
+  ctx.rotate(-0.56); // ~-32 degrees oblique sunlit morning light
+  // Softened warm-sage mullion shadow breaks (~55% softer — warm architectural light, zero grey streaks!)
+  const mullions = [-W * 0.078, W * 0.132];
+  for (const mx of mullions) {
+    const mGrad = ctx.createLinearGradient(mx - 20, 0, mx + 20, 0);
+    mGrad.addColorStop(0, 'rgba(176, 198, 184, 0)');
+    mGrad.addColorStop(0.32, 'rgba(176, 198, 184, 0.08)');
+    mGrad.addColorStop(0.5, 'rgba(168, 194, 178, 0.11)');
+    mGrad.addColorStop(0.68, 'rgba(176, 198, 184, 0.08)');
+    mGrad.addColorStop(1, 'rgba(176, 198, 184, 0)');
+    ctx.fillStyle = mGrad;
+    ctx.fillRect(mx - 20, -H * 0.65, 40, H * 1.3);
+  }
+  for (const shaft of shafts) {
+    const beamGrad = ctx.createLinearGradient(shaft.x - shaft.halfW, 0, shaft.x + shaft.halfW, 0);
+    beamGrad.addColorStop(0, 'rgba(255, 240, 204, 0)');
+    beamGrad.addColorStop(0.18, `rgba(255, 238, 198, ${(shaft.peakAlpha * 0.84).toFixed(3)})`);
+    beamGrad.addColorStop(0.5, `rgba(255, 244, 214, ${shaft.peakAlpha.toFixed(3)})`);
+    beamGrad.addColorStop(0.82, `rgba(255, 238, 198, ${(shaft.peakAlpha * 0.84).toFixed(3)})`);
+    beamGrad.addColorStop(1, 'rgba(255, 240, 204, 0)');
+    ctx.fillStyle = beamGrad;
+    ctx.fillRect(shaft.x - shaft.halfW, -H * 0.65, shaft.halfW * 2, H * 1.3);
+  }
+  ctx.restore();
+
+  // 4. Warm golden-cream upper-left morning sun bloom + gentle warm counter-bounce glow
+  ctx.save();
+  ctx.translate(W * 0.35, H * 0.33);
+  ctx.scale(1.16, (H / W) * 0.90);
+  const sunKiss = ctx.createRadialGradient(0, 0, W * 0.02, 0, 0, W * 0.31);
+  sunKiss.addColorStop(0, 'rgba(255, 238, 202, 0.68)');
+  sunKiss.addColorStop(0.48, 'rgba(252, 236, 204, 0.32)');
+  sunKiss.addColorStop(1, 'rgba(246, 243, 236, 0)');
+  ctx.fillStyle = sunKiss;
+  ctx.fillRect(-W * 0.4, -W * 0.4, W * 0.8, W * 0.8);
+  ctx.restore();
+
+  ctx.save();
+  ctx.translate(W * 0.52, H * 0.68);
+  ctx.scale(1.32, (H / W) * 0.62);
+  const counterBounce = ctx.createRadialGradient(0, 0, W * 0.02, 0, 0, W * 0.26);
+  counterBounce.addColorStop(0, 'rgba(235, 214, 186, 0.28)');
+  counterBounce.addColorStop(0.55, 'rgba(238, 224, 202, 0.12)');
+  counterBounce.addColorStop(1, 'rgba(246, 243, 236, 0)');
+  ctx.fillStyle = counterBounce;
+  ctx.fillRect(-W * 0.4, -W * 0.4, W * 0.8, W * 0.8);
+  ctx.restore();
+
+  // 5. Strict elliptical outer feather mask guaranteeing exact alpha === 0 before all 4 canvas edges!
+  ctx.globalCompositeOperation = 'destination-in';
+  ctx.save();
+  ctx.translate(W * 0.5, H * 0.5);
+  ctx.scale(1, H / W);
+  const mask = ctx.createRadialGradient(0, 0, W * 0.15, 0, 0, W * 0.44);
+  mask.addColorStop(0, 'rgba(255, 255, 255, 1)');
+  mask.addColorStop(0.54, 'rgba(255, 255, 255, 0.88)');
+  mask.addColorStop(0.80, 'rgba(255, 255, 255, 0.34)');
+  mask.addColorStop(1, 'rgba(255, 255, 255, 0)');
+  ctx.fillStyle = mask;
+  ctx.fillRect(-W * 0.5, -W * 0.5, W, W);
+  ctx.restore();
+  ctx.globalCompositeOperation = 'source-over';
 
   return Texture.from(canvas);
 }
@@ -409,6 +647,7 @@ export class SunlitBarDiorama {
   private _welcomePlinthGroup: Container3D | null = null;
   private _brewPlinthGroup: Container3D | null = null;
   private _soloPlinthGroup: Container3D | null = null;
+  private _backdropPivot: Container3D | null = null;
   private _brewUsesKettle = true;
   private _brewPlatformMode: 'scale' | 'trivet' | 'none' = 'scale';
   private _isBrewMode = false;
@@ -499,7 +738,7 @@ export class SunlitBarDiorama {
     const timeStr = `${String(mins).padStart(2, '0')}:${String(secs).padStart(2, '0')}`;
 
     const clampedG = Math.max(0, Math.min(999.9, weightG));
-    const weightStr = `${clampedG.toFixed(1)}g`;
+    const weightStr = `${clampedG.toFixed(1)} g`;
 
     if (
       this._scaleTexture &&
@@ -526,6 +765,23 @@ export class SunlitBarDiorama {
     }
   }
 
+  /** Forces immediate GPU re-upload of the 3D OLED scale readout after WebGL context restore. */
+  forceRedrawScaleOled(): void {
+    this._scaleTexture?.render();
+  }
+
+  /**
+   * Smoothly yaws the infinite studio cyclorama wash around the bar center `(0.08, 0, 0)`
+   * to face the live camera horizontally so orbiting never exposes a flat backdrop edge (`BT-092`).
+   */
+  orientBackdropToCamera(camX: number, camZ: number): void {
+    if (!this._backdropPivot) return;
+    const dx = camX - 0.08;
+    const dz = camZ;
+    if (dx * dx + dz * dz < 1e-6) return;
+    this._backdropPivot.rotation.y = Math.atan2(dx, dz);
+  }
+
   /** Clean GPU disposal of all countertop, scale, prop, and texture resources. */
   dispose(): void {
     if (this._scaleTexture) {
@@ -538,6 +794,7 @@ export class SunlitBarDiorama {
     this._welcomePlinthGroup = null;
     this._brewPlinthGroup = null;
     this._soloPlinthGroup = null;
+    this._backdropPivot = null;
 
     for (const g of this._disposableGeos) g.destroy(true);
     for (const m of this._disposableMats) m.destroy();
@@ -559,25 +816,26 @@ export class SunlitBarDiorama {
     }
 
     const terrazzoMat = new Material3D({
-      baseColor: terrazzoMaps ? 0xffffff : SUNLIT_PALETTE.terrazzoCounter,
+      baseColor: terrazzoMaps ? 0xffffff : 0x4a2c18,
       baseColorTexture: terrazzoMaps?.albedo,
       normalTexture: terrazzoMaps?.normal,
-      normalScale: 0.24,
-      uvTransform: new Matrix().scale(2.2, 1.5),
-      roughness: 0.48,
+      normalScale: 0.30,
+      uvTransform: new Matrix().scale(1.55, 1.35),
+      roughness: 0.36,
       metallic: 0,
-      clearcoat: { factor: 0.16, roughness: 0.32 },
+      clearcoat: { factor: 0.22, roughness: 0.28 },
     });
     const walnutRevealMat = new Material3D({
-      baseColor: SUNLIT_PALETTE.walnut,
-      roughness: 0.52,
+      baseColor: 0x2b190d,
+      roughness: 0.44,
       metallic: 0,
-      clearcoat: { factor: 0.22, roughness: 0.34 },
+      clearcoat: { factor: 0.22, roughness: 0.30 },
     });
     const brassMat = new Material3D({
       baseColor: SUNLIT_PALETTE.brushedBrass,
       metallic: 0.94,
-      roughness: 0.22,
+      roughness: 0.20,
+      anisotropy: { strength: 0.62, rotation: 0 },
     });
     this._disposableMats.push(terrazzoMat, walnutRevealMat, brassMat);
 
@@ -1185,75 +1443,117 @@ export class SunlitBarDiorama {
       parent: this.brewScaleGroup,
     });
 
+    // Widened CNC-anodized display pod seamlessly supporting our enlarged angled OLED faceplate (`BT-093`)
     const bezelGeo = createTubeAlongCurveGeometry({
       path: [
-        { x: -0.46, y: 0.048, z: 0.98 },
-        { x: 0.46, y: 0.048, z: 0.98 },
+        { x: -0.60, y: 0.065, z: 1.02 },
+        { x: 0.60, y: 0.065, z: 1.02 },
       ],
-      radius: 0.052,
-      ovalScale: 0.8,
-      radialSegments: 14,
+      radius: 0.066,
+      ovalScale: 0.85,
+      radialSegments: 16,
     });
-    this._disposableGeos.push(bezelGeo);
+    const backingPlateGeo = new CubeGeometry({
+      width: 1.24,
+      height: 0.42,
+      depth: 0.036,
+    });
+    this._disposableGeos.push(bezelGeo, backingPlateGeo);
     new Mesh3D({
       label: 'scaleDisplayHousing',
       geometry: bezelGeo,
       material: obsidianMat,
       castShadow: true,
+      receiveShadow: true,
+      parent: this.brewScaleGroup,
+    });
+    new Mesh3D({
+      label: 'scaleDisplayBackingPlate',
+      geometry: backingPlateGeo,
+      material: obsidianMat,
+      position: { x: 0, y: 0.143, z: 1.064 },
+      rotation: { x: -Math.PI * 0.24, y: 0, z: 0 },
+      castShadow: true,
+      receiveShadow: true,
       parent: this.brewScaleGroup,
     });
 
-    // Live `@pixi/3d` `ContainerTexture` OLED Display showing Timer + Grams right on the 3D scale!
+    // High-contrast 512x160 (`resolution: 2`) `@pixi/3d` `ContainerTexture` OLED Display (`BT-093`)
     const oledContainer = new Container();
     const bg = new Graphics()
-      .roundRect(0, 0, 512, 128, 18)
-      .fill(0x13171b)
-      .stroke({ width: 3, color: 0x2c363e });
+      .roundRect(2, 2, 508, 156, 20)
+      .fill(0x0e1512)
+      .stroke({ width: 4, color: 0x3b6250 });
+
+    const timeLabel = new Text({
+      text: 'TIME',
+      style: {
+        fill: 0x7fb39e,
+        fontFamily: 'Plus Jakarta Sans, system-ui, sans-serif',
+        fontWeight: '700',
+        fontSize: 18,
+        letterSpacing: 3,
+      },
+    });
+    timeLabel.position.set(30, 18);
+
+    const weightLabel = new Text({
+      text: 'WEIGHT',
+      style: {
+        fill: 0xc7b69b,
+        fontFamily: 'Plus Jakarta Sans, system-ui, sans-serif',
+        fontWeight: '700',
+        fontSize: 18,
+        letterSpacing: 3,
+      },
+    });
+    weightLabel.anchor.set(1, 0);
+    weightLabel.position.set(482, 18);
 
     const timeText = new Text({
       text: '00:00',
       style: {
-        fill: 0x6ce5d6,
+        fill: 0x86f2c6,
         fontFamily: 'Plus Jakarta Sans, system-ui, sans-serif',
         fontWeight: '700',
-        fontSize: 54,
-        letterSpacing: 2,
-      },
-    });
-    timeText.position.set(34, 32);
-
-    const divider = new Graphics().rect(236, 26, 2, 76).fill(0x313c45);
-
-    const weightText = new Text({
-      text: '0.0g',
-      style: {
-        fill: 0xffffff,
-        fontFamily: 'Plus Jakarta Sans, system-ui, sans-serif',
-        fontWeight: '700',
-        fontSize: 56,
+        fontSize: 58,
         letterSpacing: 1,
       },
     });
-    weightText.anchor.set(1, 0);
-    weightText.position.set(480, 31);
+    timeText.position.set(28, 52);
 
-    oledContainer.addChild(bg, timeText, divider, weightText);
+    const divider = new Graphics().rect(222, 24, 2, 112).fill(0x284237);
+
+    const weightText = new Text({
+      text: '0.0 g',
+      style: {
+        fill: 0xfffbf2,
+        fontFamily: 'Plus Jakarta Sans, system-ui, sans-serif',
+        fontWeight: '800',
+        fontSize: 64,
+        letterSpacing: 0.5,
+      },
+    });
+    weightText.anchor.set(1, 0);
+    weightText.position.set(484, 48);
+
+    oledContainer.addChild(bg, timeLabel, weightLabel, timeText, divider, weightText);
 
     const oledTex = new ContainerTexture({
       container: oledContainer,
       width: 512,
-      height: 128,
+      height: 160,
       resolution: 2,
       renderer,
-      clearColor: 0x13171b,
+      clearColor: 0x0e1512,
     });
     this._scaleTexture = oledTex;
     this._scaleTimeText = timeText;
     this._scaleWeightText = weightText;
     this._lastTimeLabel = '00:00';
-    this._lastWeightLabel = '0.0g';
+    this._lastWeightLabel = '0.0 g';
 
-    const screenGeo = new PlaneGeometry({ width: 0.84, height: 0.21 });
+    const screenGeo = new PlaneGeometry({ width: 1.18, height: 0.36 });
     const screenMat = new FlatMaterial({
       baseColorTexture: oledTex,
       fog: false,
@@ -1265,8 +1565,8 @@ export class SunlitBarDiorama {
       label: 'scaleOledScreen',
       geometry: screenGeo,
       material: screenMat,
-      position: { x: 0, y: 0.104, z: 1.01 },
-      rotation: { x: -Math.PI * 0.34, y: 0, z: 0 },
+      position: { x: 0, y: 0.160, z: 1.082 },
+      rotation: { x: -Math.PI * 0.24, y: 0, z: 0 },
       castShadow: false,
       receiveShadow: false,
       parent: this.brewScaleGroup,
@@ -1286,7 +1586,7 @@ export class SunlitBarDiorama {
       label: 'scaleStatusLed',
       geometry: ledGeo,
       material: ledMat,
-      position: { x: 0.48, y: 0.095, z: 0.98 },
+      position: { x: 0.56, y: 0.278, z: 0.968 },
       parent: this.brewScaleGroup,
     });
   }
@@ -1424,17 +1724,19 @@ export class SunlitBarDiorama {
   private _buildMediterraneanCafeBackdrop(): void {
     const wallGroup = new Container3D({
       label: 'studioCycloramaBackdrop',
+      position: { x: 0.08, y: 0, z: 0 },
       parent: this.root,
     });
+    this._backdropPivot = wallGroup;
 
     const wallTex = createSunlitCafeWallTexture();
     if (wallTex) {
       this._disposableTextures.push(wallTex);
-      const muralGeo = new PlaneGeometry({ width: 5.2, height: 3.4, flipV: true });
+      const muralGeo = new PlaneGeometry({ width: 6.8, height: 4.4, flipV: true });
       const muralMat = new FlatMaterial({
         baseColorTexture: wallTex,
         alphaMode: 'blend',
-        alpha: 0.72,
+        alpha: 0.94,
         fog: false,
       });
       this._disposableGeos.push(muralGeo);
@@ -1443,7 +1745,7 @@ export class SunlitBarDiorama {
         label: 'studioCycloramaSweep',
         geometry: muralGeo,
         material: muralMat,
-        position: { x: 0.10, y: 1.05, z: -2.28 },
+        position: { x: 0, y: 1.42, z: -3.20 },
         castShadow: false,
         receiveShadow: false,
         parent: wallGroup,

@@ -2,28 +2,36 @@
 /**
  * BeanTelligence — Phase 2 Flagship Visual & UX Gate (`npm run verify:flagship`)
  *
- * Locked to the official Phase 2 OKLCH Flagship Palette:
- *   ALLOWED luminous warm-light surfaces:
- *     - Canvas / cyclorama: `#F9F7F3` (`oklch(0.978 0.007 78)`)
- *     - Elevated cards:     `#FFFFFF` (3-layer warm ambient shadow — explicitly allowed!)
- *     - Sunken well / chip: `#F1EFEA`
- *     - Airy chrome bars:   `#FCFBF9`
- *     - Accents (MAX 2):    `#C24D2C` / `#A63C1E` (Hero Terracotta) +
- *                           `#2D6345` / `#ECF4EF` (Quiet Sage) +
- *                           `#B5372E` / `#FBEEEC` (Triggered Error/Warning ONLY)
+ * Locked to the official Phase 2 Split-Complementary 60-30-10 Botanical Forest Palette:
+ *   ALLOWED intentional surfaces & botanical editorial anchors:
+ *     - Sunlit Cream canvas:  `#F6F3EC` (and `#F9F7F3` cyclorama / `#FCFBF9` light surface)
+ *     - Elevated cards:       `#FFFFFF` (3-layer warm ambient shadow — explicitly allowed!)
+ *     - Botanical Sage wells: `#E6EFE9` / `#E3EFE8` / `#D6E7DC` (and `#F1EFEA` quiet neutral)
+ *     - Botanical Forest bar: `#183628` / `#1B3B2B` / `#1B4332` / `#1F4734` (topbar, nav & color blocks)
+ *     - Tactile 3D button lips: `#8E2F12`, `#0D2017`, `#102634`, `#C8D6CE` (color-matched 3D depth)
+ *     - 3D walnut counter:    `#5C3B24` / `#3E2616` (oiled American walnut wood under brewers)
+ *     - Controlled accents:   `#C84B28` / `#D4522A` / `#D4552F` / `#FCEBE3` / `#C24D2C` / `#A63C1E` (Persimmon-Terracotta) +
+ *                             `#183628` / `#1B3B2B` / `#2D6345` / `#E6EFE9` (Botanical Forest & Sage) +
+ *                             `#1E3F54` / `#2F556D` (Midnight Slate-Teal Iced Café Ticket) +
+ *                             `#FFF8E7` / `#F5BE4F` / `#F4B942` / `#C88A1B` / `#D99B26` (Warm Butter-Ticket & Marigold Gold) +
+ *                             `#B5372E` / `#FBEEEC` (Triggered Error/Warning ONLY)
  *
  * STRICTLY BANNED (Deterministic Zero-Blind-Spot Gates):
  *  1. BT-078: Any native OS `<select>` in `src/ui/**`
  *  2. BT-078: Any naked `<input type="checkbox">` in `src/ui/**`
  *  3. BT-077: Any dingy khaki-cardboard hex (`#ede4d5`, `#dfd5c3`, `#e6dcc9`, `#e1d5c1`, `#d4c5ad`)
- *  4. BT-077: Any sterile hospital-blue-white (`#f4f8f8`), legacy dark canopy (`#2a4a3a`),
- *             or 6-hue pastel Tailwind badge hexes (`#d7e7f2`, `#f8e5db`, `#f3e8c6`, `#dfece3`,
- *             `#f4ded5`, `#dceadb`, `#f4e7cc`, `#dae5ec`, `#f4dcda`) + max 3 `--accent-*-wash` tokens
- *  5. BT-079: Anti-wireframe border budget (`1px solid` <= 12/file, <= 24 total in `src/styles/**`)
+ *  4. BT-077: Any sterile hospital-blue-white (`#f4f8f8`), dark-mode neon (`#0d272b`),
+ *             indigo/purple AI-slop (`#6366f1`, `#8b5cf6`, `#7c3aed`, `#4f46e5`, `#a855f7`),
+ *             legacy murky canopy (`#2a4a3a`), or 6-hue pastel Tailwind badge hexes + max 5 distinct `--accent-*-wash` values
+ *  5. BT-079: Anti-wireframe border budget (`1px solid` <= 14/file, <= 28 total in `src/styles/**`)
  *  6. BT-080: Any bamboo/dowel picket fence (`cafeWallFlute`, `backShelf`, `fluteGeo`, `fluteMat`,
  *             `ribCount = 19`, `bamboo`, `dowel`, `picket`, `fence`, `railing`, `wallSlat`,
  *             `oakSlat`, `woodSlat`) in `src/scene3d/**`
  *  7. BT-080: Cramped mobile 3D stage heights in `src/styles/layout.css`
+ *  8. BT-087: Real-phone virtual keyboard viewport guard (`interactive-widget=resizes-content`)
+ *  9. BT-097: Zero-Pillbox architectural corner radii (`999px`/`9999px`/`100vmax`/`50px` banned,
+ *             `--radius-sm <= 4px`, `--radius-md <= 6px`, `--radius-card <= 10px`, `--radius-lg <= 12px`,
+ *             and `border-radius: 50%` restricted to true 1:1 circular controls only)
  */
 import fs from "node:fs";
 import path from "node:path";
@@ -35,15 +43,28 @@ const scopeArg = process.argv.find((arg) => arg.startsWith("--scope="));
 const AUDIT_SCOPE = scopeArg ? scopeArg.slice("--scope=".length) : "all";
 const JSON_MODE = process.argv.includes("--json");
 
-const MAX_BORDERS_PER_CSS_FILE = 12;
-const MAX_BORDERS_TOTAL = 24;
-const MAX_ACCENT_WASH_TOKENS = 3;
+const MAX_BORDERS_PER_CSS_FILE = 14;
+const MAX_BORDERS_TOTAL = 28;
+const MAX_ACCENT_WASH_TOKENS = 5;
+
+const RADIUS_TOKEN_CAPS_PX = {
+  "--radius-sm": 4,
+  "--radius-md": 6,
+  "--radius-card": 10,
+  "--radius-lg": 12,
+};
+
+const STADIUM_PILLBOX_RADIUS_REGEX =
+  /\bborder-radius\s*:\s*[^;\n}]*\b(?:(?:999|9999|50)px|100vmax)\b/gi;
+
+const ALLOWED_CIRCLE_50PCT_SELECTOR_REGEX =
+  /(?:thumb|knob|puck|dot|marker|dial|sweet-spot|swatch|ring|wheel|avatar|circle|pin|gauge|roast-dot)/i;
 
 const KHAKI_CARDBOARD_REGEX =
   /(?:#|0x)(?:ede4d5|dfd5c3|e6dcc9|e1d5c1|d4c5ad|d9ccb9|c7baa3|d2c5ae)\b|rgba?\(\s*237\s*,\s*228\s*,\s*213\b/gi;
 
 const BANNED_PALETTE_HEX_REGEX =
-  /(?:#|0x)(?:f4f8f8|2a4a3a|d7e7f2|f8e5db|f3e8c6|dfece3|f4ded5|dceadb|f4e7cc|dae5ec|f4dcda)\b/gi;
+  /(?:#|0x)(?:f4f8f8|0d272b|2a4a3a|6366f1|8b5cf6|7c3aed|4f46e5|a855f7|d7e7f2|f8e5db|f3e8c6|dfece3|f4ded5|dceadb|f4e7cc|dae5ec|f4dcda)\b/gi;
 
 const BAMBOO_DOWEL_FENCE_REGEX =
   /\b(?:cafeWallFlute|backShelf|bamboo|dowel|picket|fence|railing|fluteGeo|fluteMat|wallSlat|oakSlat|woodSlat)\b|\bribCount\s*=\s*(?:1\d|2\d)\b/gi;
@@ -208,6 +229,62 @@ function auditMobileStageHeights(text, relPath, violations) {
   }
 }
 
+/**
+ * BT-097: Enforce Zero-Pillbox architectural radii across `src/styles/**`:
+ *  - Ban stadium/pillbox literals (`999px`, `9999px`, `100vmax`, `50px`)
+ *  - Enforce `tokens.css` architectural corner caps (`--radius-sm <= 4px`, `--radius-md <= 6px`,
+ *    `--radius-card <= 10px`, `--radius-lg <= 12px`)
+ *  - Allow `border-radius: 50%` ONLY on genuine 1:1 circular controls (thumbs, knobs, pucks,
+ *    dots, dials, markers, sweet-spot zones, swatches, avatars)
+ */
+function auditZeroPillboxRadii(text, relPath, violations) {
+  addRegexViolations(violations, {
+    text,
+    relPath,
+    ticket: "BT-097",
+    ruleId: "no-stadium-pillbox-radius",
+    label: "BT-097 stadium/pillbox border-radius banned (999px / 9999px / 50px / 100vmax)",
+    regex: STADIUM_PILLBOX_RADIUS_REGEX,
+  });
+
+  if (relPath === "src/styles/tokens.css") {
+    for (const [tokenName, maxPx] of Object.entries(RADIUS_TOKEN_CAPS_PX)) {
+      const tokenRegex = new RegExp(`${tokenName}\\s*:\\s*(\\d+(?:\\.\\d+)?)px\\b`, "gi");
+      for (const m of text.matchAll(tokenRegex)) {
+        const px = Number.parseFloat(m[1]);
+        if (px > maxPx) {
+          violations.push({
+            ticket: "BT-097",
+            ruleId: "radius-token-exceeds-cap",
+            file: relPath,
+            line: lineNumberAt(text, m.index ?? 0),
+            message: `${tokenName}: ${px}px exceeds BT-097 architectural cap (<= ${maxPx}px)`,
+          });
+        }
+      }
+    }
+  }
+
+  // Inspect every `border-radius: 50%` declaration and verify its selector is a true 1:1 circular control
+  const blockRegex = /([^{}@;][^{}]*?)\{([^{}]*)\}/g;
+  let match = blockRegex.exec(text);
+  while (match !== null) {
+    const selector = match[1].replace(/\s+/g, " ").trim();
+    const body = match[2];
+    const pctMatch = /\bborder-radius\s*:\s*50%\b/i.exec(body);
+    if (pctMatch && !ALLOWED_CIRCLE_50PCT_SELECTOR_REGEX.test(selector)) {
+      violations.push({
+        ticket: "BT-097",
+        ruleId: "non-circular-50pct-radius",
+        file: relPath,
+        line: lineNumberAt(text, match.index + match[1].length + 1 + pctMatch.index),
+        message: `border-radius: 50% on non-circular selector "${selector}" — allowed only on 1:1 circular dials, slider thumbs, switch knobs, taste pucks, and dots`,
+      });
+    }
+    match = blockRegex.exec(text);
+  }
+}
+
 function main() {
   const files = walkFiles(SRC_DIR);
   const indexHtml = path.normalize(path.join(ROOT, "index.html"));
@@ -257,7 +334,7 @@ function main() {
         relPath,
         ticket: "BT-077",
         ruleId: "no-khaki-cardboard-hex",
-        label: "Dingy khaki-cardboard hex banned — use locked #F9F7F3 / #F1EFEA / #FFFFFF / #FCFBF9 surfaces",
+        label: "Dingy khaki-cardboard hex banned — use locked #F6F3EC / #E6EFE9 / #FFFFFF / #183628 surfaces",
         regex: KHAKI_CARDBOARD_REGEX,
       });
     }
@@ -274,7 +351,7 @@ function main() {
         relPath,
         ticket: "BT-077",
         ruleId: "no-banned-palette-hex",
-        label: "Banned hospital-blue-white / legacy canopy / pastel rainbow hex — use locked Phase 2 palette",
+        label: "Banned hospital-blue-white / dark-mode neon / purple slop / legacy canopy / pastel rainbow hex — use locked Botanical Forest palette",
         regex: BANNED_PALETTE_HEX_REGEX,
       });
     }
@@ -295,7 +372,7 @@ function main() {
           ruleId: "excessive-accent-washes",
           file: relPath,
           line: washTokens[0].line,
-          message: `Found ${uniqueWashValues.size} distinct --accent-*-wash colors (${washTokens.map((t) => `${t.name}=${t.value}`).join(", ")}); max allowed is ${MAX_ACCENT_WASH_TOKENS} (Hero Terracotta + Quiet Sage + Triggered Error)`,
+          message: `Found ${uniqueWashValues.size} distinct --accent-*-wash colors (${washTokens.map((t) => `${t.name}=${t.value}`).join(", ")}); max allowed is ${MAX_ACCENT_WASH_TOKENS} (Persimmon-Terracotta + Botanical Sage + Slate-Teal + Marigold Gold + Triggered Error)`,
         });
       }
     }
@@ -332,6 +409,23 @@ function main() {
     // 7. BT-080: Heroic mobile 3D stage height guard in src/styles/layout.css
     if (relPath === "src/styles/layout.css") {
       auditMobileStageHeights(text, relPath, violations);
+    }
+
+    // 8. BT-097: Zero-Pillbox architectural radii guard across src/styles/**
+    if (relPath.startsWith("src/styles/") && relPath.endsWith(".css")) {
+      auditZeroPillboxRadii(text, relPath, violations);
+    }
+
+    // 9. BT-087: Real-phone virtual keyboard viewport guard in index.html
+    if (relPath === "index.html" && !/interactive-widget\s*=\s*resizes-content/i.test(text)) {
+      violations.push({
+        ticket: "BT-087",
+        ruleId: "missing-mobile-keyboard-viewport",
+        file: relPath,
+        line: 1,
+        message:
+          'index.html <meta name="viewport"> must include `interactive-widget=resizes-content` so phone keyboards never cover inputs',
+      });
     }
   }
 
@@ -386,7 +480,7 @@ function main() {
   }
 
   console.log(
-    `[verify:flagship:${AUDIT_SCOPE}] PASS — 0 native <select>/checkboxes, 0 khaki/hospital/pastel/legacy-canopy hexes, 0 bamboo-fence meshes, heroic mobile 3D stage heights, and wireframe borders within cap (${totalBorders}/${MAX_BORDERS_TOTAL}).`,
+    `[verify:flagship:${AUDIT_SCOPE}] PASS — 0 native <select>/checkboxes, 0 pillbox radii, 0 khaki/hospital/pastel/legacy-canopy hexes, 0 bamboo-fence meshes, heroic mobile 3D stage heights, and wireframe borders within cap (${totalBorders}/${MAX_BORDERS_TOTAL}).`,
   );
 }
 

@@ -94,10 +94,9 @@ export function parseCsv(input: string): ParsedCsvTable {
     allRows.push(currentRow);
   }
 
-  // Drop completely empty trailing lines (e.g. from final CRLF), keep any row with >=1 cell or non-empty content
-  const nonEmptyRows = allRows.filter(
-    (r) => r.length > 1 || (r.length === 1 && r[0] !== ''),
-  );
+  // Drop completely empty lines and Excel/Numbers comma-only empty footer rows (`,,,,,,`),
+  // while preserving any row that contains at least one non-empty cell (including single-space `' '`).
+  const nonEmptyRows = allRows.filter((r) => r.some((c) => c !== ''));
 
   const lineEnding: '\r\n' | '\n' =
     lfOnlyCount > crlfCount ? '\n' : '\r\n';

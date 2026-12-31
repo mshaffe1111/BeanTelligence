@@ -2,6 +2,7 @@ import { existsSync, readFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
+  findGrinderByNameOrId,
   importSaveData,
   rankCoffeesForPicker,
   type CoffeeBag,
@@ -221,6 +222,91 @@ describe('190-Coffee Smart Picker Engine (rankCoffeesForPicker)', () => {
     expect(search.matchedCount).toBe(1);
     expect(search.all[0]!.coffee.id).toBe('bag-187');
     expect(elapsedMs).toBeLessThan(80);
+  });
+
+  it('S7-M4: folds diacritics, coffee orthographic synonyms (Gesha<->Geisha, El Paraíso, Cà Phê/Café, Pour-Over/pourover, Columbia->Colombia), and grinder shorthands', () => {
+    const now = new Date('2026-12-30T12:00:00Z');
+    const bags: CoffeeBag[] = [
+      makeBag(10, {
+        roaster: 'Café Lumière',
+        name: 'Finca El Paraíso Lot 12',
+        origin: 'Colombia',
+        region: 'Cauca · El Paraíso',
+        varietal: 'Gesha',
+        roastLevel: 'light',
+        process: 'co_ferment',
+        bagNotes: ['Pour-Over', 'Lychee', 'Jasmine'],
+      }),
+      makeBag(11, {
+        roaster: 'Saigon Phin Craft',
+        name: 'Cà Phê Sữa Đá Heritage',
+        origin: 'Vietnam',
+        species: 'robusta',
+        roastLevel: 'dark',
+        bagNotes: ['Dark Chocolate', 'Condensed Milk'],
+      }),
+      makeBag(12, {
+        roaster: 'Tim Wendelboe Røsteri',
+        name: 'Panama Geisha Reserve',
+        origin: 'Panama',
+        varietal: 'Geisha',
+        roastLevel: 'light',
+        bagNotes: ['Bergamot'],
+      }),
+    ];
+
+    // Bidirectional Gesha <-> Geisha + mid-keystroke prefix
+    expect(
+      rankCoffeesForPicker(bags, [], { now, query: 'geisha paraiso' }).all.map((i) => i.coffee.id),
+    ).toEqual(['bag-10']);
+    expect(
+      rankCoffeesForPicker(bags, [], { now, query: 'panama gesha' }).all.map((i) => i.coffee.id),
+    ).toEqual(['bag-12']);
+    expect(
+      rankCoffeesForPicker(bags, [], { now, query: 'geish' }).all.map((i) => i.coffee.id).sort(),
+    ).toEqual(['bag-10', 'bag-12']);
+
+    // Accented Spanish, French, Nordic & Vietnamese (`đ/Đ`) folding
+    expect(
+      rankCoffeesForPicker(bags, [], { now, query: 'cafe lumiere' }).all.map((i) => i.coffee.id),
+    ).toEqual(['bag-10']);
+    expect(
+      rankCoffeesForPicker(bags, [], { now, query: 'rosteri' }).all.map((i) => i.coffee.id),
+    ).toEqual(['bag-12']);
+    expect(
+      rankCoffeesForPicker(bags, [], { now, query: 'ca phe sua da' }).all.map((i) => i.coffee.id),
+    ).toEqual(['bag-11']);
+    expect(
+      rankCoffeesForPicker(bags, [], { now, query: 'caphe' }).all.map((i) => i.coffee.id),
+    ).toEqual(['bag-11']);
+    expect(
+      rankCoffeesForPicker(bags, [], { now, query: 'saigon cafe' }).all.map((i) => i.coffee.id),
+    ).toEqual(['bag-11']);
+
+    // Compound & spelling variants (`pourover` / `pour over` / `coferment` / `columbia`)
+    expect(
+      rankCoffeesForPicker(bags, [], { now, query: 'pourover columbia' }).all.map((i) => i.coffee.id),
+    ).toEqual(['bag-10']);
+    expect(
+      rankCoffeesForPicker(bags, [], { now, query: 'pour over coferment' }).all.map((i) => i.coffee.id),
+    ).toEqual(['bag-10']);
+
+    // Grinder shorthands (hyphen/space/case-insensitive without Encore vs Encore ESP regression)
+    expect(findGrinderByNameOrId('c40')?.id).toBe('comandante-c40');
+    expect(findGrinderByNameOrId('C-40')?.id).toBe('comandante-c40');
+    expect(findGrinderByNameOrId('ode 2')?.id).toBe('fellow-ode-gen2');
+    expect(findGrinderByNameOrId('ode2')?.id).toBe('fellow-ode-gen2');
+    expect(findGrinderByNameOrId('Fellow Ode 2')?.id).toBe('fellow-ode-gen2');
+    expect(findGrinderByNameOrId('s3')?.id).toBe('timemore-s3');
+    expect(findGrinderByNameOrId('jx pro')?.id).toBe('1zpresso-jx-pro');
+    expect(findGrinderByNameOrId('jxpro')?.id).toBe('1zpresso-jx-pro');
+    expect(findGrinderByNameOrId('k ultra')?.id).toBe('1zpresso-k-ultra');
+    expect(findGrinderByNameOrId('kultra')?.id).toBe('1zpresso-k-ultra');
+    expect(findGrinderByNameOrId('df 64')?.id).toBe('df64-gen2');
+    expect(findGrinderByNameOrId('encore')?.id).toBe('baratza-encore');
+    expect(findGrinderByNameOrId('encore esp')?.id).toBe('baratza-encore-esp');
+    expect(findGrinderByNameOrId('timemore c3')?.id).toBe('timemore-c3s');
+    expect(findGrinderByNameOrId('timemore c3 esp')?.id).toBe('timemore-c3esp');
   });
 });
 

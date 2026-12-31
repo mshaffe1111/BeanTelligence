@@ -213,14 +213,14 @@ export function createFlavorWheel(options: {
       const fMid = (fStart + fEnd) / 2;
       const isFocused = fam.id === activeFamilyId;
 
-      const innerPath = describeAnnularSector(cx, cy, 52, 110, fStart + 0.5, fEnd - 0.5);
+      const innerPath = describeAnnularSector(cx, cy, 40, 120, fStart + 0.5, fEnd - 0.5);
       const [lx, ly] = polarToCartesian(cx, cy, 82, fMid);
 
       parts.push(
         `<g class="bt-wheel-wedge" data-wheel-family="${escapeHtml(fam.id)}" role="button" tabindex="0" aria-label="Flavor family ${escapeHtml(fam.label)}" aria-pressed="${isFocused ? 'true' : 'false'}">` +
           `<path d="${innerPath}" fill="${fam.fill}" stroke="#FFFFFF" stroke-width="1.8"/>` +
           (isFocused
-            ? `<path d="${describeAnnularSector(cx, cy, 47, 51, fStart + 1.5, fEnd - 1.5)}" fill="${fam.fill}"/>`
+            ? `<path d="${describeAnnularSector(cx, cy, 35, 39, fStart + 1.5, fEnd - 1.5)}" fill="${fam.fill}"/>`
             : '') +
           `<text x="${lx.toFixed(1)}" y="${(ly + 4).toFixed(1)}" text-anchor="middle" fill="${fam.textOnFill}" font-size="12" font-weight="700" font-family="Plus Jakarta Sans, sans-serif">${escapeHtml(fam.shortLabel)}</text>` +
           `</g>`,
@@ -232,20 +232,21 @@ export function createFlavorWheel(options: {
         const nEnd = nStart + noteSweep;
         const nMid = (nStart + nEnd) / 2;
         const isPicked = selected.has(note);
-        // Uniform circular outer silhouette (186) at 0 notes; picked notes expand slightly to 194!
-        const outerR = isPicked ? 194 : 186;
-        const outerPath = describeAnnularSector(cx, cy, 112, outerR, nStart + 0.45, nEnd - 0.45);
+        // Uniform circular outer silhouette (188) at 0 notes; picked notes expand slightly to 195!
+        const outerR = isPicked ? 195 : 188;
+        const outerPath = describeAnnularSector(cx, cy, 122, outerR, nStart + 0.45, nEnd - 0.45);
         const fill = isPicked ? fam.fill : fam.tint;
 
-        const [tx, ty] = polarToCartesian(cx, cy, isPicked ? 153 : 149, nMid);
+        const [tx, ty] = polarToCartesian(cx, cy, isPicked ? 158 : 155, nMid);
         // Keep text readable right-side-up on both right (0..180) and left (180..360) hemispheres
         const isLeftHalf = nMid > 180;
         const rot = isLeftHalf ? nMid + 90 : nMid - 90;
         const shortText = SHORT_WHEEL_LABELS[note] ?? note;
         const labelColor = isPicked ? fam.textOnFill : '#1D1612';
 
+        // BT-084: Outer radial slivers stay visual on mobile (sub-note picking happens via >=44px chips below!)
         parts.push(
-          `<g class="bt-wheel-wedge" data-wheel-note="${escapeHtml(note)}" data-wheel-parent="${escapeHtml(fam.id)}" role="button" tabindex="0" aria-label="Toggle flavor note ${escapeHtml(note)}" aria-pressed="${isPicked ? 'true' : 'false'}">` +
+          `<g class="bt-wheel-wedge bt-wheel-outer-wedge" data-wheel-note="${escapeHtml(note)}" data-wheel-parent="${escapeHtml(fam.id)}" aria-hidden="true">` +
             `<path d="${outerPath}" fill="${fill}" stroke="#FFFFFF" stroke-width="1.5"/>` +
             `<text x="${tx.toFixed(1)}" y="${(ty + 2.8).toFixed(1)}" text-anchor="middle" transform="rotate(${rot.toFixed(1)} ${tx.toFixed(1)} ${ty.toFixed(1)})" fill="${labelColor}" font-size="8.2" font-weight="${isPicked ? '700' : '600'}" font-family="Plus Jakarta Sans, sans-serif">${escapeHtml(shortText)}</text>` +
             `<title>${escapeHtml(note)}</title>` +
@@ -256,9 +257,9 @@ export function createFlavorWheel(options: {
 
     // Clean sunlit center readout hub
     parts.push(
-      `<circle cx="${cx}" cy="${cy}" r="44" fill="#FFFFFF" stroke="rgba(42,31,24,0.12)" stroke-width="1.2"/>`,
-      `<text x="${cx}" y="${cy - 2}" text-anchor="middle" fill="#1D1612" font-size="21" font-weight="600" font-family="Fraunces, Georgia, serif">${selected.size}</text>`,
-      `<text x="${cx}" y="${cy + 15}" text-anchor="middle" fill="#554A43" font-size="12.5" font-weight="600" font-family="Plus Jakarta Sans, sans-serif">${selected.size === 1 ? 'note' : 'notes'}</text>`,
+      `<circle cx="${cx}" cy="${cy}" r="34" fill="#FFFFFF" stroke="rgba(42,31,24,0.12)" stroke-width="1.2"/>`,
+      `<text x="${cx}" y="${cy - 1}" text-anchor="middle" fill="#1D1612" font-size="19" font-weight="600" font-family="Fraunces, Georgia, serif">${selected.size}</text>`,
+      `<text x="${cx}" y="${cy + 14}" text-anchor="middle" fill="#554A43" font-size="11.5" font-weight="600" font-family="Plus Jakarta Sans, sans-serif">${selected.size === 1 ? 'note' : 'notes'}</text>`,
     );
 
     return `<svg class="bt-wheel-svg" viewBox="0 0 400 400" role="group" aria-label="Interactive Coffee Flavor Wheel" xmlns="http://www.w3.org/2000/svg">${parts.join('')}</svg>`;
@@ -277,7 +278,7 @@ export function createFlavorWheel(options: {
             <span class="bt-family-swatch" style="background-color:${activeFamily.fill};" aria-hidden="true"></span>
             <strong>${escapeHtml(activeFamily.label)} Notes</strong>
           </span>
-          <span class="kp-hint">Tap wheel wedge or note</span>
+          <span class="kp-hint">Tap a family above, pick notes below</span>
         </div>
         <div class="bt-row">
           ${activeFamily.notes
@@ -292,7 +293,7 @@ export function createFlavorWheel(options: {
 
     if (selected.size === 0) {
       selectedTray.innerHTML =
-        '<p class="kp-hint">No flavor notes selected yet — tap any labeled wedge on the wheel above.</p>';
+        '<p class="kp-hint">No flavor notes selected yet. Tap any labeled wedge on the wheel above.</p>';
     } else {
       selectedTray.innerHTML = `
         <div class="bt-row bt-row--between">
@@ -359,7 +360,17 @@ export function createFlavorWheel(options: {
     if (ev.key !== 'Enter' && ev.key !== ' ') return;
     const target = ev.target as Element | null;
     if (!target) return;
-    if (target.closest('[data-wheel-family], [data-wheel-note]')) {
+    const famEl = target.closest('[data-wheel-family]');
+    if (famEl) {
+      ev.preventDefault();
+      const fid = famEl.getAttribute('data-wheel-family');
+      handleClick(ev);
+      if (fid) {
+        svgHost.querySelector<SVGElement>(`[data-wheel-family="${fid}"]`)?.focus();
+      }
+      return;
+    }
+    if (target.closest('[data-wheel-note]')) {
       ev.preventDefault();
       handleClick(ev);
     }

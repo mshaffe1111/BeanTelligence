@@ -23,6 +23,7 @@
  */
 
 import {
+  Box,
   Container3D,
   DirectionalLight,
   PointLight,
@@ -97,14 +98,14 @@ function normalizeBarIntent(intent: BarIntentFocus): 'none' | 'home-brew' | 'cof
 }
 
 /**
- * Resolves the authentic countertop staging platform per brew method (`BT-055`):
+ * Resolves the authentic countertop staging platform per brew method (`BT-055` / `BT-086`):
  * - `'trivet'`: Stovetop cast-iron & brass trivet (`moka`, `turkish`) — zero digital scale!
- * - `'none'`: Bare micro-terrazzo plinth (`siphon`, `drip`, `espresso`) — flush on counter!
- * - `'scale'`: Live 3D OLED barista scale (all 9 weighed pour-over / immersion brewers)
+ * - `'none'`: Bare oiled American walnut tabletop (`siphon`, `drip`, `espresso`, `cold`) — flush on bar!
+ * - `'scale'`: Live 3D OLED barista scale (all 8 weighed pour-over / hot-immersion brewers)
  */
 function resolveBrewPlatformMode(methodId: BrewMethodId): 'scale' | 'trivet' | 'none' {
   if (methodId === 'moka' || methodId === 'turkish') return 'trivet';
-  if (methodId === 'siphon' || methodId === 'drip' || methodId === 'espresso') return 'none';
+  if (methodId === 'siphon' || methodId === 'drip' || methodId === 'espresso' || methodId === 'cold') return 'none';
   return 'scale';
 }
 
@@ -130,13 +131,14 @@ interface CameraDirectionSpec {
   readonly targetBiasZ?: number;
 }
 
+/** Exact outer hero AABB enclosing the full Oiled American Walnut tabletop (`x: -1.86..+2.02`) + brass rim + bud vase. */
 const WELCOME_HERO_BOUNDS: HeroAabb = {
-  minX: -1.68,
-  maxX: 1.84,
+  minX: -1.94,
+  maxX: 2.10,
   minY: -0.10,
-  maxY: 1.30,
-  minZ: -0.94,
-  maxZ: 0.94,
+  maxY: 1.34,
+  minZ: -0.98,
+  maxZ: 1.04,
 };
 
 const BREW_BAR_BOUNDS: HeroAabb = {
@@ -158,22 +160,22 @@ const BREW_SOLO_BOUNDS: HeroAabb = {
   maxZ: 1.22,
 };
 
-const BREW_POUR_BOUNDS: HeroAabb = {
-  minX: -0.98,
-  maxX: 1.78,
-  minY: 1.15,
-  maxY: 3.12,
-  minZ: -0.94,
-  maxZ: 0.94,
+const BREW_SCALE_BOUNDS: HeroAabb = {
+  minX: -0.74,
+  maxX: 0.74,
+  minY: -0.14,
+  maxY: 0.72,
+  minZ: -0.22,
+  maxZ: 1.30,
 };
 
-const BREW_SCALE_BOUNDS: HeroAabb = {
-  minX: -1.08,
-  maxX: 1.16,
+const BREW_EXTRACTION_MACRO_BOUNDS: HeroAabb = {
+  minX: -0.68,
+  maxX: 0.68,
   minY: 0.0,
-  maxY: 1.66,
-  minZ: -0.92,
-  maxZ: 1.16,
+  maxY: 0.96,
+  minZ: -0.45,
+  maxZ: 0.65,
 };
 
 /**
@@ -243,7 +245,7 @@ function fitBoundsToViewport(
     }
   }
 
-  const paddedDist = Math.max(2.1, Math.min(9.6, requiredDist * (1 + spec.margin)));
+  const paddedDist = Math.max(1.45, Math.min(20.0, requiredDist * (1 + spec.margin)));
   outPos.set(
     cx + fx * paddedDist,
     Math.max(0.32, cy + fy * paddedDist),
@@ -317,6 +319,8 @@ export class BrewStage3D {
   private _smoothedPour01 = DEFAULT_SCENE3D_STATE.pourFlowRate01;
   private _userInteracting = false;
   private _cameraTransitioning = false;
+  private _welcomeReturnTimer = 0;
+  private _welcomeFittedDist = 7.9;
   private _lastObservedWidth = 0;
   private _lastObservedHeight = 0;
 
@@ -331,10 +335,14 @@ export class BrewStage3D {
 
   private _tickHandler: ((ticker: Ticker) => void) | null = null;
   private _windowResizeHandler: (() => void) | null = null;
+  private _windowBlurHandler: (() => void) | null = null;
+  private _pointerCancelHandler: (() => void) | null = null;
   private _visibilityHandler: (() => void) | null = null;
   private _contextLostHandler: ((ev: Event) => void) | null = null;
   private _contextRestoredHandler: (() => void) | null = null;
   private _postLayoutRafId: number | null = null;
+  private _iblRafId: number | null = null;
+  private _glbWaitTimer: ReturnType<typeof setTimeout> | null = null;
 
   constructor(options: BrewStage3DOptions = {}) {
     this._options = options;
@@ -399,11 +407,14 @@ export class BrewStage3D {
     };
     this._contextRestoredHandler = (): void => {
       if (this._disposed || !this._app) return;
+      this._diorama?.forceRedrawScaleOled();
       if (!this._paused) {
         this._app.ticker.start();
       }
       this.resizeToHost();
-      this._app.render();
+      if (!this._paused) {
+        this._app.render();
+      }
     };
     app.canvas.addEventListener('webglcontextlost', this._contextLostHandler, false);
     app.canvas.addEventListener('webglcontextrestored', this._contextRestoredHandler, false);
@@ -423,8 +434,8 @@ export class BrewStage3D {
       : null;
 
     // CRITICAL: Leave `background` and `fog` UNSET so Pixi's non-tone-mapped
-    // `app.init({ backgroundColor: 0xf9f7f3 })` melts pixel-for-pixel into
-    // `--surface-canvas: #F9F7F3` (Luminous Warm Alabaster) with `0px` seam!
+    // `app.init({ backgroundColor: 0xf6f3ec })` melts pixel-for-pixel into
+    // `--surface-canvas: #F6F3EC` (Warm Sunlit Cream) with `0px` seam!
     const view = new View3D({
       autoResize: true,
       composite: true,
@@ -454,24 +465,19 @@ export class BrewStage3D {
     this._diorama = new SunlitBarDiorama(this._sceneRoot, app.renderer);
 
     this._governor.attach(app.renderer, view, this._keyLight);
-    if (this._governor.supportsFloatColorBuffer) {
-      const env = createSunlitCafeEnvironmentCube();
-      if (env) {
-        this._envCube = env;
-        view.environment = env.cube;
-        this._iblActive = true;
-      }
-    }
 
     this._effects = new BrewEffects(this._effectsSlot);
     this._beanjaminV2 = new BeanjaminV2Rig(this._sceneRoot, () => {
       this._options.onBeanjaminTap?.(this._state.beanjaminMood);
     });
     this._activateVessel(this._state.methodId);
-    // BT-048 + BT-056: Snap kettle & coaster synchronously BEFORE Frame 0, and load GLBs
-    // completely non-blocking so `<canvas>` mounts in `< 80 ms` with ZERO watchdog collision!
+    // BT-048 + BT-056 + Cold-Load Pop-In Guard:
+    // Snap kettle & coaster synchronously BEFORE Frame 0 (with sculpted stand-in already seated on
+    // the brass coaster if GLB is still streaming), AND give `kettle.glb` + `beanjamin_v2.glb` a
+    // bounded 750ms head-start before painting Frame 0 so cold-profile loads render the real Meshy
+    // kettle & Beanjamin on pixel 1 with ZERO empty coaster and ZERO 4000ms watchdog collision!
     this._syncKettleRestPose();
-    void this._effects.loadKettleModel().then((loaded) => {
+    const kettleReady = this._effects.loadKettleModel().then((loaded) => {
       if (loaded && !this._disposed) {
         if (this._state.phase !== 'bloom' && this._state.phase !== 'pour') {
           this._syncKettleRestPose();
@@ -479,34 +485,73 @@ export class BrewStage3D {
         this._app?.render();
       }
     });
-    void this._beanjaminV2.loadModel().then((loaded) => {
+    const beanjaminReady = this._beanjaminV2.loadModel().then((loaded) => {
       if (loaded && !this._disposed) {
         this._recomputeCameraTransition();
         this._app?.render();
       }
     });
+    await Promise.race([
+      Promise.all([kettleReady, beanjaminReady]),
+      new Promise<void>((resolve) => {
+        this._glbWaitTimer = setTimeout(() => {
+          this._glbWaitTimer = null;
+          resolve();
+        }, 750);
+      }),
+    ]);
+    if (this._glbWaitTimer !== null) {
+      clearTimeout(this._glbWaitTimer);
+      this._glbWaitTimer = null;
+    }
+    if (this._disposed) {
+      return;
+    }
 
     const cam = view.camera;
     cam.near = 0.12;
     cam.far = 42;
 
+    // Pre-fit camera pose BEFORE constructing OrbitCamera so its constructor update() NEVER
+    // clamps initial radius to minDistance inside the walnut tabletop.
+    const initW = Math.max(64, Math.round(app.screen.width || host.clientWidth || 390));
+    const initH = Math.max(64, Math.round(app.screen.height || host.clientHeight || 240));
+    this._applySafeAreaTarget(initW, initH);
+    this._computeFittedCameraGoal(initW, initH, this._cameraGoalPos, this._cameraGoalTarget);
+    cam.position.copyFrom(this._cameraGoalPos);
+    cam.lookAt(this._cameraGoalTarget);
+    const initIsWelcome = this._displayMode === 'bar-welcome' || this._displayMode === 'mascot';
+    const initDist = Math.max(1.4, this._cameraGoalPos.distanceTo(this._cameraGoalTarget));
+    if (initIsWelcome) {
+      this._welcomeFittedDist = initDist;
+    }
+
     const orbit = new OrbitCamera({
       view,
-      target: this._cameraGoalTarget,
+      target: new Vector3(
+        this._cameraGoalTarget.x,
+        this._cameraGoalTarget.y,
+        this._cameraGoalTarget.z,
+      ),
       autoUpdate: false,
-      enableDamping: true,
+      enableDamping: !this._governor.reducedMotion,
       dampingFactor: 0.09,
       enablePan: false,
-      enableZoom: Boolean(this._options.allowWheelZoom),
-      minDistance: 2.0,
-      maxDistance: 10.0,
-      minPolarAngle: 0.22,
-      maxPolarAngle: Math.PI / 2 - 0.1, // Never clip underneath the terrazzo bar!
-      minAzimuthAngle: -Math.PI * 0.44,
-      maxAzimuthAngle: Math.PI * 0.44,
-      rotateSpeed: 0.65,
+      enableZoom: false,
+      minDistance: initIsWelcome ? this._welcomeFittedDist : 1.40,
+      maxDistance: initIsWelcome ? this._welcomeFittedDist : 22.0,
+      minPolarAngle: initIsWelcome ? 1.08 : 0.34,
+      maxPolarAngle: initIsWelcome ? 1.38 : 1.44,
+      minAzimuthAngle: initIsWelcome ? -0.36 : -0.78,
+      maxAzimuthAngle: initIsWelcome ? 0.36 : 0.78,
+      rotateSpeed: initIsWelcome ? 0.50 : 0.65,
       autoRotate: false,
       preventContextMenu: false,
+      mouseButtons: {
+        left: 'rotate',
+        middle: 'none',
+        right: 'none',
+      },
       touches: {
         one: 'rotate',
         two: 'none',
@@ -515,26 +560,43 @@ export class BrewStage3D {
     orbit.on('start', () => {
       this._userInteracting = true;
       this._cameraTransitioning = false;
+      this._welcomeReturnTimer = 0;
       view.cursor = 'grabbing';
     });
     orbit.on('end', () => {
       this._userInteracting = false;
       view.cursor = 'grab';
+      if (this._displayMode === 'bar-welcome' || this._displayMode === 'mascot') {
+        this._welcomeReturnTimer = 1.2;
+      }
     });
     view.cursor = 'grab';
     this._orbit = orbit;
+    this._syncOrbitConstraintsForMode();
+
+    this._pointerCancelHandler = (): void => {
+      this._forceReleaseOrbitDrag();
+    };
+    app.canvas.addEventListener('pointercancel', this._pointerCancelHandler, false);
+    app.canvas.addEventListener('lostpointercapture', this._pointerCancelHandler, false);
 
     this._bindHostResizeObserver(host);
     this._windowResizeHandler = (): void => {
       this.resizeToHost();
     };
+    this._windowBlurHandler = (): void => {
+      this._forceReleaseOrbitDrag();
+    };
     this._visibilityHandler = (): void => {
       if (typeof document !== 'undefined' && document.visibilityState === 'visible') {
         this.resizeToHost();
+      } else {
+        this._forceReleaseOrbitDrag();
       }
     };
     if (typeof window !== 'undefined') {
       window.addEventListener('resize', this._windowResizeHandler);
+      window.addEventListener('blur', this._windowBlurHandler);
     }
     if (typeof document !== 'undefined') {
       document.addEventListener('visibilitychange', this._visibilityHandler);
@@ -547,12 +609,35 @@ export class BrewStage3D {
 
     this._initialized = true;
 
-    // Measure exact live container, solve mathematical frustum-fit camera, & paint Frame 0!
-    // Also double-pump rAF so mobile cold-start CSS layout settling NEVER leaves a blank canvas (BT-042)!
+    // Measure exact live container, solve mathematical frustum-fit camera, & paint Frame 0
+    // IMMEDIATELY with lightweight Hemisphere fill (< 40ms, zero blank cold-load flash — BT-086!),
+    // then upgrade to our linear HDR `rg11b10ufloat` Studio Softbox IBL on the very next frame!
     this.resizeToHost();
     this._applyModeAndPose(true);
     orbit.saveState();
     app.render();
+
+    if (this._governor.supportsFloatColorBuffer) {
+      const upgradeIbl = (): void => {
+        if (this._disposed || !this._view || this._view.destroyed || this._iblActive) return;
+        const env = createSunlitCafeEnvironmentCube();
+        if (env) {
+          this._envCube = env;
+          this._view.environment = env.cube;
+          this._iblActive = true;
+          this._app?.render();
+        }
+      };
+      if (typeof requestAnimationFrame === 'function') {
+        this._iblRafId = requestAnimationFrame(() => {
+          this._iblRafId = null;
+          upgradeIbl();
+        });
+      } else {
+        upgradeIbl();
+      }
+    }
+
     this._schedulePostLayoutSync();
   }
 
@@ -637,7 +722,14 @@ export class BrewStage3D {
    * pixel-width overflow!), re-solves frustum-fit camera distance, and renders immediately.
    */
   resizeToHost(): void {
-    if (this._disposed || !this._app || !this._view || !this._host) {
+    if (
+      this._disposed ||
+      this._paused ||
+      !this._app ||
+      !this._view ||
+      !this._host ||
+      !this._host.isConnected
+    ) {
       return;
     }
 
@@ -675,12 +767,18 @@ export class BrewStage3D {
 
     if (sizeChanged && !this._userInteracting) {
       this._computeFittedCameraGoal(width, height, this._cameraGoalPos, this._cameraGoalTarget);
+      this._syncWelcomeDistanceLock();
       this._view.camera.position.copyFrom(this._cameraGoalPos);
       this._view.camera.lookAt(this._cameraGoalTarget);
       if (this._orbit) {
         this._orbit.target.copyFrom(this._cameraGoalTarget);
+        this._resetOrbitDeltas();
         this._orbit.update();
       }
+      this._diorama?.orientBackdropToCamera(
+        this._view.camera.position.x,
+        this._view.camera.position.z,
+      );
       this._cameraTransitioning = false;
     }
 
@@ -766,8 +864,9 @@ export class BrewStage3D {
   /** Switch diorama mode cleanly (`'bar-welcome' | 'brew'`; maps legacy `'chart'` -> `'pour'`). */
   setDisplayMode(mode: StageDisplayMode): void {
     if (mode === 'chart') {
+      const changed = this._displayMode !== 'brew';
       this._displayMode = 'brew';
-      this._applyModeAndPose(false);
+      this._applyModeAndPose(changed);
       this.setCameraPreset('pour');
       return;
     }
@@ -778,7 +877,11 @@ export class BrewStage3D {
     if (normalizedMode === 'brew' && this._cameraPreset === 'pour') {
       this._cameraPreset = 'bar';
     }
-    if (changed || this._cameraPreset !== 'bar') {
+    if (changed) {
+      // Instant snap across route/mode switches so `#/brew` Scale macro distance can NEVER carry onto `#/`.
+      this._cameraPreset = 'bar';
+      this._applyModeAndPose(true);
+    } else if (this._cameraPreset !== 'bar') {
       this._cameraPreset = 'bar';
       this._applyModeAndPose(false);
     }
@@ -832,6 +935,10 @@ export class BrewStage3D {
       window.removeEventListener('resize', this._windowResizeHandler);
       this._windowResizeHandler = null;
     }
+    if (typeof window !== 'undefined' && this._windowBlurHandler) {
+      window.removeEventListener('blur', this._windowBlurHandler);
+      this._windowBlurHandler = null;
+    }
     if (typeof document !== 'undefined' && this._visibilityHandler) {
       document.removeEventListener('visibilitychange', this._visibilityHandler);
       this._visibilityHandler = null;
@@ -839,6 +946,14 @@ export class BrewStage3D {
     if (this._postLayoutRafId !== null && typeof cancelAnimationFrame === 'function') {
       cancelAnimationFrame(this._postLayoutRafId);
       this._postLayoutRafId = null;
+    }
+    if (this._iblRafId !== null && typeof cancelAnimationFrame === 'function') {
+      cancelAnimationFrame(this._iblRafId);
+      this._iblRafId = null;
+    }
+    if (this._glbWaitTimer !== null) {
+      clearTimeout(this._glbWaitTimer);
+      this._glbWaitTimer = null;
     }
 
     this._governor.dispose();
@@ -856,6 +971,11 @@ export class BrewStage3D {
       if (this._contextRestoredHandler) {
         this._app.canvas.removeEventListener('webglcontextrestored', this._contextRestoredHandler, false);
         this._contextRestoredHandler = null;
+      }
+      if (this._pointerCancelHandler) {
+        this._app.canvas.removeEventListener('pointercancel', this._pointerCancelHandler, false);
+        this._app.canvas.removeEventListener('lostpointercapture', this._pointerCancelHandler, false);
+        this._pointerCancelHandler = null;
       }
     }
 
@@ -973,6 +1093,7 @@ export class BrewStage3D {
     const w = this._lastObservedWidth || this._host?.clientWidth || 640;
     const h = this._lastObservedHeight || this._host?.clientHeight || 480;
     this._computeFittedCameraGoal(w, h, this._cameraGoalPos, this._cameraGoalTarget);
+    this._syncWelcomeDistanceLock();
     this._cameraTransitioning = true;
     this._userInteracting = false;
   }
@@ -999,17 +1120,38 @@ export class BrewStage3D {
           : this._barIntentFocus === 'coffee-shop'
             ? -0.16
             : 0.04;
-      const tightZoom = this._barIntentFocus === 'none' ? 0.08 : 0.05;
+      const winAspect =
+        typeof window !== 'undefined' && window.innerHeight > 0
+          ? window.innerWidth / window.innerHeight
+          : width / Math.max(1, height);
+      const winH =
+        typeof window !== 'undefined' && window.innerHeight > 0
+          ? window.innerHeight
+          : height;
+      const isMobilePortrait = width <= 640 && winAspect < 1.05;
+      const isMobileLandscape = winAspect >= 1.5 && winH <= 460;
+      const isWideEditorial = !isMobilePortrait && !isMobileLandscape && (winAspect > 1.55 || width >= 980);
+      const canvasAspect = width / Math.max(1, height);
+      const tightZoom = isMobilePortrait
+        ? 0.025
+        : isMobileLandscape
+          ? 0.045
+          : canvasAspect < 1.35
+            ? 0.09
+            : this._barIntentFocus === 'none'
+              ? 0.07
+              : 0.05;
 
       fitBoundsToViewport(
         WELCOME_HERO_BOUNDS,
         {
           dirX: intentDirX,
-          dirY: 0.28,
+          dirY: isMobilePortrait ? 0.34 : isMobileLandscape ? 0.26 : isWideEditorial ? 0.24 : 0.28,
           dirZ: 1.0,
           margin: tightZoom,
           targetBiasX: intentShiftX,
-          targetBiasY: -0.02,
+          // Lift mobile portrait hero cleanly into exact vertical center (`BT-100`: balanced top/bottom air!)
+          targetBiasY: isMobilePortrait ? -0.06 : isMobileLandscape ? -0.02 : isWideEditorial ? -0.10 : -0.02,
         },
         width,
         height,
@@ -1021,15 +1163,135 @@ export class BrewStage3D {
     }
 
     if (this._cameraPreset === 'pour') {
-      fitBoundsToViewport(
-        BREW_POUR_BOUNDS,
-        {
-          dirX: 0.2,
+      const methodId = this._state.methodId;
+      const usesKettle = this._activeVessel?.usesGooseneckPour ?? true;
+      const env = this._activeVessel?.pourEnvelope;
+      const targetLocalY = this._activeVessel?.pourTargetLocal.y ?? 1.86;
+      const rimWorldY = this._activeVesselBaseY + (env?.topRimY ?? 2.25);
+      const targetWorldY = this._activeVesselBaseY + targetLocalY;
+
+      let dynamicPourBounds: HeroAabb;
+      let pourSpec: CameraDirectionSpec;
+
+      if (usesKettle) {
+        // Gooseneck pour-over & immersion brewers (V60, Kalita, Chemex, Switch, Clever, AeroPress, Press, Phin):
+        // Guarantee full kettle walnut handle + raised plunger headroom (AeroPress 2.96 / Press 2.62)!
+        const extraTopY =
+          methodId === 'aeropress'
+            ? Math.max(rimWorldY + 1.26, this._activeVesselBaseY + 3.12)
+            : methodId === 'press'
+              ? Math.max(rimWorldY + 1.26, this._activeVesselBaseY + 2.86)
+              : rimWorldY + 1.26;
+        const rightSpan = Math.max(1.94, (env?.rightExtentX ?? 1.07) + 0.90);
+        dynamicPourBounds = {
+          minX: -0.92,
+          maxX: rightSpan,
+          minY: Math.max(0.75, targetWorldY - 0.42),
+          maxY: extraTopY,
+          minZ: -0.84,
+          maxZ: 0.84,
+        };
+        pourSpec = {
+          dirX: 0.14,
+          dirY: 1.18,
+          dirZ: 0.74,
+          margin: 0.08,
+          targetBiasX: 0.04,
+          targetBiasY: -0.02,
+        };
+      } else if (methodId === 'espresso') {
+        // Eye-level barista shot-pull angle framing 58mm portafilter, twin streams, Coral cup & brew paddle (`S7-M4-3D-POLISH`)!
+        dynamicPourBounds = {
+          minX: -0.76,
+          maxX: 1.48,
+          minY: 0.08,
+          maxY: 1.66,
+          minZ: -0.45,
+          maxZ: 0.88,
+        };
+        pourSpec = {
+          dirX: 0.12,
+          dirY: 0.34,
+          dirZ: 1.0,
+          margin: 0.08,
+          targetBiasX: 0.20,
+          targetBiasY: -0.02,
+        };
+      } else if (methodId === 'turkish') {
+        // Full copper cezve mouth + rising golden foam + entire long angled walnut handle (`x = +1.44, y = 1.65`)!
+        dynamicPourBounds = {
+          minX: -0.86,
+          maxX: 1.58,
+          minY: 0.18,
+          maxY: 1.78,
+          minZ: -0.78,
+          maxZ: 0.78,
+        };
+        pourSpec = {
+          dirX: 0.10,
           dirY: 0.88,
           dirZ: 0.86,
-          margin: 0.12,
-          targetBiasY: -0.06,
-        },
+          margin: 0.08,
+          targetBiasX: 0.08,
+          targetBiasY: -0.02,
+        };
+      } else if (methodId === 'moka') {
+        // Upper octagonal Moka chamber + open hinged lid (`y = 2.52`) + curved Italian handle (`x = 1.22`)!
+        dynamicPourBounds = {
+          minX: -0.94,
+          maxX: 1.38,
+          minY: 0.88,
+          maxY: 2.66,
+          minZ: -0.82,
+          maxZ: 0.82,
+        };
+        pourSpec = {
+          dirX: 0.12,
+          dirY: 0.72,
+          dirZ: 0.96,
+          margin: 0.08,
+          targetBiasX: 0.04,
+          targetBiasY: -0.02,
+        };
+      } else if (methodId === 'siphon') {
+        // Upper vacuum glass brewing globe + slurry + stainless collar (`y = 1.12..2.48`)!
+        dynamicPourBounds = {
+          minX: -0.96,
+          maxX: 1.06,
+          minY: 1.12,
+          maxY: 2.48,
+          minZ: -0.82,
+          maxZ: 0.82,
+        };
+        pourSpec = {
+          dirX: 0.14,
+          dirY: 0.74,
+          dirZ: 0.94,
+          margin: 0.08,
+          targetBiasY: -0.02,
+        };
+      } else {
+        // Drip & Cold Brew upper brewing/filter chambers + full carafe handles (`rightExtentX <= 1.10`)!
+        dynamicPourBounds = {
+          minX: -0.96,
+          maxX: Math.max(1.22, (env?.rightExtentX ?? 1.08) + 0.16),
+          minY: Math.max(0.68, targetWorldY - 0.95),
+          maxY: rimWorldY + 0.28,
+          minZ: -0.82,
+          maxZ: 0.82,
+        };
+        pourSpec = {
+          dirX: 0.14,
+          dirY: 0.78,
+          dirZ: 0.92,
+          margin: 0.08,
+          targetBiasY: -0.02,
+        };
+      }
+
+      fitBoundsToViewport(
+        dynamicPourBounds,
+        pourSpec,
         width,
         height,
         vFov,
@@ -1040,14 +1302,86 @@ export class BrewStage3D {
     }
 
     if (this._cameraPreset === 'scale') {
+      const methodId = this._state.methodId;
+      const platform = resolveBrewPlatformMode(methodId);
+      const isScalePlatform = platform === 'scale';
+
+      let macroBounds: HeroAabb = isScalePlatform
+        ? BREW_SCALE_BOUNDS
+        : BREW_EXTRACTION_MACRO_BOUNDS;
+      let macroDirX = isScalePlatform ? 0.0 : 0.08;
+      let macroDirY = isScalePlatform ? 0.28 : 0.30;
+
+      if (!isScalePlatform) {
+        if (methodId === 'espresso') {
+          // Close-up Coral-Tangerine demitasse + swirling tiger-stripe crema & twin streams!
+          macroBounds = {
+            minX: -0.78,
+            maxX: 0.88,
+            minY: 0.04,
+            maxY: 1.10,
+            minZ: -0.25,
+            maxZ: 0.88,
+          };
+          macroDirX = 0.06;
+          macroDirY = 0.30;
+        } else if (methodId === 'siphon') {
+          // Full lower vacuum bulb + glowing halogen burner (`y = 0..1.38`)!
+          macroBounds = {
+            minX: -0.92,
+            maxX: 0.96,
+            minY: -0.02,
+            maxY: 1.38,
+            minZ: -0.68,
+            maxZ: 0.76,
+          };
+        } else if (methodId === 'moka') {
+          // Cast-iron & brass stovetop trivet + Moka boiler + angled brass safety valve!
+          macroBounds = {
+            minX: -1.04,
+            maxX: 1.24,
+            minY: -0.02,
+            maxY: 1.36,
+            minZ: -0.82,
+            maxZ: 0.92,
+          };
+        } else if (methodId === 'turkish') {
+          // Stovetop trivet + hammered copper cezve waist + full angled walnut handle!
+          macroBounds = {
+            minX: -0.98,
+            maxX: 1.56,
+            minY: -0.02,
+            maxY: 1.72,
+            minZ: -0.78,
+            maxZ: 0.86,
+          };
+        } else {
+          // Drip & Cold Brew lower glass immersion/drip carafes + handles!
+          macroBounds = {
+            minX: -0.92,
+            maxX: 1.20,
+            minY: -0.02,
+            maxY: 1.36,
+            minZ: -0.72,
+            maxZ: 0.82,
+          };
+        }
+      }
+
+      const compactScaleViewport = width <= 520 || height <= 320;
       fitBoundsToViewport(
-        BREW_SCALE_BOUNDS,
+        macroBounds,
         {
-          dirX: 0.06,
-          dirY: 0.34,
+          dirX: macroDirX,
+          dirY: isScalePlatform && compactScaleViewport ? 0.34 : macroDirY,
           dirZ: 1.0,
-          margin: 0.14,
-          targetBiasY: -0.06,
+          margin: isScalePlatform && compactScaleViewport ? 0.14 : 0.08,
+          // Lift the 3D OLED LCD cleanly clear of the bottom canvas edge on compact mobile stages (`BT-102`)!
+          targetBiasY: isScalePlatform
+            ? compactScaleViewport
+              ? -0.06
+              : -0.03
+            : -0.03,
         },
         width,
         height,
@@ -1058,19 +1392,24 @@ export class BrewStage3D {
       return;
     }
 
-    // Default Brew Studio `'bar'` hero framing (`BT-080` 90mm heroic studio presence!):
-    // On mobile portrait (`width <= 460 && height <= 360`), HUD controls live cleanly below the
-    // canvas (`BT-068`), so we frame tightly around the brewer + lifted pouring kettle + snug
-    // Beanjamin 2.0 (~65-80% larger subject presence!) while keeping 100% kettle headroom (`BT-049`)!
+    // Default Brew Studio `'bar'` hero framing (`BT-080` / `Milestone 4` 42-View Audit):
     const compactMobileBrew = width <= 460 && height <= 360;
     const usesKettle = this._activeVessel?.usesGooseneckPour ?? true;
     const env = this._activeVessel?.pourEnvelope;
+    const soloTopY = Math.max(
+      BREW_SOLO_BOUNDS.maxY,
+      this._activeVesselBaseY + (env?.topRimY ?? 2.2) + 0.36,
+    );
+    const soloRightX = Math.max(
+      BREW_SOLO_BOUNDS.maxX,
+      (env?.rightExtentX ?? 1.1) + 0.24,
+    );
     const baseMaxY =
       usesKettle && env
         ? Math.max(3.68, this._activeVesselBaseY + env.topRimY + 1.50)
         : usesKettle
           ? BREW_BAR_BOUNDS.maxY + 0.44
-          : BREW_SOLO_BOUNDS.maxY;
+          : soloTopY;
     const minY = -0.10;
     const mobileHeadroomY = compactMobileBrew ? 0.24 : 0;
 
@@ -1095,8 +1434,9 @@ export class BrewStage3D {
       : {
           ...BREW_SOLO_BOUNDS,
           minX: hasBeanjamin ? (compactMobileBrew ? -1.68 : -1.96) : -1.38,
+          maxX: soloRightX,
           minY,
-          maxY: BREW_SOLO_BOUNDS.maxY + (compactMobileBrew ? 0.16 : 0),
+          maxY: soloTopY + (compactMobileBrew ? 0.16 : 0),
         };
 
     fitBoundsToViewport(
@@ -1117,10 +1457,112 @@ export class BrewStage3D {
     );
   }
 
-  /** Syncs diorama props, vessel visibility, and fitted camera pose cleanly. */
+  /** Zeroes residual OrbitCamera damping deltas, pan offset, and zoom scale cleanly. */
+  private _resetOrbitDeltas(): void {
+    if (!this._orbit) return;
+    const raw = this._orbit as unknown as {
+      _sphericalDelta?: { set(r: number, phi: number, theta: number): void };
+      _panOffset?: { set(x: number, y: number, z: number): void };
+      _scale?: number;
+    };
+    raw._sphericalDelta?.set(0, 0, 0);
+    raw._panOffset?.set(0, 0, 0);
+    if (typeof raw._scale === 'number') {
+      raw._scale = 1;
+    }
+  }
+
+  /**
+   * Locks Front Door (`#/`) orbit radius strictly to its mathematically fitted showcase distance
+   * so no drag, resize, or route switch can ever zoom into the walnut tabletop or clip heroes.
+   */
+  private _syncWelcomeDistanceLock(): void {
+    const isWelcome = this._displayMode === 'bar-welcome' || this._displayMode === 'mascot';
+    if (!this._orbit) return;
+    if (isWelcome) {
+      const goalDist = Math.max(
+        1.4,
+        this._cameraGoalPos.distanceTo(this._cameraGoalTarget),
+      );
+      this._welcomeFittedDist = goalDist;
+      this._orbit.minDistance = goalDist;
+      this._orbit.maxDistance = goalDist;
+    } else {
+      this._orbit.minDistance = 1.40;
+      this._orbit.maxDistance = 22.0;
+    }
+  }
+
+  /**
+   * Immediately clears any stuck `OrbitCamera` pointer drag state on `pointercancel`,
+   * `lostpointercapture`, `window.blur`, or tab hide so `#/` & `#/brew` never lock up (`BT-092`).
+   */
+  private _forceReleaseOrbitDrag(): void {
+    const wasInteracting = this._userInteracting;
+    this._userInteracting = false;
+    if (this._view && !this._view.destroyed) {
+      this._view.cursor = 'grab';
+    }
+    if (this._orbit) {
+      const raw = this._orbit as unknown as {
+        _pointers?: number[];
+        _pointerPositions?: Map<number, unknown>;
+        _gesture?: string;
+      };
+      if (Array.isArray(raw._pointers)) raw._pointers.length = 0;
+      if (raw._pointerPositions instanceof Map) raw._pointerPositions.clear();
+      if (typeof raw._gesture === 'string') raw._gesture = 'none';
+      this._resetOrbitDeltas();
+    }
+    if (
+      wasInteracting &&
+      (this._displayMode === 'bar-welcome' || this._displayMode === 'mascot')
+    ) {
+      this._welcomeReturnTimer = 0.8;
+    }
+  }
+
+  /**
+   * Enforces tight, unbreakable showcase orbit constraints on Front Door (`#/`) vs.
+   * wider inspection bounds on Brew Studio (`#/brew`) (`BT-092`).
+   */
+  private _syncOrbitConstraintsForMode(): void {
+    const isWelcome = this._displayMode === 'bar-welcome' || this._displayMode === 'mascot';
+    if (this._app) {
+      this._app.canvas.style.touchAction = isWelcome ? 'pan-y' : 'none';
+    }
+    if (!this._orbit) return;
+    if (isWelcome) {
+      this._orbit.minAzimuthAngle = -0.36;
+      this._orbit.maxAzimuthAngle = 0.36;
+      this._orbit.minPolarAngle = 1.08;
+      this._orbit.maxPolarAngle = 1.38;
+      this._orbit.minDistance = this._welcomeFittedDist;
+      this._orbit.maxDistance = this._welcomeFittedDist;
+      this._orbit.enableZoom = false;
+      this._orbit.enablePan = false;
+      this._orbit.rotateSpeed = 0.50;
+    } else {
+      this._orbit.minAzimuthAngle = -0.78;
+      this._orbit.maxAzimuthAngle = 0.78;
+      this._orbit.minPolarAngle = 0.34;
+      this._orbit.maxPolarAngle = 1.44;
+      this._orbit.minDistance = 1.40;
+      this._orbit.maxDistance = 22.0;
+      this._orbit.enableZoom = Boolean(this._options.allowWheelZoom);
+      this._orbit.enablePan = false;
+      this._orbit.rotateSpeed = 0.65;
+    }
+  }
+
+  /** Syncs diorama props, vessel visibility, orbit bounds, and fitted camera pose cleanly. */
   private _applyModeAndPose(snapCamera: boolean): void {
     const isWelcome = this._displayMode === 'bar-welcome' || this._displayMode === 'mascot';
     const isBrew = !isWelcome;
+
+    this._welcomeReturnTimer = 0;
+    this._forceReleaseOrbitDrag();
+    this._syncOrbitConstraintsForMode();
 
     this._diorama?.setMode(isWelcome ? 'bar-welcome' : 'brew');
     if (this._vesselSlot) {
@@ -1135,15 +1577,21 @@ export class BrewStage3D {
     const w = this._lastObservedWidth || this._host?.clientWidth || 640;
     const h = this._lastObservedHeight || this._host?.clientHeight || 480;
     this._computeFittedCameraGoal(w, h, this._cameraGoalPos, this._cameraGoalTarget);
+    this._syncWelcomeDistanceLock();
 
     if (snapCamera && this._view) {
       this._view.camera.position.copyFrom(this._cameraGoalPos);
       this._view.camera.lookAt(this._cameraGoalTarget);
       if (this._orbit) {
         this._orbit.target.copyFrom(this._cameraGoalTarget);
+        this._resetOrbitDeltas();
         this._orbit.update();
         this._orbit.saveState();
       }
+      this._diorama?.orientBackdropToCamera(
+        this._view.camera.position.x,
+        this._view.camera.position.z,
+      );
       this._cameraTransitioning = false;
     } else {
       this._cameraTransitioning = true;
@@ -1311,7 +1759,11 @@ export class BrewStage3D {
       intensity: 2.65,
       castShadow: this._governor.getSnapshot().shadowsEnabled,
       position: { x: 4.8, y: 6.4, z: 4.2 },
-      shadow: { bias: 0.0008, normalBias: 0.015 },
+      shadow: {
+        bias: 0.0008,
+        normalBias: 0.015,
+        bounds: Box.fromCenterSize({ x: 0.18, y: 1.15, z: 0 }, { x: 6.0, y: 4.2, z: 3.4 }),
+      },
       parent: rig,
     });
     key.lookAt({ x: 0, y: 0.72, z: 0 });
@@ -1350,9 +1802,22 @@ export class BrewStage3D {
     const aspect = width / Math.max(1, height);
 
     if (this._displayMode === 'bar-welcome' || this._displayMode === 'mascot') {
-      this._view.camera.fov = aspect < 0.9 ? 31 : 30;
+      const winAspect =
+        typeof window !== 'undefined' && window.innerHeight > 0
+          ? window.innerWidth / window.innerHeight
+          : aspect;
+      const winH =
+        typeof window !== 'undefined' && window.innerHeight > 0
+          ? window.innerHeight
+          : height;
+      const isMobilePortrait = width <= 640 && winAspect < 1.05;
+      const isMobileLandscape = winAspect >= 1.5 && winH <= 460;
+      const isWideEditorial = !isMobilePortrait && !isMobileLandscape && (winAspect > 1.55 || width >= 980);
+      this._view.camera.fov = isMobilePortrait ? 33 : aspect < 0.9 ? 31 : 30;
       this._targetViewOffset.x = 0;
-      this._targetViewOffset.y = 0;
+      // Lift mobile portrait walnut bar smoothly into optical vertical center (`BT-100`: ~45px balanced top/bottom air!),
+      // keep 844x390 landscape dead-centered (`0`), and `-0.05` on wide desktop editorial screens!
+      this._targetViewOffset.y = isMobilePortrait ? -0.08 : isMobileLandscape ? 0 : isWideEditorial ? -0.05 : 0;
     } else {
       this._view.camera.fov = this._safeArea.fovDeg;
       this._targetViewOffset.x = this._safeArea.focalX - 0.5;
@@ -1370,6 +1835,9 @@ export class BrewStage3D {
     // 1. Sample frame pacing & auto-scale GPU quality tier smoothly.
     this._governor.sample(ticker.deltaMS);
     const reduced = this._governor.reducedMotion;
+    if (this._orbit) {
+      this._orbit.enableDamping = !reduced;
+    }
     if (this._ssao) {
       this._ssao.enabled = this._governor.tier === 'ultra';
     }
@@ -1385,7 +1853,20 @@ export class BrewStage3D {
       this._currentViewOffset.y,
     );
 
-    // 3. Smooth damped camera preset / intent-focus transitions.
+    // 3. Gently spring Front Door (`#/`) back to its showcase pose 1.2s after drag release (`BT-092`).
+    if (
+      this._welcomeReturnTimer > 0 &&
+      !this._userInteracting &&
+      (this._displayMode === 'bar-welcome' || this._displayMode === 'mascot')
+    ) {
+      this._welcomeReturnTimer -= dtSec;
+      if (this._welcomeReturnTimer <= 0) {
+        this._welcomeReturnTimer = 0;
+        this._recomputeCameraTransition();
+      }
+    }
+
+    // 3b. Smooth damped camera preset / intent-focus transitions.
     if (this._cameraTransitioning && !this._userInteracting && this._orbit) {
       const camK = reduced ? 1 : 1 - Math.exp(-6.0 * dtSec);
       const camPos = this._view.camera.position;
@@ -1411,8 +1892,33 @@ export class BrewStage3D {
       }
     }
 
-    // 4. Step deterministic OrbitCamera (`autoUpdate: false`).
+    // 4. Step deterministic OrbitCamera (`autoUpdate: false`), pin Front Door target/distance,
+    //    self-heal any non-finite vector, and keep studio backdrop camera-facing!
+    const isWelcomeTick = this._displayMode === 'bar-welcome' || this._displayMode === 'mascot';
+    if (isWelcomeTick && this._orbit && !this._cameraTransitioning) {
+      this._orbit.target.copyFrom(this._cameraGoalTarget);
+      this._orbit.minDistance = this._welcomeFittedDist;
+      this._orbit.maxDistance = this._welcomeFittedDist;
+    }
     this._orbit?.update(ticker);
+    const liveCamPos = this._view.camera.position;
+    if (
+      !Number.isFinite(liveCamPos.x) ||
+      !Number.isFinite(liveCamPos.y) ||
+      !Number.isFinite(liveCamPos.z)
+    ) {
+      liveCamPos.copyFrom(this._cameraGoalPos);
+      this._view.camera.lookAt(this._cameraGoalTarget);
+      if (this._orbit) {
+        this._orbit.target.copyFrom(this._cameraGoalTarget);
+        this._resetOrbitDeltas();
+        this._orbit.update();
+      }
+    }
+    this._diorama?.orientBackdropToCamera(
+      this._view.camera.position.x,
+      this._view.camera.position.z,
+    );
 
     // 5. Smoothly interpolate coffee physics variables (BT-005: strict 0.0 empty carafe during idle/prep!).
     const physicsK = reduced ? 1 : 1 - Math.exp(-5 * dtSec);
@@ -1522,6 +2028,12 @@ export class BrewStage3D {
             rotY: 0.26,
           };
 
+      // Smoothly tuck Beanjamin out during tight macro `Scale` & solo close-up `Pour` lenses so his face is NEVER half-sliced at the left edge!
+      const isTightMacroLens =
+        isBrewMode &&
+        (this._cameraPreset === 'scale' ||
+          (this._cameraPreset === 'pour' && !(this._activeVessel?.usesGooseneckPour ?? true)));
+
       this._beanjaminV2.update({
         dtSec,
         timeSec: this._timeSec,
@@ -1533,6 +2045,7 @@ export class BrewStage3D {
         anchorY: anchor.y,
         anchorZ: anchor.z,
         baseRotY: anchor.rotY,
+        hideForMacro: isTightMacroLens,
       });
     }
 

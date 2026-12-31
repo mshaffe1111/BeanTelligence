@@ -45,6 +45,7 @@ export interface AppState {
   readonly waterProfileKey: WaterProfileKey;
   readonly manualRatio: number | null;
   readonly manualDoseG: number | null;
+  readonly ratioLocked: boolean;
   readonly pulse46: Pulse46Options;
   readonly iceSharePct: number;
   readonly activeRecipe: BrewRecipe | null;
@@ -142,6 +143,7 @@ export function createInitialAppState(params: {
     waterProfileKey,
     manualRatio: typeof session.manualRatio === "number" ? session.manualRatio : null,
     manualDoseG: typeof session.manualDoseG === "number" ? session.manualDoseG : null,
+    ratioLocked: session.ratioLocked ?? true,
     pulse46: { balance: "balanced", strength: "medium" },
     iceSharePct: 40,
     activeRecipe: null,

@@ -14,6 +14,7 @@ import {
   SphereGeometry,
   TorusGeometry,
 } from '@pixi/3d';
+import type { ShaderBit } from '@pixi/3d';
 import { Color, Texture } from 'pixi.js';
 import {
   createDeformableDiscGeometry,
@@ -110,10 +111,59 @@ function computeCoffeeBedColor(
   return new Color([c.red * w, c.green * w, c.blue * w]).toNumber();
 }
 
-/** Computes liquid color from rich translucent amber to deep espresso-mahogany (crisp inside clear glass). */
+/**
+ * Dual WGSL + GLSL `@pixi/3d` `ShaderBit` generating living swirling tiger-stripe hazelnut
+ * & dark-mahogany espresso crema marbling inside the rising demitasse meniscus!
+ */
+const espressoTigerCremaBit: ShaderBit = {
+  name: 'beantelligenceEspressoTigerCrema',
+  bindings: {
+    material: {
+      swirlSpeed: 'f32',
+    },
+  },
+  gpu: {
+    fragment: {
+      material: /* wgsl */ `{
+        let cp = (input.vUV - vec2<f32>(0.5)) * 2.0;
+        let cr = length(cp);
+        let cang = atan2(cp.y, cp.x);
+        let cswirl = cang + cr * 5.2 - global.uTime * material.swirlSpeed;
+        let cstripe = 0.5 + 0.5 * sin(cswirl * 3.0 + sin(cr * 11.0 - global.uTime * material.swirlSpeed * 1.4) * 1.6);
+        let cfine = 0.5 + 0.5 * sin(cr * 22.0 + cswirl * 5.0 - global.uTime * material.swirlSpeed);
+        let cremaGold = vec3<f32>(0.64, 0.33, 0.10);
+        let tigerDark = vec3<f32>(0.13, 0.042, 0.011);
+        let microFoam = vec3<f32>(0.78, 0.50, 0.23);
+        let marbled = mix(tigerDark, cremaGold, smoothstep(0.18, 0.82, cstripe));
+        albedo = mix(marbled, microFoam, cfine * 0.26 + smoothstep(0.72, 0.98, cr) * 0.24);
+        roughness = clamp(0.22 + cfine * 0.16, 0.18, 0.46);
+      }`,
+    },
+  },
+  gl: {
+    fragment: {
+      material: /* glsl */ `{
+        vec2 cp = (vUV - vec2(0.5)) * 2.0;
+        float cr = length(cp);
+        float cang = atan(cp.y, cp.x);
+        float cswirl = cang + cr * 5.2 - uTime * material.swirlSpeed;
+        float cstripe = 0.5 + 0.5 * sin(cswirl * 3.0 + sin(cr * 11.0 - uTime * material.swirlSpeed * 1.4) * 1.6);
+        float cfine = 0.5 + 0.5 * sin(cr * 22.0 + cswirl * 5.0 - uTime * material.swirlSpeed);
+        vec3 cremaGold = vec3(0.64, 0.33, 0.10);
+        vec3 tigerDark = vec3(0.13, 0.042, 0.011);
+        vec3 microFoam = vec3(0.78, 0.50, 0.23);
+        vec3 marbled = mix(tigerDark, cremaGold, smoothstep(0.18, 0.82, cstripe));
+        albedo = mix(marbled, microFoam, cfine * 0.26 + smoothstep(0.72, 0.98, cr) * 0.24);
+        roughness = clamp(0.22 + cfine * 0.16, 0.18, 0.46);
+      }`,
+    },
+  },
+};
+
+/** Computes liquid color from rich warm translucent amber-mahogany to deep espresso inside clear glass. */
 function computeLiquidColor(progress01: number, darkConcentrate = false): number {
-  const lightAmber = new Color(darkConcentrate ? 0x1e0903 : 0x3b1606);
-  const richCoffee = new Color(darkConcentrate ? 0x0e0401 : 0x180702);
+  const lightAmber = new Color(darkConcentrate ? 0x1c0702 : 0x421404);
+  const richCoffee = new Color(darkConcentrate ? 0x0a0201 : 0x120401);
   const t = Math.min(1, Math.max(0, progress01));
   return new Color([
     lightAmber.red + (richCoffee.red - lightAmber.red) * t,
@@ -154,7 +204,9 @@ function getBrushedMetalNormalTexture(): Texture | null {
     ctx.fillRect(0, y, W, 1);
   }
   const tex = Texture.from(canvas);
+  tex.source.autoGenerateMipmaps = true;
   tex.source.style.addressMode = 'repeat';
+  tex.source.style.maxAnisotropy = 8;
   tex.source.style.update();
   sharedBrushedMetalNormal = tex;
   return tex;
@@ -215,6 +267,7 @@ function makeBrushedMetal(
       flatShading,
       normalTexture: normalTex,
       normalScale: normalTex ? 0.22 : undefined,
+      anisotropy: flatShading ? undefined : { strength: 0.68, rotation: 0 },
     }),
   );
 }
@@ -240,13 +293,27 @@ function makeMattePolymer(bag: VesselResourceBag, color: number, roughness = 0.7
   );
 }
 
+/** Tactile unbleached-ivory Japanese coffee filter paper with soft cellulose grazing `sheen` (`BT-082`). */
+function makePaperFilter(bag: VesselResourceBag): Material3D {
+  return bag.trackMat(
+    new Material3D({
+      baseColor: 0xf1e7d6,
+      roughness: 0.92,
+      metallic: 0,
+      sheen: { color: 0xfff8ee, roughness: 0.78 },
+    }),
+  );
+}
+
 function makeLiquidMaterial(bag: VesselResourceBag, color: number): Material3D {
   return bag.trackMat(
     new Material3D({
       baseColor: color,
-      roughness: 0.11,
+      roughness: 0.24,
       metallic: 0,
-      clearcoat: { factor: 0.9, roughness: 0.05 },
+      emissive: { color: 0x300d02, strength: 0.16 },
+      clearcoat: { factor: 0.28, roughness: 0.14 },
+      iridescence: { factor: 0.08, ior: 1.38, thicknessMinimum: 180, thicknessMaximum: 340 },
     }),
   );
 }
@@ -295,7 +362,7 @@ function addRangeServer(
       },
     }),
   );
-  const glassMat = makeBorosilicateGlass(bag, 0xf0f9fb, 0.94);
+  const glassMat = makeBorosilicateGlass(bag, 0xf0f9fb, 0.98);
   const serverMesh = new Mesh3D({
     label: 'rangeServerGlass',
     geometry: serverGeo,
@@ -530,8 +597,14 @@ function updateStandardSlurryAndLiquid(
   if (liquidMesh && liquidMat) {
     const lvl = Math.max(0.03, Math.min(1, p.waterLevel01));
     liquidMesh.visible = hasBrew;
-    liquidMesh.scale.set(1, lvl, 1);
+    // Perceptual fill curve so early pour visibly builds rich dark-amber coffee in the glass server, climbing to 100%!
+    const visualHeight = hasBrew ? Math.min(1, 0.16 + Math.pow(lvl, 0.72) * 0.84) : 0.02;
+    liquidMesh.scale.set(1, visualHeight, 1);
     liquidMat.baseColor = computeLiquidColor(p.progress01, darkConcentrate);
+    if (liquidMat.emissive) {
+      liquidMat.emissive.strength =
+        (darkConcentrate ? 0.08 : 0.20) * (1 - Math.min(1, p.progress01) * 0.55);
+    }
   }
 }
 
@@ -679,7 +752,7 @@ function buildV60(): VesselRig {
   new Mesh3D({
     label: 'v60Filter',
     geometry: filterGeo,
-    material: makeMattePolymer(bag, KILN_POP_PALETTE.paperFilter, 0.94),
+    material: makePaperFilter(bag),
     castShadow: false,
     receiveShadow: true,
     parent: dripper,
@@ -789,7 +862,7 @@ function buildKalita(): VesselRig {
   new Mesh3D({
     label: 'kalitaWaveFilter',
     geometry: waveFilterGeo,
-    material: makeMattePolymer(bag, KILN_POP_PALETTE.paperFilter, 0.94),
+    material: makePaperFilter(bag),
     castShadow: false,
     receiveShadow: true,
     parent: dripper,
@@ -838,7 +911,7 @@ function buildKalita(): VesselRig {
     root,
     pourTargetLocal: { x: 0, y: topY + 0.56, z: 0 },
     pourEnvelope: { topRimY: topY + 0.98, rimOuterRadius: 0.82, rightExtentX: 1.02 },
-    pourSpiralRadius: 0.24,
+    pourSpiralRadius: 0.13,
     steamOriginLocal: { x: 0, y: topY + 0.88, z: 0 },
     usesGooseneckPour: true,
     beanjaminAnchor: { x: -1.58, z: 0.42, rotY: 0.36 },
@@ -881,7 +954,7 @@ function buildChemex(): VesselRig {
       },
     }),
   );
-  const glassMat = makeBorosilicateGlass(bag, 0xf0f9fb, 0.94);
+  const glassMat = makeBorosilicateGlass(bag, 0xf0f9fb, 0.98);
   const chemexGlassMesh = new Mesh3D({
     label: 'chemexGlass',
     geometry: hourglassGeo,
@@ -976,7 +1049,7 @@ function buildChemex(): VesselRig {
   new Mesh3D({
     label: 'chemexFilter',
     geometry: filterGeo,
-    material: makeMattePolymer(bag, KILN_POP_PALETTE.paperFilter, 0.94),
+    material: makePaperFilter(bag),
     parent: root,
   });
 
@@ -1169,7 +1242,7 @@ function buildSwitch(): VesselRig {
   new Mesh3D({
     label: 'switchFilter',
     geometry: filterGeo,
-    material: makeMattePolymer(bag, KILN_POP_PALETTE.paperFilter, 0.94),
+    material: makePaperFilter(bag),
     parent: dripper,
   });
 
@@ -1198,7 +1271,8 @@ function buildSwitch(): VesselRig {
       // Closed during steep/bloom immersion; opens cleanly during drawdown/complete!
       const valveClosed = p.phase === 'steep' || p.phase === 'bloom';
       const targetAngle = valveClosed ? 0.38 : -0.34;
-      leverPivot.rotation.z += (targetAngle - leverPivot.rotation.z) * 0.16;
+      const leverK = p.reducedMotion ? 1 : 0.16;
+      leverPivot.rotation.z += (targetAngle - leverPivot.rotation.z) * leverK;
       ballMesh.position.y = valveClosed ? 0.24 : 0.31;
       const immersionRise = valveClosed ? 0.3 : 0.16;
       updateStandardSlurryAndLiquid(
@@ -1764,6 +1838,9 @@ function buildSiphon(): VesselRig {
       const lowerScale = heating ? Math.max(0.18, 0.85 - p.progress01 * 0.65) : Math.max(0.06, p.waterLevel01);
       lowerLiqMesh.scale.set(1, lowerScale, 1);
       lowerLiqMat.baseColor = heating ? 0xd9e8ec : computeLiquidColor(p.progress01);
+      if (lowerLiqMat.emissive) {
+        lowerLiqMat.emissive.strength = heating ? 0.04 : 0.34 * (1 - Math.min(1, p.progress01) * 0.5);
+      }
 
       updateStandardSlurryAndLiquid(
         slurry,
@@ -1935,7 +2012,8 @@ function buildAeroPress(): VesselRig {
         p.phase === 'drawdown' || p.phase === 'complete'
           ? 0.16 + (1 - p.progress01) * 0.55
           : 0.78;
-      plungerGroup.position.y += (plungeTargetY - plungerGroup.position.y) * 0.12;
+      const plungeK = p.reducedMotion ? 1 : 0.12;
+      plungerGroup.position.y += (plungeTargetY - plungerGroup.position.y) * plungeK;
       updateStandardSlurryAndLiquid(
         slurry,
         slurryMesh,
@@ -2089,7 +2167,7 @@ function buildFrenchPress(): VesselRig {
       radialSegments: 48,
     }),
   );
-  new Mesh3D({
+  const lidMesh = new Mesh3D({
     label: 'pressLid',
     geometry: lidGeo,
     material: brassMat,
@@ -2198,11 +2276,16 @@ function buildFrenchPress(): VesselRig {
     usesGooseneckPour: true,
     beanjaminAnchor: { x: -1.48, z: 0.42, rotY: 0.35 },
     update(p) {
+      // Remove brass lid & plunger during active hot-water pour so water pours cleanly into open glass beaker!
+      const isPouring = (p.phase === 'pour' || p.phase === 'bloom') && p.pourFlow01 > 0.04;
+      lidMesh.visible = !isPouring;
+      plungerGroup.visible = !isPouring;
       const targetY =
         p.phase === 'drawdown' || p.phase === 'complete'
           ? 0.28 + (1 - p.progress01) * 0.95
           : 1.32;
-      plungerGroup.position.y += (targetY - plungerGroup.position.y) * 0.12;
+      const pressK = p.reducedMotion ? 1 : 0.12;
+      plungerGroup.position.y += (targetY - plungerGroup.position.y) * pressK;
       const crustY = Math.min(1.22, plungerGroup.position.y - 0.04);
       updateStandardSlurryAndLiquid(slurry, slurryMesh, slurryMat, crustY, 0.08, 0.96, 0, liquidMesh, liquidMat, p);
     },
@@ -2482,7 +2565,8 @@ function buildMoka(): VesselRig {
     update(p) {
       const openLid = p.phase === 'pour' || p.phase === 'bloom' || p.phase === 'drawdown';
       const targetAngle = openLid ? -0.68 : 0;
-      lidPivot.rotation.z += (targetAngle - lidPivot.rotation.z) * 0.1;
+      const lidK = p.reducedMotion ? 1 : 0.1;
+      lidPivot.rotation.z += (targetAngle - lidPivot.rotation.z) * lidK;
       brewMesh.visible =
         p.phase !== 'idle' && p.phase !== 'prep' && p.waterLevel01 > 0.005;
       brewMesh.scale.set(1, Math.max(0.05, Math.min(1, p.waterLevel01)), 1);
@@ -3236,16 +3320,20 @@ function buildEspresso(): VesselRig {
     streams.push(sm);
   }
 
-  // Rising velvety hazelnut crema dome inside demitasse (hidden at 0.0g idle!)
+  // Rising velvety tiger-stripe hazelnut crema dome inside demitasse (hidden at 0.0g idle!)
   const crema = createDeformableDiscGeometry({ radius: 0.28, rings: 10, radialSegments: 32 });
   bag.trackGeo(crema.geometry);
   const cremaMat = bag.trackMat(
     new Material3D({
-      baseColor: 0xa6622b,
-      roughness: 0.32,
-      clearcoat: { factor: 0.58, roughness: 0.15 },
+      baseColor: 0xb87032,
+      roughness: 0.26,
+      clearcoat: { factor: 0.72, roughness: 0.12 },
+      iridescence: { factor: 0.20, ior: 1.40, thicknessMinimum: 180, thicknessMaximum: 360 },
+      emissive: { color: 0x4a1f08, strength: 0.16 },
+      extraBits: [espressoTigerCremaBit],
     }),
   );
+  cremaMat.data.swirlSpeed = 1.25;
   const cremaMesh = new Mesh3D({
     label: 'espressoCrema',
     geometry: crema.geometry,
@@ -3271,7 +3359,8 @@ function buildEspresso(): VesselRig {
         p.phase === 'steep' ||
         p.phase === 'drawdown';
       const paddleTargetY = pulling ? -0.52 : 0.28;
-      paddlePivot.rotation.y += (paddleTargetY - paddlePivot.rotation.y) * 0.14;
+      const paddleK = p.reducedMotion ? 1 : 0.14;
+      paddlePivot.rotation.y += (paddleTargetY - paddlePivot.rotation.y) * paddleK;
 
       for (let i = 0; i < streams.length; i++) {
         streams[i].visible = pulling;
@@ -3285,10 +3374,11 @@ function buildEspresso(): VesselRig {
         p.waterLevel01 > 0.005;
       cremaMesh.visible = hasShot;
       if (hasShot) {
-        const levelY = 0.20 + Math.min(0.30, p.waterLevel01 * 0.30);
+        const levelY = 0.34 + Math.min(0.18, Math.pow(p.waterLevel01, 0.65) * 0.18);
         cremaMesh.position.y = levelY;
-        const rScale = 0.78 + (levelY - 0.20) * 0.52;
+        const rScale = 0.88 + (levelY - 0.34) * 0.54;
         cremaMesh.scale.set(rScale, 1, rScale);
+        cremaMat.data.swirlSpeed = p.reducedMotion ? 0 : pulling ? 1.55 : 0.32;
         updateDeformableSlurryDisc(crema, {
           timeSec: p.timeSec,
           bloom01: pulling ? 0.5 : 0.2,
@@ -3494,10 +3584,15 @@ function buildDrip(): VesselRig {
     update(p) {
       const active = p.phase === 'pour' || p.phase === 'bloom' || p.phase === 'drawdown';
       streamMesh.visible = active;
-      liquidMesh.visible =
+      const hasBrew =
         p.phase !== 'idle' && p.phase !== 'prep' && p.waterLevel01 > 0.005;
-      liquidMesh.scale.set(1, Math.max(0.04, Math.min(1, p.waterLevel01)), 1);
+      liquidMesh.visible = hasBrew;
+      const lvl = Math.max(0.04, Math.min(1, p.waterLevel01));
+      liquidMesh.scale.set(1, hasBrew ? Math.min(1, 0.09 + lvl * 0.91) : 0.02, 1);
       liquidMat.baseColor = computeLiquidColor(p.progress01);
+      if (liquidMat.emissive) {
+        liquidMat.emissive.strength = 0.32 * (1 - Math.min(1, p.progress01) * 0.5);
+      }
     },
     dispose: () => bag.dispose(),
   };
@@ -3730,8 +3825,11 @@ function buildColdBrew(): VesselRig {
         const wetness = Math.min(1, 0.35 + p.progress01 * 0.65);
         groundsMat.baseColor = computeCoffeeBedColor(p.roastLevel, wetness);
         const lvl = Math.max(0.04, Math.min(1, p.waterLevel01));
-        liquidMesh.scale.set(1, lvl, 1);
+        liquidMesh.scale.set(1, Math.min(1, 0.10 + lvl * 0.90), 1);
         liquidMat.baseColor = computeLiquidColor(Math.min(1, 0.25 + p.progress01 * 0.75), true);
+        if (liquidMat.emissive) {
+          liquidMat.emissive.strength = 0.16 * (1 - Math.min(1, p.progress01) * 0.45);
+        }
       }
     },
     dispose: () => bag.dispose(),

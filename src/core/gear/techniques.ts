@@ -19,7 +19,7 @@ export const BREW_TECHNIQUES: Record<BrewTechniqueId, BrewTechniqueSpec> = {
     name: 'Standard Recipe',
     shortName: 'Standard',
     description:
-      'Physics-calibrated baseline tailored to the brewer geometry, bean solubility, roast age, and water chemistry.',
+      'Physics-calibrated baseline tuned to your brewer geometry, bean solubility, roast age, and water chemistry.',
     compatibleMethods: [
       'v60',
       'kalita',
@@ -44,7 +44,7 @@ export const BREW_TECHNIQUES: Record<BrewTechniqueId, BrewTechniqueSpec> = {
     name: '4:6 Pulse Pours (Tetsu Kasuya)',
     shortName: '4:6 Pulse',
     description:
-      'Splits water into 40% (2 pours controlling brightness vs. sweetness) and 60% (2–4 pulses controlling strength), letting the bed drain between pours.',
+      'Splits water into 40% (2 pours steering brightness vs. sweetness) and 60% (2–4 pulses steering strength), draining between pours.',
     compatibleMethods: ['v60', 'kalita', 'chemex'],
     evidenceTier: 'craft_convention',
   },
@@ -54,7 +54,7 @@ export const BREW_TECHNIQUES: Record<BrewTechniqueId, BrewTechniqueSpec> = {
     name: 'Flash Iced (Brew onto Ice)',
     shortName: 'Flash Iced',
     description:
-      'Replaces ~40% of brew water with ice in the carafe and brews a concentrated hot pour-over directly onto the ice to lock in delicate aromatics.',
+      'Swaps ~40% of brew water for ice in the carafe and pours concentrated hot coffee straight onto the ice to lock in bright aromatics.',
     compatibleMethods: [
       'v60',
       'kalita',
@@ -73,7 +73,7 @@ export const BREW_TECHNIQUES: Record<BrewTechniqueId, BrewTechniqueSpec> = {
     name: 'Iced After (Brew Hot, Pour Over Ice)',
     shortName: 'Iced After',
     description:
-      'Brews slightly stronger hot coffee first, then cools over a measured ice glass afterward—works cleanly on immersion & pressure brewers.',
+      'Brews a slightly stronger hot cup first, then chills it over a measured glass of ice; works cleanly on immersion and pressure brewers.',
     compatibleMethods: [
       'v60',
       'kalita',

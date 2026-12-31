@@ -1,7 +1,12 @@
 #!/usr/bin/env node
 import process from "node:process";
 
-const baseUrl = (process.env.PREVIEW_URL || "http://localhost:5173").replace(/\/$/, "");
+const urlArg = process.argv.find((arg) => arg.startsWith("--url="));
+const rawUrl = urlArg
+  ? urlArg.slice("--url=".length)
+  : process.env.PREVIEW_URL || "http://localhost:5173";
+const parsedUrl = new URL(rawUrl);
+const baseUrl = `${parsedUrl.origin}${parsedUrl.pathname.replace(/\/$/, "")}`;
 
 const STUDIO_VOICE_CLIPS = [
   "welcome",

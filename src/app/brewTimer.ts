@@ -23,6 +23,8 @@ export interface BrewTimerPlan {
   readonly roastLevel: RoastLevel;
   readonly targetEyPct: number;
   readonly targetTdsPct: number;
+  /** Optional pre-brew prep guidance (e.g. filter rinse) surfaced cleanly at idle 00:00. */
+  readonly prepTip?: string;
   readonly steps: readonly PourStep[];
 }
 
@@ -36,6 +38,7 @@ export interface BrewTimerSnapshot {
   readonly liveTargetWaterG: number;
   readonly totalWaterG: number;
   readonly iceG: number;
+  readonly prepTip?: string;
   readonly scene3d: Scene3DState;
 }
 
@@ -54,7 +57,10 @@ export interface BrewTimerController {
   dispose(): void;
 }
 
-export function createPlanFromRecipe(recipe: BrewRecipe, roastLevel: RoastLevel = "medium"): BrewTimerPlan {
+export function createPlanFromRecipe(
+  recipe: BrewRecipe & { readonly prepTip?: string },
+  roastLevel: RoastLevel = "medium",
+): BrewTimerPlan {
   const avgEy = recipe.predictedEyPct || 20;
   const avgTds = recipe.predictedTdsPct || 1.38;
   // BT-061 & BT-071: For BOTH Flash Iced and Iced After, hot water poured into the brewer is
@@ -63,6 +69,7 @@ export function createPlanFromRecipe(recipe: BrewRecipe, roastLevel: RoastLevel 
     (recipe.techniqueId === "flash" || recipe.techniqueId === "iceafter") &&
     recipe.iceG > 0;
   const totalWaterG = isIcedSplit ? recipe.hotWaterG : recipe.waterG;
+  const cleanPrepTip = recipe.prepTip?.trim() || undefined;
 
   return {
     methodId: recipe.methodId,
@@ -74,6 +81,7 @@ export function createPlanFromRecipe(recipe: BrewRecipe, roastLevel: RoastLevel 
     roastLevel,
     targetEyPct: avgEy,
     targetTdsPct: avgTds,
+    ...(cleanPrepTip ? { prepTip: cleanPrepTip } : {}),
     steps: recipe.steps,
   };
 }
@@ -82,6 +90,7 @@ export function createDefaultBrewPlan(
   methodId: BrewMethodId = "v60",
   techniqueId: BrewTechniqueId = "standard",
   roastLevel: RoastLevel = "medium",
+  prepTip?: string,
 ): BrewTimerPlan {
   const spec = BREW_METHODS[methodId];
   const totalWaterG = spec.defaultWaterG;
@@ -92,6 +101,7 @@ export function createDefaultBrewPlan(
   const t1 = Math.min(45, Math.round(totalTimeS * 0.25));
   const t2 = Math.round(totalTimeS * 0.55);
   const t3 = Math.round(totalTimeS * 0.78);
+  const cleanPrepTip = prepTip?.trim() || undefined;
 
   return {
     methodId,
@@ -103,6 +113,7 @@ export function createDefaultBrewPlan(
     roastLevel,
     targetEyPct: 20,
     targetTdsPct: 1.38,
+    ...(cleanPrepTip ? { prepTip: cleanPrepTip } : {}),
     steps: [
       {
         index: 0,
@@ -180,10 +191,17 @@ function mapStepToScenePhase(status: BrewTimerStatus, step: PourStep | null): Sc
   }
 }
 
-function mapPhaseToBeanjamin(phase: Scene3DPhase, step: PourStep | null): { mood: BeanjaminMood; line: string } {
+function mapPhaseToBeanjamin(
+  phase: Scene3DPhase,
+  step: PourStep | null,
+  prepTip?: string,
+): { mood: BeanjaminMood; line: string } {
   switch (phase) {
     case "idle":
-      return { mood: "greet", line: "Scale tared and kettle hot — hit Start whenever you are ready." };
+      return {
+        mood: "greet",
+        line: prepTip?.trim() || "Scale tared and kettle hot — hit Start whenever you are ready.",
+      };
     case "prep":
       return { mood: "curious", line: step?.instruction ?? "Rinse filter and preheat brewer." };
     case "bloom":
@@ -280,7 +298,7 @@ function computeSnapshot(
         clampedElapsed - activeStep.startTimeS <= (activeStep.endTimeS - activeStep.startTimeS) * 0.4));
 
   const pourFlowRate01 = isPouringNow ? clamp01((activeStep?.flowRateGps ?? 4.5) / 8) : 0;
-  const beanjamin = mapPhaseToBeanjamin(phase, activeStep);
+  const beanjamin = mapPhaseToBeanjamin(phase, activeStep, plan.prepTip);
 
   // Smooth modeled extraction trajectory during live brew
   const eyCurve = 1 - Math.exp(-3.1 * progress01);
@@ -297,6 +315,7 @@ function computeSnapshot(
     liveTargetWaterG,
     totalWaterG: plan.totalWaterG,
     iceG: plan.iceG,
+    ...(plan.prepTip ? { prepTip: plan.prepTip } : {}),
     scene3d: {
       methodId: plan.methodId,
       techniqueId: plan.techniqueId,
@@ -436,6 +455,7 @@ export function createBrewTimer(options: {
         lastAnnouncedStep = -1;
         explicitStepIndex = null;
       }
+      options.audio?.playCue("click");
       status = "running";
       startedAtMs = nowFn();
       startLoop();
@@ -443,6 +463,7 @@ export function createBrewTimer(options: {
     },
     pause(): void {
       if (status !== "running") return;
+      options.audio?.playCue("click");
       const now = nowFn();
       accumulatedMs += Math.max(0, now - startedAtMs);
       status = "paused";
@@ -451,6 +472,7 @@ export function createBrewTimer(options: {
     },
     resume(): void {
       if (status !== "paused") return;
+      options.audio?.playCue("click");
       status = "running";
       startedAtMs = nowFn();
       startLoop();

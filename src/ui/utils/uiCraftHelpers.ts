@@ -68,11 +68,13 @@ export function renderTechniquePourSparkline(techId: BrewTechniqueId): string {
  */
 export function buildRecipeCoaching(recipe: BrewRecipe): string {
   if (recipe.adaptedFromHistory.applied && recipe.adaptedFromHistory.summary) {
-    return recipe.adaptedFromHistory.summary;
+    return recipe.adaptedFromHistory.summary.replace(/\s*\u2014\s*/g, ': ');
   }
   const top = recipe.reasons[0];
   if (top) {
-    return `${top.summary} — ${top.detail}`;
+    const cleanSummary = top.summary.trim().replace(/[.:;\s]+$/, '');
+    const cleanDetail = top.detail.trim().replace(/\s*\u2014\s*/g, ', ');
+    return cleanDetail ? `${cleanSummary}. ${cleanDetail}` : `${cleanSummary}.`;
   }
   return `Target ${recipe.predictedEyPct.toFixed(1)}% extraction yield at ${recipe.predictedTdsPct.toFixed(2)}% strength for a clean, sweet balance.`;
 }
@@ -142,7 +144,7 @@ export function mapTastePadToDialIn(
     return {
       symptom: 'great',
       label: 'Balanced & Sweet',
-      hint: 'Right in the center — ready to lock as a Gold recipe.',
+      hint: 'Right in the center. Ready to lock as a Gold recipe.',
     };
   }
   if (Math.abs(x) >= Math.abs(y)) {

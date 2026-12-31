@@ -1,4 +1,6 @@
 import {
+  ALL_BREW_TECHNIQUE_IDS,
+  BREW_METHODS,
   buildCoffeeShelf,
   computeWorkspaceCounts,
   createDefaultPreferences,
@@ -18,6 +20,7 @@ import {
   PRICES_CANONICAL_COLUMNS,
   SHOPS_CANONICAL_COLUMNS,
   toggleShopDrinkFavorite as toggleShopDrinkFavoriteRecord,
+  updateShopDrinkModifiers,
   validateCoffeeBag,
 } from "../core/index.ts";
 import type {
@@ -29,6 +32,7 @@ import type {
   DialInSymptomId,
   FilterMedium,
   SavedWorkspaceSnapshot,
+  ShopDrinkModifierFields,
   TastingRecord,
   UserPreferences,
 } from "../core/index.ts";
@@ -58,6 +62,7 @@ export interface PersistedSessionMeta {
   readonly targetWaterG?: number;
   readonly manualRatio?: number | null;
   readonly manualDoseG?: number | null;
+  readonly ratioLocked?: boolean;
   readonly dialInOverrides?: Record<string, PersistedDialInOverride>;
 }
 
@@ -66,15 +71,41 @@ export interface SyncExportResult {
   readonly filename: string;
 }
 
-export type ShopDrinkInput = Partial<UiShopDrinkInput> & {
+export type ShopDrinkInput = Omit<
+  Partial<UiShopDrinkInput>,
+  | "shop"
+  | "drink"
+  | "amount"
+  | "beans"
+  | "extraShots"
+  | "caffeine"
+  | "iceLevel"
+  | "serveTemp"
+  | "foam"
+  | "sugarFree"
+  | "sweetnessLevel"
+  | "sweetener"
+  | "rating"
+> & {
   readonly shop: string;
   readonly drink: string;
-  readonly amount?: string;
+  readonly amount?: string | number;
   readonly unit?: string;
-  readonly beans?: string;
+  readonly beans?: string | number;
+  readonly extraShots?: string | number;
+  readonly customFlavor?: string;
   readonly howOrdered?: string;
   readonly strength?: string;
   readonly sweetness?: string;
+  readonly caffeine?: string;
+  readonly iceLevel?: string;
+  readonly serveTemp?: string;
+  readonly foam?: string;
+  readonly sugarFree?: boolean | string;
+  readonly sweetnessLevel?: string;
+  readonly sweetener?: string;
+  readonly rating?: number | string | null;
+  readonly rawExtra?: Record<string, string>;
 };
 
 export interface WorkspaceController {
@@ -204,7 +235,52 @@ function parseSessionMetaFromExtra(extraKeys: Record<string, string | null>): Pe
   try {
     const parsed = JSON.parse(raw);
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
-    return parsed as PersistedSessionMeta;
+    const rec = parsed as Record<string, unknown>;
+    const validTechniques = new Set<string>(ALL_BREW_TECHNIQUE_IDS);
+    const out: {
+      activeCoffeeId?: string | null;
+      activeMethodId?: BrewMethodId;
+      activeTechniqueId?: BrewTechniqueId;
+      activeGrinderId?: string;
+      activeFilterMedium?: ActiveFilterMedium | null;
+      targetWaterG?: number;
+      manualRatio?: number | null;
+      manualDoseG?: number | null;
+      ratioLocked?: boolean;
+      dialInOverrides?: Record<string, PersistedDialInOverride>;
+    } = {};
+
+    if (typeof rec.activeCoffeeId === "string" || rec.activeCoffeeId === null) {
+      out.activeCoffeeId = rec.activeCoffeeId;
+    }
+    if (typeof rec.activeMethodId === "string" && rec.activeMethodId in BREW_METHODS) {
+      out.activeMethodId = rec.activeMethodId as BrewMethodId;
+    }
+    if (typeof rec.activeTechniqueId === "string" && validTechniques.has(rec.activeTechniqueId)) {
+      out.activeTechniqueId = rec.activeTechniqueId as BrewTechniqueId;
+    }
+    if (typeof rec.activeGrinderId === "string" && rec.activeGrinderId.trim()) {
+      out.activeGrinderId = rec.activeGrinderId;
+    }
+    if (typeof rec.activeFilterMedium === "string" || rec.activeFilterMedium === null) {
+      out.activeFilterMedium = rec.activeFilterMedium as ActiveFilterMedium | null;
+    }
+    if (typeof rec.targetWaterG === "number" && Number.isFinite(rec.targetWaterG) && rec.targetWaterG > 0) {
+      out.targetWaterG = rec.targetWaterG;
+    }
+    if (rec.manualRatio === null || (typeof rec.manualRatio === "number" && Number.isFinite(rec.manualRatio))) {
+      out.manualRatio = rec.manualRatio;
+    }
+    if (rec.manualDoseG === null || (typeof rec.manualDoseG === "number" && Number.isFinite(rec.manualDoseG))) {
+      out.manualDoseG = rec.manualDoseG;
+    }
+    if (typeof rec.ratioLocked === "boolean") {
+      out.ratioLocked = rec.ratioLocked;
+    }
+    if (rec.dialInOverrides && typeof rec.dialInOverrides === "object" && !Array.isArray(rec.dialInOverrides)) {
+      out.dialInOverrides = rec.dialInOverrides as Record<string, PersistedDialInOverride>;
+    }
+    return out;
   } catch {
     return {};
   }
@@ -249,11 +325,26 @@ function mergeShelfWithUnbrewed(
   overrides: Record<string, Partial<CoffeeBag>> = {},
   deletedIds: ReadonlySet<string> = new Set(),
 ): { coffees: CoffeeBag[]; unbrewed: CoffeeBag[] } {
-  const rebuilt = applyBagOverridesAndDeletes(
+  const rebuiltRaw = applyBagOverridesAndDeletes(
     buildCoffeeShelf([...tastings], [...priceBags]),
     overrides,
     deletedIds,
   );
+  const unbrewedCreatedAtById = new Map<string, string>();
+  for (const cand of candidateUnbrewed) {
+    if (cand.createdAt) {
+      unbrewedCreatedAtById.set(cand.id, cand.createdAt);
+      unbrewedCreatedAtById.set(cand.coffeeId, cand.createdAt);
+    }
+  }
+  const rebuilt = rebuiltRaw.map((bag) => {
+    if (bag.createdAt) return bag;
+    const inherited =
+      unbrewedCreatedAtById.get(bag.id) ??
+      unbrewedCreatedAtById.get(bag.coffeeId) ??
+      (bag.legacyCoffeeIds ?? []).map((id) => unbrewedCreatedAtById.get(id)).find(Boolean);
+    return inherited ? { ...bag, createdAt: inherited } : bag;
+  });
   const rebuiltIds = new Set<string>();
   for (const bag of rebuilt) {
     rebuiltIds.add(bag.id);
@@ -575,11 +666,13 @@ export function createWorkspaceController(persistence: PersistenceAdapter): Work
       );
       const canonicalId = existing?.id ?? updatedBag.id;
       const canonicalCoffeeId = existing?.coffeeId ?? updatedBag.coffeeId;
+      const canonicalCreatedAt = existing?.createdAt ?? updatedBag.createdAt;
       const mergedBag: CoffeeBag = {
         ...(existing ?? updatedBag),
         ...updatedBag,
         id: canonicalId,
         coffeeId: canonicalCoffeeId,
+        ...(canonicalCreatedAt ? { createdAt: canonicalCreatedAt } : {}),
         updatedAt: now,
       };
 
@@ -607,6 +700,7 @@ export function createWorkspaceController(persistence: PersistenceAdapter): Work
         currency: mergedBag.currency,
         finished: mergedBag.finished,
         isFrozen: mergedBag.isFrozen,
+        ...(canonicalCreatedAt ? { createdAt: canonicalCreatedAt } : {}),
         updatedAt: now,
       };
 
@@ -751,6 +845,20 @@ export function createWorkspaceController(persistence: PersistenceAdapter): Work
       const overrides = parseBagOverridesFromExtra(workspace.preservedExtraKeys);
       const deletedIds = parseDeletedBagIdsFromExtra(workspace.preservedExtraKeys);
       const existingUnbrewed = parseUnbrewedBagsFromExtra(workspace.preservedExtraKeys);
+
+      // Preserve createdAt when an unbrewed bag graduates to tasted shelf so reload & Edit-Mode never drop it (BT-090)
+      let overridesChanged = false;
+      const graduating = existingUnbrewed.find(
+        (c) => c.id === record.coffeeId || c.coffeeId === record.coffeeId,
+      );
+      if (graduating?.createdAt && !overrides[graduating.coffeeId]?.createdAt) {
+        overrides[graduating.coffeeId] = {
+          ...overrides[graduating.coffeeId],
+          createdAt: graduating.createdAt,
+        };
+        overridesChanged = true;
+      }
+
       const { coffees, unbrewed } = mergeShelfWithUnbrewed(
         existingUnbrewed,
         tastings,
@@ -758,12 +866,21 @@ export function createWorkspaceController(persistence: PersistenceAdapter): Work
         overrides,
         deletedIds,
       );
+      let nextExtra = syncUnbrewedExtraKey(workspace.preservedExtraKeys, unbrewed);
+      if (overridesChanged) {
+        nextExtra = syncJsonExtraKey(
+          nextExtra,
+          BAG_OVERRIDES_EXTRA_KEY,
+          overrides,
+          Object.keys(overrides).length === 0,
+        );
+      }
       workspace = {
         ...workspace,
         exportedAt: now,
         coffees,
         tastings,
-        preservedExtraKeys: syncUnbrewedExtraKey(workspace.preservedExtraKeys, unbrewed),
+        preservedExtraKeys: nextExtra,
         counts: computeWorkspaceCounts({
           coffeesCount: coffees.length,
           tastings,
@@ -837,6 +954,15 @@ export function createWorkspaceController(persistence: PersistenceAdapter): Work
     addShopDrink(input: ShopDrinkInput): SavedWorkspaceSnapshot {
       const now = new Date().toISOString();
       const homePlace = extractHomePlace(workspace.shopDrinks);
+      const normalizedSugarFree =
+        input.sugarFree === undefined
+          ? undefined
+          : typeof input.sugarFree === "boolean"
+            ? input.sugarFree
+            : ["yes", "true", "1"].includes(input.sugarFree.trim().toLowerCase());
+      const normalizedRating =
+        input.rating === undefined ? undefined : input.rating === null ? "" : input.rating;
+
       const record = createShopDrinkRecord({
         date: input.date || dateStamp(),
         shop: input.shop,
@@ -860,9 +986,19 @@ export function createWorkspaceController(persistence: PersistenceAdapter): Work
         milk: input.milk,
         extraShots: input.extraShots,
         flavor: input.flavor,
+        customFlavor: input.customFlavor,
         howOrdered: input.howOrdered,
         strength: input.strength,
         sweetness: input.sweetness,
+        caffeine: input.caffeine,
+        iceLevel: input.iceLevel,
+        serveTemp: input.serveTemp,
+        foam: input.foam,
+        sugarFree: normalizedSugarFree,
+        sweetnessLevel: input.sweetnessLevel,
+        sweetener: input.sweetener,
+        rating: normalizedRating,
+        rawExtra: input.rawExtra,
       });
 
       // Preserve any 'home' row at its position while keeping newest drink entries easy to scan
@@ -936,15 +1072,35 @@ export function createWorkspaceController(persistence: PersistenceAdapter): Work
           milk: input.milk !== undefined ? input.milk : existing.milk,
           extraShots: input.extraShots !== undefined ? input.extraShots : existing.extraShots,
           flavor: input.flavor !== undefined ? input.flavor : existing.flavor,
+          customFlavor: input.customFlavor,
           howOrdered: input.howOrdered !== undefined ? input.howOrdered : existing.howOrdered,
           strength: input.strength !== undefined ? input.strength : existing.strength,
           sweetness: input.sweetness !== undefined ? input.sweetness : existing.sweetness,
+          rawExtra: input.rawExtra
+            ? { ...existing.rawExtra, ...input.rawExtra }
+            : { ...existing.rawExtra },
         });
 
-        return {
-          ...rebuilt,
-          rawExtra: { ...existing.rawExtra },
-        };
+        const modifierPatch: ShopDrinkModifierFields = {};
+        if (input.caffeine !== undefined) modifierPatch.caffeine = input.caffeine;
+        if (input.iceLevel !== undefined) modifierPatch.iceLevel = input.iceLevel;
+        if (input.serveTemp !== undefined) modifierPatch.serveTemp = input.serveTemp;
+        if (input.foam !== undefined) modifierPatch.foam = input.foam;
+        if (input.sugarFree !== undefined) {
+          modifierPatch.sugarFree =
+            typeof input.sugarFree === "boolean"
+              ? input.sugarFree
+              : ["yes", "true", "1"].includes(input.sugarFree.trim().toLowerCase());
+        }
+        if (input.sweetnessLevel !== undefined) {
+          modifierPatch.sweetnessLevel = input.sweetnessLevel;
+        }
+        if (input.sweetener !== undefined) modifierPatch.sweetener = input.sweetener;
+        if (input.rating !== undefined) {
+          modifierPatch.rating = input.rating === null ? "" : input.rating;
+        }
+
+        return updateShopDrinkModifiers(rebuilt, modifierPatch);
       });
 
       if (!matched) return workspace;

@@ -255,4 +255,74 @@ describe('Messy Real-World AI Reply & Bag OCR Torture Suite', () => {
     expect(res.bag.roastDate).toBe('2026-12-18');
     expect(res.bag.bagWeightG).toBe(250);
   });
+
+  it('S7-M4-CORE-HUMAN-BARISTA-VOICE: parses all 5 messy LLM paste archetypes (2-col GFM table + paired Weight/Price, nested bullets + [1][2] citations, "12 oz / $22.50" -> ~340g + $22.50, "1,950–2,150 masl" -> 2050m, and freeform "Colombia Pink Bourbon — Thermal Shock")', () => {
+    // (a) + (c) + (d): 2-column Markdown table (incl. paired Weight / Price cell & elevation range)
+    const mdTable = [
+      '| Field | Value |',
+      '| :--- | :--- |',
+      '| **Roaster** | Sey Coffee [1][2] |',
+      '| **Coffee Name** | Finca El Diviso |',
+      '| **Origin** | Colombia |',
+      '| **Varietal** | Pink Bourbon |',
+      '| **Process** | Thermal Shock Washed |',
+      '| **Roast Level** | Light |',
+      '| **Elevation** | 1,950–2,150 masl |',
+      '| **Bag Size / Price** | 12 oz / $22.50 |',
+      '| **Tasting Notes** | Pink lemonade, white peach, jasmine |',
+    ].join('\n');
+    const rTable = parseCoffeeAiResponse(mdTable);
+    expect(rTable.confidence).toBe('high');
+    expect(rTable.bag.roaster).toBe('Sey Coffee');
+    expect(rTable.bag.name).toBe('Finca El Diviso');
+    expect(rTable.bag.origin).toBe('Colombia');
+    expect(rTable.bag.varietal).toBe('Pink Bourbon');
+    expect(rTable.bag.process).toBe('thermal_shock');
+    expect(rTable.bag.elevationM).toBe(2050);
+    expect(rTable.bag.elevationClass).toBe('very_high');
+    expect(Math.round(rTable.bag.bagWeightG!)).toBe(340);
+    expect(rTable.bag.price).toBe(22.5);
+    expect(rTable.bag.currency).toBe('$');
+
+    // (b) + (c) + (d): Nested Markdown bullet list with **Roaster**: ... & adjacent [1][2] / 【1†source】 citations
+    const nestedBullets = [
+      '* **Verified Coffee Profile**',
+      '  * **Roaster**: Onyx Coffee Lab [1][2]',
+      '  * **Coffee Name**: Las Lajas Perla Negra [1]',
+      '  * **Origin & Terroir**',
+      '    + **Origin Country**: Costa Rica [1][2].',
+      '    + **Elevation**: 1,950–2,150 masl 【2†L14】',
+      '  * **Roast & Processing**',
+      '    - **Process**: Natural [1]',
+      '    - **Roast Level**: Medium-Light [2]',
+      '  * **Packaging**',
+      '    ◦ **Bag Weight**: 12 oz / $22.50 [1][2]',
+    ].join('\n');
+    const rNested = parseCoffeeAiResponse(nestedBullets);
+    expect(rNested.confidence).toBe('high');
+    expect(rNested.bag.roaster).toBe('Onyx Coffee Lab');
+    expect(rNested.bag.name).toBe('Las Lajas Perla Negra');
+    expect(rNested.bag.origin).toBe('Costa Rica');
+    expect(rNested.bag.process).toBe('natural');
+    expect(rNested.bag.roastLevel).toBe('medium_light');
+    expect(rNested.bag.elevationM).toBe(2050);
+    expect(rNested.bag.elevationClass).toBe('very_high');
+    expect(Math.round(rNested.bag.bagWeightG!)).toBe(340);
+    expect(rNested.bag.price).toBe(22.5);
+
+    // (e) Freeform prose: "Colombia Pink Bourbon — Thermal Shock" (NEVER sets roaster="Colombia Pink Bourbon" or name="Thermal Shock"!)
+    const freeform =
+      'Colombia Pink Bourbon — Thermal Shock. Light roast grown at 1,950–2,150 masl. Notes of raspberry, hibiscus, and panela. 12 oz / $22.50.';
+    const rFree = parseCoffeeAiResponse(freeform);
+    expect(rFree.bag.name).toBe('Colombia Pink Bourbon');
+    expect(rFree.bag.roaster).toBeUndefined();
+    expect(rFree.bag.origin).toBe('Colombia');
+    expect(rFree.bag.varietal).toBe('Pink Bourbon');
+    expect(rFree.bag.process).toBe('thermal_shock');
+    expect(rFree.bag.roastLevel).toBe('light');
+    expect(rFree.bag.elevationM).toBe(2050);
+    expect(rFree.bag.elevationClass).toBe('very_high');
+    expect(Math.round(rFree.bag.bagWeightG!)).toBe(340);
+    expect(rFree.bag.price).toBe(22.5);
+  });
 });

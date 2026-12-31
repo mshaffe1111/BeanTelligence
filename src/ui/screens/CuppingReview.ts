@@ -111,7 +111,6 @@ export function createCuppingReviewScreen(
     <div class="bt-screen-head">
       <div class="bt-screen-head__copy">
         <h1>Cup &amp; Rate</h1>
-        <p class="kp-hint bt-cup-sub">Score a quick cup or run a full SCA / CVA tasting.</p>
       </div>
       <div class="bt-sliding-track" role="group" aria-label="Cupping mode">
         <button type="button" class="bt-sliding-track__opt" data-cup-mode="quick" aria-pressed="true">Quick Taste (15s)</button>
@@ -126,13 +125,9 @@ export function createCuppingReviewScreen(
         <div class="kp-field">
           <div class="bt-row bt-row--between">
             <span class="kp-label">Overall Cup Rating</span>
-            <div class="bt-row" style="gap:6px;">
-              <button type="button" class="bt-btn bt-btn--compact bt-btn--mist bt-tnum" data-star-step="-0.5" aria-label="Decrease rating by half a star">-0.5</button>
-              <span class="kp-ticket kp-tnum" data-star-readout="1">4.0 / 5.0</span>
-              <button type="button" class="bt-btn bt-btn--compact bt-btn--mist bt-tnum" data-star-step="0.5" aria-label="Increase rating by half a star">+0.5</button>
-            </div>
+            <span class="kp-ticket kp-tnum" data-star-readout="1">4.0 / 5.0 &middot; tap again for &half;</span>
           </div>
-          <div class="bt-star-track" role="group" aria-label="5-star rating — tap same star twice for half-star" data-star-track="1"></div>
+          <div class="bt-star-track" role="group" aria-label="5-star rating. Tap the same star twice for a half star." data-star-track="1"></div>
         </div>
       </div>
 
@@ -144,7 +139,7 @@ export function createCuppingReviewScreen(
         <div class="bt-taste-pad-frame">
           <span class="bt-taste-pad__outer-label bt-taste-pad__outer-label--top">Heavy</span>
           <span class="bt-taste-pad__outer-label bt-taste-pad__outer-label--left">Sour</span>
-          <div class="bt-taste-pad" data-taste-pad="1" tabindex="0" role="slider" aria-label="2D Taste Balance Pad: Left Sour, Right Bitter, Top Heavy, Bottom Light. Use arrow keys or drag." aria-valuetext="Balanced and Sweet">
+          <div class="bt-taste-pad" data-taste-pad="1" tabindex="0" role="slider" aria-label="2D Taste Balance Pad: Left Sour, Right Bitter, Top Heavy, Bottom Light. Use arrow keys or drag." aria-valuemin="-100" aria-valuemax="100" aria-valuenow="0" aria-valuetext="Balanced and Sweet">
             <div class="bt-taste-pad__crosshair-h"></div>
             <div class="bt-taste-pad__crosshair-v"></div>
             <div class="bt-taste-pad__sweet-ring"></div>
@@ -154,11 +149,14 @@ export function createCuppingReviewScreen(
           <span class="bt-taste-pad__outer-label bt-taste-pad__outer-label--bottom">Light</span>
         </div>
         <div class="bt-taste-pad__readout" aria-live="polite">
-          <img src="./art/beanjamin/celebrate.png" class="bt-bean-companion bt-bean-companion--lg" data-cup-beanjamin="1" alt="Beanjamin" width="56" height="56" decoding="async" />
+          <img src="./art/beanjamin/celebrate.png" class="bt-bean-companion bt-bean-companion--lg" data-cup-beanjamin="1" alt="Beanjamin" width="82" height="82" decoding="async" />
           <div style="min-width:0;flex:1;">
-            <span class="kp-hint" style="font-size:0.8125rem;">Beanjamin's sensory read</span>
+            <div class="bt-row bt-row--between" style="gap:6px;">
+              <span class="kp-hint" style="font-size:0.8125rem;">Beanjamin's sensory read</span>
+              <span class="bt-gold-stamp" data-cup-gold-stamp="1">${renderUiIcon('starFilled', { size: 12 })} GOLD CUP</span>
+            </div>
             <strong style="display:block;font-family:var(--font-display);font-size:1.15rem;color:var(--accent-sprout-ink);" data-pad-label="1">Balanced &amp; Sweet</strong>
-            <p class="kp-hint" data-pad-hint="1">Right in the center — ready to lock as a Gold recipe.</p>
+            <p class="kp-hint" data-pad-hint="1">Right in the center. Ready to lock as a Gold recipe.</p>
           </div>
         </div>
       </div>
@@ -183,9 +181,10 @@ export function createCuppingReviewScreen(
     <div class="bt-cupping-grid kp-hidden" data-pane-cva="1">
       <div class="kp-panel bt-stack">
         <div class="bt-cva-score-flag">
-          <div>
+          <img src="./art/beanjamin/celebrate.png" class="bt-bean-companion" data-cva-beanjamin="1" alt="Beanjamin" width="68" height="68" decoding="async" />
+          <div style="min-width:0;flex:1;">
             <strong>SCA / CVA Affective Score</strong>
-            <p class="kp-hint">1 = dislike · 5 = neutral · 9 = love</p>
+            <p class="kp-hint" data-cva-tier-hint="1">1 = dislike · 5 = neutral · 9 = love</p>
           </div>
           <span class="bt-cva-score-flag__num" data-cva-total="1" aria-live="polite">89.50</span>
         </div>
@@ -289,10 +288,13 @@ export function createCuppingReviewScreen(
   const padEl = root.querySelector('[data-taste-pad]') as HTMLElement;
   const puckEl = root.querySelector('[data-taste-puck]') as HTMLElement;
   const cupBeanjaminEl = root.querySelector('[data-cup-beanjamin]') as HTMLImageElement;
+  const cupGoldStampEl = root.querySelector('[data-cup-gold-stamp]') as HTMLElement;
   const padLabelEl = root.querySelector('[data-pad-label]') as HTMLElement;
   const padHintEl = root.querySelector('[data-pad-hint]') as HTMLElement;
   const quickFlavorsEl = root.querySelector('[data-quick-flavors]') as HTMLElement;
   const cvaTotalEl = root.querySelector('[data-cva-total]') as HTMLElement;
+  const cvaBeanjaminEl = root.querySelector('[data-cva-beanjamin]') as HTMLImageElement;
+  const cvaTierHintEl = root.querySelector('[data-cva-tier-hint]') as HTMLElement;
   const wheelSlot = root.querySelector('[data-wheel-slot]') as HTMLElement;
   const tdsInput = root.querySelector('#bt-cup-tds') as HTMLInputElement;
   const eyInput = root.querySelector('#bt-cup-ey') as HTMLInputElement;
@@ -307,14 +309,14 @@ export function createCuppingReviewScreen(
   let availableQuickFlavors: string[] = [...FALLBACK_QUICK_FLAVORS];
 
   const renderStars = (): void => {
-    starReadoutEl.textContent = `${ratingStars.toFixed(1)} / 5.0`;
+    starReadoutEl.textContent = `${ratingStars.toFixed(1)} / 5.0 · tap again for ½`;
     starTrackEl.innerHTML = [1, 2, 3, 4, 5]
       .map((n) => {
         const isFull = ratingStars >= n;
         const isHalf = !isFull && ratingStars >= n - 0.5;
         const iconId = isFull ? 'starFilled' : isHalf ? 'starHalf' : 'starEmpty';
         return `
-          <button type="button" class="bt-star-btn ${isFull || isHalf ? 'is-lit' : ''}" data-star-index="${n}" aria-label="Rate ${n} stars" aria-pressed="${Math.ceil(ratingStars) === n ? 'true' : 'false'}">
+          <button type="button" class="bt-star-btn ${isFull || isHalf ? 'is-lit' : ''}" data-star-index="${n}" aria-label="Rate ${n} ${n === 1 ? 'star' : 'stars'}" aria-pressed="${Math.ceil(ratingStars) === n ? 'true' : 'false'}">
             ${renderUiIcon(iconId, { size: 22 })}
             <span class="bt-tnum">${n}</span>
           </button>
@@ -336,7 +338,9 @@ export function createCuppingReviewScreen(
       mapped.symptom === 'great' ? 'var(--accent-sprout-ink)' : 'var(--accent-terracotta-ink)';
     cupBeanjaminEl.src =
       mapped.symptom === 'great' ? './art/beanjamin/celebrate.png' : './art/beanjamin/think.png';
+    cupGoldStampEl.classList.toggle('kp-hidden', mapped.symptom !== 'great');
     padHintEl.textContent = mapped.hint;
+    padEl.setAttribute('aria-valuenow', String(Math.round(padX * 100)));
     padEl.setAttribute('aria-valuetext', mapped.label);
     if (notifySymptom) {
       actions.onSelectDialInSymptom(mapped.symptom);
@@ -368,6 +372,18 @@ export function createCuppingReviewScreen(
       defectDeduction,
     });
     cvaTotalEl.textContent = score.toFixed(2);
+    cvaBeanjaminEl.src =
+      score >= 85
+        ? './art/beanjamin/celebrate.png'
+        : score >= 80
+          ? './art/beanjamin/mug.png'
+          : './art/beanjamin/think.png';
+    cvaTierHintEl.textContent =
+      score >= 85
+        ? 'Excellent specialty lot · 1 dislike to 9 love'
+        : score >= 80
+          ? 'Solid specialty cup · 1 dislike to 9 love'
+          : 'Needs a dial-in tweak · 1 dislike to 9 love';
   };
 
   const syncModeUi = (): void => {
@@ -528,13 +544,6 @@ export function createCuppingReviewScreen(
       return;
     }
 
-    const stepBtn = target.closest<HTMLElement>('[data-star-step]');
-    if (stepBtn && stepBtn.dataset.starStep) {
-      ratingStars = Math.max(0.5, Math.min(5, ratingStars + Number(stepBtn.dataset.starStep)));
-      renderStars();
-      return;
-    }
-
     const makeBtn = target.closest<HTMLElement>('[data-make-again]');
     if (makeBtn && makeBtn.dataset.makeAgain) {
       makeAgain = makeBtn.dataset.makeAgain as MakeAgainChoice;
@@ -624,7 +633,7 @@ export function createCuppingReviewScreen(
 
     if (matching.length === 0) {
       pastBodyEl.innerHTML =
-        '<p class="kp-hint">No tastings logged for this coffee yet — your scores, flavor tags, and notes will appear here.</p>';
+        '<p class="kp-hint">No tastings logged for this coffee yet. Your scores, flavor tags, and notes will appear here.</p>';
       return;
     }
 

@@ -23,7 +23,9 @@ import {
 } from './cupping/flavorClassifier';
 import { computeCo2Freshness } from './physics/brewEngine';
 import {
+  expandCoffeeSearchField,
   normalizeCoffeeIdentityKey,
+  normalizeCoffeeSearchText,
   normalizeRoastLevel,
 } from './storage/schema';
 
@@ -184,49 +186,48 @@ function scoreMultiTokenQuery(
 ): number | null {
   if (tokens.length === 0) return 0;
 
-  const nameLower = (bag.name ?? '').toLowerCase();
-  const roasterLower = (bag.roaster ?? '').toLowerCase();
-  const originLower = (bag.origin ?? '').toLowerCase();
-  const regionLower = (bag.region ?? '').toLowerCase();
-  const varietalLower = (bag.varietal ?? '').toLowerCase();
-  const processLower = (bag.process ?? '').toLowerCase().replace(/_/g, ' ');
-  const roastLower = (bag.roastLevel ?? '').toLowerCase().replace(/_/g, ' ');
-  const notesLower = [
-    ...(bag.bagNotes ?? []),
-    bag.bagNotesRaw ?? '',
-  ]
-    .join(' ')
-    .toLowerCase();
-  const familyLower = `${flavorFamily.family} ${flavorFamily.label}`.toLowerCase();
+  const nameNorm = expandCoffeeSearchField(bag.name);
+  const roasterNorm = expandCoffeeSearchField(bag.roaster);
+  const originNorm = expandCoffeeSearchField(bag.origin);
+  const regionNorm = expandCoffeeSearchField(bag.region);
+  const varietalNorm = expandCoffeeSearchField(bag.varietal);
+  const processNorm = expandCoffeeSearchField(bag.process);
+  const roastNorm = expandCoffeeSearchField(bag.roastLevel);
+  const notesNorm = expandCoffeeSearchField(
+    [...(bag.bagNotes ?? []), bag.bagNotesRaw ?? ''].join(' '),
+  );
+  const familyNorm = expandCoffeeSearchField(
+    `${flavorFamily.family} ${flavorFamily.label}`,
+  );
 
   let total = 0;
 
   for (const tok of tokens) {
     let bestTokenScore = 0;
 
-    if (nameLower.startsWith(tok)) bestTokenScore = Math.max(bestTokenScore, 120);
-    else if (nameLower.includes(tok)) bestTokenScore = Math.max(bestTokenScore, 85);
+    if (nameNorm.startsWith(tok)) bestTokenScore = Math.max(bestTokenScore, 120);
+    else if (nameNorm.includes(tok)) bestTokenScore = Math.max(bestTokenScore, 85);
 
-    if (roasterLower.startsWith(tok)) bestTokenScore = Math.max(bestTokenScore, 105);
-    else if (roasterLower.includes(tok)) bestTokenScore = Math.max(bestTokenScore, 70);
+    if (roasterNorm.startsWith(tok)) bestTokenScore = Math.max(bestTokenScore, 105);
+    else if (roasterNorm.includes(tok)) bestTokenScore = Math.max(bestTokenScore, 70);
 
     if (
-      originLower.includes(tok) ||
-      regionLower.includes(tok) ||
-      varietalLower.includes(tok)
+      originNorm.includes(tok) ||
+      regionNorm.includes(tok) ||
+      varietalNorm.includes(tok)
     ) {
       bestTokenScore = Math.max(bestTokenScore, 60);
     }
 
-    if (processLower.includes(tok) || roastLower.includes(tok)) {
+    if (processNorm.includes(tok) || roastNorm.includes(tok)) {
       bestTokenScore = Math.max(bestTokenScore, 52);
     }
 
-    if (notesLower.includes(tok)) {
+    if (notesNorm.includes(tok)) {
       bestTokenScore = Math.max(bestTokenScore, 50);
     }
 
-    if (familyLower.includes(tok)) {
+    if (familyNorm.includes(tok)) {
       bestTokenScore = Math.max(bestTokenScore, 45);
     }
 
@@ -269,8 +270,8 @@ export function rankCoffeesForPicker(
   const activeCoffeeId = (opts.activeCoffeeId ?? '').trim().toLowerCase();
   const typicalDoseG = opts.typicalDoseG ?? 18;
 
-  const rawQuery = (opts.query ?? '').trim().toLowerCase();
-  const queryTokens = rawQuery ? rawQuery.split(/\s+/).filter(Boolean) : [];
+  const normQuery = normalizeCoffeeSearchText(opts.query);
+  const queryTokens = normQuery ? normQuery.split(/\s+/).filter(Boolean) : [];
   const isSearching = queryTokens.length > 0;
 
   // O(T) single pass over tasting history

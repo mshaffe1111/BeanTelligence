@@ -625,6 +625,90 @@ export function normalizeCoffeeIdentityKey(
 }
 
 // ---------------------------------------------------------------------------
+// 3b. Diacritic- & Coffee-Synonym-Tolerant Search Normalization
+// ---------------------------------------------------------------------------
+
+const COMPOUND_EXPANSIONS: readonly [RegExp, string][] = [
+  [/\bpour\s+overs?\b/g, 'pourover'],
+  [/\bpourovers?\b/g, 'pour over'],
+  [/\bca\s+phe\b/g, 'caphe cafe'],
+  [/\bcaphe\b/g, 'ca phe cafe'],
+  [/\bgeishas?\b/g, 'gesha'],
+  [/\bgeshas?\b/g, 'geisha'],
+  [/\bcolombia(?:ns?)?\b/g, 'columbia columbian colombian'],
+  [/\bcolumbia(?:ns?)?\b/g, 'colombia colombian columbian'],
+  [/\bsyphons?\b/g, 'siphon'],
+  [/\bsiphons?\b/g, 'syphon'],
+  [/\bco\s+ferments?\b/g, 'coferment'],
+  [/\bcoferments?\b/g, 'co ferment'],
+  [/\bwet\s+hulled\b/g, 'wethulled'],
+  [/\bwethulled\b/g, 'wet hulled'],
+  [/\bsugar\s+free\b/g, 'sugarfree'],
+  [/\bsugarfree\b/g, 'sugar free'],
+  [/\bhalf\s+caf\b/g, 'halfcaf'],
+  [/\bhalfcaf\b/g, 'half caf'],
+  [/\bcold\s+brews?\b/g, 'coldbrew'],
+  [/\bcoldbrews?\b/g, 'cold brew'],
+  [/\bflat\s+whites?\b/g, 'flatwhite'],
+  [/\bflatwhites?\b/g, 'flat white'],
+  [/\bfrench\s+press\b/g, 'frenchpress'],
+  [/\bfrenchpress\b/g, 'french press'],
+  [/\baero\s+press\b/g, 'aeropress'],
+  [/\baeropress\b/g, 'aero press'],
+];
+
+const NON_ASCII_RE = /[\u0080-\uffff]/;
+const COMPOUND_FAST_GATE_RE =
+  /pour|caph|ca phe|geish|gesh|col[ou]mb|s[yi]phon|ferment|hull|sugar|half|cold|flat|french|aero/;
+
+/**
+ * Fold Unicode diacritics (NFD combining marks + stroked Latin letters like `đ/Đ`, `ø/Ø`, `ł/Ł`)
+ * and normalize hyphens/punctuation to clean spaces while preserving decimal numbers (`4.5`).
+ * Skips ICU `.normalize('NFD')` allocation on pure-ASCII strings for <5ms search over 200+ coffees.
+ */
+export function normalizeCoffeeSearchText(raw?: string | null): string {
+  if (!raw) return '';
+  let s = raw.toLowerCase();
+  if (NON_ASCII_RE.test(s)) {
+    s = s
+      .normalize('NFD')
+      .replace(/[\u0300-\u036f]/g, '')
+      .replace(/đ/g, 'd')
+      .replace(/ø/g, 'o')
+      .replace(/ł/g, 'l')
+      .replace(/ß/g, 'ss')
+      .replace(/æ/g, 'ae')
+      .replace(/œ/g, 'oe')
+      .replace(/[’‘´]/g, '');
+  }
+  return s
+    .replace(/['`]/g, '')
+    .replace(/[-_/·•,()+&:;]+/g, ' ')
+    .replace(/(?<!\d)\.|\.(?!\d)/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+/**
+ * Normalize a searchable text field or haystack while keeping the original folded spelling first
+ * (so `startsWith` prefix ranking and mid-keystroke prefixes like `"geish"` or `"pourov"` work)
+ * and appending bidirectional coffee orthographic synonyms (`Gesha <-> Geisha`, `Cà Phê -> caphe/cafe`,
+ * `Pour-Over <-> pourover/pour over`, `Colombia <-> Columbia`).
+ */
+export function expandCoffeeSearchField(raw?: string | null): string {
+  const base = normalizeCoffeeSearchText(raw);
+  if (!base || !COMPOUND_FAST_GATE_RE.test(base)) return base;
+  const extras: string[] = [];
+  for (const [pattern, expansion] of COMPOUND_EXPANSIONS) {
+    pattern.lastIndex = 0;
+    if (pattern.test(base)) {
+      extras.push(expansion);
+    }
+  }
+  return extras.length > 0 ? `${base} ${extras.join(' ')}` : base;
+}
+
+// ---------------------------------------------------------------------------
 // 4. Pure-TS CRC-32 (IEEE 802.3) for #PART & Legacy Snapshot Integrity
 // ---------------------------------------------------------------------------
 

@@ -448,6 +448,24 @@ export type Co2FreshnessStage =
   | 'aged'
   | 'unknown';
 
+export interface KettleFillPrediction {
+  readonly applicable: boolean;
+  /** Actual hot water poured from kettle (g; e.g. 288g, or 172.8g on Flash Iced). */
+  readonly pourWaterG: number;
+  /** Vapor-pressure steam boil-off during kettle heat-up & active pour hold (g). */
+  readonly evapLossG: number;
+  /** Gagné Ch. 4 laminar spout-head & thermal-mass heel buffer left in kettle (g). */
+  readonly pourBufferG: number;
+  /** Paper-filter hot rinse allowance (~45–60g for paper filters, 0g for cloth/metal). */
+  readonly filterRinseG: number;
+  /** Math.round(pourWaterG + evapLossG + pourBufferG). */
+  readonly recommendedFillG: number;
+  /** Math.round(pourWaterG + evapLossG + pourBufferG + filterRinseG). */
+  readonly withRinseFillG: number;
+  /** Concise human coaching string explaining kettle fill & buffers. */
+  readonly summary: string;
+}
+
 export interface BrewRecipe {
   methodId: BrewMethodId;
   techniqueId: BrewTechniqueId;
@@ -460,6 +478,8 @@ export interface BrewRecipe {
   ratio: number;
   /** Expected beverage weight out in cup (g) after coffee bed liquid retention. */
   expectedYieldG: number;
+  /** Physics-based kettle fill prediction (steam boil-off + Gagné spout/thermal heel + filter rinse), or null for non-kettle/cold methods. */
+  readonly kettleFill?: KettleFillPrediction | null;
   tempF: number;
   tempC: number;
   /** Modeled peak slurry temperature (°F) inside the brewer after kettle->dripper/material/batch thermal loss (Gagné Ch. 4). */
@@ -479,6 +499,8 @@ export interface BrewRecipe {
   bloomWaterG: number;
   bloomTimeS: number;
   totalTimeS: number;
+  /** Concise pre-brew dry/rinse setup coaching shown before starting the active pour timer. */
+  readonly prepTip?: string;
   steps: PourStep[];
   predictedTdsPct: number;
   /** Primary EY% according to eyBasis. */

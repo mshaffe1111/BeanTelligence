@@ -14,14 +14,18 @@ import {
   isShopHomeRow,
   listVisitedShops,
   parseShopsCsv,
+  resolveShopSizeSpec,
+  serializeShopsCsv,
   SHOP_DRINK_GROUPS,
   SHOP_FLAVORS,
   SHOP_MILKS,
   SHOP_ORDER_AGAIN_OPTIONS,
   SHOP_OVERALL_OPTIONS,
+  SHOP_SIZE_SPECS,
   SHOP_SIZES,
   SHOP_WORTH_OPTIONS,
   toggleShopDrinkFavorite,
+  updateShopDrinkModifiers,
   type ShopDrinkRecord,
 } from '../../src/core';
 
@@ -162,6 +166,132 @@ describe('Lossless Coffee Shop Ledger Pure Core (26-Column Schema)', () => {
     ledger = deleteShopDrink(ledger, d2Id);
     expect(ledger).toHaveLength(2);
     expect(filterShopDrinks(ledger, '', 'drinks')).toHaveLength(1);
+  });
+
+  it('BT-089: supports specialty café sizes (4/6/24 oz, Triple, Quad, 14 oz), optional lossless rawExtra modifiers, search, and byte-identical 26-col legacy CSV', () => {
+    // 1. Expanded SHOP_SIZE_SPECS & resolveShopSizeSpec coverage
+    const labels = SHOP_SIZE_SPECS.map((s) => s.label);
+    for (const required of ['4 oz', '6 oz', 'Small (8 oz)', 'Medium (12 oz)', 'Large (16 oz)', 'Extra Large (20 oz)', '24 oz', 'Single', 'Double', 'Triple', 'Quad', 'Custom']) {
+      expect(labels).toContain(required);
+    }
+    expect(resolveShopSizeSpec('4 oz')).toEqual({ label: '4 oz', amount: 4, unit: 'oz' });
+    expect(resolveShopSizeSpec('6 oz')).toEqual({ label: '6 oz', amount: 6, unit: 'oz' });
+    expect(resolveShopSizeSpec('24 oz')).toEqual({ label: '24 oz', amount: 24, unit: 'oz' });
+    expect(resolveShopSizeSpec('Triple')).toEqual({ label: 'Triple', amount: 3, unit: 'oz' });
+    expect(resolveShopSizeSpec('Quad')).toEqual({ label: 'Quad', amount: 4, unit: 'oz' });
+    expect(resolveShopSizeSpec('14 oz')).toEqual({ label: '14 oz', amount: 14, unit: 'oz' });
+    expect(resolveShopSizeSpec('Small (8 oz)')).toEqual({ label: 'Small (8 oz)', amount: 8, unit: 'oz' });
+
+    // 2. Legacy 26-column user rows stay 100% byte-identical with ZERO spurious columns when modifiers are absent
+    const home = makeHomeRow('Seattle', 'Washington', 'United States');
+    const legacyDrink = createShopDrinkRecord({
+      id: 'legacy-1',
+      date: '2026-12-28',
+      shop: 'Classic Espresso Bar',
+      drink: 'Cortado',
+      size: '4 oz',
+      price: 4.75,
+    });
+    expect(legacyDrink.amount).toBe('4');
+    expect(legacyDrink.rawExtra).toEqual({});
+    const legacyCsv1 = serializeShopsCsv([home, legacyDrink]);
+    const parsedLegacy = parseShopsCsv(legacyCsv1);
+    expect(parsedLegacy.headers).toHaveLength(26);
+    expect(serializeShopsCsv(parsedLegacy.shopDrinks, parsedLegacy.headers)).toBe(legacyCsv1);
+
+    // 3. Full BT-089 modifiers survive serializeShopsCsv -> parseShopsCsv 100% losslessly
+    const modDrink = createShopDrinkRecord({
+      id: 'mod-1',
+      date: '2026-12-30',
+      shop: 'Third Wave Bar',
+      drink: 'Cortado',
+      menuName: 'Decaf Oat Cortado',
+      hotOrIced: 'Hot',
+      size: '6 oz',
+      price: 5.5,
+      milk: 'Oat',
+      caffeine: 'Ristretto Pull',
+      iceLevel: 'Light Ice',
+      serveTemp: 'Extra Hot',
+      foam: 'Extra Dry',
+      sugarFree: true,
+      sweetnessLevel: 'Half-Sweet',
+      sweetener: 'Stevia',
+      rating: 4.4, // snaps cleanly to 4.5!
+    });
+    expect(modDrink.amount).toBe('6');
+    expect(modDrink.rawExtra).toEqual({
+      caffeine: 'Ristretto Pull',
+      ice_level: 'Light Ice',
+      serve_temp: 'Extra Hot',
+      foam: 'Extra Dry',
+      sugar_free: 'yes',
+      sweetness_level: 'Half-Sweet',
+      sweetener: 'Stevia',
+      rating: '4.5',
+    });
+
+    // CSV round-trip preserves every modifier key & value
+    const modCsv = serializeShopsCsv([home, modDrink]);
+    const reParsed = parseShopsCsv(modCsv);
+    expect(reParsed.shopDrinks).toHaveLength(2);
+    expect(reParsed.shopDrinks[1]!.rawExtra).toEqual(modDrink.rawExtra);
+
+    // Search haystack matches rawExtra modifiers (caffeine, sugar-free, rating, sweetener)
+    expect(filterShopDrinks(reParsed.shopDrinks, 'ristretto sugar-free stevia', 'drinks')).toHaveLength(1);
+    expect(filterShopDrinks(reParsed.shopDrinks, '4.5', 'drinks')).toHaveLength(1);
+
+    // Updating modifiers preserves unknown custom extra keys and deletes cleared fields cleanly
+    const withCustomExtra: ShopDrinkRecord = {
+      ...reParsed.shopDrinks[1]!,
+      rawExtra: { ...reParsed.shopDrinks[1]!.rawExtra, barista_initials: 'MK' },
+    };
+    const updated = updateShopDrinkModifiers(withCustomExtra, {
+      caffeine: 'Decaf',
+      sugarFree: false,
+      rating: 5,
+    });
+    expect(updated.rawExtra['caffeine']).toBe('Decaf');
+    expect(updated.rawExtra['sugar_free']).toBeUndefined();
+    expect(updated.rawExtra['rating']).toBe('5');
+    expect(updated.rawExtra['barista_initials']).toBe('MK');
+  });
+
+  it('S7-M4: filterShopDrinks folds diacritics and coffee synonyms (Cà Phê / caphe / cafe / sua da, Pour-Over / pourover, Gesha / Geisha, sugarfree, halfcaf)', () => {
+    const home = makeHomeRow('Austin', 'Texas', 'United States');
+    const vnDrink = createShopDrinkRecord({
+      id: 'vn-1',
+      date: '2026-12-29',
+      shop: 'Cà Phê Sài Gòn',
+      drink: 'Cà Phê Sữa Đá',
+      menuName: 'Iced Phin Cà Phê Sữa Đá',
+      hotOrIced: 'Iced',
+      price: 6.0,
+    });
+    const pourOverDrink = createShopDrinkRecord({
+      id: 'po-1',
+      date: '2026-12-30',
+      shop: 'Café Paraíso',
+      drink: 'Pour-Over',
+      menuName: 'Colombia Finca El Paraíso Gesha',
+      hotOrIced: 'Hot',
+      caffeine: 'Half-Caf',
+      sugarFree: true,
+      price: 9.5,
+    });
+
+    const ledger = [home, vnDrink, pourOverDrink];
+
+    expect(filterShopDrinks(ledger, 'ca phe')).toHaveLength(1);
+    expect(filterShopDrinks(ledger, 'caphe')).toHaveLength(1);
+    expect(filterShopDrinks(ledger, 'sua da')).toHaveLength(1);
+    expect(filterShopDrinks(ledger, 'sai gon cafe')).toHaveLength(1);
+
+    expect(filterShopDrinks(ledger, 'pourover')).toHaveLength(1);
+    expect(filterShopDrinks(ledger, 'pour over')).toHaveLength(1);
+    expect(filterShopDrinks(ledger, 'geisha paraiso')).toHaveLength(1);
+    expect(filterShopDrinks(ledger, 'columbia gesha')).toHaveLength(1);
+    expect(filterShopDrinks(ledger, 'halfcaf sugarfree')).toHaveLength(1);
   });
 });
 

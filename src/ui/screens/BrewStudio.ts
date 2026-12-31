@@ -8,9 +8,10 @@
  *  - Expandable `Physics` drawer with crisp 2D SVG SCA Control Chart (`renderScaControlChartSvg`).
  */
 
-import type { SoundMode } from '../../core/contracts.ts';
-import { renderBrewMethodIcon, renderUiIcon } from '../icons/customIcons.ts';
-import type { CameraPreset, ScreenController, UiActions, UiViewModel } from '../types.ts';
+import type { BrewMethodId, BrewRecipe, CoffeeBag, PourStep, SoundMode } from '../../core/contracts.ts';
+import { createCoffeePickerDropdown } from '../components/CoffeePickerDropdown.ts';
+import { renderUiIcon } from '../icons/customIcons.ts';
+import type { CameraPreset, KettleFillInfo, ScreenController, UiActions, UiViewModel } from '../types.ts';
 import {
   escapeHtml,
   evidenceBadgeMeta,
@@ -25,7 +26,272 @@ export interface BrewStudioController extends ScreenController {
   getExtractionChartMount(): HTMLElement;
 }
 
-export function createBrewStudioScreen(actions: UiActions): BrewStudioController {
+const SPIRAL_POUR_METHODS = new Set<BrewMethodId>(['v60', 'chemex', 'switch']);
+const NON_SCALE_METHODS = new Set<BrewMethodId>([
+  'moka',
+  'turkish',
+  'espresso',
+  'cold',
+  'siphon',
+  'drip',
+]);
+
+const COACH_GLYPHS = {
+  spiral:
+    '<svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 10a1.6 1.6 0 1 1 1.6-1.6c0 1.8-1.5 3.1-3.3 3.1-2.5 0-4.3-2-4.3-4.5 0-3.2 2.7-5.5 6-5.5 3.9 0 6.8 3 6.8 6.9 0 2.7-1.4 5.1-3.6 6.4"/><path d="M14.5 16.5l-2-.3.5-2"/></svg>',
+  center:
+    '<svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="10" cy="10" r="7"/><circle cx="10" cy="10" r="3.4"/><circle cx="10" cy="10" r="1.1" fill="currentColor" stroke="none"/></svg>',
+  espresso:
+    '<svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 5h12M6 5v3a4 4 0 0 0 8 0V5"/><path d="M10 12v5M7.5 15.5L10 18l2.5-2.5"/></svg>',
+  swirl:
+    '<svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15.5 7.5A6.5 6.5 0 0 0 4.2 6.8"/><path d="M4.5 3.8v3.2h3.2"/><path d="M4.5 12.5a6.5 6.5 0 0 0 11.3.7"/><path d="M15.5 16.2V13h-3.2"/></svg>',
+  hold:
+    '<svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" aria-hidden="true"><rect x="5" y="4" width="3.5" height="12" rx="1.2" fill="currentColor" stroke="none"/><rect x="11.5" y="4" width="3.5" height="12" rx="1.2" fill="currentColor" stroke="none"/></svg>',
+  ready:
+    '<svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M10 3.2s4.5 4.8 4.5 7.8a4.5 4.5 0 1 1-9 0c0-3 4.5-7.8 4.5-7.8z"/></svg>',
+  done:
+    '<svg viewBox="0 0 20 20" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="10" cy="10" r="7.5"/><path d="M6.8 10.2l2.2 2.2 4.4-4.6"/></svg>',
+} as const;
+
+interface StageCoachSnapshot {
+  readonly tone: 'idle' | 'pour' | 'hold' | 'done';
+  readonly glyph: keyof typeof COACH_GLYPHS;
+  readonly badgeTitle: string;
+  readonly subCue: string;
+  readonly stepTargetG: number;
+  readonly waterLeftG: number;
+  readonly stepRemainingS: number;
+  readonly stepProgressPct: number;
+  readonly showTelemetry: boolean;
+}
+
+function buildStageCoachSnapshot(
+  vm: UiViewModel,
+  methodShort: string,
+  activeStep: PourStep | undefined,
+  isComplete: boolean,
+): StageCoachSnapshot {
+  const recipe = vm.activeRecipe;
+  const totalTargetG = recipe
+    ? recipe.iceG > 0 && (recipe.techniqueId === 'flash' || recipe.techniqueId === 'iceafter')
+      ? recipe.hotWaterG
+      : recipe.waterG
+    : vm.targetWaterG;
+
+  if (isComplete) {
+    return {
+      tone: 'done',
+      glyph: 'done',
+      badgeTitle: 'BREW COMPLETE · SWIRL & SERVE',
+      subCue: 'Tap Cup This Brew below to rate & dial in',
+      stepTargetG: Math.round(totalTargetG),
+      waterLeftG: 0,
+      stepRemainingS: 0,
+      stepProgressPct: 100,
+      showTelemetry: true,
+    };
+  }
+
+  const isIdle = !vm.timer.running && vm.timer.elapsedS === 0;
+  if (isIdle || !activeStep) {
+    const firstTarget = activeStep ? Math.round(activeStep.cumulativeWaterG) : Math.round(totalTargetG);
+    const thirdCam = NON_SCALE_METHODS.has(vm.activeMethodId) ? 'Close-Up' : 'Scale';
+    return {
+      tone: 'idle',
+      glyph: 'ready',
+      badgeTitle: `${methodShort} · Press Start Pour`,
+      subCue: `Drag to orbit · Tap Pour or ${thirdCam}`,
+      stepTargetG: firstTarget,
+      waterLeftG: firstTarget,
+      stepRemainingS: activeStep ? Math.max(0, Math.round(activeStep.endTimeS - activeStep.startTimeS)) : 0,
+      stepProgressPct: 0,
+      showTelemetry: false,
+    };
+  }
+
+  const stepDurationS = Math.max(1, activeStep.endTimeS - activeStep.startTimeS);
+  const stepElapsedS = Math.max(0, vm.timer.elapsedS - activeStep.startTimeS);
+  const stepRemainingS = Math.max(0, Math.ceil(activeStep.endTimeS - vm.timer.elapsedS));
+  const stepProgressPct = Math.max(0, Math.min(100, Math.round((stepElapsedS / stepDurationS) * 100)));
+  const stepTargetG = Math.round(activeStep.cumulativeWaterG);
+  const waterLeftG = Math.max(0, Math.round(activeStep.cumulativeWaterG - vm.timer.targetWaterNowG));
+  const rawFlow =
+    typeof activeStep.flowRateGps === 'number' && activeStep.flowRateGps > 0
+      ? activeStep.flowRateGps
+      : activeStep.pourWaterG > 0
+        ? Math.min(10, Math.max(2, activeStep.pourWaterG / Math.min(stepDurationS, Math.max(8, activeStep.pourWaterG / 6))))
+        : 0;
+  const flowStr = rawFlow > 0 ? ` · ~${rawFlow.toFixed(1)} g/s` : '';
+  const hasSwirlCue = /swirl|stir|spin|agitat|crust|excavat/i.test(
+    `${activeStep.agitationCue ?? ''} ${activeStep.label}`,
+  );
+  const isActivelyPouring =
+    activeStep.pourWaterG > 0 &&
+    vm.timer.targetWaterNowG < activeStep.cumulativeWaterG - 0.8 &&
+    activeStep.kind !== 'drawdown' &&
+    activeStep.kind !== 'steep' &&
+    activeStep.kind !== 'press' &&
+    activeStep.kind !== 'agitate' &&
+    activeStep.kind !== 'finish';
+
+  if (vm.activeMethodId === 'espresso') {
+    if (!isActivelyPouring && activeStep.pourWaterG === 0) {
+      return {
+        tone: 'hold',
+        glyph: 'espresso',
+        badgeTitle: 'PREP & TAMP PUCK',
+        subCue: activeStep.agitationCue || 'Distribute evenly, tamp level, lock portafilter',
+        stepTargetG,
+        waterLeftG: 0,
+        stepRemainingS,
+        stepProgressPct,
+        showTelemetry: false,
+      };
+    }
+    if (isActivelyPouring || activeStep.kind === 'pour' || activeStep.kind === 'press') {
+      return {
+        tone: 'pour',
+        glyph: 'espresso',
+        badgeTitle: `9-BAR PULL${flowStr}`,
+        subCue: activeStep.agitationCue || 'Watch steady honey-thick stream',
+        stepTargetG,
+        waterLeftG,
+        stepRemainingS,
+        stepProgressPct,
+        showTelemetry: true,
+      };
+    }
+  }
+
+  if (
+    vm.activeMethodId === 'moka' ||
+    vm.activeMethodId === 'turkish' ||
+    vm.activeMethodId === 'siphon' ||
+    vm.activeMethodId === 'drip' ||
+    vm.activeMethodId === 'cold'
+  ) {
+    const nonKettleSpec: Record<
+      'moka' | 'turkish' | 'siphon' | 'drip' | 'cold',
+      { tone: 'pour' | 'hold'; glyph: keyof typeof COACH_GLYPHS; title: string; fallbackCue: string }
+    > = {
+      moka: {
+        tone: 'pour',
+        glyph: 'espresso',
+        title: 'STOVETOP BREW',
+        fallbackCue: 'Low steady heat until gentle honey flow begins',
+      },
+      turkish: {
+        tone: 'pour',
+        glyph: 'swirl',
+        title: 'CEZVE FOAM RISE',
+        fallbackCue: 'Pull off heat the moment foam crests the rim',
+      },
+      siphon: {
+        tone: 'pour',
+        glyph: 'ready',
+        title: 'VACUUM BREW',
+        fallbackCue: 'Hold gentle heat, stir cleanly, then remove burner to draw down',
+      },
+      drip: {
+        tone: 'pour',
+        glyph: 'center',
+        title: 'BATCH SHOWERHEAD',
+        fallbackCue: 'Let the showerhead saturate the bed evenly',
+      },
+      cold: {
+        tone: 'hold',
+        glyph: 'hold',
+        title: 'COLD STEEP',
+        fallbackCue: 'Cover and steep undisturbed until ready to filter',
+      },
+    };
+    const spec = nonKettleSpec[vm.activeMethodId];
+    return {
+      tone: spec.tone,
+      glyph: spec.glyph,
+      badgeTitle: spec.title,
+      subCue: activeStep.agitationCue || spec.fallbackCue,
+      stepTargetG,
+      waterLeftG,
+      stepRemainingS,
+      stepProgressPct,
+      showTelemetry: true,
+    };
+  }
+
+  if (isActivelyPouring) {
+    const isSpiral = SPIRAL_POUR_METHODS.has(vm.activeMethodId);
+    return {
+      tone: 'pour',
+      glyph: isSpiral ? 'spiral' : 'center',
+      badgeTitle: `${isSpiral ? 'SPIRAL POUR' : 'CENTER POUR'}${flowStr}`,
+      subCue:
+        activeStep.agitationCue ||
+        (isSpiral ? 'Center to outward, stay off ribs' : 'Steady concentric pour over coffee bed'),
+      stepTargetG,
+      waterLeftG,
+      stepRemainingS,
+      stepProgressPct,
+      showTelemetry: true,
+    };
+  }
+
+  if (activeStep.kind === 'press') {
+    return {
+      tone: 'pour',
+      glyph: 'center',
+      badgeTitle: 'STEADY PLUNGE · PRESS',
+      subCue: activeStep.agitationCue || 'Gentle even downward pressure',
+      stepTargetG,
+      waterLeftG,
+      stepRemainingS,
+      stepProgressPct,
+      showTelemetry: true,
+    };
+  }
+
+  if (activeStep.kind === 'agitate' || (hasSwirlCue && stepRemainingS <= 12)) {
+    return {
+      tone: 'hold',
+      glyph: 'swirl',
+      badgeTitle: 'GENTLE SWIRL · 2s',
+      subCue: activeStep.agitationCue || 'Settle grounds cleanly off filter walls',
+      stepTargetG,
+      waterLeftG,
+      stepRemainingS,
+      stepProgressPct,
+      showTelemetry: true,
+    };
+  }
+
+  const holdTitle =
+    activeStep.kind === 'bloom'
+      ? 'HANDS OFF · LET DEGAS'
+      : activeStep.kind === 'steep'
+        ? 'HANDS OFF · STEEP'
+        : 'HANDS OFF · LET DRAIN';
+  const holdSub =
+    activeStep.valveState === 'closed'
+      ? 'Valve closed · let extraction build'
+      : activeStep.agitationCue || 'Let water draw down evenly';
+
+  return {
+    tone: 'hold',
+    glyph: 'hold',
+    badgeTitle: holdTitle,
+    subCue: holdSub,
+    stepTargetG,
+    waterLeftG,
+    stepRemainingS,
+    stepProgressPct,
+    showTelemetry: true,
+  };
+}
+
+export function createBrewStudioScreen(
+  actions: UiActions,
+  onEditCoffee?: (bag: CoffeeBag) => void,
+): BrewStudioController {
   const root = document.createElement('section');
   root.className = 'bt-studio-layout';
   root.dataset.screen = 'brew';
@@ -36,7 +302,7 @@ export function createBrewStudioScreen(actions: UiActions): BrewStudioController
   let physicsOpen = false;
   let lastStepsKey = '';
   let lastReasonsKey = '';
-  let lastHudMethodKey = '';
+  let lastCoachGlyph = '';
   let lastChartKey = '';
   let latestVm: UiViewModel | null = null;
 
@@ -56,16 +322,23 @@ export function createBrewStudioScreen(actions: UiActions): BrewStudioController
   stageHud.className = 'bt-stage-hud';
   stageHud.innerHTML = `
     <div class="bt-stage-hud__top">
-      <div style="display:flex;flex-direction:column;align-items:flex-start;gap:3px;min-width:0;">
-        <div class="bt-hud-tag" data-hud-phase-tag="1">
-          <span data-hud-method-icon="1"></span>
-          <span data-hud-phase-text="1">Ready</span>
+      <div class="bt-stage-coach-wrap" data-stage-coach-wrap="1">
+        <div class="bt-coach-pill" data-coach-pill="1" data-coach-tone="idle">
+          <span class="bt-coach-pill__left">
+            <span class="bt-coach-pill__icon" data-coach-icon="1">${COACH_GLYPHS.ready}</span>
+            <span class="bt-coach-pill__title" data-coach-title="1">Ready &middot; Press Start Pour</span>
+          </span>
+          <span class="bt-coach-pill__pace kp-hidden bt-tnum" data-stage-pace-pill="1">
+            <svg class="bt-coach-pill__arc" viewBox="0 0 38 38" width="28" height="28" aria-hidden="true">
+              <circle cx="19" cy="19" r="15.5" fill="none" stroke="rgba(255,255,255,0.22)" stroke-width="3.5"/>
+              <circle cx="19" cy="19" r="15.5" fill="none" stroke="#f5be4f" stroke-width="3.5" stroke-linecap="round" stroke-dasharray="97.4" stroke-dashoffset="97.4" transform="rotate(-90 19 19)" data-pace-arc="1"/>
+              <text x="19" y="22.5" text-anchor="middle" fill="#ffffff" font-size="9.5" font-weight="700" data-pace-sec="1">0s</text>
+            </svg>
+            <span data-pace-weights="1">To 60 g</span>
+          </span>
         </div>
-        <span class="bt-stage-hint" style="padding-left:2px;font-size:0.75rem;" data-stage-orbit-hint="1">Drag to orbit 3D brewer</span>
+        <span class="bt-coach-sub" data-coach-sub="1">Drag to orbit &middot; Tap Pour or Scale</span>
       </div>
-      <button type="button" class="bt-icon-action bt-hud-interactive bt-hud-btn" data-hud-sound="1" aria-label="Toggle audio output mode (voice, chime, silent)" title="Toggle audio output">
-        <span data-hud-sound-icon="1">${renderUiIcon('soundOn', { size: 18 })}</span>
-      </button>
     </div>
   `;
 
@@ -91,14 +364,42 @@ export function createBrewStudioScreen(actions: UiActions): BrewStudioController
   const workbench = document.createElement('div');
   workbench.className = 'bt-stage-workbench';
 
+  const coffeePicker = createCoffeePickerDropdown({
+    label: 'Switch coffee',
+    compact: true,
+    onSelectCoffee: (coffeeId) => actions.onSelectCoffee(coffeeId, 'brew'),
+    onAddNewCoffee: () => actions.onNavigate('entry'),
+    onEditCoffee,
+    onToggleBagFinished: actions.onToggleBagFinished
+      ? (coffeeId) => actions.onToggleBagFinished?.(coffeeId)
+      : undefined,
+    onDeleteCoffee: actions.onDeleteCoffee
+      ? (coffeeId) => actions.onDeleteCoffee?.(coffeeId)
+      : undefined,
+  });
+
+  const pickerHost = document.createElement('div');
+  pickerHost.className = 'bt-studio-picker-host';
+  pickerHost.appendChild(coffeePicker.element);
+
   const studioHead = document.createElement('div');
   studioHead.className = 'bt-row bt-row--between bt-studio-head';
   studioHead.innerHTML = `
-    <div style="min-width:0;flex:1;">
-      <h1 style="font-size:1.1875rem;line-height:1.2;" data-studio-coffee-name="1">Brew Studio</h1>
-      <p class="kp-hint" style="font-size:0.8125rem;" data-studio-sub="1">Ready to brew</p>
+    <h1 class="bt-studio-heading">
+      <button type="button" class="bt-studio-coffee-btn" data-studio-switch-coffee="1" aria-label="Brew Studio: switch active coffee">
+        <span class="bt-studio-coffee-btn__title-row">
+          <span class="bt-studio-coffee-btn__name" data-studio-coffee-name="1">Brew Studio</span>
+          <span class="bt-studio-coffee-btn__chevron" aria-hidden="true">${renderUiIcon('chevronDown', { size: 17 })}</span>
+        </span>
+        <span class="bt-studio-coffee-btn__sub" data-studio-sub="1">Ready to brew</span>
+      </button>
+    </h1>
+    <div class="bt-studio-head__actions">
+      <button type="button" class="bt-icon-action kp-hidden" data-studio-edit-coffee="1" aria-label="Edit active coffee" title="Edit active coffee">
+        ${renderUiIcon('edit', { size: 18 })}
+      </button>
+      <button type="button" class="bt-btn bt-btn--compact bt-btn--mist" data-studio-gear="1">Setup</button>
     </div>
-    <button type="button" class="bt-btn bt-btn--compact bt-btn--mist" data-studio-gear="1">Setup</button>
   `;
 
   // Heroic Compact Timer Panel (Fits 100% Above Fold on 390x844 at scrollY=0!)
@@ -119,6 +420,8 @@ export function createBrewStudioScreen(actions: UiActions): BrewStudioController
     <div class="kp-meter" role="progressbar" aria-label="Brew progress" aria-valuemin="0" aria-valuemax="100" aria-valuenow="0" data-timer-bar-wrap="1">
       <div class="kp-meter__fill kp-meter__fill--cherry" style="width:0%;" data-timer-bar="1"></div>
     </div>
+
+    <div class="bt-cockpit-kettle-prep bt-tnum kp-hidden" data-cockpit-kettle-prep="1"></div>
 
     <div class="bt-timer-cue">
       <img src="./art/beanjamin/wave.png" class="bt-cue-bean" data-cue-beanjamin="1" alt="Beanjamin" width="38" height="38" decoding="async" />
@@ -153,35 +456,38 @@ export function createBrewStudioScreen(actions: UiActions): BrewStudioController
     </div>
   `;
 
-  // Tailored Recipe Strip + Step Schedule
+  // Tailored Recipe Strip + Step Schedule (Editorial Botanical Forest Header Band)
   const recipePanel = document.createElement('div');
   recipePanel.className = 'bt-recipe-card';
   recipePanel.innerHTML = `
-    <div class="bt-row bt-row--between">
+    <div class="bt-recipe-card__band">
       <h2>Recipe &amp; Pour Schedule</h2>
       <span class="kp-ticket kp-tnum" data-recipe-ratio="1">1:16</span>
     </div>
-    <div class="bt-stat-strip">
-      <div class="bt-metric-cell">
-        <span class="bt-metric-cell__label">Dose</span>
-        <span class="bt-metric-cell__value" data-rec-dose="1">15.0 g</span>
+    <div class="bt-recipe-card__body">
+      <div class="bt-stat-strip">
+        <div class="bt-metric-cell">
+          <span class="bt-metric-cell__label">Dose</span>
+          <span class="bt-metric-cell__value" data-rec-dose="1">15.0 g</span>
+        </div>
+        <div class="bt-metric-cell">
+          <span class="bt-metric-cell__label">Water</span>
+          <span class="bt-metric-cell__value" data-rec-water="1">250 g</span>
+        </div>
+        <div class="bt-metric-cell">
+          <span class="bt-metric-cell__label">Temp</span>
+          <span class="bt-metric-cell__value" data-rec-temp="1">200&deg;F</span>
+        </div>
+        <div class="bt-metric-cell">
+          <span class="bt-metric-cell__label">Grind</span>
+          <span class="bt-metric-cell__value" data-rec-grind="1">Medium</span>
+        </div>
       </div>
-      <div class="bt-metric-cell">
-        <span class="bt-metric-cell__label">Water</span>
-        <span class="bt-metric-cell__value" data-rec-water="1">250 g</span>
-      </div>
-      <div class="bt-metric-cell">
-        <span class="bt-metric-cell__label">Temp</span>
-        <span class="bt-metric-cell__value" data-rec-temp="1">200&deg;F</span>
-      </div>
-      <div class="bt-metric-cell">
-        <span class="bt-metric-cell__label">Grind</span>
-        <span class="bt-metric-cell__value" data-rec-grind="1">Medium</span>
-      </div>
+      <div class="bt-kettle-fill-strip kp-hidden" data-rec-kettle-fill="1"></div>
+      <div class="bt-warning-list kp-hidden" role="note" aria-label="Recipe advisory warnings" data-rec-warnings="1"></div>
+      <div class="bt-row kp-hidden" data-rec-lab-row="1"></div>
+      <div class="bt-step-list" data-rec-steps="1"></div>
     </div>
-    <div class="bt-warning-list kp-hidden" role="note" aria-label="Recipe advisory warnings" data-rec-warnings="1"></div>
-    <div class="bt-row kp-hidden" data-rec-lab-row="1"></div>
-    <div class="bt-step-list" data-rec-steps="1"></div>
   `;
 
   // Expandable "Why these numbers?" drawer
@@ -225,17 +531,25 @@ export function createBrewStudioScreen(actions: UiActions): BrewStudioController
   physicsBody.append(scaChartHost, chartCaption, legacyChartMount);
   physicsWrap.append(physicsBtn, physicsBody);
 
-  workbench.append(studioHead, timerPanel, recipePanel, whyWrap, physicsWrap);
+  workbench.append(studioHead, pickerHost, timerPanel, recipePanel, whyWrap, physicsWrap);
   root.append(stageCol, workbench);
 
   // Cached element handles for zero-jank in-place patching
-  const hudMethodIconEl = stageHud.querySelector('[data-hud-method-icon]') as HTMLElement;
-  const hudPhaseTextEl = stageHud.querySelector('[data-hud-phase-text]') as HTMLElement;
-  const hudSoundIconEl = stageHud.querySelector('[data-hud-sound-icon]') as HTMLElement;
-  const orbitHintEl = stageHud.querySelector('[data-stage-orbit-hint]') as HTMLElement;
+  const coachPillEl = stageHud.querySelector('[data-coach-pill]') as HTMLElement;
+  const coachIconEl = stageHud.querySelector('[data-coach-icon]') as HTMLElement;
+  const coachTitleEl = stageHud.querySelector('[data-coach-title]') as HTMLElement;
+  const coachSubEl = stageHud.querySelector('[data-coach-sub]') as HTMLElement;
+  const pacePillEl = stageHud.querySelector('[data-stage-pace-pill]') as HTMLElement;
+  const paceArcEl = stageHud.querySelector('[data-pace-arc]') as SVGCircleElement;
+  const paceSecEl = stageHud.querySelector('[data-pace-sec]') as SVGTextElement;
+  const paceWeightsEl = stageHud.querySelector('[data-pace-weights]') as HTMLElement;
+  const scaleCamBtn = camDock.querySelector('[data-cam-preset="scale"]') as HTMLButtonElement;
+  const cockpitKettlePrepEl = timerPanel.querySelector('[data-cockpit-kettle-prep]') as HTMLElement;
 
+  const studioSwitchBtn = studioHead.querySelector('[data-studio-switch-coffee]') as HTMLButtonElement;
   const coffeeNameEl = studioHead.querySelector('[data-studio-coffee-name]') as HTMLElement;
   const studioSubEl = studioHead.querySelector('[data-studio-sub]') as HTMLElement;
+  const studioEditBtn = studioHead.querySelector('[data-studio-edit-coffee]') as HTMLButtonElement;
 
   const timerStepLabelEl = timerPanel.querySelector('[data-timer-step-label]') as HTMLElement;
   const timerClockEl = timerPanel.querySelector('[data-timer-clock]') as HTMLElement;
@@ -259,6 +573,7 @@ export function createBrewStudioScreen(actions: UiActions): BrewStudioController
   const recWaterEl = recipePanel.querySelector('[data-rec-water]') as HTMLElement;
   const recTempEl = recipePanel.querySelector('[data-rec-temp]') as HTMLElement;
   const recGrindEl = recipePanel.querySelector('[data-rec-grind]') as HTMLElement;
+  const recKettleFillEl = recipePanel.querySelector('[data-rec-kettle-fill]') as HTMLElement;
   const recWarningsEl = recipePanel.querySelector('[data-rec-warnings]') as HTMLElement;
   const recLabRowEl = recipePanel.querySelector('[data-rec-lab-row]') as HTMLElement;
   const recStepsEl = recipePanel.querySelector('[data-rec-steps]') as HTMLElement;
@@ -271,7 +586,54 @@ export function createBrewStudioScreen(actions: UiActions): BrewStudioController
   let lastSoundState: SoundMode | null = null;
 
   const onCanvasInteract = (): void => {
-    orbitHintEl.classList.add('is-dismissed');
+    if (latestVm && !latestVm.timer.running && latestVm.timer.elapsedS === 0) {
+      coachSubEl.classList.add('is-dismissed');
+    }
+  };
+
+  const syncStageCoachHud = (vm: UiViewModel, methodShort: string, activeStep: PourStep | undefined, isComplete: boolean): void => {
+    const coach = buildStageCoachSnapshot(vm, methodShort, activeStep, isComplete);
+
+    if (lastCoachGlyph !== coach.glyph) {
+      lastCoachGlyph = coach.glyph;
+      coachIconEl.innerHTML = COACH_GLYPHS[coach.glyph];
+    }
+    coachPillEl.dataset.coachTone = coach.tone;
+    if (coachTitleEl.textContent !== coach.badgeTitle) {
+      coachTitleEl.textContent = coach.badgeTitle;
+    }
+    if (coachSubEl.textContent !== coach.subCue) {
+      coachSubEl.textContent = coach.subCue;
+    }
+    if (coach.tone !== 'idle') {
+      coachSubEl.classList.remove('is-dismissed');
+    }
+
+    const pouredRound = Math.round(vm.timer.targetWaterNowG);
+    const isNonScaleBatch =
+      NON_SCALE_METHODS.has(vm.activeMethodId) && vm.activeMethodId !== 'espresso';
+    pacePillEl.classList.toggle('kp-hidden', !coach.showTelemetry);
+    paceWeightsEl.textContent = isNonScaleBatch
+      ? coach.tone === 'done'
+        ? 'Ready'
+        : coach.stepTargetG > 0
+          ? `${coach.stepTargetG} g batch`
+          : vm.activeMethodId === 'cold'
+            ? 'Steeping'
+            : vm.activeMethodId === 'drip'
+              ? 'Brewing'
+              : 'On heat'
+      : coach.tone === 'done'
+        ? `${pouredRound} g`
+        : coach.waterLeftG > 0
+          ? `To ${coach.stepTargetG} g (+${coach.waterLeftG}g)`
+          : `At ${coach.stepTargetG} g`;
+    const arcCircumference = 97.4;
+    paceArcEl.setAttribute(
+      'stroke-dashoffset',
+      (arcCircumference * (1 - coach.stepProgressPct / 100)).toFixed(1),
+    );
+    paceSecEl.textContent = coach.tone === 'done' ? 'OK' : `${coach.stepRemainingS}s`;
   };
 
   const update = (vm: UiViewModel): void => {
@@ -280,36 +642,26 @@ export function createBrewStudioScreen(actions: UiActions): BrewStudioController
     const method = vm.brewMethods.find((m) => m.id === vm.activeMethodId);
     const recipe = vm.activeRecipe;
 
-    if (lastHudMethodKey !== vm.activeMethodId) {
-      lastHudMethodKey = vm.activeMethodId;
-      hudMethodIconEl.innerHTML = renderBrewMethodIcon(vm.activeMethodId, { size: 20 });
-    }
-    const rawPhase = vm.scene3d.phase;
-    const displayPhase =
-      vm.activeMethodId === 'espresso' && (rawPhase === 'steep' || rawPhase === 'pour')
-        ? 'pull'
-        : rawPhase;
-    const phaseLabel = `${method?.shortName ?? vm.activeMethodId} · ${displayPhase}`;
-    if (hudPhaseTextEl.textContent !== phaseLabel) {
-      hudPhaseTextEl.textContent = phaseLabel;
+    const thirdCamLabel = NON_SCALE_METHODS.has(vm.activeMethodId) ? 'Close-Up' : 'Scale';
+    if (scaleCamBtn.textContent !== thirdCamLabel) {
+      scaleCamBtn.textContent = thirdCamLabel;
     }
 
     if (lastSoundState !== vm.soundMode) {
       lastSoundState = vm.soundMode;
-      // BT-037: Always use unmistakable Speaker icon for audio output (never a recording Microphone!)
-      hudSoundIconEl.innerHTML = renderUiIcon(
-        vm.soundMode === 'off' ? 'soundOff' : 'soundOn',
-        { size: 17 },
-      );
       timerPanel.querySelectorAll<HTMLElement>('[data-sound-mode]').forEach((b) => {
         b.setAttribute('aria-pressed', b.dataset.soundMode === vm.soundMode ? 'true' : 'false');
       });
     }
 
-    coffeeNameEl.textContent = coffee ? coffee.name : 'Brew Studio';
+    const activeTitle = coffee ? coffee.name : 'Brew Studio';
+    coffeeNameEl.textContent = activeTitle;
+    studioSwitchBtn.setAttribute('aria-label', `${activeTitle}: switch active coffee`);
     studioSubEl.textContent = coffee
       ? `${coffee.roaster ? `${coffee.roaster} · ` : ''}${method?.shortName ?? vm.activeMethodId}`
       : `${method?.name ?? vm.activeMethodId}`;
+    studioEditBtn.classList.toggle('kp-hidden', !coffee || !onEditCoffee);
+    coffeePicker.update(vm.coffees, vm.tastings, vm.activeCoffeeId);
 
     const totalTimeS = recipe?.totalTimeS ?? 180;
     const totalWaterG = recipe?.waterG ?? vm.targetWaterG;
@@ -339,6 +691,7 @@ export function createBrewStudioScreen(actions: UiActions): BrewStudioController
     const steps = recipe?.steps ?? [];
     const activeStep = steps[vm.timer.currentStepIndex] ?? steps[0];
     const isComplete = vm.timer.completed || vm.scene3d.phase === 'complete';
+    syncStageCoachHud(vm, method?.shortName ?? vm.activeMethodId, activeStep, isComplete);
     if (isComplete) {
       timerStepLabelEl.textContent = 'Brew complete · Ready to taste';
       timerInstructionEl.textContent = 'Swirl gently, let it cool a moment, and tap Cup This Brew to dial in.';
@@ -399,10 +752,44 @@ export function createBrewStudioScreen(actions: UiActions): BrewStudioController
           ? `${Math.round(recipe.hotWaterG)}g + ${Math.round(recipe.iceG)}g ice`
           : `${Math.round(recipe.waterG)} g`;
       recTempEl.textContent = `${formatTemp(recipe.tempF, recipe.tempC, vm.tempUnit)}${recipe.wasBoilCapped ? ' (Alt)' : ''}`;
+      const hasUmInLabel = /µm|um\b/i.test(recipe.grinderSettingLabel);
+      const effectiveUm = Math.round(
+        typeof recipe.predictedOpticalD50Um === 'number' &&
+          Number.isFinite(recipe.predictedOpticalD50Um)
+          ? recipe.predictedOpticalD50Um
+          : recipe.grindUm,
+      );
+      const umUnit =
+        typeof recipe.predictedOpticalD50Um === 'number' &&
+        Number.isFinite(recipe.predictedOpticalD50Um)
+          ? 'µm D50'
+          : 'µm';
       recGrindEl.textContent =
-        vm.experienceLevel === 'expert'
-          ? `${recipe.grinderSettingLabel} (${Math.round(recipe.grindUm)} µm)`
+        vm.experienceLevel === 'expert' && !hasUmInLabel
+          ? `${recipe.grinderSettingLabel} · ${effectiveUm} ${umUnit}`
           : recipe.grinderSettingLabel;
+
+      const kf = (recipe as BrewRecipe & { kettleFill?: KettleFillInfo | null }).kettleFill;
+      const showPrepKettle = Boolean(kf && kf.applicable && !vm.timer.running && vm.timer.elapsedS === 0);
+      if (showPrepKettle && kf) {
+        cockpitKettlePrepEl.classList.remove('kp-hidden');
+        cockpitKettlePrepEl.innerHTML = `<span>Fill Kettle: ${Math.round(kf.recommendedFillG)} g</span><span class="bt-cockpit-kettle-prep__sub">incl. ~${Math.round(kf.evapLossG)}g evap + ${Math.round(kf.pourBufferG)}g buffer</span>`;
+      } else {
+        cockpitKettlePrepEl.classList.add('kp-hidden');
+      }
+      if (kf && kf.applicable) {
+        recKettleFillEl.classList.remove('kp-hidden');
+        recKettleFillEl.innerHTML = `
+          <span class="bt-kettle-fill-strip__icon">${renderUiIcon('brewer', { size: 20 })}</span>
+          <div class="bt-kettle-fill-strip__body">
+            <span class="bt-kettle-fill-strip__title bt-tnum">Fill Kettle: ${Math.round(kf.recommendedFillG)} g</span>
+            <span class="bt-kettle-fill-strip__detail bt-tnum">Includes ~${Math.round(kf.evapLossG)}g boil-off + ${Math.round(kf.pourBufferG)}g pour buffer${kf.filterRinseG > 0 ? ` · ${Math.round(kf.withRinseFillG)}g w/ rinse` : ''}</span>
+          </div>
+        `;
+      } else {
+        recKettleFillEl.classList.add('kp-hidden');
+        recKettleFillEl.innerHTML = '';
+      }
 
       if (vm.experienceLevel === 'expert' || recipe.adaptedFromHistory.applied) {
         const eyBasisText =
@@ -412,12 +799,14 @@ export function createBrewStudioScreen(actions: UiActions): BrewStudioController
           ${
             vm.experienceLevel === 'expert'
               ? `<span class="kp-ticket kp-tnum">EY ${recipe.predictedEyPct.toFixed(1)}% (${escapeHtml(eyBasisText)})</span>
+                 <span class="kp-hint" aria-hidden="true">&middot;</span>
                  <span class="kp-ticket kp-tnum">TDS ${recipe.predictedTdsPct.toFixed(2)}%</span>
+                 <span class="kp-hint" aria-hidden="true">&middot;</span>
                  <span class="kp-ticket kp-tnum">Yield ~${Math.round(recipe.expectedYieldG)} g</span>
                  ${
                    typeof recipe.predictedSlurryTempF === 'number' &&
                    typeof recipe.predictedSlurryTempC === 'number'
-                     ? `<span class="kp-ticket kp-tnum">Slurry ~${formatTemp(recipe.predictedSlurryTempF, recipe.predictedSlurryTempC, vm.tempUnit)}</span>`
+                     ? `<span class="kp-hint" aria-hidden="true">&middot;</span><span class="kp-ticket kp-tnum">Slurry ~${formatTemp(recipe.predictedSlurryTempF, recipe.predictedSlurryTempC, vm.tempUnit)}</span>`
                      : ''
                  }`
               : ''
@@ -532,6 +921,18 @@ export function createBrewStudioScreen(actions: UiActions): BrewStudioController
     const target = ev.target as HTMLElement | null;
     if (!target) return;
 
+    if (target.closest('[data-studio-switch-coffee]')) {
+      ev.stopPropagation();
+      coffeePicker.open();
+      return;
+    }
+
+    if (target.closest('[data-studio-edit-coffee]') && latestVm && onEditCoffee) {
+      const coffee = latestVm.coffees.find((c) => c.id === latestVm?.activeCoffeeId);
+      if (coffee) onEditCoffee(coffee);
+      return;
+    }
+
     if (target.closest('[data-studio-gear]')) {
       actions.onNavigate('gear');
       return;
@@ -549,6 +950,12 @@ export function createBrewStudioScreen(actions: UiActions): BrewStudioController
         b.setAttribute('aria-pressed', b.dataset.camPreset === activeCam ? 'true' : 'false');
       });
       actions.onSetCameraPreset?.(activeCam);
+      if (latestVm) {
+        const m = latestVm.brewMethods.find((item) => item.id === latestVm?.activeMethodId);
+        const s = latestVm.activeRecipe?.steps[latestVm.timer.currentStepIndex] ?? latestVm.activeRecipe?.steps[0];
+        const done = latestVm.timer.completed || latestVm.scene3d.phase === 'complete';
+        syncStageCoachHud(latestVm, m?.shortName ?? latestVm.activeMethodId, s, done);
+      }
       return;
     }
 
@@ -558,14 +965,12 @@ export function createBrewStudioScreen(actions: UiActions): BrewStudioController
         b.setAttribute('aria-pressed', b.dataset.camPreset === 'bar' ? 'true' : 'false');
       });
       actions.onResetCamera?.();
-      return;
-    }
-
-    if (target.closest('[data-hud-sound]')) {
-      const order: SoundMode[] = ['voice', 'chime', 'off'];
-      const cur = latestVm?.soundMode ?? 'chime';
-      const next = order[(order.indexOf(cur) + 1) % order.length];
-      actions.onSetSoundMode(next);
+      if (latestVm) {
+        const m = latestVm.brewMethods.find((item) => item.id === latestVm?.activeMethodId);
+        const s = latestVm.activeRecipe?.steps[latestVm.timer.currentStepIndex] ?? latestVm.activeRecipe?.steps[0];
+        const done = latestVm.timer.completed || latestVm.scene3d.phase === 'complete';
+        syncStageCoachHud(latestVm, m?.shortName ?? latestVm.activeMethodId, s, done);
+      }
       return;
     }
 
@@ -617,6 +1022,7 @@ export function createBrewStudioScreen(actions: UiActions): BrewStudioController
     getBrewStageMount: () => stageCanvasHost,
     getExtractionChartMount: () => legacyChartMount,
     dispose(): void {
+      coffeePicker.dispose();
       stageCanvasHost.removeEventListener('pointerdown', onCanvasInteract);
       root.removeEventListener('click', onClick);
     },

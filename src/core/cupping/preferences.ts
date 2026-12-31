@@ -338,7 +338,7 @@ export function learnPreferences(
   const summary =
     summaryParts.length > 0
       ? `Learned from ${history.length} brews: ${summaryParts.join('; ')}.`
-      : `Analyzed ${history.length} brews — staying close to balanced science baselines.`;
+      : `Analyzed ${history.length} brews; staying close to balanced science baselines.`;
 
   return {
     sampleCount: history.length,

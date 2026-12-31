@@ -1,5 +1,13 @@
 import { describe, expect, it } from 'vitest';
 import {
+  BREW_METHOD_LIST,
+  BREW_TECHNIQUE_LIST,
+  GRINDER_PROFILES,
+  learnPreferences,
+  summarizeQuickTaste,
+  type TastingRecord,
+} from '../../src/core';
+import {
   generateUniversalCoffeePrompt,
   parseBagWeightGrams,
   parseCoffeeAiResponse,
@@ -35,9 +43,73 @@ describe('Universal Web-Searching AI Coffee Prompt Generator', () => {
   it('tailors instructions for bag_photo and name_lookup modes', () => {
     const photoPrompt = generateUniversalCoffeePrompt({ mode: 'bag_photo' });
     expect(photoPrompt).toContain('attached coffee bag photo');
+    expect(
+      generateUniversalCoffeePrompt({ mode: 'photo' as unknown as 'bag_photo' }),
+    ).toContain('attached coffee bag photo');
 
     const namePrompt = generateUniversalCoffeePrompt({ mode: 'name_lookup' });
     expect(namePrompt).toContain('TYPE ROASTER + COFFEE NAME');
+  });
+
+  it('S7-M4: emits zero em-dashes across prompts, parser warnings, methods, techniques, grinders, quick summary, and preference summary', () => {
+    for (const mode of ['either', 'bag_photo', 'name_lookup'] as const) {
+      expect(generateUniversalCoffeePrompt({ mode })).not.toContain('—');
+    }
+    const partial = parseCoffeeAiResponse('Roaster: Test\nCoffee Name: Lot 1');
+    for (const w of partial.warnings) {
+      expect(w).not.toContain('—');
+    }
+    for (const m of BREW_METHOD_LIST) {
+      expect(m.description).not.toContain('—');
+      expect(m.scienceNote).not.toContain('—');
+      expect(m.character).not.toContain('—');
+    }
+    for (const t of BREW_TECHNIQUE_LIST) {
+      expect(t.description).not.toContain('—');
+    }
+    for (const g of GRINDER_PROFILES) {
+      expect(g.notes ?? '').not.toContain('—');
+    }
+    expect(
+      summarizeQuickTaste({
+        ratingStars: 3.5,
+        flavorsLiked: [],
+        flavorsNotLiked: [],
+      }).headline,
+    ).not.toContain('—');
+    expect(learnPreferences([]).summary).not.toContain('—');
+    const neutralTasting: TastingRecord = {
+      id: 't-1',
+      coffeeId: 'c-1',
+      schemaVersion: '6.0',
+      savedAt: '2026-12-30T10:00:00Z',
+      cuppingDate: '2026-12-30',
+      mode: 'quick',
+      scoreKind: 'quick',
+      coffee: {
+        roaster: 'Roaster',
+        coffeeName: 'Lot',
+        origin: '',
+        process: 'unknown',
+        processRaw: '',
+        roastLevel: 'unknown',
+        roastLevelRaw: '',
+        elevationClass: 'unknown',
+        elevationClassRaw: '',
+        decaf: false,
+      },
+      brew: { methodId: 'v60', methodRaw: 'V60', techniqueId: 'standard', attempt: 1 },
+      quick: { ratingStars: 3.0, flavorsLiked: [], flavorsNotLiked: [] },
+      cva: {
+        flavorWords: { fragranceAroma: [], flavor: [], aftertaste: [], acidity: [], body: [] },
+        sectionNotes: {},
+        aromaVials: [],
+        aromaKit: [],
+      },
+      dialIn: { locked: false },
+      rawExtra: {},
+    };
+    expect(learnPreferences([neutralTasting]).summary).not.toContain('—');
   });
 });
 

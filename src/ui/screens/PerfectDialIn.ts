@@ -6,7 +6,8 @@
  *  - Unique chronological `Try #N` Dial-In Trail with full written tasting notes (BT-045)
  */
 
-import type { DialInSymptomId } from '../../core/contracts.ts';
+import type { CoffeeBag, DialInSymptomId } from '../../core/contracts.ts';
+import { createCoffeePickerDropdown } from '../components/CoffeePickerDropdown.ts';
 import { renderUiIcon } from '../icons/customIcons.ts';
 import type { ScreenController, UiActions, UiViewModel } from '../types.ts';
 import {
@@ -31,7 +32,7 @@ const SENSORY_PLATES: readonly SensoryPlateMeta[] = [
   {
     id: 'great',
     label: 'Tasted Great',
-    hint: 'Sweet, balanced — lock as Gold',
+    hint: 'Sweet, balanced. Lock as Gold',
     tone: 'gold',
     starter: true,
     artImg: './art/sensory/great.png',
@@ -158,28 +159,47 @@ const SENSORY_PLATES: readonly SensoryPlateMeta[] = [
   },
 ];
 
-export function createPerfectDialInScreen(actions: UiActions): ScreenController {
+export function createPerfectDialInScreen(
+  actions: UiActions,
+  onEditCoffee?: (bag: CoffeeBag) => void,
+): ScreenController {
   const root = document.createElement('section');
   root.className = 'bt-container';
   root.dataset.screen = 'dial-in';
   root.setAttribute('aria-label', 'Perfect Your Next Cup Dial-In');
 
-  let showAllSymptoms = false;
+  let symptomExpansionOverride: boolean | null = null;
   let latestVm: UiViewModel | null = null;
+
+  const coffeePicker = createCoffeePickerDropdown({
+    label: 'Which coffee are you dialing in?',
+    compact: true,
+    onSelectCoffee: (coffeeId) => actions.onSelectCoffee(coffeeId, 'dial-in'),
+    onAddNewCoffee: () => actions.onNavigate('entry'),
+    onEditCoffee,
+    onToggleBagFinished: actions.onToggleBagFinished
+      ? (coffeeId) => actions.onToggleBagFinished?.(coffeeId)
+      : undefined,
+    onDeleteCoffee: actions.onDeleteCoffee
+      ? (coffeeId) => actions.onDeleteCoffee?.(coffeeId)
+      : undefined,
+  });
 
   root.innerHTML = `
     <div class="bt-screen-head">
       <div class="bt-screen-head__copy">
         <h1>Perfect Your Next Cup</h1>
-        <p class="kp-hint" data-dial-coffee-label="1">Pick what stood out in this cup to calculate your exact next-brew calibration.</p>
+        <p class="kp-hint kp-hidden" data-dial-coffee-label="1"></p>
       </div>
-      <button type="button" class="bt-btn bt-btn--compact bt-btn--mist" data-dial-go-brew="1">Back to Brew Studio</button>
+      <button type="button" class="bt-quiet-link" data-dial-go-brew="1">&larr; Back to Brew</button>
     </div>
 
+    <div data-dial-picker-slot="1"></div>
+
     <div class="kp-panel bt-stack">
-      <div class="bt-row bt-row--between">
+      <div class="bt-row bt-row--between" style="flex-wrap:nowrap;">
         <h2>1. How Did That Cup Taste?</h2>
-        <button type="button" class="bt-btn bt-btn--compact bt-btn--text" data-toggle-more-sym="1" aria-expanded="false">More diagnostics (10)</button>
+        <button type="button" class="bt-quiet-link" style="white-space:nowrap;" data-toggle-more-sym="1" aria-expanded="false">All 16</button>
       </div>
       <div class="bt-sensory-grid" data-symptom-grid="1"></div>
     </div>
@@ -189,6 +209,9 @@ export function createPerfectDialInScreen(actions: UiActions): ScreenController 
     <div class="kp-panel bt-stack" data-timeline-panel="1"></div>
   `;
 
+  const pickerSlot = root.querySelector('[data-dial-picker-slot]') as HTMLElement;
+  pickerSlot.appendChild(coffeePicker.element);
+
   const coffeeLabelEl = root.querySelector('[data-dial-coffee-label]') as HTMLElement;
   const moreBtn = root.querySelector('[data-toggle-more-sym]') as HTMLButtonElement;
   const symGridEl = root.querySelector('[data-symptom-grid]') as HTMLElement;
@@ -196,15 +219,13 @@ export function createPerfectDialInScreen(actions: UiActions): ScreenController 
   const timelinePanelEl = root.querySelector('[data-timeline-panel]') as HTMLElement;
 
   const renderSymptoms = (vm: UiViewModel): void => {
-    const visible =
-      showAllSymptoms || vm.experienceLevel === 'expert'
-        ? SENSORY_PLATES
-        : SENSORY_PLATES.filter((s) => s.starter || s.id === vm.selectedSymptom);
+    const isExpanded = symptomExpansionOverride ?? vm.experienceLevel === 'expert';
+    const visible = isExpanded
+      ? SENSORY_PLATES
+      : SENSORY_PLATES.filter((s) => s.starter || s.id === vm.selectedSymptom);
 
-    moreBtn.textContent = showAllSymptoms
-      ? 'Show top 6 only'
-      : `More diagnostics (${SENSORY_PLATES.length - 6})`;
-    moreBtn.setAttribute('aria-expanded', showAllSymptoms ? 'true' : 'false');
+    moreBtn.textContent = isExpanded ? 'Top 6' : `All ${SENSORY_PLATES.length}`;
+    moreBtn.setAttribute('aria-expanded', isExpanded ? 'true' : 'false');
 
     symGridEl.innerHTML = visible
       .map((s) => {
@@ -231,11 +252,17 @@ export function createPerfectDialInScreen(actions: UiActions): ScreenController 
     if (!advice) {
       advicePanelEl.innerHTML = `
         <div class="bt-calib-slip">
-          <div class="bt-coaching-note">
-            <img src="./art/beanjamin/think.png" class="bt-bean-companion bt-bean-companion--lg" alt="Beanjamin" width="56" height="56" decoding="async" />
-            <div>
-              <strong>Calibration Slip Ready</strong>
-              <p class="kp-hint" style="margin-top:3px;">Tap any sensory card above and I'll calculate your exact This Cup &rarr; Next Cup grind, temperature, ratio, and time tweak.</p>
+          <div class="bt-recipe-card__band">
+            <h2>2. This Cup &rarr; Next Cup</h2>
+            <span class="kp-ticket">Ready</span>
+          </div>
+          <div class="bt-calib-slip__body">
+            <div class="bt-coaching-note">
+              <img src="./art/beanjamin/think.png" class="bt-bean-companion bt-bean-companion--lg" alt="Beanjamin" width="82" height="82" decoding="async" />
+              <div>
+                <strong>Calibration Slip Ready</strong>
+                <p class="kp-hint" style="margin-top:3px;">Tap any sensory card above and I'll calculate your exact This Cup &rarr; Next Cup grind, temperature, ratio, and time tweak.</p>
+              </div>
             </div>
           </div>
         </div>
@@ -276,15 +303,20 @@ export function createPerfectDialInScreen(actions: UiActions): ScreenController 
 
     advicePanelEl.innerHTML = `
       <div class="bt-calib-slip">
-        <div class="bt-row bt-row--between">
+        <div class="bt-recipe-card__band">
           <h2>2. This Cup &rarr; Next Cup</h2>
-          <span class="kp-ticket ${badge.ticketClass}">${badge.label}</span>
+          <span class="kp-ticket">${badge.label}</span>
         </div>
 
+        <div class="bt-calib-slip__body">
         <div class="bt-coaching-note">
-          <img src="./art/beanjamin/${advice.canLockAsGold ? 'celebrate' : 'think'}.png" class="bt-bean-companion bt-bean-companion--lg" alt="Beanjamin" width="56" height="56" decoding="async" />
+          <img src="./art/beanjamin/${advice.canLockAsGold ? 'celebrate' : 'think'}.png" class="bt-bean-companion bt-bean-companion--lg" alt="Beanjamin" width="82" height="82" decoding="async" />
           <div style="min-width:0;flex:1;">
-            <strong>${escapeHtml(advice.symptomLabel)}:</strong> ${escapeHtml(advice.plainSummary)}
+            <div class="bt-row bt-row--between">
+              <strong>${escapeHtml(advice.symptomLabel)}:</strong>
+              ${advice.canLockAsGold ? `<span class="bt-gold-stamp">${renderUiIcon('starFilled', { size: 13 })} GOLD CUP READY</span>` : ''}
+            </div>
+            <p style="margin-top:3px;">${escapeHtml(advice.plainSummary)}</p>
             <div class="kp-hint" style="margin-top:4px;">Likely cause: ${escapeHtml(advice.likelyCause)}</div>
           </div>
         </div>
@@ -342,6 +374,7 @@ export function createPerfectDialInScreen(actions: UiActions): ScreenController 
               ? `<button type="button" class="bt-btn kp-btn--lg" data-lock-gold="1">Lock Current as Gold</button>`
               : `<button type="button" class="bt-btn kp-btn--lg" data-dial-go-brew="1">Brew Gold Cup Again</button>`
           }
+        </div>
         </div>
       </div>
     `;
@@ -415,7 +448,7 @@ export function createPerfectDialInScreen(actions: UiActions): ScreenController 
     if (history.length === 0) {
       timelinePanelEl.innerHTML = `
         <h3>Dial-In Trail</h3>
-        <p class="kp-hint">No logged tastings for this coffee yet — your brews and tweaks will appear here in chronological order.</p>
+        <p class="kp-hint">No logged tastings for this coffee yet. Your brews and tweaks will appear here in chronological order.</p>
       `;
       return;
     }
@@ -462,10 +495,12 @@ export function createPerfectDialInScreen(actions: UiActions): ScreenController 
 
   const update = (vm: UiViewModel): void => {
     latestVm = vm;
+    coffeePicker.update(vm.coffees, vm.tastings, vm.activeCoffeeId);
     const coffee = vm.coffees.find((c) => c.id === vm.activeCoffeeId);
     coffeeLabelEl.textContent = coffee
-      ? `Dialing in ${coffee.roaster ? `${coffee.roaster} — ` : ''}${coffee.name}`
-      : 'Pick how your cup tasted for an exact next-cup physics tweak.';
+      ? `${coffee.roaster ? `${coffee.roaster} · ` : ''}${coffee.name}`
+      : '';
+    coffeeLabelEl.classList.toggle('kp-hidden', !coffee);
 
     renderSymptoms(vm);
     renderAdvice(vm);
@@ -482,7 +517,9 @@ export function createPerfectDialInScreen(actions: UiActions): ScreenController 
     }
 
     if (target.closest('[data-toggle-more-sym]')) {
-      showAllSymptoms = !showAllSymptoms;
+      const currentExpanded =
+        symptomExpansionOverride ?? (latestVm?.experienceLevel === 'expert');
+      symptomExpansionOverride = !currentExpanded;
       if (latestVm) renderSymptoms(latestVm);
       return;
     }
@@ -505,8 +542,10 @@ export function createPerfectDialInScreen(actions: UiActions): ScreenController 
   };
 
   const onKeyDown = (ev: KeyboardEvent): void => {
-    if (ev.key === 'Escape' && showAllSymptoms) {
-      showAllSymptoms = false;
+    const currentExpanded =
+      symptomExpansionOverride ?? (latestVm?.experienceLevel === 'expert');
+    if (ev.key === 'Escape' && currentExpanded) {
+      symptomExpansionOverride = false;
       if (latestVm) renderSymptoms(latestVm);
     }
   };
@@ -518,6 +557,7 @@ export function createPerfectDialInScreen(actions: UiActions): ScreenController 
     element: root,
     update,
     dispose(): void {
+      coffeePicker.dispose();
       root.removeEventListener('click', onClick);
       root.removeEventListener('keydown', onKeyDown);
     },

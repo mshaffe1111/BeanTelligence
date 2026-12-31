@@ -269,6 +269,7 @@ export function buildGeometryProbeExpression(routeName) {
     const under24 = [];
     const under44 = [];
     const clippedRight = [];
+    const collapsedButtons = [];
     for (const el of interactiveEls) {
       const r = el.getBoundingClientRect();
       const w = Math.round(r.width * 10) / 10;
@@ -280,6 +281,25 @@ export function buildGeometryProbeExpression(routeName) {
       }
       if (r.right > vw + 2) {
         clippedRight.push({ el: describeEl(el), right: Math.round(r.right), vw });
+      }
+    }
+
+    // S7-M4-DRAWER-SCROLLLOCK-AUDIT: Catch any actively rendered primary button collapsed to 0px
+    const hasHiddenAncestor = (el) => {
+      let cur = el;
+      while (cur && cur.nodeType === 1) {
+        if (cur.hasAttribute('hidden') || cur.classList?.contains('kp-hidden')) return true;
+        const s = getComputedStyle(cur);
+        if (s.display === 'none' || s.visibility === 'hidden') return true;
+        cur = cur.parentElement;
+      }
+      return false;
+    };
+    for (const btn of document.querySelectorAll('.bt-intent-btn, .bt-btn, .bt-coffee-picker__trigger, .bt-nav__item')) {
+      if (!btn.isConnected || hasHiddenAncestor(btn)) continue;
+      const r = btn.getBoundingClientRect();
+      if (r.width < 1 || r.height < 1) {
+        collapsedButtons.push({ el: describeEl(btn), w: Math.round(r.width), h: Math.round(r.height) });
       }
     }
 
@@ -310,6 +330,278 @@ export function buildGeometryProbeExpression(routeName) {
     checkGroup('.bt-stage-hud');
     checkGroup('.bt-stage-cam-dock');
 
+    // BT-097 / Milestone 4: Inner prompt scrollbar guard on #/brew (.bt-timer-cue)
+    const cueScrollbars = [];
+    if (route === 'brew') {
+      for (const cue of document.querySelectorAll('.bt-timer-cue')) {
+        if (!isVisible(cue)) continue;
+        const overflowY = Math.round(cue.scrollHeight - cue.clientHeight);
+        if (overflowY > 4) {
+          cueScrollbars.push({
+            el: describeEl(cue),
+            scrollHeight: Math.round(cue.scrollHeight),
+            clientHeight: Math.round(cue.clientHeight),
+            overflowY,
+          });
+        }
+      }
+    }
+
+    // Milestone 4: Horizontal text clipping / ellipsis guard on primary headings, stage hints & tabs
+    const clippedTexts = [];
+    for (const el of document.querySelectorAll('[data-stage-orbit-hint], [data-studio-coffee-name], .bt-tab')) {
+      if (!isVisible(el)) continue;
+      const overflowX = Math.round(el.scrollWidth - el.clientWidth);
+      if (overflowX > 2) {
+        clippedTexts.push({
+          el: describeEl(el),
+          scrollWidth: Math.round(el.scrollWidth),
+          clientWidth: Math.round(el.clientWidth),
+          overflowX,
+        });
+      }
+    }
+
+    // Milestone 4: Zero duplicate visible Brew Size labels or water sliders on #/gear
+    let duplicateBrewSize = null;
+    if (route === 'gear') {
+      const gearRoot = document.querySelector('[data-screen="gear"]') || document;
+      const visibleBrewSizeLabels = [
+        ...new Set(
+          [...gearRoot.querySelectorAll('label, [data-water-label]')]
+            .filter(isVisible)
+            .filter((el) => /brew\\s*size/i.test((el.textContent || '').replace(/\\s+/g, ' ').trim())),
+        ),
+      ];
+      const visibleWaterSliders = [...gearRoot.querySelectorAll('input[type="range"]')]
+        .filter(isVisible)
+        .filter((el) =>
+          /water|brew\\s*size/i.test((el.id || '') + ' ' + (el.getAttribute('aria-label') || '')),
+        );
+      if (visibleBrewSizeLabels.length > 1 || visibleWaterSliders.length > 1) {
+        duplicateBrewSize = {
+          labelCount: visibleBrewSizeLabels.length,
+          labels: visibleBrewSizeLabels.map(describeEl),
+          sliderCount: visibleWaterSliders.length,
+          sliders: visibleWaterSliders.map(describeEl),
+        };
+      }
+    }
+
+    // S7-M4-PLATFORM-POLISH: Zero nested cards-in-cards (.kp-panel .kp-panel) & zero nested buttons
+    const nestedCards = [...document.querySelectorAll('.kp-panel .kp-panel')]
+      .filter(isVisible)
+      .map(describeEl);
+    const nestedButtons = [...document.querySelectorAll('button button')]
+      .filter(isVisible)
+      .map(describeEl);
+
+    // S7-M4-CONTRAST-AND-STATE-AUDIT: Live computed WCAG luminance contrast (>= 3.0:1) & >= 11px font floor
+    const parseColor = (str) => {
+      if (!str || str === 'transparent' || str === 'none') return null;
+      const rgb = str.match(/rgba?\\(\\s*([\\d.]+)[,\\s]+([\\d.]+)[,\\s]+([\\d.]+)(?:\\s*[,/]\\s*([\\d.]+))?\\s*\\)/i);
+      if (rgb) {
+        return {
+          r: Number(rgb[1]),
+          g: Number(rgb[2]),
+          b: Number(rgb[3]),
+          a: rgb[4] !== undefined ? Number(rgb[4]) : 1,
+        };
+      }
+      const srgb = str.match(/color\\(\\s*srgb\\s+([\\d.]+)\\s+([\\d.]+)\\s+([\\d.]+)(?:\\s*\\/\\s*([\\d.]+))?\\s*\\)/i);
+      if (srgb) {
+        return {
+          r: Number(srgb[1]) * 255,
+          g: Number(srgb[2]) * 255,
+          b: Number(srgb[3]) * 255,
+          a: srgb[4] !== undefined ? Number(srgb[4]) : 1,
+        };
+      }
+      return null;
+    };
+    const compositeOver = (fg, bg) => {
+      const a = Math.max(0, Math.min(1, fg.a));
+      return {
+        r: fg.r * a + bg.r * (1 - a),
+        g: fg.g * a + bg.g * (1 - a),
+        b: fg.b * a + bg.b * (1 - a),
+        a: 1,
+      };
+    };
+    const extractGradientBg = (bgImg) => {
+      if (!bgImg || bgImg === 'none' || !bgImg.includes('gradient')) return null;
+      const stops = [...bgImg.matchAll(/rgba?\\(\\s*[\\d.]+[,\\s]+[\\d.]+[,\\s]+[\\d.]+(?:\\s*[,/]\\s*[\\d.]+)?\\s*\\)/gi)]
+        .map((m) => parseColor(m[0]))
+        .filter((c) => c && c.a > 0.05);
+      if (stops.length === 0) return null;
+      const sum = stops.reduce(
+        (acc, c) => ({ r: acc.r + c.r, g: acc.g + c.g, b: acc.b + c.b, a: acc.a + c.a }),
+        { r: 0, g: 0, b: 0, a: 0 },
+      );
+      return {
+        r: sum.r / stops.length,
+        g: sum.g / stops.length,
+        b: sum.b / stops.length,
+        a: sum.a / stops.length,
+      };
+    };
+    const resolveEffectiveBg = (el) => {
+      const layers = [];
+      let cur = el;
+      while (cur && cur.nodeType === 1) {
+        const st = getComputedStyle(cur);
+        const bgC = parseColor(st.backgroundColor);
+        if (bgC && bgC.a > 0.01) {
+          layers.push(bgC);
+          if (bgC.a >= 0.99) break;
+        } else {
+          const gradC = extractGradientBg(st.backgroundImage);
+          if (gradC && gradC.a > 0.01) {
+            layers.push(gradC);
+            if (gradC.a >= 0.99) break;
+          }
+        }
+        cur = cur.parentElement;
+      }
+      let out = { r: 246, g: 243, b: 236, a: 1 }; // Sunlit Cream canvas fallback (#F6F3EC)
+      for (let i = layers.length - 1; i >= 0; i -= 1) {
+        out = compositeOver(layers[i], out);
+      }
+      return out;
+    };
+    const relLum = (c) => {
+      const ch = (v) => {
+        const s = Math.max(0, Math.min(255, v)) / 255;
+        return s <= 0.03928 ? s / 12.92 : Math.pow((s + 0.055) / 1.055, 2.4);
+      };
+      return 0.2126 * ch(c.r) + 0.7152 * ch(c.g) + 0.0722 * ch(c.b);
+    };
+    const contrastRatio = (c1, c2) => {
+      const l1 = relLum(c1);
+      const l2 = relLum(c2);
+      return (Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05);
+    };
+    const toHex = (c) =>
+      '#' +
+      [c.r, c.g, c.b]
+        .map((v) => Math.max(0, Math.min(255, Math.round(v))).toString(16).padStart(2, '0'))
+        .join('');
+
+    const lowContrastViolations = [];
+    const tinyFontViolations = [];
+    for (const el of document.querySelectorAll('button, h1, h2, input, .kp-label')) {
+      if (!isVisible(el)) continue;
+      if (el.disabled || el.getAttribute('aria-disabled') === 'true') continue;
+      const isInput = el.tagName === 'INPUT';
+      if (isInput) {
+        const t = (el.getAttribute('type') || 'text').toLowerCase();
+        if (t === 'range' || t === 'hidden' || t === 'file' || t === 'checkbox' || t === 'radio') {
+          continue;
+        }
+      }
+      const textSample = (isInput ? el.value || el.placeholder || '' : el.textContent || '')
+        .replace(/\\s+/g, ' ')
+        .trim();
+      if (!textSample) continue;
+
+      const st = getComputedStyle(el);
+      const fontPx = Number.parseFloat(st.fontSize);
+      if (Number.isFinite(fontPx) && fontPx > 0 && fontPx < 10.95) {
+        tinyFontViolations.push({
+          el: describeEl(el),
+          fontSizePx: Math.round(fontPx * 10) / 10,
+        });
+      }
+
+      const rawFg = parseColor(st.color);
+      if (!rawFg || rawFg.a <= 0.05) continue;
+      const bg = resolveEffectiveBg(el);
+      const fg = rawFg.a < 0.99 ? compositeOver(rawFg, bg) : rawFg;
+      const ratio = contrastRatio(fg, bg);
+      if (ratio < 3.0) {
+        lowContrastViolations.push({
+          el: describeEl(el),
+          ratio: Math.round(ratio * 100) / 100,
+          fg: toHex(fg),
+          bg: toHex(bg),
+        });
+      }
+    }
+
+    // BT-098: On #/brew, ensure .bt-stage-hud renders 0 bottom-docked overlays colliding with 3D scale/Beanjamin
+    const brewHudBottomOverlays = [];
+    if (route === 'brew') {
+      const frame = document.querySelector('.bt-stage-frame');
+      const hud = document.querySelector('.bt-stage-hud');
+      if (frame && hud && isVisible(frame) && isVisible(hud)) {
+        const sr = frame.getBoundingClientRect();
+        const cutoffY = sr.top + sr.height * 0.55;
+        const candidates = [
+          ...hud.querySelectorAll('[data-hud-step-card], [data-scale-jumbo-card], .bt-scale-jumbo, :scope > *'),
+        ];
+        const seen = new Set();
+        for (const el of candidates) {
+          if (seen.has(el) || !isVisible(el) || hasHiddenAncestor(el)) continue;
+          seen.add(el);
+          const r = el.getBoundingClientRect();
+          const isBottomCard =
+            el.matches('[data-hud-step-card], [data-scale-jumbo-card], .bt-scale-jumbo') ||
+            (r.height < sr.height * 0.65 && r.top > cutoffY);
+          if (isBottomCard) {
+            brewHudBottomOverlays.push({
+              el: describeEl(el),
+              top: Math.round(r.top),
+              cutoffY: Math.round(cutoffY),
+            });
+          }
+        }
+      }
+    }
+
+    // BT-099 / BT-100: On #/shop, ensure at most 1 drink rating control group (no Good/Okay + 1-5 star double-rating)
+    let shopDoubleRating = null;
+    if (route === 'shop') {
+      const shopRoot = document.querySelector('[data-screen="shop"]') || document;
+      const overallBtns = [...shopRoot.querySelectorAll('[data-shop-overall]')].filter(
+        (el) => !el.closest('[hidden]'),
+      );
+      const starBtns = [...shopRoot.querySelectorAll('[data-shop-star]')].filter(
+        (el) => !el.closest('[hidden]'),
+      );
+      if (overallBtns.length > 0 && starBtns.length > 0) {
+        shopDoubleRating = {
+          overallCount: overallBtns.length,
+          starCount: starBtns.length,
+        };
+      }
+    }
+
+    // BT-099: On #/cupping Quick Taste, measure .bt-taste-pad__readout vs .bt-nav at scrollY = 0
+    let cuppingReadout = null;
+    if (route === 'cupping') {
+      const readout = document.querySelector('[data-screen="cupping"] .bt-taste-pad__readout');
+      const nav = document.querySelector('.bt-nav');
+      if (readout && isVisible(readout) && nav && isVisible(nav)) {
+        const rr = readout.getBoundingClientRect();
+        const nr = nav.getBoundingClientRect();
+        cuppingReadout = {
+          visible: true,
+          scrollY: Math.round(window.scrollY || 0),
+          readoutBottom: Math.round(rr.bottom),
+          navTop: Math.round(nr.top),
+          overflowBelowNavPx: Math.round(rr.bottom - nr.top),
+        };
+      } else {
+        cuppingReadout = {
+          visible: Boolean(readout && isVisible(readout)),
+          scrollY: Math.round(window.scrollY || 0),
+          readoutBottom: 0,
+          navTop: 0,
+          overflowBelowNavPx: 0,
+        };
+      }
+    }
+
     // Stage 3D geometry audit on #/home and #/brew
     let stage = null;
     if (route === 'home' || route === 'brew') {
@@ -339,6 +631,7 @@ export function buildGeometryProbeExpression(routeName) {
     return {
       route,
       viewport: { vw, vh },
+      scrollHeight: Math.round(scrollHeight),
       horizontalOverflowPx,
       homeScrollOverflowPx: route === 'home' ? Math.max(0, Math.round(scrollHeight - vh)) : 0,
       nativeSelects,
@@ -348,7 +641,18 @@ export function buildGeometryProbeExpression(routeName) {
       under44Count: under44.length,
       under44Sample: under44.slice(0, 8),
       clippedRight,
+      collapsedButtons,
       hudOverlaps,
+      cueScrollbars,
+      clippedTexts,
+      duplicateBrewSize,
+      nestedCards,
+      nestedButtons,
+      lowContrastViolations,
+      tinyFontViolations,
+      brewHudBottomOverlays,
+      shopDoubleRating,
+      cuppingReadout,
       stage,
     };
   })()`;
@@ -487,6 +791,16 @@ async function main() {
             if (route === "home" && data.homeScrollOverflowPx > 2) {
               hardFailures.push(`[${tag}] Front Door vertical scroll overflow: +${data.homeScrollOverflowPx}px`);
             }
+            if (route === "gear" && vp.name === "laptop-1280" && data.scrollHeight > 2200) {
+              hardFailures.push(
+                `[${tag}] Vertical scroll-bloat regression on desktop #/gear: scrollHeight=${data.scrollHeight}px (> 2200px cap)`,
+              );
+            }
+            if (route === "gear" && vp.name === "mobile-390" && data.scrollHeight > 2600) {
+              hardFailures.push(
+                `[${tag}] Vertical scroll-bloat regression on mobile #/gear: scrollHeight=${data.scrollHeight}px (> 2600px cap)`,
+              );
+            }
             if (data.nativeSelects.length > 0) {
               hardFailures.push(`[${tag}] BT-078 native <select> in DOM: ${data.nativeSelects.join(", ")}`);
             }
@@ -503,10 +817,75 @@ async function main() {
                 `[${tag}] Clipped off right edge: ${data.clippedRight.map((t) => `${t.el}(r=${t.right}>${t.vw})`).join(", ")}`,
               );
             }
+            if (data.collapsedButtons?.length > 0) {
+              hardFailures.push(
+                `[${tag}] 0px-collapsed primary button(s): ${data.collapsedButtons.map((b) => `${b.el}(${b.w}x${b.h})`).join(", ")}`,
+              );
+            }
             if (data.hudOverlaps.length > 0) {
               hardFailures.push(
                 `[${tag}] Overlapping controls: ${data.hudOverlaps.map((o) => `${o.group}:${o.a}<->${o.b}(${o.overlapPx})`).join(", ")}`,
               );
+            }
+            if (data.cueScrollbars?.length > 0) {
+              const cueMsg = `[${tag}] .bt-timer-cue inner vertical scrollbar detected: ${data.cueScrollbars.map((c) => `${c.el}(scrollH=${c.scrollHeight}>clientH=${c.clientHeight},+${c.overflowY}px)`).join(", ")}`;
+              if (vp.name === "mobile-360" || vp.name === "mobile-390") {
+                hardFailures.push(cueMsg);
+              } else {
+                flagshipFindings.push(cueMsg);
+              }
+            }
+            if (data.clippedTexts?.length > 0) {
+              const clipMsg = `[${tag}] Horizontal text clipping/truncation: ${data.clippedTexts.map((t) => `${t.el}(scrollW=${t.scrollWidth}>clientW=${t.clientWidth},+${t.overflowX}px)`).join(", ")}`;
+              if (vp.name === "mobile-360") {
+                hardFailures.push(clipMsg);
+              } else {
+                flagshipFindings.push(clipMsg);
+              }
+            }
+            if (data.duplicateBrewSize) {
+              hardFailures.push(
+                `[${tag}] Duplicate visible Brew Size controls on #/gear: labels=${data.duplicateBrewSize.labelCount} (${data.duplicateBrewSize.labels.join(", ")}), sliders=${data.duplicateBrewSize.sliderCount} (${data.duplicateBrewSize.sliders.join(", ")})`,
+              );
+            }
+            if (data.nestedCards?.length > 0) {
+              hardFailures.push(
+                `[${tag}] Nested card-in-card (.kp-panel .kp-panel) violation: ${data.nestedCards.join(", ")}`,
+              );
+            }
+            if (data.nestedButtons?.length > 0) {
+              hardFailures.push(
+                `[${tag}] Nested <button> inside <button> violation: ${data.nestedButtons.join(", ")}`,
+              );
+            }
+            if (data.lowContrastViolations?.length > 0) {
+              hardFailures.push(
+                `[${tag}] WCAG contrast collision (<3.0:1): ${data.lowContrastViolations.slice(0, 8).map((c) => `${c.el}(${c.ratio}:1 ${c.fg} on ${c.bg})`).join(", ")}`,
+              );
+            }
+            if (data.tinyFontViolations?.length > 0) {
+              hardFailures.push(
+                `[${tag}] Microscopic font (<11px): ${data.tinyFontViolations.slice(0, 8).map((f) => `${f.el}(${f.fontSizePx}px)`).join(", ")}`,
+              );
+            }
+            if (data.brewHudBottomOverlays?.length > 0) {
+              hardFailures.push(
+                `[${tag}] BT-098 bottom-docked .bt-stage-hud overlay over 3D scale/Beanjamin: ${data.brewHudBottomOverlays.map((o) => `${o.el}(top=${o.top}>${o.cutoffY})`).join(", ")}`,
+              );
+            }
+            if (data.shopDoubleRating) {
+              hardFailures.push(
+                `[${tag}] BT-099/BT-100 duplicate drink rating controls on #/shop: overall=${data.shopDoubleRating.overallCount} AND stars=${data.shopDoubleRating.starCount}`,
+              );
+            }
+            if (route === "cupping" && vp.name === "mobile-390") {
+              if (!data.cuppingReadout?.visible) {
+                hardFailures.push(`[${tag}] BT-099 .bt-taste-pad__readout missing or hidden on Quick Taste`);
+              } else if (data.cuppingReadout.readoutBottom > data.cuppingReadout.navTop + 2) {
+                hardFailures.push(
+                  `[${tag}] BT-099 .bt-taste-pad__readout sits behind/below .bt-nav at scrollY=0 (readoutBottom=${data.cuppingReadout.readoutBottom}px > navTop=${data.cuppingReadout.navTop}px, +${data.cuppingReadout.overflowBelowNavPx}px)`,
+                );
+              }
             }
             if (data.under44Count > 0) {
               const msg = `[${tag}] ${data.under44Count} control(s) < 44px Apple HIG target (sample: ${data.under44Sample.map((t) => `${t.el}(${t.w}x${t.h})`).join(", ")})`;
@@ -530,11 +909,413 @@ async function main() {
                 }
               }
             }
+
+            // BT-098: On #/brew, clicking [data-cam-preset="scale"] must NEVER pop a giant duplicate weight card over the 3D OLED scale
+            if (route === "brew") {
+              await cdp.send(
+                "Runtime.evaluate",
+                {
+                  expression: `(() => {
+                    const btn = document.querySelector('[data-cam-preset="scale"]');
+                    if (btn instanceof HTMLElement) btn.click();
+                  })()`,
+                },
+                18000,
+              );
+              await sleep(160);
+              const scaleRes = await cdp.send(
+                "Runtime.evaluate",
+                {
+                  expression: `(() => {
+                    const hasHiddenAnc = (el) => {
+                      let cur = el;
+                      while (cur && cur.nodeType === 1) {
+                        if (cur.hasAttribute('hidden') || cur.classList?.contains('kp-hidden')) return true;
+                        const s = getComputedStyle(cur);
+                        if (s.display === 'none' || s.visibility === 'hidden' || Number.parseFloat(s.opacity) === 0) return true;
+                        cur = cur.parentElement;
+                      }
+                      return false;
+                    };
+                    const jumbo = [...document.querySelectorAll('[data-scale-jumbo-card], .bt-scale-jumbo')]
+                      .filter((el) => el.isConnected && !hasHiddenAnc(el) && el.getBoundingClientRect().height > 1)
+                      .map((el) => el.tagName.toLowerCase() + '.' + (el.className || '').toString().trim().split(/\\s+/).join('.'));
+                    const barBtn = document.querySelector('[data-cam-preset="bar"]');
+                    if (barBtn instanceof HTMLElement) barBtn.click();
+                    return { jumboVisible: jumbo };
+                  })()`,
+                  returnByValue: true,
+                },
+                18000,
+              );
+              const jumboVisible = scaleRes?.result?.value?.jumboVisible ?? [];
+              if (jumboVisible.length > 0) {
+                hardFailures.push(
+                  `[${tag}] BT-098 Scale preset showed giant duplicate weight card over 3D OLED scale: ${jumboVisible.join(", ")}`,
+                );
+              }
+
+              // S7-M4-PLATFORM-HUD-ELLIPSIS-AND-CLOSEUP-LABEL-TRIPWIRE: On narrow mobile-360 #/brew with active
+              // running timer on a pour step, verify .bt-hud-tag / .bt-coach-pill & child spans never clip/ellipsis!
+              if (vp.name === "mobile-360") {
+                await cdp.send(
+                  "Runtime.evaluate",
+                  {
+                    expression: `(() => {
+                      const startBtn = document.querySelector('[data-screen="brew"] [data-timer-toggle]');
+                      if (startBtn instanceof HTMLElement) startBtn.click();
+                      const nextBtn = document.querySelector('[data-screen="brew"] [data-timer-next]');
+                      if (nextBtn instanceof HTMLElement) nextBtn.click();
+                    })()`,
+                  },
+                  18000,
+                );
+                await sleep(160);
+                const hudClipRes = await cdp.send(
+                  "Runtime.evaluate",
+                  {
+                    expression: `(() => {
+                      const hasHiddenAnc = (el) => {
+                        let cur = el;
+                        while (cur && cur.nodeType === 1) {
+                          if (cur.hasAttribute('hidden') || cur.classList?.contains('kp-hidden')) return true;
+                          const s = getComputedStyle(cur);
+                          if (s.display === 'none' || s.visibility === 'hidden') return true;
+                          cur = cur.parentElement;
+                        }
+                        return false;
+                      };
+                      const clipped = [];
+                      const sel = '.bt-hud-tag, .bt-hud-tag span, .bt-coach-pill, .bt-coach-pill__title, [data-coach-title]';
+                      for (const el of document.querySelectorAll(sel)) {
+                        if (!el.isConnected || hasHiddenAnc(el)) continue;
+                        const r = el.getBoundingClientRect();
+                        if (r.width <= 1 || r.height <= 1) continue;
+                        const diff = Math.round(el.scrollWidth - el.clientWidth);
+                        if (diff > 1) {
+                          clipped.push({
+                            el: el.tagName.toLowerCase() + '.' + (el.className || '').toString().trim().split(/\\s+/).join('.'),
+                            text: (el.textContent || '').replace(/\\s+/g, ' ').trim().slice(0, 48),
+                            scrollW: Math.round(el.scrollWidth),
+                            clientW: Math.round(el.clientWidth),
+                            diff,
+                          });
+                        }
+                      }
+                      const resetBtn = document.querySelector('[data-screen="brew"] [data-timer-reset]');
+                      if (resetBtn instanceof HTMLElement) resetBtn.click();
+                      return { clipped };
+                    })()`,
+                    returnByValue: true,
+                  },
+                  18000,
+                );
+                const hudClipped = hudClipRes?.result?.value?.clipped ?? [];
+                if (hudClipped.length > 0) {
+                  hardFailures.push(
+                    `[${tag} active pour] HUD tag/coach plaque horizontal truncation: ${hudClipped.map((c) => `${c.el}("${c.text}", scrollW=${c.scrollW}>clientW=${c.clientW})`).join(", ")}`,
+                  );
+                }
+              }
+            }
+
+            // BT-100: On #/shop, clicking [data-shop-temp="Iced"] MUST immediately reveal [data-shop-ice] without opening bottom extras drawer
+            if (route === "shop") {
+              await cdp.send(
+                "Runtime.evaluate",
+                {
+                  expression: `(() => {
+                    const btn = document.querySelector('[data-screen="shop"] [data-shop-temp="Iced"]');
+                    if (btn instanceof HTMLElement) btn.click();
+                  })()`,
+                },
+                18000,
+              );
+              await sleep(140);
+              const iceRes = await cdp.send(
+                "Runtime.evaluate",
+                {
+                  expression: `(() => {
+                    const hasHiddenAnc = (el) => {
+                      let cur = el;
+                      while (cur && cur.nodeType === 1) {
+                        if (cur.hasAttribute('hidden') || cur.classList?.contains('kp-hidden')) return true;
+                        const s = getComputedStyle(cur);
+                        if (s.display === 'none' || s.visibility === 'hidden' || Number.parseFloat(s.opacity) === 0) return true;
+                        cur = cur.parentElement;
+                      }
+                      return false;
+                    };
+                    const visibleIce = [...document.querySelectorAll('[data-screen="shop"] [data-shop-ice]')]
+                      .filter((el) => el.isConnected && !hasHiddenAnc(el) && el.getBoundingClientRect().height > 1 && el.getBoundingClientRect().width > 1)
+                      .map((el) => (el.textContent || '').trim());
+                    const hotBtn = document.querySelector('[data-screen="shop"] [data-shop-temp="Hot"]');
+                    if (hotBtn instanceof HTMLElement) hotBtn.click();
+                    return { visibleIceCount: visibleIce.length, visibleIce };
+                  })()`,
+                  returnByValue: true,
+                },
+                18000,
+              );
+              const iceInfo = iceRes?.result?.value;
+              if (!iceInfo || iceInfo.visibleIceCount === 0) {
+                hardFailures.push(
+                  `[${tag}] BT-100 Clicking [data-shop-temp="Iced"] did NOT make [data-shop-ice] immediately visible without opening extras drawer (visibleIceCount=0)`,
+                );
+              }
+            }
+
+            // BT-084: On mobile #/cupping, also switch to Full SCA / CVA & verify 0 <44px buttons (incl. Flavor Wheel!)
+            if (route === "cupping" && (vp.name === "mobile-390" || vp.name === "mobile-360")) {
+              await cdp.send(
+                "Runtime.evaluate",
+                {
+                  expression: `(() => {
+                    const btn = document.querySelector('[data-cup-mode="cva"]');
+                    if (btn instanceof HTMLElement) btn.click();
+                  })()`,
+                },
+                18000,
+              );
+              await sleep(220);
+              const cvaRes = await cdp.send(
+                "Runtime.evaluate",
+                {
+                  expression: buildGeometryProbeExpression("cupping-cva"),
+                  returnByValue: true,
+                },
+                18000,
+              );
+              const cvaData = cvaRes?.result?.value ?? null;
+              if (cvaData) {
+                results.push({ vp: vp.name, ...cvaData });
+                const cvaTag = `${vp.name} (${vp.width}x${vp.height}) #/cupping [Full SCA / CVA]`;
+                if (cvaData.horizontalOverflowPx > 1) {
+                  hardFailures.push(`[${cvaTag}] Horizontal overflow: +${cvaData.horizontalOverflowPx}px`);
+                }
+                if (cvaData.under24.length > 0) {
+                  hardFailures.push(
+                    `[${cvaTag}] WCAG 2.2 AA (<24px) touch target(s): ${cvaData.under24.map((t) => `${t.el}(${t.w}x${t.h})`).join(", ")}`,
+                  );
+                }
+                if (cvaData.clippedRight.length > 0) {
+                  hardFailures.push(
+                    `[${cvaTag}] Clipped off right edge: ${cvaData.clippedRight.map((t) => `${t.el}(r=${t.right}>${t.vw})`).join(", ")}`,
+                  );
+                }
+                if (cvaData.under44Count > 0) {
+                  hardFailures.push(
+                    `[${cvaTag}] BT-084 Flavor Wheel / CVA control(s) < 44px: ${cvaData.under44Sample.map((t) => `${t.el}(${t.w}x${t.h})`).join(", ")}`,
+                  );
+                }
+                if (cvaData.nestedCards?.length > 0) {
+                  hardFailures.push(
+                    `[${cvaTag}] Nested card-in-card (.kp-panel .kp-panel) violation: ${cvaData.nestedCards.join(", ")}`,
+                  );
+                }
+                if (cvaData.nestedButtons?.length > 0) {
+                  hardFailures.push(
+                    `[${cvaTag}] Nested <button> inside <button> violation: ${cvaData.nestedButtons.join(", ")}`,
+                  );
+                }
+                if (cvaData.lowContrastViolations?.length > 0) {
+                  hardFailures.push(
+                    `[${cvaTag}] WCAG contrast collision (<3.0:1): ${cvaData.lowContrastViolations.slice(0, 8).map((c) => `${c.el}(${c.ratio}:1 ${c.fg} on ${c.bg})`).join(", ")}`,
+                  );
+                }
+                if (cvaData.tinyFontViolations?.length > 0) {
+                  hardFailures.push(
+                    `[${cvaTag}] Microscopic font (<11px): ${cvaData.tinyFontViolations.slice(0, 8).map((f) => `${f.el}(${f.fontSizePx}px)`).join(", ")}`,
+                  );
+                }
+              }
+            }
           } catch (stepErr) {
             throw new Error(
               `At [${vp.name} #/${route}]: ${stepErr instanceof Error ? stepErr.message : String(stepErr)}`,
             );
           }
+        }
+
+        // S7-M4-DRAWER-SCROLLLOCK-AUDIT + S7-M4-PLATFORM-STICKY-DECK-SCROLL-TRIPWIRE:
+        // Seed multi-bean shelf (with fresh roast + dial-in override to stress tall .bt-hardware-deck)
+        // strictly in ?qa=1 sessionStorage and verify #/home & #/gear (including scrollY=360 sticky deck)!
+        if (vp.name === "mobile-390" || vp.name === "laptop-1280") {
+          const freshRoastDate = new Date(Date.now() - 2 * 86400_000).toISOString().slice(0, 10);
+          const seededSave = JSON.stringify({
+            schema: "beantelligence-save-v6",
+            version: 6,
+            exportedAt: "2026-12-30T12:00:00.000Z",
+            data: {},
+            extra: {
+              "beantelligence-session-v1": JSON.stringify({
+                activeCoffeeId: "qa-seed-1",
+                activeMethodId: "v60",
+                dialInOverrides: {
+                  "qa-seed-1": {
+                    symptom: "sour",
+                    grindDeltaUm: -45,
+                    tempDeltaF: 2,
+                    ratioDelta: 0.4,
+                    timeDeltaS: 10,
+                    appliedAt: "2026-12-30T12:00:00.000Z",
+                  },
+                },
+              }),
+              "beantelligence-unbrewed-shelf-v2": JSON.stringify([
+                {
+                  id: "qa-seed-1",
+                  coffeeId: "qa-seed-1",
+                  roaster: "La Cabra",
+                  name: "Finca Hartmann Geisha",
+                  origin: "Panama",
+                  species: "arabica",
+                  blend: false,
+                  roastLevel: "light",
+                  process: "washed",
+                  decaf: false,
+                  elevationClass: "very_high",
+                  roastDate: freshRoastDate,
+                  bagNotes: ["Jasmine", "Bergamot"],
+                },
+                {
+                  id: "qa-seed-2",
+                  coffeeId: "qa-seed-2",
+                  roaster: "Onyx Coffee Lab",
+                  name: "Monarch",
+                  origin: "Colombia, Ethiopia",
+                  species: "arabica",
+                  blend: true,
+                  roastLevel: "medium_dark",
+                  process: "natural",
+                  decaf: false,
+                  elevationClass: "high",
+                  bagNotes: ["Dark Chocolate", "Red Wine"],
+                },
+                {
+                  id: "qa-seed-3",
+                  coffeeId: "qa-seed-3",
+                  roaster: "Sey Coffee",
+                  name: "Elida Estate",
+                  origin: "Panama",
+                  species: "arabica",
+                  blend: false,
+                  roastLevel: "light",
+                  process: "honey",
+                  decaf: false,
+                  elevationClass: "high",
+                  bagNotes: ["White Peach", "Honey"],
+                },
+              ]),
+            },
+          });
+          await cdp.send(
+            "Runtime.evaluate",
+            {
+              expression: `sessionStorage.setItem('beantelligence:qa-sandbox:v6', ${JSON.stringify(seededSave)});`,
+            },
+            18000,
+          );
+          for (const loadedRoute of ["home", "gear"]) {
+            await cdp.send("Page.navigate", { url: `${BASE_URL}#/${loadedRoute}` });
+            await sleep(SOFTWARE_GL ? 900 : 500);
+            const loadedRes = await cdp.send(
+              "Runtime.evaluate",
+              {
+                expression: buildGeometryProbeExpression(`${loadedRoute}-loaded`),
+                returnByValue: true,
+              },
+              18000,
+            );
+            const loadedData = loadedRes?.result?.value ?? null;
+            if (loadedData) {
+              results.push({ vp: vp.name, ...loadedData });
+              const lTag = `${vp.name} (${vp.width}x${vp.height}) #/${loadedRoute} [Loaded 3-Bean Shelf]`;
+              if (loadedData.horizontalOverflowPx > 1) {
+                hardFailures.push(`[${lTag}] Horizontal overflow: +${loadedData.horizontalOverflowPx}px`);
+              }
+              if (loadedData.collapsedButtons?.length > 0) {
+                hardFailures.push(
+                  `[${lTag}] 0px-collapsed primary button(s): ${loadedData.collapsedButtons.map((b) => `${b.el}(${b.w}x${b.h})`).join(", ")}`,
+                );
+              }
+              if (loadedData.nestedCards?.length > 0) {
+                hardFailures.push(`[${lTag}] Nested card-in-card violation: ${loadedData.nestedCards.join(", ")}`);
+              }
+              if (loadedData.nestedButtons?.length > 0) {
+                hardFailures.push(`[${lTag}] Nested button violation: ${loadedData.nestedButtons.join(", ")}`);
+              }
+              if (loadedData.lowContrastViolations?.length > 0) {
+                hardFailures.push(
+                  `[${lTag}] WCAG contrast collision (<3.0:1): ${loadedData.lowContrastViolations.slice(0, 5).map((c) => `${c.el}(${c.ratio}:1)`).join(", ")}`,
+                );
+              }
+            }
+
+            // S7-M4-PLATFORM-STICKY-DECK-SCROLL-TRIPWIRE: On laptop-1280 #/gear with populated shelf + warnings/dial-in,
+            // scroll to y=360 and assert .bt-hardware-deck & .bt-rotary-dial never clip beneath .bt-topbar!
+            if (vp.name === "laptop-1280" && loadedRoute === "gear") {
+              await cdp.send(
+                "Runtime.evaluate",
+                { expression: "window.scrollTo(0, 360);" },
+                18000,
+              );
+              await sleep(160);
+              const stickyRes = await cdp.send(
+                "Runtime.evaluate",
+                {
+                  expression: `(() => {
+                    const topbar = document.querySelector('.bt-topbar');
+                    const deck = document.querySelector('[data-screen="gear"] .bt-hardware-deck');
+                    const dial = document.querySelector('[data-screen="gear"] .bt-rotary-dial');
+                    const tb = topbar ? topbar.getBoundingClientRect() : null;
+                    const dk = deck ? deck.getBoundingClientRect() : null;
+                    const dl = dial ? dial.getBoundingClientRect() : null;
+                    const actualScrollY = Math.round(window.scrollY || 0);
+                    window.scrollTo(0, 0);
+                    return {
+                      actualScrollY,
+                      topbarBottom: tb ? Math.round(tb.bottom) : null,
+                      deckTop: dk ? Math.round(dk.top) : null,
+                      deckHeight: dk ? Math.round(dk.height) : null,
+                      dialTop: dl ? Math.round(dl.top) : null,
+                    };
+                  })()`,
+                  returnByValue: true,
+                },
+                18000,
+              );
+              const st = stickyRes?.result?.value;
+              if (st) {
+                results.push({ vp: vp.name, route: "gear-sticky-scroll", stickyDeck: st });
+                if (
+                  st.topbarBottom === null ||
+                  st.deckTop === null ||
+                  st.dialTop === null
+                ) {
+                  hardFailures.push(
+                    `[${vp.name} #/gear @scrollY=360] Missing .bt-topbar / .bt-hardware-deck / .bt-rotary-dial element.`,
+                  );
+                } else {
+                  if (st.deckTop < st.topbarBottom - 1) {
+                    hardFailures.push(
+                      `[${vp.name} #/gear @scrollY=${st.actualScrollY}] Sticky .bt-hardware-deck clipped under .bt-topbar (deckTop=${st.deckTop}px < topbarBottom=${st.topbarBottom}px, deckH=${st.deckHeight}px)`,
+                    );
+                  }
+                  if (st.dialTop < st.topbarBottom - 1) {
+                    hardFailures.push(
+                      `[${vp.name} #/gear @scrollY=${st.actualScrollY}] Sticky .bt-rotary-dial clipped under .bt-topbar (dialTop=${st.dialTop}px < topbarBottom=${st.topbarBottom}px, deckH=${st.deckHeight}px)`,
+                    );
+                  }
+                }
+              }
+            }
+          }
+          await cdp.send(
+            "Runtime.evaluate",
+            { expression: "sessionStorage.removeItem('beantelligence:qa-sandbox:v6');" },
+            18000,
+          );
         }
         if (!JSON_MODE) {
           console.log(` done (${((Date.now() - vpStarted) / 1000).toFixed(1)}s)`);
@@ -562,6 +1343,15 @@ async function main() {
         backend: r.stage.backend,
       }));
 
+    const scrollHeightSummary = results
+      .filter((r) => (r.vp === "laptop-1280" || r.vp === "mobile-390") && ROUTES.includes(r.route))
+      .map((r) => ({
+        vp: r.vp,
+        route: r.route,
+        scrollHeight: r.scrollHeight,
+        viewportHeight: r.viewport.vh,
+      }));
+
     if (JSON_MODE) {
       console.log(
         JSON.stringify(
@@ -575,6 +1365,7 @@ async function main() {
             consoleErrors,
             pageExceptions,
             stageSummary,
+            scrollHeightSummary,
             hardFailures,
             flagshipFindings,
           },
@@ -589,6 +1380,18 @@ async function main() {
       console.log("  3D Stage Canvas Telemetry:");
       for (const s of stageSummary) {
         console.log(`    - ${s.vp.padEnd(14)} #/${s.route.padEnd(5)} -> ${s.canvas.padEnd(20)} [${s.status} / ${s.backend}]`);
+      }
+      console.log("  Vertical Scroll-Height Telemetry (laptop-1280 & mobile-390):");
+      for (const sh of scrollHeightSummary) {
+        console.log(
+          `    - ${sh.vp.padEnd(12)} #/${sh.route.padEnd(8)} -> ${String(sh.scrollHeight).padStart(4)}px (vh=${sh.viewportHeight}px)`,
+        );
+      }
+      for (const sEntry of results.filter((r) => r.stickyDeck)) {
+        const s = sEntry.stickyDeck;
+        console.log(
+          `  Sticky Deck Scroll Check (${sEntry.vp} #/gear @scrollY=${s.actualScrollY}): topbarBottom=${s.topbarBottom}px, deckTop=${s.deckTop}px, dialTop=${s.dialTop}px, deckH=${s.deckHeight}px`,
+        );
       }
       if (flagshipFindings.length > 0) {
         console.log(`  Flagship Advisories (${flagshipFindings.length}):`);

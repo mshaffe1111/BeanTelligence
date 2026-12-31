@@ -14,7 +14,7 @@ html {
   -webkit-text-size-adjust: 100%;
   background-color: var(--surface-canvas);
   color: var(--ink-primary);
-  scroll-padding-bottom: 120px;
+  scroll-padding-bottom: calc(160px + var(--kb-inset, 0px));
 }
 
 body {
@@ -51,7 +51,7 @@ h4 {
   margin: 0;
   font-family: var(--font-display);
   font-weight: 600;
-  font-variation-settings: 'SOFT' 50, 'WONK' 0;
+  font-variation-settings: 'SOFT' 100, 'WONK' 1;
   line-height: var(--leading-tight);
   color: var(--ink-primary);
   letter-spacing: -0.02em;
@@ -69,6 +69,24 @@ h2,
 h3,
 [data-screen] {
   scroll-margin-top: 64px;
+}
+
+input,
+textarea,
+.kp-field {
+  scroll-margin-top: 76px;
+  scroll-margin-bottom: calc(150px + var(--kb-inset, 0px));
+}
+
+@media (max-width: 768px) {
+  input:not([type='range']),
+  textarea {
+    font-size: 1rem;
+  }
+}
+
+:focus:not(:focus-visible) {
+  outline: none;
 }
 
 :focus-visible {

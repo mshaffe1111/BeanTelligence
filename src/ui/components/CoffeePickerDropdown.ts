@@ -30,6 +30,7 @@ export interface CoffeePickerDropdownController {
     tastings: readonly TastingRecord[],
     activeCoffeeId: string | null,
   ): void;
+  open(): void;
   close(): void;
   dispose(): void;
 }
@@ -89,14 +90,20 @@ export function createCoffeePickerDropdown(options: {
   const searchId = `bt-cp-search-${Math.random().toString(36).slice(2, 7)}`;
 
   root.innerHTML = `
-    <span class="kp-label">${escapeHtml(options.label)}</span>
-    <div class="bt-coffee-picker__row">
+    ${options.label ? `<span class="kp-label">${escapeHtml(options.label)}</span>` : ''}
+    <div class="bt-coffee-picker__card" data-cp-card="1">
       <button type="button" class="bt-coffee-picker__trigger" data-cp-toggle="1" aria-expanded="false" aria-haspopup="listbox">
-        <span data-cp-mark="1"></span>
-        <span class="bt-coffee-picker__summary" data-cp-summary="1"></span>
-        <span class="bt-coffee-picker__switch">
-          <span data-cp-switch-text="1">Switch</span>
-          ${renderUiIcon('chevronDown', { size: 18 })}
+        <span class="bt-coffee-picker__top">
+          <span data-cp-mark="1"></span>
+          <span class="bt-coffee-picker__roaster bt-tnum" data-cp-roaster="1"></span>
+        </span>
+        <span class="bt-coffee-picker__name" data-cp-name="1"></span>
+        <span class="bt-coffee-picker__foot">
+          <span class="bt-coffee-picker__notes" data-cp-notes="1"></span>
+          <span class="bt-coffee-picker__switch">
+            <span data-cp-switch-text="1">Switch</span>
+            ${renderUiIcon('chevronDown', { size: 17 })}
+          </span>
         </span>
       </button>
       <button type="button" class="bt-coffee-picker__more-btn kp-hidden" data-cp-more="1" aria-label="Coffee bag actions" aria-haspopup="menu" aria-expanded="false" title="Edit, finish, or delete coffee">
@@ -104,7 +111,7 @@ export function createCoffeePickerDropdown(options: {
       </button>
     </div>
 
-    <div class="bt-cp-backdrop kp-hidden" data-cp-backdrop="1"></div>
+    <div class="bt-cp-backdrop kp-hidden" data-cp-backdrop="1" aria-hidden="true"></div>
 
     <div class="bt-action-sheet kp-hidden" data-cp-action-sheet="1" role="menu" aria-label="Coffee bag actions"></div>
 
@@ -119,7 +126,7 @@ export function createCoffeePickerDropdown(options: {
       <div class="bt-search-bar">
         <span class="bt-search-bar__icon">${renderUiIcon('search', { size: 18 })}</span>
         <label class="kp-sr-only" for="${searchId}">Search your saved coffees</label>
-        <input id="${searchId}" class="kp-input" type="search" placeholder="Search by coffee, roaster, origin, or note..." autocomplete="off" />
+        <input id="${searchId}" class="kp-input" type="search" placeholder="Search coffees, roasters, notes..." autocomplete="off" />
       </div>
 
       <div class="bt-underline-index" role="group" aria-label="Filter saved coffees">
@@ -143,10 +150,13 @@ export function createCoffeePickerDropdown(options: {
     </div>
   `;
 
+  const cardEl = root.querySelector('[data-cp-card]') as HTMLElement;
   const toggleBtn = root.querySelector('[data-cp-toggle]') as HTMLButtonElement;
   const moreBtn = root.querySelector('[data-cp-more]') as HTMLButtonElement;
   const markEl = root.querySelector('[data-cp-mark]') as HTMLElement;
-  const summaryEl = root.querySelector('[data-cp-summary]') as HTMLElement;
+  const roasterEl = root.querySelector('[data-cp-roaster]') as HTMLElement;
+  const nameEl = root.querySelector('[data-cp-name]') as HTMLElement;
+  const notesEl = root.querySelector('[data-cp-notes]') as HTMLElement;
   const switchTextEl = root.querySelector('[data-cp-switch-text]') as HTMLElement;
   const backdropEl = root.querySelector('[data-cp-backdrop]') as HTMLElement;
   const actionSheetEl = root.querySelector('[data-cp-action-sheet]') as HTMLElement;
@@ -305,11 +315,11 @@ export function createCoffeePickerDropdown(options: {
       null;
 
     const canManage = Boolean(
-      !options.compact &&
-        activeCoffee &&
+      activeCoffee &&
         (options.onEditCoffee || options.onToggleBagFinished || options.onDeleteCoffee),
     );
     moreBtn.classList.toggle('kp-hidden', !canManage);
+    cardEl.classList.toggle('bt-coffee-picker__card--has-more', canManage);
 
     if (activeCoffee) {
       markEl.innerHTML = renderBotanicalFlavorMark(activeCoffee);
@@ -325,21 +335,18 @@ export function createCoffeePickerDropdown(options: {
         .filter(Boolean)
         .join(' · ');
 
-      summaryEl.innerHTML = `
-        <span class="bt-coffee-picker__roaster bt-tnum">${escapeHtml(headerLine)}</span>
-        <span class="bt-coffee-picker__name">${escapeHtml(activeCoffee.name || 'Untitled coffee')}</span>
-        ${!options.compact && notes ? `<span class="bt-coffee-picker__notes">${escapeHtml(notes)}</span>` : ''}
-      `;
+      roasterEl.textContent = headerLine;
+      nameEl.textContent = activeCoffee.name || 'Untitled coffee';
+      notesEl.textContent = !options.compact && notes ? notes : '';
       switchTextEl.textContent = `Switch (${latestCoffees.length})`;
       if (actionSheetOpen) {
         renderActionSheet(activeCoffee);
       }
     } else {
-      markEl.innerHTML = renderUiIcon('addBag', { size: 28 });
-      summaryEl.innerHTML = `
-        <span class="bt-coffee-picker__roaster">No saved coffees yet</span>
-        <span class="bt-coffee-picker__name">Add your first coffee</span>
-      `;
+      markEl.innerHTML = renderUiIcon('addBag', { size: 26 });
+      roasterEl.textContent = 'No saved coffees yet';
+      nameEl.textContent = 'Add your first coffee';
+      notesEl.textContent = '';
       switchTextEl.textContent = 'Add coffee';
     }
 
@@ -356,7 +363,7 @@ export function createCoffeePickerDropdown(options: {
 
     if (latestCoffees.length === 0) {
       listEl.innerHTML =
-        '<p class="kp-hint" style="padding:12px 4px;">No coffees saved yet — add your first bag below or restore a backup from Settings.</p>';
+        '<p class="kp-hint" style="padding:12px 4px;">No coffees saved yet. Add your first bag below or restore a backup from Settings.</p>';
       return;
     }
 
@@ -506,6 +513,13 @@ export function createCoffeePickerDropdown(options: {
       latestTastings = tastings;
       latestActiveId = activeCoffeeId;
       render();
+    },
+    open(): void {
+      if (latestCoffees.length === 0) {
+        options.onAddNewCoffee();
+        return;
+      }
+      setOpen(true);
     },
     close: closeAll,
     dispose(): void {

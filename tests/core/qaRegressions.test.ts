@@ -771,3 +771,123 @@ describe('BT-069 & BT-070 — Timemore S3 Moka 4.0–5.0, Turkish Burr-Rub Warni
     }
   });
 });
+
+describe('BT-085 — Independent QA Science & Copy Audit Regressions (All 6 Items)', () => {
+  const brewDate = '2026-12-30';
+
+  it('BT-085.1: NEVER emits false filter-focused or burr-rub warning on Comandante C40 MK4 Turkish (even dense light roast!)', () => {
+    for (const roast of ['light', 'medium', 'dark'] as const) {
+      const c40Turk = synthesizeBrewRecipe({
+        coffee: makeBag({ roastLevel: roast, elevationM: 2050 }),
+        methodId: 'turkish',
+        techniqueId: 'standard',
+        grinderId: 'comandante-c40',
+        brewDate,
+      });
+      expect(c40Turk.grinderSetting).toBeGreaterThanOrEqual(4);
+      expect(c40Turk.warnings.some((w) => /filter-focused|burr-rub|burr contact/i.test(w))).toBe(false);
+    }
+  });
+
+  it('BT-085.2: Cold Brew "Why these numbers?" NEVER lies about "Hotter water", "Cooler water", or "Bloom 2.5× for 40s"', () => {
+    for (const roast of ['light', 'medium_light', 'medium', 'medium_dark', 'dark'] as const) {
+      const cold = synthesizeBrewRecipe({
+        coffee: makeBag({
+          roastLevel: roast,
+          roastDate: '2026-12-15',
+          process: 'natural',
+          decaf: roast === 'dark',
+          decafProcess: roast === 'dark' ? 'swiss_water' : 'none',
+          bagNotes: ['Jasmine', 'Lemon'],
+        }),
+        methodId: 'cold',
+        techniqueId: 'standard',
+        grinderId: 'timemore-s3',
+        brewDate,
+      });
+      const reasonBlob = cold.reasons
+        .map((r) => `${r.factor} ${r.summary} ${r.detail} ${r.deltaSummary ?? ''}`)
+        .join(' | ');
+      expect(reasonBlob).not.toMatch(/hotter water|cooler water|warmer water|lower temp|bloom scaled to|extended bloom/i);
+    }
+  });
+
+  it('BT-085.3: V60 with Cloth or Metal Mesh NEVER says "zero clogging penalty in immersion/pressure"', () => {
+    const ethBag = makeBag({ origin: 'Ethiopia Yirgacheffe', varietal: 'Ethiopian Heirloom', roastLevel: 'light' });
+    for (const fm of ['cloth', 'metal_mesh'] as const) {
+      const rec = synthesizeBrewRecipe({
+        coffee: ethBag,
+        methodId: 'v60',
+        techniqueId: 'standard',
+        grinderId: 'timemore-s3',
+        filterMedium: fm,
+        brewDate,
+      });
+      const cultivarReason = rec.reasons.find((r) => /Cultivar/i.test(r.factor));
+      expect(cultivarReason).toBeDefined();
+      expect(`${cultivarReason!.summary} ${cultivarReason!.detail}`).not.toMatch(/immersion\/pressure/i);
+      expect(`${cultivarReason!.summary} ${cultivarReason!.detail}`).toMatch(/non-paper|cloth or metal mesh/i);
+    }
+  });
+
+  it('BT-085.4: properly capitalizes Process (Thermal Shock / Anaerobic / Co-Ferment), Species (Excelsa / C. liberica var. dewevrei), and Decaf (Swiss Water / EA Sugarcane / Mountain Water / Supercritical CO₂)', () => {
+    const tsRec = synthesizeBrewRecipe({
+      coffee: makeBag({ process: 'thermal_shock', species: 'excelsa', decaf: true, decafProcess: 'swiss_water' }),
+      methodId: 'v60',
+      techniqueId: 'standard',
+      grinderId: 'timemore-s3',
+      brewDate,
+    });
+    expect(tsRec.reasons.some((r) => r.factor === 'Process (Thermal Shock)' && /thermal shockwaves/i.test(r.detail))).toBe(true);
+    expect(tsRec.reasons.some((r) => r.factor === 'Species (Excelsa / C. liberica var. dewevrei)')).toBe(true);
+    expect(tsRec.reasons.some((r) => r.factor === 'Decaf (Swiss Water)')).toBe(true);
+
+    const anaRec = synthesizeBrewRecipe({
+      coffee: makeBag({ process: 'anaerobic', decaf: true, decafProcess: 'mountain_water' }),
+      methodId: 'v60',
+      techniqueId: 'standard',
+      grinderId: 'timemore-s3',
+      brewDate,
+    });
+    expect(anaRec.reasons.some((r) => r.factor === 'Process (Anaerobic)')).toBe(true);
+    expect(anaRec.reasons.some((r) => r.factor === 'Decaf (Mountain Water)')).toBe(true);
+
+    const eaRec = synthesizeBrewRecipe({
+      coffee: makeBag({ process: 'co_ferment', decaf: true, decafProcess: 'ea_sugarcane' }),
+      methodId: 'v60',
+      techniqueId: 'standard',
+      grinderId: 'timemore-s3',
+      brewDate,
+    });
+    expect(eaRec.reasons.some((r) => r.factor === 'Process (Co-Ferment)')).toBe(true);
+    expect(eaRec.reasons.some((r) => r.factor === 'Decaf (EA Sugarcane)')).toBe(true);
+
+    const co2Rec = synthesizeBrewRecipe({
+      coffee: makeBag({ decaf: true, decafProcess: 'co2' }),
+      methodId: 'v60',
+      techniqueId: 'standard',
+      grinderId: 'timemore-s3',
+      brewDate,
+    });
+    expect(co2Rec.reasons.some((r) => r.factor === 'Decaf (Supercritical CO₂)')).toBe(true);
+  });
+
+  it('BT-085.5: surfaces exact stoichiometric Mg²⁺ vs Ca²⁺ mineral breakout in Water Chemistry reasons (Hendon 2014)', () => {
+    for (const profileKey of ['sca_ideal', 'third_wave_light', 'tap_hard', 'filtered'] as const) {
+      const rec = synthesizeBrewRecipe({
+        coffee: makeBag(),
+        methodId: 'v60',
+        techniqueId: 'standard',
+        grinderId: 'timemore-s3',
+        waterProfile: WATER_PROFILES[profileKey],
+        brewDate,
+      });
+      const waterReason = rec.reasons.find((r) => r.factor.startsWith('Water Chemistry'));
+      expect(waterReason, profileKey).toBeDefined();
+      expect(waterReason!.detail, profileKey).toContain('Mg²⁺');
+      expect(waterReason!.detail, profileKey).toContain('Ca²⁺');
+      expect(waterReason!.detail, profileKey).toMatch(/mg\/L Mg²⁺/);
+      expect(waterReason!.detail, profileKey).toMatch(/mg\/L Ca²⁺/);
+    }
+  });
+});

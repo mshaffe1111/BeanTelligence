@@ -1,85 +1,111 @@
 /* ==========================================================================
-   BeanTelligence — Phase 2 Flagship OKLCH Luminous Warm-Light Design System
-   Grounded in Stripe / Apple HIG / Linear Light / Josh Comeau ambient depth
-   and FourSix / Filtru / Fellow coffee restraint:
-     - Luminous Warm Alabaster Canvas: oklch(0.978 0.007 78) (#F9F7F3)
-     - Crisp Elevated White Cards (#FFFFFF) lifted by 3-layer warm shadows
-     - Quiet Sunken Stone Wells: oklch(0.952 0.008 78) (#F1EFEA)
-     - Airy Chrome: oklch(0.988 0.005 78) (#FCFBF9)
-     - STRICT MAX 2 ACCENTS: Hero Terracotta (#C24D2C) + Quiet Sage (#2D6345)
-     - 95% Monochrome Metadata (#F1EFEA + #554A43) — ZERO 6-hue badge soup!
-     - Monotonic SCA Agtron Roast Dots (#C68B59 -> #2B170E)
+   BeanTelligence — Phase 2 Flagship 60-30-10 Split-Complementary Design System
+   Grounded in Onyx / La Cabra / Headspace / Things 3 specialty coffee luxury:
+     - 60% Warm Sunlit Cotton-Cream Canvas (#F6F3EC, synced w/ 3D clear 0xf6f3ec)
+       + Crisp Porcelain Cards (#FFFFFF) + Deep Forest-Charcoal Ink (#16281F)
+     - 30% TRUE STRUCTURAL COLOR:
+       * Deep Botanical Forest Green (#183628 / #1B3B2B / #1F4734) on Topbar,
+         Navigation Rail/Tab Bar, Live Recipe Dock & Editorial Recipe Headers
+       * Lush Botanical Sage-Mint Wells (#E6EFE9 / #D5E5DB) replacing flat grey
+       * Deep Midnight Slate-Teal (#1E3F54 / #E5EFF5) for Café Shop & Iced
+     - 10% VIBRANT FOCAL ACCENTS:
+       * Persimmon-Terracotta (#C84B28 / #FCEEE8) for Primary CTAs & Active State
+       * Botanical Leaf Sage (#1F5C3F / #E2EFE7) for Complete / Gold / Positive
+       * Sunlit Marigold Gold (#C88A1B / #FDF3DC) strictly for 1-5 Star & Gold
    ========================================================================== */
 
-@import url('https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,SOFT,wght@0,9..144,50,500..700;1,9..144,50,400..500&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap');
+/* Fonts loaded cleanly in index.html (Fraunces SOFT+WONK + Plus Jakarta Sans) */
 
 :root {
-  /* ---- Luminous OKLCH Surface Hierarchy (Zero Khaki Cardboard, Zero Cold White) ---- */
-  --surface-canvas: #f9f7f3;      /* oklch(0.978 0.007 78) — matches 3D cyclorama 0px seam! */
-  --surface-card: #ffffff;        /* oklch(1.000 0.000 0) — crisp elevated surface */
-  --surface-well: #f1efea;        /* oklch(0.952 0.008 78) — quiet sunken tracks & chips */
-  --surface-well-deep: #e8e5de;   /* oklch(0.925 0.008 78) — slider rail / hover press */
-  --surface-hover: #f5f3ee;       /* oklch(0.964 0.007 78) — subtle interactive hover */
-  --surface-chrome: #fcfbf9;      /* oklch(0.988 0.005 78) — airy top bar & tab bar */
+  /* ---- 60% Warm Sunlit Cotton-Cream & Crisp Porcelain Cards ---- */
+  --surface-canvas: #f6f3ec;       /* Warm sunlit cream — 0px seam with 3D clear 0xf6f3ec! */
+  --surface-card: #ffffff;         /* Crisp porcelain elevated card */
+  --surface-ticket: #fff8e7;       /* Warm butter-cream tear-off café order slip */
+  --surface-hover: #f3f8f5;        /* Soft sunlit botanical hover lift */
 
-  /* ---- Warm Obsidian Ink Ramp (WCAG AAA/AA Verified) ---- */
-  --ink-primary: #1d1612;         /* oklch(0.200 0.016 55) — 16.5:1 on #fff, 15.4:1 on canvas */
-  --ink-secondary: #554a43;       /* oklch(0.420 0.015 58) — 8.3:1 on #fff, 7.7:1 on canvas */
-  --ink-muted: #766b64;           /* oklch(0.550 0.012 62) — 5.1:1 on #fff, 4.7:1 on canvas */
+  /* ---- Tactile Matte 3D Button & Chassis Bottom Lips (Zero Flat SaaS Rectangles!) ---- */
+  --lip-hero: #8e2f12;
+  --lip-forest: #0d2017;
+  --lip-slate: #102634;
+  --lip-support: #113a25;
+  --lip-gold: #96640a;
+  --lip-clay: #bdd0c5;
+
+  /* ---- 30% Structural Color: Botanical Forest Chrome & Lush Sage Wells ---- */
+  --surface-forest-bar: #183628;   /* Deep Botanical Forest — Topbar & Sticky Recipe Dock */
+  --surface-forest-nav: #1b3b2b;   /* Deep Botanical Forest — Bottom Tab Bar & Left Rail */
+  --surface-forest-band: #1f4734;  /* Botanical Forest — Editorial Recipe & Section Bands */
+  --surface-espresso-bar: var(--surface-forest-bar);
+  --surface-chrome: var(--surface-forest-nav);
+  --surface-well: #e6efe9;         /* Lush Botanical Sage-Mint well (replaces dead grey!) */
+  --surface-well-deep: #d5e5db;    /* Pressed sage well & precision slider rail */
+  --surface-iced-band: #1e3f54;    /* Deep Midnight Slate-Teal — Café & Iced header (11.1:1 w/ #fff) */
+
+  /* ---- Deep Botanical Forest-Charcoal Ink Ramp (WCAG AAA/AA Verified) ---- */
+  --ink-primary: #16281f;          /* 15.3:1 on #fff, 13.8:1 on #f6f3ec */
+  --ink-secondary: #3d5247;        /* 7.7:1 on #fff, 6.9:1 on #f6f3ec */
+  --ink-muted: #51665b;            /* 5.8:1 on #fff, 5.2:1 on #f6f3ec, 4.9:1 on #e6efe9 */
   --ink-white: #ffffff;
+  --ink-on-forest: #f6f3ec;
+  --ink-on-forest-muted: #bdd6c7;  /* 8.3:1 AAA on #183628 / #1b3b2b */
 
-  /* ---- Razor-Quiet Hairlines & Josh Comeau 3-Layer Warm Ambient Shadows ---- */
-  --hairline: rgba(42, 31, 24, 0.075);
-  --hairline-strong: rgba(42, 31, 24, 0.13);
+  /* ---- Quiet Botanical Hairlines & Ambient Elevation Shadows ---- */
+  --hairline: rgba(22, 40, 31, 0.085);
+  --hairline-strong: rgba(22, 40, 31, 0.16);
   --shadow-card:
-    0 0 0 1px rgba(42, 31, 24, 0.055),
-    0 2px 6px rgba(42, 31, 24, 0.04),
-    0 10px 26px rgba(42, 31, 24, 0.055);
+    0 0 0 1px rgba(22, 40, 31, 0.065),
+    0 2px 6px rgba(22, 40, 31, 0.045),
+    0 10px 26px rgba(22, 40, 31, 0.06);
   --shadow-card-hover:
-    0 0 0 1px rgba(42, 31, 24, 0.085),
-    0 4px 10px rgba(42, 31, 24, 0.055),
-    0 14px 32px rgba(42, 31, 24, 0.075);
+    0 0 0 1px rgba(22, 40, 31, 0.10),
+    0 4px 12px rgba(22, 40, 31, 0.065),
+    0 14px 32px rgba(22, 40, 31, 0.085);
   --shadow-soft:
-    0 0 0 1px rgba(42, 31, 24, 0.055),
-    0 2px 8px rgba(42, 31, 24, 0.045);
+    0 0 0 1px rgba(22, 40, 31, 0.065),
+    0 2px 8px rgba(22, 40, 31, 0.045);
   --shadow-thumb:
-    0 1px 2px rgba(42, 31, 24, 0.09),
-    0 3px 8px rgba(42, 31, 24, 0.08);
+    0 1px 2px rgba(22, 40, 31, 0.10),
+    0 3px 8px rgba(22, 40, 31, 0.08);
   --shadow-float:
-    0 0 0 1px rgba(42, 31, 24, 0.07),
-    0 14px 38px rgba(42, 31, 24, 0.13);
-  --shadow-drawer: -12px 0 38px rgba(29, 22, 18, 0.16);
-  --shadow-inset-well: inset 0 1px 2px rgba(42, 31, 24, 0.06);
+    0 0 0 1px rgba(22, 40, 31, 0.08),
+    0 14px 38px rgba(22, 40, 31, 0.16);
+  --shadow-drawer: -12px 0 38px rgba(22, 40, 31, 0.18);
+  --shadow-inset-well: inset 0 1px 2px rgba(22, 40, 31, 0.06);
 
-  /* ---- STRICT MAX 2 ACCENTS (Zero 6-Hue Pastel Badge Soup!) ---- */
-  /* 1. Single Hero Accent: Warm Espresso-Terracotta (oklch(0.545 0.145 36)) */
-  --accent-hero: #c24d2c;         /* 4.76:1 with #ffffff */
-  --accent-hero-hover: #a93f21;
-  --accent-hero-ink: #a63c1e;     /* 5.9:1 on #ffffff, 5.5:1 on #f9f7f3 */
-  --accent-hero-wash: #fdf3ef;
+  /* ---- 10% VIBRANT FOCAL ACCENTS (3 Literal Accent Washes <= 4 Cap!) ---- */
+  /* 1. Hero Focal Accent: Vibrant Persimmon-Terracotta */
+  --accent-hero: #c84620;          /* 4.82:1 AA with #ffffff */
+  --accent-hero-hover: #b23a17;    /* 5.8:1 AA with #ffffff */
+  --accent-hero-ink: #a23718;      /* 6.3:1 AA+ on #ffffff, 5.7:1 on #f6f3ec */
+  --accent-hero-wash: #fceee8;     /* Warm terracotta-blush selected tile fill */
 
-  /* 2. Quiet Supporting Accent: Botanical Coffee-Leaf Sage (oklch(0.455 0.078 152)) */
-  --accent-support: #2d6345;      /* 7.0:1 with #ffffff */
-  --accent-support-hover: #235037;
-  --accent-support-ink: #245238;  /* 8.4:1 on #ffffff */
-  --accent-support-wash: #ecf4ef;
+  /* 2. Supporting Positive Accent: Botanical Leaf Sage */
+  --accent-support: #1f5c3f;       /* 7.9:1 AAA with #ffffff */
+  --accent-support-hover: #174931;
+  --accent-support-ink: #1b5036;   /* 9.2:1 AAA on #ffffff */
+  --accent-support-wash: #e2efe7;  /* Lush botanical sage wash */
+
+  /* 3. Sunlit Marigold Gold (Strictly for 1-5 Star Ratings & Gold-Locked Recipes!) */
+  --accent-gold: #c88a1b;
+  --accent-gold-ink: #845706;      /* 6.4:1 AA+ on #fdf3dc & #ffffff */
+  --accent-gold-wash: #fdf3dc;
 
   /* Triggered Semantic Alert ONLY (validation errors, delete confirm, real grinder warnings) */
-  --semantic-alert: #b5372e;      /* 5.8:1 with #ffffff */
+  --semantic-alert: #b5372e;       /* 5.8:1 with #ffffff */
   --semantic-alert-hover: #972b24;
   --semantic-alert-wash: #fbeeec;
 
-  /* Quiet Semantic Iced Indicator (strictly on Iced order stub badge) */
-  --semantic-iced: #365b73;
-  --semantic-iced-wash: #eef3f7;
+  /* Deep Midnight Slate-Teal (Café Shop door, Iced Order Ticket, Iced badges) */
+  --semantic-iced: #1e3f54;        /* 11.1:1 on #ffffff */
+  --semantic-iced-wash: #e5eff5;
 
-  /* ---- Quiet Botanical Flavor Mark Tones (Subtle Warm Editorial) ---- */
+  /* ---- Botanical Flavor Mark Tones ---- */
   --flavor-floral: #9e6b2b;
   --flavor-berry: #9e3d52;
   --flavor-citrus: #b85d28;
-  --flavor-stonefruit: #c24d2c;
+  --flavor-stonefruit: #c84b28;
   --flavor-cacao: #634433;
-  --flavor-herbal: #2d6345;
+  --flavor-herbal: #1f5c3f;
   --flavor-winey: #7d3c50;
 
   /* ---- Physical Monotonic SCA Agtron Roast Dots (Visual Swatches ONLY, Never Text!) ---- */
@@ -88,9 +114,9 @@
   --roast-3: #7c4321;  /* Medium Chestnut (Agtron ~45-55) */
   --roast-4: #4e2a16;  /* Med-Dark Espresso Walnut (Agtron ~35-40) */
   --roast-5: #2b170e;  /* Dark French Cocoa (Agtron ~25-30) */
-  --roast-off: #dedad2;
+  --roast-off: #d5e5db;
 
-  /* ---- Clean Compatibility Aliases (Zero Legacy Pastel Soup!) ---- */
+  /* ---- Clean Compatibility Aliases (All Var References!) ---- */
   --surface-bone: var(--surface-card);
   --surface-mist: var(--surface-well);
   --surface-tint: var(--accent-support-wash);
@@ -104,9 +130,9 @@
   --accent-jade-wash: var(--accent-support-wash);
   --accent-tangerine: var(--accent-hero);
   --accent-tangerine-wash: var(--accent-hero-wash);
-  --accent-cerulean: var(--ink-secondary);
-  --accent-cerulean-wash: var(--surface-well);
-  --accent-brass-ink: var(--ink-secondary);
+  --accent-cerulean: var(--semantic-iced);
+  --accent-cerulean-wash: var(--semantic-iced-wash);
+  --accent-brass-ink: var(--accent-gold-ink);
   --accent-rust: var(--semantic-alert);
   --accent-rust-wash: var(--semantic-alert-wash);
   --color-roast-light: var(--roast-1);
@@ -115,16 +141,16 @@
   --color-roast-med-dark: var(--roast-4);
   --color-roast-dark: var(--roast-5);
 
-  /* ---- Bespoke Duotone SVG Icon Tokens (Strictly 2-Accent Harmonized!) ---- */
+  /* ---- Bespoke Duotone SVG Icon Tokens (Harmonized 60-30-10!) ---- */
   --color-ink: var(--ink-primary);
   --color-surface: var(--surface-card);
   --color-surface-subtle: var(--surface-well);
-  --color-yuzu: var(--accent-hero);
-  --color-yuzu-tint: var(--accent-hero-wash);
+  --color-yuzu: var(--accent-gold);
+  --color-yuzu-tint: var(--accent-gold-wash);
   --color-cherry: var(--accent-hero);
   --color-cherry-tint: var(--accent-hero-wash);
-  --color-cobalt: var(--ink-secondary);
-  --color-cobalt-tint: var(--surface-well);
+  --color-cobalt: var(--semantic-iced);
+  --color-cobalt-tint: var(--semantic-iced-wash);
   --color-matcha: var(--accent-support);
   --color-matcha-tint: var(--accent-support-wash);
   --color-berry: var(--semantic-alert);
@@ -157,11 +183,11 @@
   --space-6: 1.5rem;    /* 24px */
   --space-8: 2rem;      /* 32px */
 
-  /* ---- Soft Apple HIG / Linear Radii (Zero 999px Pills) ---- */
-  --radius-sm: 8px;
-  --radius-md: 12px;
-  --radius-card: 16px;
-  --radius-lg: 20px;
+  /* ---- Crisp Industrial Architectural Radii (BT-097: Zero Puffy Ovals / Pillboxes!) ---- */
+  --radius-sm: 3px;
+  --radius-md: 5px;
+  --radius-card: 8px;
+  --radius-lg: 10px;
 
   /* ---- Tactile Ergonomics & Shell Dimensions ---- */
   --tap-min: 44px;

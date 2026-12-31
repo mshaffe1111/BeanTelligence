@@ -95,21 +95,21 @@ function renderWarmStudioSvgFallback(host: HTMLElement, mode: SharedStageMode): 
   wrap.style.display = "flex";
   wrap.style.alignItems = "center";
   wrap.style.justifyContent = "center";
-  wrap.style.background = "var(--surface-canvas, #F9F7F3)";
+  wrap.style.background = "var(--surface-canvas, #F6F3EC)";
   wrap.innerHTML = `
     <svg viewBox="0 0 320 180" width="280" height="158" aria-hidden="true">
-      <rect x="26" y="138" width="268" height="12" rx="6" fill="#F1EFEA" />
-      <rect x="34" y="148" width="252" height="4" rx="2" fill="#C49A52" opacity="0.55" />
-      <path d="M126 138 L138 66 L194 66 L206 138 Z" fill="#23211E" />
-      <path d="M138 66 Q166 54 194 66" fill="#3B352F" />
+      <rect x="26" y="138" width="268" height="12" rx="6" fill="#E6EFE9" />
+      <rect x="34" y="148" width="252" height="4" rx="2" fill="#C88A1B" opacity="0.55" />
+      <path d="M126 138 L138 66 L194 66 L206 138 Z" fill="#183628" />
+      <path d="M138 66 Q166 54 194 66" fill="#1F4734" />
       <circle cx="166" cy="57" r="7" fill="#7D4F30" />
-      <path d="M134 114 C104 114 96 76 116 60" fill="none" stroke="#23211E" stroke-width="6" stroke-linecap="round" />
+      <path d="M134 114 C104 114 96 76 116 60" fill="none" stroke="#183628" stroke-width="6" stroke-linecap="round" />
       <path d="M196 78 C222 78 224 122 198 122" fill="none" stroke="#7D4F30" stroke-width="8" stroke-linecap="round" />
-      <path d="M62 104 H104 L99 138 H67 Z" fill="#C24D2C" />
-      <path d="M102 110 C115 110 115 128 100 128" fill="none" stroke="#C24D2C" stroke-width="4.5" stroke-linecap="round" />
+      <path d="M62 104 H104 L99 138 H67 Z" fill="#C84B28" />
+      <path d="M102 110 C115 110 115 128 100 128" fill="none" stroke="#C84B28" stroke-width="4.5" stroke-linecap="round" />
       <ellipse cx="83" cy="104" rx="21" ry="4" fill="#4A2B18" />
-      <path d="M234 138 L240 100 H262 L268 138 Z" fill="#2D6345" />
-      <path d="M251 100 C248 80 236 74 234 62 M251 100 C256 82 268 74 270 60" fill="none" stroke="#3F6E54" stroke-width="3.5" stroke-linecap="round" />
+      <path d="M234 138 L240 100 H262 L268 138 Z" fill="#1B3B2B" />
+      <path d="M251 100 C248 80 236 74 234 62 M251 100 C256 82 268 74 270 60" fill="none" stroke="#2D6345" stroke-width="3.5" stroke-linecap="round" />
     </svg>
   `;
   host.appendChild(wrap);

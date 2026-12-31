@@ -19,7 +19,13 @@ export const APP_ROUTES: readonly RouteMeta[] = [
 const VALID_ROUTE_SET = new Set<string>(APP_ROUTES.map((item) => item.id));
 
 function normalizeHash(rawHash: string): AppRoute {
-  const cleaned = rawHash.replace(/^#\/?/, "").split("?")[0]?.trim().toLowerCase() ?? "";
+  const cleaned =
+    rawHash
+      .replace(/^#\/?/, "")
+      .split(/[?#]/)[0]
+      ?.replace(/\/+$/, "")
+      .trim()
+      .toLowerCase() ?? "";
   if (VALID_ROUTE_SET.has(cleaned)) {
     return cleaned as AppRoute;
   }
@@ -32,6 +38,82 @@ export interface AppRouter {
   subscribe(listener: (route: AppRoute) => void): () => void;
   parseHash(hash: string): AppRoute;
   dispose(): void;
+}
+
+export interface ViewTransitionLike {
+  readonly ready?: Promise<void>;
+  readonly updateCallbackDone?: Promise<void>;
+  readonly finished?: Promise<void>;
+}
+
+export interface DocumentWithViewTransition {
+  readonly visibilityState?: string;
+  startViewTransition?: (updateCallback: () => void | Promise<void>) => ViewTransitionLike;
+}
+
+export interface GracefulViewTransitionOptions {
+  readonly doc?: DocumentWithViewTransition | null;
+  readonly reducedMotion?: boolean;
+  readonly allowInTestMode?: boolean;
+  readonly onFinished?: () => void;
+}
+
+function isUnitTestEnv(): boolean {
+  return typeof import.meta !== "undefined" && import.meta.env?.MODE === "test";
+}
+
+/**
+ * Gracefully wraps an SPA route DOM commit inside `document.startViewTransition()`
+ * when supported and motion is allowed. Never blocks synchronous unit-test assertions,
+ * respects `prefers-reduced-motion`, silently absorbs rapid-click `AbortError`s, and
+ * falls back synchronously on unsupported or hidden documents.
+ */
+export function runGracefulViewTransition(
+  commitDom: () => void,
+  options: GracefulViewTransitionOptions = {},
+): boolean {
+  const doc = options.doc !== undefined ? options.doc : (globalThis.document as DocumentWithViewTransition | undefined);
+  const reducedMotion = Boolean(options.reducedMotion);
+  const skipForTests = !options.allowInTestMode && isUnitTestEnv();
+
+  if (
+    skipForTests ||
+    reducedMotion ||
+    !doc ||
+    typeof doc.startViewTransition !== "function" ||
+    doc.visibilityState === "hidden"
+  ) {
+    commitDom();
+    options.onFinished?.();
+    return false;
+  }
+
+  let committed = false;
+  const runCommitOnce = (): void => {
+    if (committed) return;
+    committed = true;
+    commitDom();
+  };
+
+  try {
+    const transition = doc.startViewTransition(runCommitOnce);
+    transition?.ready?.catch(() => undefined);
+    transition?.updateCallbackDone?.catch(() => undefined);
+    if (transition?.finished && typeof transition.finished.then === "function") {
+      void transition.finished
+        .catch(() => undefined)
+        .then(() => {
+          options.onFinished?.();
+        });
+    } else {
+      options.onFinished?.();
+    }
+    return true;
+  } catch {
+    runCommitOnce();
+    options.onFinished?.();
+    return false;
+  }
 }
 
 export function createAppRouter(targetWindow: Window | undefined = globalThis.window): AppRouter {
@@ -53,6 +135,7 @@ export function createAppRouter(targetWindow: Window | undefined = globalThis.wi
 
   if (targetWindow) {
     targetWindow.addEventListener("hashchange", handleHashChange);
+    targetWindow.addEventListener("popstate", handleHashChange);
   }
 
   return {
@@ -79,6 +162,7 @@ export function createAppRouter(targetWindow: Window | undefined = globalThis.wi
     dispose(): void {
       if (targetWindow) {
         targetWindow.removeEventListener("hashchange", handleHashChange);
+        targetWindow.removeEventListener("popstate", handleHashChange);
       }
       listeners.clear();
     },

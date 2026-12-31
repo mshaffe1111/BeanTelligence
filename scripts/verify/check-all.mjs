@@ -31,28 +31,6 @@ function runStep(label, command, args) {
   return { label, elapsed };
 }
 
-function checkGitHygiene() {
-  const started = Date.now();
-  console.log("\n=== [GATE] Git Fixture & Cache Hygiene ===");
-  const forbiddenPaths = [".local-fixtures", ".agents", "AGENTS.md"];
-  const gitDir = path.join(ROOT, ".git");
-  if (!fs.existsSync(gitDir)) {
-    throw new Error("Git repository is not initialized (.git missing).");
-  }
-  const tracked = spawnSync("git", ["ls-files", "--", ...forbiddenPaths], {
-    cwd: ROOT,
-    encoding: "utf8",
-  });
-  if (tracked.status !== 0) {
-    throw new Error(`git ls-files failed: ${tracked.stderr}`);
-  }
-  if (tracked.stdout.trim()) {
-    throw new Error(`Forbidden private/cache files are tracked by git:\n${tracked.stdout.trim()}`);
-  }
-  console.log("[verify:git] PASS — 0 private fixtures or hook caches tracked.");
-  return { label: "Git Hygiene", elapsed: Date.now() - started };
-}
-
 function checkDistAssets() {
   const started = Date.now();
   console.log("\n=== [GATE] Production dist/ Asset Integrity ===");
@@ -166,7 +144,7 @@ function main() {
   }
 
   const results = [];
-  results.push(checkGitHygiene());
+  results.push(runStep("Git Fixture, Path & Privacy Hygiene", process.execPath, ["scripts/verify/git-hygiene-audit.mjs"]));
   results.push(runStep("Oxlint", NPM_BIN, ["run", "lint"]));
   results.push(runStep("TypeScript Strict Check (tsc --noEmit)", NPM_BIN, ["run", "typecheck"]));
   results.push(runStep("Vitest Suite", NPM_BIN, ["run", "test"]));

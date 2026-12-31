@@ -13,6 +13,10 @@
  */
 
 import type { ShopDrinkRecord } from '../contracts';
+import {
+  expandCoffeeSearchField,
+  normalizeCoffeeSearchText,
+} from '../storage/schema';
 
 // ---------------------------------------------------------------------------
 // 1. Canonical Coffee Shop Taxonomies
@@ -113,16 +117,21 @@ export const SHOP_SIZE_SPECS: readonly ShopSizeSpec[] = [
   { label: 'Medium (12 oz)', amount: 12, unit: 'oz' },
   { label: 'Large (16 oz)', amount: 16, unit: 'oz' },
   { label: 'Extra Large (20 oz)', amount: 20, unit: 'oz' },
+  { label: '4 oz', amount: 4, unit: 'oz' },
+  { label: '6 oz', amount: 6, unit: 'oz' },
+  { label: '24 oz', amount: 24, unit: 'oz' },
   { label: 'Single', amount: 1, unit: 'oz' },
   { label: 'Double', amount: 2, unit: 'oz' },
+  { label: 'Triple', amount: 3, unit: 'oz' },
+  { label: 'Quad', amount: 4, unit: 'oz' },
   { label: 'Custom', amount: null, unit: 'oz' },
 ];
 
 export const SHOP_SIZES: readonly string[] = SHOP_SIZE_SPECS.map((s) => s.label);
 
 /**
- * Resolve a café size label (e.g. `'Small (8 oz)'`, `'Extra Large (20 oz)'`,
- * legacy `'XL (20 oz)'`, or `'14 oz'`) into its numeric fluid-ounce amount and unit.
+ * Resolve a café size label (e.g. `'4 oz'`, `'6 oz'`, `'Small (8 oz)'`, `'Extra Large (20 oz)'`,
+ * `'24 oz'`, `'Triple'`, `'Quad'`, legacy `'XL (20 oz)'`, or `'14 oz'`) into its numeric fluid-ounce amount and unit.
  */
 export function resolveShopSizeSpec(sizeLabel?: string): ShopSizeSpec | null {
   const raw = (sizeLabel ?? '').trim();
@@ -136,6 +145,10 @@ export function resolveShopSizeSpec(sizeLabel?: string): ShopSizeSpec | null {
   if (lower === 'small') return SHOP_SIZE_SPECS[0]!;
   if (lower === 'medium') return SHOP_SIZE_SPECS[1]!;
   if (lower === 'large') return SHOP_SIZE_SPECS[2]!;
+  if (lower === 'single shot') return SHOP_SIZE_SPECS.find((s) => s.label === 'Single')!;
+  if (lower === 'double shot') return SHOP_SIZE_SPECS.find((s) => s.label === 'Double')!;
+  if (lower === 'triple shot') return SHOP_SIZE_SPECS.find((s) => s.label === 'Triple')!;
+  if (lower === 'quad shot') return SHOP_SIZE_SPECS.find((s) => s.label === 'Quad')!;
   const ozMatch = raw.match(/(\d+(?:\.\d+)?)\s*oz\b/i);
   if (ozMatch) {
     const amount = Number(ozMatch[1]);
@@ -411,7 +424,19 @@ export function listVisitedShops(
 // 4. Lossless CRUD & Filtering
 // ---------------------------------------------------------------------------
 
-export interface CreateShopDrinkInput {
+export interface ShopDrinkModifierFields {
+  caffeine?: string;
+  iceLevel?: string;
+  serveTemp?: string;
+  foam?: string;
+  sugarFree?: boolean;
+  sweetnessLevel?: string;
+  sweetener?: string;
+  /** Optional 0.5–5.0 star rating snapped to 0.5 steps (`rawExtra.rating`). */
+  rating?: number | string;
+}
+
+export interface CreateShopDrinkInput extends ShopDrinkModifierFields {
   id?: string;
   date?: string;
   shop: string;
@@ -439,6 +464,75 @@ export interface CreateShopDrinkInput {
   howOrdered?: string;
   strength?: string;
   sweetness?: string;
+  /** Optional existing extra columns preserved losslessly during edits. */
+  rawExtra?: Record<string, string>;
+}
+
+function buildShopDrinkRawExtra(
+  baseExtra: Record<string, string> | undefined,
+  modifiers: ShopDrinkModifierFields,
+): Record<string, string> {
+  const next: Record<string, string> = {};
+  if (baseExtra) {
+    for (const [k, v] of Object.entries(baseExtra)) {
+      const trimmed = String(v ?? '').trim();
+      if (trimmed) next[k] = trimmed;
+    }
+  }
+
+  const applyStringExtra = (key: string, val: string | undefined) => {
+    if (val === undefined) return;
+    const trimmed = val.trim();
+    if (trimmed) {
+      next[key] = trimmed;
+    } else {
+      delete next[key];
+    }
+  };
+
+  applyStringExtra('caffeine', modifiers.caffeine);
+  applyStringExtra('ice_level', modifiers.iceLevel);
+  applyStringExtra('serve_temp', modifiers.serveTemp);
+  applyStringExtra('foam', modifiers.foam);
+  applyStringExtra('sweetness_level', modifiers.sweetnessLevel);
+  applyStringExtra('sweetener', modifiers.sweetener);
+
+  if (modifiers.sugarFree !== undefined) {
+    if (modifiers.sugarFree) {
+      next['sugar_free'] = 'yes';
+    } else {
+      delete next['sugar_free'];
+    }
+  }
+
+  if (modifiers.rating !== undefined) {
+    const rawStr = String(modifiers.rating).trim();
+    const parsed = rawStr === '' ? Number.NaN : Number(rawStr);
+    if (Number.isFinite(parsed) && parsed >= 0.5 && parsed <= 5) {
+      const snapped = Math.round(parsed * 2) / 2;
+      next['rating'] = Number.isInteger(snapped)
+        ? String(snapped)
+        : snapped.toFixed(1);
+    } else {
+      delete next['rating'];
+    }
+  }
+
+  return next;
+}
+
+/**
+ * Immutably update optional café modifier fields stored in `ShopDrinkRecord.rawExtra`
+ * while preserving all 26 legacy columns and any unknown extra columns untouched.
+ */
+export function updateShopDrinkModifiers(
+  record: ShopDrinkRecord,
+  patch: ShopDrinkModifierFields,
+): ShopDrinkRecord {
+  return {
+    ...record,
+    rawExtra: buildShopDrinkRawExtra(record.rawExtra, patch),
+  };
 }
 
 let shopRecordSeq = 0;
@@ -532,7 +626,7 @@ export function createShopDrinkRecord(
     howOrdered: (input.howOrdered ?? '').trim(),
     strength: (input.strength ?? '').trim(),
     sweetness: (input.sweetness ?? '').trim(),
-    rawExtra: {},
+    rawExtra: buildShopDrinkRawExtra(input.rawExtra, input),
   };
 }
 
@@ -585,11 +679,8 @@ export function filterShopDrinks(
   query = '',
   tab: 'drinks' | 'favorites' = 'drinks',
 ): ShopDrinkRecord[] {
-  const tokens = query
-    .trim()
-    .toLowerCase()
-    .split(/\s+/)
-    .filter(Boolean);
+  const normQuery = normalizeCoffeeSearchText(query);
+  const tokens = normQuery ? normQuery.split(/\s+/).filter(Boolean) : [];
 
   return shopDrinks
     .filter((d) => {
@@ -597,25 +688,32 @@ export function filterShopDrinks(
       if (tab === 'favorites' && !isShopDrinkFavorite(d)) return false;
       if (tokens.length === 0) return true;
 
-      const haystack = [
-        d.shop,
-        d.drink,
-        d.menuName,
-        d.beans,
-        d.city,
-        d.region,
-        d.country,
-        d.hotOrIced,
-        d.milk,
-        d.flavor,
-        d.howOrdered,
-        d.strength,
-        d.sweetness,
-        d.overall,
-        d.notes,
-      ]
-        .join(' ')
-        .toLowerCase();
+      const extraTokens = Object.values(d.rawExtra);
+      if (d.rawExtra['sugar_free']?.toLowerCase() === 'yes') {
+        extraTokens.push('sugar-free', 'sugar free', 'sugarfree');
+      }
+
+      const haystack = expandCoffeeSearchField(
+        [
+          d.shop,
+          d.drink,
+          d.menuName,
+          d.beans,
+          d.city,
+          d.region,
+          d.country,
+          d.hotOrIced,
+          d.size,
+          d.milk,
+          d.flavor,
+          d.howOrdered,
+          d.strength,
+          d.sweetness,
+          d.overall,
+          d.notes,
+          ...extraTokens,
+        ].join(' '),
+      );
 
       return tokens.every((tok) => haystack.includes(tok));
     })

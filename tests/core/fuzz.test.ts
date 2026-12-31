@@ -17,6 +17,7 @@ import { resolve } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
   ALL_BREW_METHOD_IDS,
+  ALL_BREW_TECHNIQUE_IDS,
   ALL_DIAL_IN_SYMPTOM_IDS,
   boilingPointAtAltitudeC,
   boilingPointAtAltitudeF,
@@ -35,9 +36,11 @@ import {
   parseCsv,
   summarizeQuickTaste,
   synthesizeBrewRecipe,
+  type BrewMethodId,
   type BrewRecipe,
   type CoffeeBag,
   type DialInSymptomId,
+  type FilterMedium,
   type TastingRecord,
 } from '../../src/core';
 
@@ -67,6 +70,24 @@ function assertRecipePhysicallyValid(recipe: BrewRecipe): void {
   expect(Number.isFinite(recipe.predictedEyBeveragePct) && recipe.predictedEyBeveragePct > 0).toBe(true);
   expect(Number.isFinite(recipe.predictedEyTotalWaterPct) && recipe.predictedEyTotalWaterPct > 0).toBe(true);
   expect(recipe.steps.length).toBeGreaterThanOrEqual(3);
+
+  const nonKettle = new Set<BrewMethodId>(['cold', 'espresso', 'drip', 'moka', 'turkish', 'siphon']);
+  if (nonKettle.has(recipe.methodId)) {
+    expect(recipe.kettleFill).toBeNull();
+  } else {
+    expect(recipe.kettleFill).not.toBeNull();
+    expect(recipe.kettleFill!.applicable).toBe(true);
+    expect(Math.abs(recipe.kettleFill!.pourWaterG - recipe.hotWaterG)).toBeLessThanOrEqual(0.15);
+    expect(recipe.kettleFill!.evapLossG).toBeGreaterThanOrEqual(5);
+    expect(recipe.kettleFill!.evapLossG).toBeLessThanOrEqual(32);
+    expect(recipe.kettleFill!.recommendedFillG).toBe(
+      Math.round(recipe.kettleFill!.pourWaterG + recipe.kettleFill!.evapLossG + recipe.kettleFill!.pourBufferG),
+    );
+    expect(recipe.kettleFill!.withRinseFillG).toBe(
+      Math.round(recipe.kettleFill!.pourWaterG + recipe.kettleFill!.evapLossG + recipe.kettleFill!.pourBufferG + recipe.kettleFill!.filterRinseG),
+    );
+    expect(recipe.kettleFill!.summary).not.toMatch(/NaN|undefined|null/i);
+  }
 
   let prevEnd = 0;
   let prevWater = 0;
@@ -183,6 +204,99 @@ describe('Fuzz & Torture Suite — Extreme Physical & Input Bounds', () => {
     expect(Number.isFinite(edgeEy.eyPct)).toBe(true);
     expect(brixToTds(Number.NaN)).toBe(0);
     expect(brixToTds(Number.POSITIVE_INFINITY)).toBe(0);
+  });
+
+  it('BT-096 Torture Matrix: fuzzes odd leftover doses (6.0g..65.0g), dual dose+water overrides, 0..9,500 ft altitudes, all 6 filter media, and all 4 techniques', () => {
+    // 1. Exact independent (targetDoseG + targetWaterG) reconciliation without targetRatio!
+    const exactPairs: Array<{ methodId: BrewMethodId; doseG: number; waterG: number }> = [
+      { methodId: 'v60', doseG: 18.5, waterG: 290 },
+      { methodId: 'kalita', doseG: 11.7, waterG: 187.2 },
+      { methodId: 'chemex', doseG: 32.5, waterG: 520 },
+      { methodId: 'press', doseG: 24.3, waterG: 364.5 },
+      { methodId: 'espresso', doseG: 18.5, waterG: 42 },
+    ];
+    for (const pair of exactPairs) {
+      const rec = synthesizeBrewRecipe({
+        coffee: BASE_BAG,
+        methodId: pair.methodId,
+        techniqueId: 'standard',
+        grinderId: 'timemore-s3',
+        targetDoseG: pair.doseG,
+        targetWaterG: pair.waterG,
+        brewDate: '2026-12-30',
+      });
+      assertRecipePhysicallyValid(rec);
+      expect(rec.doseG).toBeCloseTo(pair.doseG, 1);
+      expect(rec.waterG).toBeCloseTo(pair.waterG, 1);
+      expect(rec.ratio).toBeCloseTo(Number((pair.waterG / pair.doseG).toFixed(2)), 2);
+      const pourSum = rec.steps.reduce((acc, s) => acc + s.pourWaterG, 0);
+      const expectedPour = pair.methodId === 'espresso' ? rec.expectedYieldG : rec.hotWaterG;
+      expect(Math.abs(pourSum - expectedPour)).toBeLessThanOrEqual(0.15);
+    }
+
+    // Out-of-bounds dual (dose + water) pairs clamp cleanly to [minRatio, maxRatio] and emit clear warnings!
+    const outOfBounds = synthesizeBrewRecipe({
+      coffee: BASE_BAG,
+      methodId: 'v60',
+      techniqueId: 'standard',
+      grinderId: 'timemore-s3',
+      targetDoseG: 65.0,
+      targetWaterG: 45.0,
+      brewDate: '2026-12-30',
+    });
+    assertRecipePhysicallyValid(outOfBounds);
+    expect(outOfBounds.doseG).toBe(65);
+    expect(outOfBounds.ratio).toBe(BREW_METHODS.v60.minRatio);
+    expect(outOfBounds.waterG).toBeCloseTo(65 * BREW_METHODS.v60.minRatio, 1);
+    expect(outOfBounds.warnings.some((w) => /clamped to safe/i.test(w))).toBe(true);
+
+    // 2. Multi-axis torture sweep: leftover doses × altitudes × 6 filter media × 4 techniques
+    const doses = [6.0, 11.7, 17.3, 32.5, 65.0];
+    const altitudes = [0, 2500, 5280, 7500, 9500];
+    const filterMedia: FilterMedium[] = [
+      'paper_fast',
+      'paper_cone',
+      'paper_flat',
+      'paper_thick',
+      'cloth',
+      'metal_mesh',
+    ];
+    const methods: BrewMethodId[] = ['v60', 'kalita', 'chemex', 'switch', 'aeropress', 'press', 'espresso', 'cold'];
+
+    let fuzzedCount = 0;
+    for (let di = 0; di < doses.length; di++) {
+      const doseG = doses[di]!;
+      const altitudeFt = altitudes[di % altitudes.length]!;
+      for (const methodId of methods) {
+        for (const filterMedium of filterMedia) {
+          for (const techniqueId of ALL_BREW_TECHNIQUE_IDS) {
+            const rec = synthesizeBrewRecipe({
+              coffee: BASE_BAG,
+              methodId,
+              techniqueId,
+              grinderId: 'timemore-s3',
+              targetDoseG: doseG,
+              altitudeFt,
+              filterMedium,
+              brewDate: '2026-12-30',
+            });
+            assertRecipePhysicallyValid(rec);
+            expect(rec.tempF).toBeLessThanOrEqual(rec.altitudeBoilCapF);
+
+            const pourSum = rec.steps.reduce((acc, s) => acc + s.pourWaterG, 0);
+            const expectedPour = methodId === 'espresso' ? rec.expectedYieldG : rec.hotWaterG;
+            expect(Math.abs(pourSum - expectedPour)).toBeLessThanOrEqual(0.2);
+
+            for (const step of rec.steps) {
+              expect(step.label).not.toMatch(/NaN|undefined|null|\b0°F\b/i);
+              expect(step.instruction).not.toMatch(/NaN|undefined|null|\b0°F\b|\bpour 0g\b/i);
+            }
+            fuzzedCount++;
+          }
+        }
+      }
+    }
+    expect(fuzzedCount).toBe(doses.length * methods.length * filterMedia.length * ALL_BREW_TECHNIQUE_IDS.length);
   });
 
   it('handles future roast dates, 2,000-day-old beans, corrupt dates, and extreme cryo-freeze offsets', () => {
