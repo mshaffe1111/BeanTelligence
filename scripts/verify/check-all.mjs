@@ -84,6 +84,7 @@ function checkDistAssets() {
     "art/brewers/switch.png",
     "art/brewers/turkish.png",
     "art/brewers/v60.png",
+    "art/brewers/xbloom.png",
     "art/sensory/astringent.png",
     "art/sensory/bitter.png",
     "art/sensory/burnt.png",
@@ -127,7 +128,7 @@ function checkDistAssets() {
   checked += 1;
 
   console.log(
-    `[verify:dist] PASS — ${checked} built asset paths verified in dist/ (incl. 14 brewer + 16 sensory + 5 Beanjamin PNGs + 2 GLB models + version.json).`,
+    `[verify:dist] PASS — ${checked} built asset paths verified in dist/ (incl. 15 brewer + 16 sensory + 5 Beanjamin PNGs + 2 GLB models + version.json).`,
   );
   return { label: "dist/ Asset Integrity", elapsed: Date.now() - started };
 }

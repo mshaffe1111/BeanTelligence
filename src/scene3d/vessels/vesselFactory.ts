@@ -1,10 +1,11 @@
 /**
- * BeanTelligence — All 14 Sculpted 3D Brew Vessels (`@pixi/3d@0.2.1`)
+ * BeanTelligence — All 15 Sculpted 3D Brew Vessels (`@pixi/3d@0.2.1`)
  *
- * Zero primitive cube/cylinder slop. Every canonical `BrewMethodId` in
- * `src/core/contracts.ts` gets an authentic, instantly recognizable sculpted
- * silhouette built via solid-wall lathe revolution, harmonic ribs/flutes/facets,
- * Parallel-Transport swept handles/spouts, and calibrated Kiln Pop PBR materials.
+ * Zero primitive cube/cylinder slop. Every canonical `BrewMethodId` (all 14
+ * classic brewers + live `'xbloom'` Studio tower) gets an authentic, instantly
+ * recognizable sculpted silhouette built via solid-wall lathe revolution,
+ * harmonic ribs/flutes/facets, Parallel-Transport swept handles/spouts, and
+ * calibrated Kiln Pop PBR materials.
  */
 
 import {
@@ -78,7 +79,9 @@ export interface VesselRig {
   readonly beanjaminAnchor: { readonly x: number; readonly z: number; readonly rotY: number };
   /** Per-frame update driven by smoothed coffee physics. */
   update(params: VesselUpdateParams): void;
-  /** Clean GPU geometry & material disposal. */
+  /** Optional dynamic Canvas2D/OLED texture re-upload hook after `webglcontextrestored`. */
+  onContextRestored?: () => void;
+  /** Clean GPU geometry, texture, & material disposal. */
   dispose(): void;
 }
 
@@ -3847,14 +3850,13 @@ function buildColdBrew(): VesselRig {
 }
 
 /**
- * Factory creating the sculpted custom 3D vessel rig for any of the 14 canonical
- * `BrewMethodId` values in `src/core/contracts.ts`.
+ * Factory creating the sculpted custom 3D vessel rig for any of the 15 canonical
+ * `BrewMethodId` values (including the live 15th brewer `'xbloom'` Studio tower).
  */
 export function createVesselRig(methodId: BrewMethodId): VesselRig {
-  if ((methodId as string) === 'xbloom') {
-    return createXBloomStudioVessel();
-  }
   switch (methodId) {
+    case 'xbloom':
+      return createXBloomStudioVessel();
     case 'v60':
       return buildV60();
     case 'kalita':

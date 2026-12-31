@@ -40,7 +40,11 @@ import {
   grinderSettingToMicrons,
   micronsToGrinderSetting,
 } from '../gear/grinders';
-import { cToF, synthesizeBrewRecipe } from '../physics/brewEngine';
+import {
+  boilingPointAtAltitudeC,
+  cToF,
+  synthesizeBrewRecipe,
+} from '../physics/brewEngine';
 import { bytesToUtf8 } from '../storage/schema';
 
 // ---------------------------------------------------------------------------
@@ -306,6 +310,10 @@ export interface SynthesizeXBloomOptions {
   /** Use 'river' display label for circular laminar pours when desired. */
   preferRiverPattern?: boolean;
   goal?: 'clarity' | 'balanced' | 'sweetness_body';
+  /** Optional local altitude in feet for Clausius-Clapeyron boiling-point cap on numeric pours. */
+  altitudeFt?: number;
+  /** Optional local altitude in meters for Clausius-Clapeyron boiling-point cap on numeric pours. */
+  altitudeM?: number;
 }
 
 function patternToHardwareCode(pattern: XBloomPourPattern): 0 | 1 | 2 {
@@ -370,15 +378,43 @@ function sanitizeXid(raw: string | undefined, fallbackSeed: string): string {
   return (source || 'BT0001').slice(0, 7);
 }
 
+function isBrewRecipeLike(val: unknown): val is BrewRecipe {
+  return (
+    Boolean(val) &&
+    typeof val === 'object' &&
+    Array.isArray((val as BrewRecipe).steps) &&
+    typeof (val as BrewRecipe).hotWaterG === 'number'
+  );
+}
+
 /**
  * Convert any BeanTelligence `BrewRecipe` + `CoffeeBag` into a hardware-bounded
- * `XBloomRecipeCard` with exact integer pour conservation and dripper safety locks.
+ * `XBloomRecipeCard` with exact 100.0% integer pour conservation, local altitude
+ * boiling-point cap (`tempC <= Math.min(95, Math.floor(boilPointC - 0.5))`), and dripper safety locks.
+ *
+ * Accepts EITHER `(recipe, coffee?, options?)` OR `(coffee, recipe, options?)`.
  */
 export function synthesizeXBloomCardFromRecipe(
   recipe: BrewRecipe,
-  coffee: Partial<CoffeeBag> = {},
+  coffee?: Partial<CoffeeBag>,
+  options?: SynthesizeXBloomOptions,
+): XBloomRecipeCard;
+export function synthesizeXBloomCardFromRecipe(
+  coffee: Partial<CoffeeBag>,
+  recipe: BrewRecipe,
+  options?: SynthesizeXBloomOptions,
+): XBloomRecipeCard;
+export function synthesizeXBloomCardFromRecipe(
+  first: BrewRecipe | Partial<CoffeeBag>,
+  second: Partial<CoffeeBag> | BrewRecipe = {},
   options: SynthesizeXBloomOptions = {},
 ): XBloomRecipeCard {
+  const recipe: BrewRecipe = isBrewRecipeLike(first)
+    ? first
+    : (second as BrewRecipe);
+  const coffee: Partial<CoffeeBag> = isBrewRecipeLike(first)
+    ? (second as Partial<CoffeeBag>)
+    : first;
   const model: XBloomModelId = options.model ?? 'studio';
   const cupType: XBloomCupType = options.cupType ?? 'omni_dripper_2';
   const useBuiltInGrinder = options.useBuiltInGrinder ?? true;
@@ -520,12 +556,39 @@ export function synthesizeXBloomCardFromRecipe(
     totalWaterMl,
   );
 
-  // Base nozzle temperature (xBloom heater maxes at 95°C unless 'BP' boil mode is explicitly chosen)
+  // Altitude boiling-point cap: numeric pours NEVER exceed min(95, floor(boilPointC - 0.5))
+  const recipeBoilAlias = (recipe as BrewRecipe & { boilPointC?: number }).boilPointC;
+  const localBoilC =
+    options.altitudeM !== undefined && Number.isFinite(options.altitudeM)
+      ? boilingPointAtAltitudeC(options.altitudeM)
+      : options.altitudeFt !== undefined && Number.isFinite(options.altitudeFt)
+        ? boilingPointAtAltitudeC(options.altitudeFt * 0.3048)
+        : recipeBoilAlias !== undefined &&
+            Number.isFinite(recipeBoilAlias) &&
+            recipeBoilAlias > 60
+          ? recipeBoilAlias
+          : Number.isFinite(recipe.altitudeBoilCapC) &&
+              recipe.altitudeBoilCapC > 60
+            ? recipe.altitudeBoilCapC
+            : 100.0;
+  const maxNumericNozzleTempC = clamp(
+    Math.min(95, Math.floor(localBoilC - 0.5)),
+    40,
+    95,
+  );
+
+  // Base nozzle temperature (xBloom heater maxes at 95°C at sea level, capped to maxNumericNozzleTempC at altitude)
   const baseNozzleTempC =
-    recipe.tempC >= 98.5 ? ('BP' as const) : clamp(Math.round(recipe.tempC), 40, 95);
-  if (recipe.tempC > 95 && recipe.tempC < 98.5) {
+    recipe.tempC >= 98.5 && localBoilC >= 98.5
+      ? ('BP' as const)
+      : clamp(Math.round(recipe.tempC), 40, maxNumericNozzleTempC);
+  if (Math.round(recipe.tempC) > maxNumericNozzleTempC && localBoilC < 96.0) {
     notes.push(
-      'xBloom proportional heater regulates numbered steps up to 95°C (use BP boil setting only for full ~100°C).',
+      `Altitude boiling cap: nozzle temperature capped at ${maxNumericNozzleTempC}°C (local boiling point ${localBoilC.toFixed(1)}°C).`,
+    );
+  } else if (recipe.tempC > 95 && recipe.tempC < 98.5) {
+    notes.push(
+      'xBloom proportional heater regulates numbered steps up to 95°C (use BP boil setting only for full ~100°C at sea level).',
     );
   }
 
@@ -546,11 +609,14 @@ export function synthesizeXBloomCardFromRecipe(
     if (idx === 0 && options.samoRoomTempBloom) {
       tempC = 'RT';
     } else if (isLast && shouldCoolTail && typeof baseNozzleTempC === 'number') {
-      tempC = clamp(baseNozzleTempC - 2, 40, 95);
+      tempC = clamp(baseNozzleTempC - 2, 40, maxNumericNozzleTempC);
     } else {
       tempC = baseNozzleTempC;
     }
-    const effectiveTempC = resolveEffectiveTempC(tempC);
+    const effectiveTempC =
+      tempC === 'BP'
+        ? Math.round(localBoilC)
+        : resolveEffectiveTempC(tempC);
 
     let flowRateMlPerS = 3.5;
     if (model === 'studio') {
@@ -636,7 +702,7 @@ export function synthesizeXBloomCardFromRecipe(
     (coffeeTitle ? `${coffeeTitle} (xBloom)` : 'BeanTelligence xBloom Recipe');
   const xid = sanitizeXid(options.xid, coffee.id || coffee.name || 'BTX01');
 
-  return {
+  const rawCard: XBloomRecipeCard = {
     id: `xbloom-${xid.toLowerCase()}-${clampedDose}g-${totalWaterMl}ml`,
     xid,
     title,
@@ -658,6 +724,65 @@ export function synthesizeXBloomCardFromRecipe(
     notes,
     warnings,
     evidenceTier: 'physics_model',
+  };
+  return clampXBloomCardToAltitude(rawCard, localBoilC);
+}
+
+/**
+ * Clamp all numeric pour temperatures in an `XBloomRecipeCard` strictly within the local
+ * Clausius-Clapeyron altitude boiling-point safety ceiling `Math.min(95, Math.max(40, Math.floor(boilPointC - 0.5)))`
+ * (`BT-141`). Preserves `'RT'` (`~22°C` Samo bloom) and `'BP'` tokens intact so presets, imported
+ * cards, manual stage edits, and live altitude changes never command impossible super-boiling pours.
+ */
+export function clampXBloomCardToAltitude(
+  card: XBloomRecipeCard,
+  boilPointC?: number,
+): XBloomRecipeCard {
+  const hasBoilCap =
+    boilPointC !== undefined && Number.isFinite(boilPointC) && boilPointC > 40;
+  const maxNumericTempC = hasBoilCap
+    ? clamp(Math.min(95, Math.floor(boilPointC - 0.5)), 40, 95)
+    : 95;
+
+  let wasAltitudeClamped = false;
+  const nextPours: XBloomPourStage[] = card.pours.map((pour) => {
+    if (pour.tempC === 'RT') {
+      return { ...pour, effectiveTempC: 22 };
+    }
+    if (pour.tempC === 'BP') {
+      const bpEff = hasBoilCap
+        ? Math.round(clamp(boilPointC, 40, 100))
+        : 100;
+      return { ...pour, effectiveTempC: bpEff };
+    }
+    const rawNum = Number.isFinite(pour.tempC) ? Math.round(pour.tempC) : 93;
+    const clampedNum = clamp(rawNum, 40, maxNumericTempC);
+    if (hasBoilCap && rawNum > clampedNum) {
+      wasAltitudeClamped = true;
+    }
+    return {
+      ...pour,
+      tempC: clampedNum,
+      effectiveTempC: clampedNum,
+    };
+  });
+
+  const nextNotes = [...card.notes];
+  if (
+    wasAltitudeClamped &&
+    hasBoilCap &&
+    !nextNotes.some((n) => n.startsWith('Altitude boiling cap:'))
+  ) {
+    nextNotes.push(
+      `Altitude boiling cap: nozzle temperature capped at ${maxNumericTempC}°C (local boiling point ${boilPointC.toFixed(1)}°C).`,
+    );
+  }
+
+  return {
+    ...card,
+    pours: nextPours,
+    notes: nextNotes,
+    warnings: [...card.warnings],
   };
 }
 
@@ -937,6 +1062,49 @@ export function decodeXBloomNfcPayload(
     evidenceTier: 'physics_model',
     checksumValid,
   };
+}
+
+/**
+ * Alias of `encodeXBloomNfcPayload` returning the compact unsigned NDEF binary byte array
+ * (7-byte ASCII XID + cupType + pour descriptors + signed offset-40 grind byte + ratio + Dallas/Maxim CRC-8).
+ */
+export function encodeXBloomNfcBinary(
+  card: XBloomRecipeCard,
+  options: { prefix32?: ArrayLike<number>; withSignature?: boolean } = {},
+): Uint8Array {
+  return encodeXBloomNfcPayload(card, options);
+}
+
+/**
+ * Decode either a binary `Uint8Array` / `number[]` OR a formatted hex string (such as `formatXBloomNdefHex(card)`)
+ * back into a validated `XBloomRecipeCard` with `checksumValid`.
+ */
+export function decodeXBloomNfcBinary(
+  rawBytesOrHex: ArrayLike<number> | string,
+): XBloomRecipeCard & { checksumValid: boolean } {
+  if (typeof rawBytesOrHex === 'string') {
+    const stripped = rawBytesOrHex
+      .trim()
+      .replace(/^\s*(?:block|page|addr)\s*(?:0x)?[0-9a-f]+\s*[:=-]\s*/gim, '')
+      .replace(/^\s*\[(?:0x)?[0-9a-f]+\]\s*[:=-]\s*/gim, '');
+    return decodeXBloomNfcPayload(hexToBytes(stripped));
+  }
+  return decodeXBloomNfcPayload(rawBytesOrHex);
+}
+
+/**
+ * Format an `XBloomRecipeCard` into upper-case space-separated 2-digit NDEF binary hex bytes
+ * (e.g. `"58 42 30 31 ..."` ending with the Dallas/Maxim 1-Wire CRC-8 `0x8C` byte)
+ * for the live NDEF Binary Hex Inspector.
+ */
+export function formatXBloomNdefHex(
+  card: XBloomRecipeCard,
+  options: { prefix32?: ArrayLike<number>; withSignature?: boolean } = {},
+): string {
+  const bytes = encodeXBloomNfcBinary(card, options);
+  return Array.from(bytes, (b) =>
+    (b & 0xff).toString(16).padStart(2, '0').toUpperCase(),
+  ).join(' ');
 }
 
 // ---------------------------------------------------------------------------
@@ -2333,8 +2501,8 @@ function formatXBloomShakerPhrase(
  * thermal step-down profiles, `carafeIceG` flash-iced cards, and `xbloom-omni` `Step 1-80` + `60-120 RPM`)
  * into a complete, `NaN`-free BeanTelligence `BrewRecipe` ready to drive `#/brew`, `#/cupping`, and `#/dial-in`.
  *
- * Keeps `BREW_METHOD_LIST` strictly at 14 classic methods (`omni_dripper_2` & `xpod` map to `'kalita'`
- * flat-bottom percolation physics; `'other'` third-party cradle maps to `'v60'`).
+ * Maps `omni_dripper_2` & `xpod` cards to the 15th canonical brewer `'xbloom'`, and `'other'` third-party
+ * cradle drippers to `'v60'`.
  */
 export function buildBrewRecipeFromXBloomCard(
   card: XBloomRecipeCard,
@@ -2446,7 +2614,7 @@ export function buildBrewRecipeFromXBloomCard(
   );
 
   const methodId: BrewMethodId =
-    options.methodOverride ?? (cupType === 'other' ? 'v60' : 'kalita');
+    options.methodOverride ?? (cupType === 'other' ? 'v60' : 'xbloom');
   const techniqueId =
     carafeIceG > 0 ? 'flash' : sanitizedPours.length >= 2 ? 'pulse' : 'standard';
 
@@ -2501,7 +2669,7 @@ export function buildBrewRecipeFromXBloomCard(
         ? Math.round(clamp(card.predictedMicrons, 180, 1300))
         : baseRecipe.grindUm;
     grindStep = micronsToGrinderSetting('xbloom-omni', grindUm).setting;
-    grinderSettingLabel = `Pre-Ground (~${grindUm} um)`;
+    grinderSettingLabel = `Pre-Ground (~${grindUm} µm)`;
   }
 
   // Volume-weighted nozzle & slurry temperatures (handling 'RT' ~22°C Samo blooms & thermal step-downs)
@@ -2545,7 +2713,7 @@ export function buildBrewRecipeFromXBloomCard(
   if (carafeIceG > 0) {
     cumWater += carafeIceG;
     steps.push({
-      index: 1,
+      index: steps.length,
       kind: 'ice',
       label: 'Carafe Ice',
       instruction: `Load ${carafeIceG}g ice into the carafe beneath the ${dripperLabel} before starting the xBloom pour sequence.`,
@@ -2573,11 +2741,11 @@ export function buildBrewRecipeFromXBloomCard(
       idx === 0
         ? useBuiltInGrinder
           ? `Grind ${doseG}g at ${model === 'original' ? 'Original' : 'Omni'} Step ${grindStep} (${rpm} RPM); `
-          : `Dose ${doseG}g pre-ground (~${grindUm} um, ${rpm} RPM card profile); `
+          : `Dose ${doseG}g pre-ground (~${grindUm} µm, ${rpm} RPM card profile); `
         : '';
 
     steps.push({
-      index: steps.length + 1,
+      index: steps.length,
       kind: idx === 0 ? 'bloom' : 'pour',
       label: p.label,
       instruction: `${grindPrefix}${patternLabel} pour ${p.volumeMl} mL at ${tempText} (${p.flowRateMlPerS.toFixed(1)} mL/s) to ${cumWater}g total, ${shaker.phrase}, pause ${p.pauseS}s.`,
@@ -2595,7 +2763,7 @@ export function buildBrewRecipeFromXBloomCard(
     const bypassDurS = Math.max(3, Math.round(bypassWaterMl / 10));
     cumWater += bypassWaterMl;
     steps.push({
-      index: steps.length + 1,
+      index: steps.length,
       kind: 'pour',
       label: 'Bypass Water',
       instruction: `Add ${bypassWaterMl} mL pure bypass water directly into the finished carafe to reach ${cumWater}g total without altering extraction yield.`,

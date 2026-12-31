@@ -35,6 +35,7 @@ export const BREW_TECHNIQUES: Record<BrewTechniqueId, BrewTechniqueSpec> = {
       'espresso',
       'drip',
       'cold',
+      'xbloom',
     ],
     evidenceTier: 'peer_reviewed',
   },
@@ -45,7 +46,7 @@ export const BREW_TECHNIQUES: Record<BrewTechniqueId, BrewTechniqueSpec> = {
     shortName: '4:6 Pulse',
     description:
       'Splits water into 40% (2 pours steering brightness vs. sweetness) and 60% (2–4 pulses steering strength), draining between pours.',
-    compatibleMethods: ['v60', 'kalita', 'chemex'],
+    compatibleMethods: ['v60', 'kalita', 'chemex', 'xbloom'],
     evidenceTier: 'craft_convention',
   },
   flash: {
@@ -64,6 +65,7 @@ export const BREW_TECHNIQUES: Record<BrewTechniqueId, BrewTechniqueSpec> = {
       'aeropress',
       'phin',
       'drip',
+      'xbloom',
     ],
     evidenceTier: 'physics_model',
   },
@@ -87,6 +89,7 @@ export const BREW_TECHNIQUES: Record<BrewTechniqueId, BrewTechniqueSpec> = {
       'phin',
       'espresso',
       'drip',
+      'xbloom',
     ],
     evidenceTier: 'craft_convention',
   },

@@ -8,6 +8,7 @@
 
 export type BrewMethodIconId =
   | 'v60'
+  | 'xbloom'
   | 'kalita'
   | 'chemex'
   | 'switch'
@@ -33,6 +34,10 @@ export type UiIconId =
   | 'shelf'
   | 'addBag'
   | 'brewer'
+  | 'brewerXbloom'
+  | 'nfcCard'
+  | 'bluetoothWave'
+  | 'refractometerPrism'
   | 'timer'
   | 'cuppingSpoon'
   | 'dialIn'
@@ -77,6 +82,18 @@ export type UiIconId =
  * plus legacy Philips 5500 and SCA cupping bowl.
  */
 export const BREW_METHOD_ICONS: Record<BrewMethodIconId, string> = {
+  // Monolithic CNC xBloom Studio brewer tower + suspended Omni Dripper 2 + scale base
+  xbloom: [
+    '<rect x="5" y="4.5" width="9" height="23" rx="2" fill="var(--color-surface-subtle)" stroke="currentColor" stroke-width="1.85"/>',
+    '<circle cx="9.5" cy="9.5" r="2.1" fill="var(--color-yuzu)" stroke="currentColor" stroke-width="1.6"/>',
+    '<line x1="7.5" y1="14.5" x2="11.5" y2="14.5" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>',
+    '<path d="M14 7.5h11.5a1.5 1.5 0 0 1 1.5 1.5v2H14V7.5z" fill="var(--color-cobalt-tint)" stroke="currentColor" stroke-width="1.85" stroke-linejoin="round"/>',
+    '<path d="M16.5 13.5h8.5l-1.6 6.5h-5.3l-1.6-6.5z" fill="var(--color-cobalt-tint)" stroke="currentColor" stroke-width="1.85" stroke-linejoin="round"/>',
+    '<line x1="20.75" y1="11" x2="20.75" y2="13.5" stroke="var(--color-cherry)" stroke-width="1.85" stroke-linecap="round"/>',
+    '<path d="M16.5 22h8.5l.6 4.2a1.3 1.3 0 0 1-1.3 1.3h-7.1a1.3 1.3 0 0 1-1.3-1.3L16.5 22z" fill="var(--color-yuzu-tint)" stroke="currentColor" stroke-width="1.8"/>',
+    '<line x1="4" y1="27.5" x2="27.5" y2="27.5" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>',
+  ].join(''),
+
   // Conical ribbed Hario V60 dripper on glass server rim
   v60: [
     '<path d="M7 7h18l-6.5 14h-5L7 7z" fill="var(--color-cobalt-tint)" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/>',
@@ -294,6 +311,40 @@ export const UI_ICONS: Record<UiIconId, string> = {
     '<path d="M14 14.5c2.5 0 3.2-4.5 6-5.5" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>',
     '<path d="M5 12H3.5a1.5 1.5 0 0 0 0 3H5" fill="none" stroke="currentColor" stroke-width="2"/>',
     '<path d="M7.5 7h4" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>',
+  ].join(''),
+
+  // Monolithic CNC xBloom Studio tower + suspended Omni Dripper 2 silhouette (24x24)
+  brewerXbloom: [
+    '<rect x="3.5" y="3.5" width="7" height="17" rx="1.5" fill="var(--color-surface-subtle)" stroke="currentColor" stroke-width="1.75"/>',
+    '<circle cx="7" cy="7.5" r="1.5" fill="var(--color-yuzu)" stroke="currentColor" stroke-width="1.4"/>',
+    '<path d="M10.5 6h9a1 1 0 0 1 1 1v1.5h-10V6z" fill="var(--color-cobalt-tint)" stroke="currentColor" stroke-width="1.75" stroke-linejoin="round"/>',
+    '<path d="M12.5 11h6.5l-1.3 5h-3.9l-1.3-5z" fill="var(--color-cobalt-tint)" stroke="currentColor" stroke-width="1.75" stroke-linejoin="round"/>',
+    '<line x1="15.75" y1="8.5" x2="15.75" y2="11" stroke="var(--color-cherry)" stroke-width="1.75" stroke-linecap="round"/>',
+    '<rect x="12.5" y="17.5" width="6.5" height="3" rx="1" fill="var(--color-yuzu-tint)" stroke="currentColor" stroke-width="1.6"/>',
+    '<line x1="3" y1="20.5" x2="21" y2="20.5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/>',
+  ].join(''),
+
+  // ISO-15693 NFC card with radiating induction arcs (24x24)
+  nfcCard: [
+    '<rect x="3" y="5" width="13" height="14" rx="2" fill="var(--color-yuzu-tint)" stroke="currentColor" stroke-width="1.75"/>',
+    '<rect x="5.8" y="8.2" width="4.2" height="3.2" rx="0.8" fill="var(--color-surface)" stroke="currentColor" stroke-width="1.4"/>',
+    '<line x1="5.8" y1="14.8" x2="12.5" y2="14.8" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>',
+    '<path d="M18 9.2a4.2 4.2 0 0 1 0 5.6" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"/>',
+    '<path d="M20.4 7a7.2 7.2 0 0 1 0 10" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round"/>',
+  ].join(''),
+
+  // Precision geometric Bluetooth waveguide glyph (24x24)
+  bluetoothWave: [
+    '<path d="M7.5 7.5l9 9-4.5 4V3.5l4.5 4-9 9" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round"/>',
+    '<path d="M19.2 9.2a4 4 0 0 1 0 5.6" fill="none" stroke="var(--color-cherry)" stroke-width="1.75" stroke-linecap="round"/>',
+  ].join(''),
+
+  // Optical refractometer prism & sample droplet glyph (24x24)
+  refractometerPrism: [
+    '<polygon points="12,4 20.5,18.5 3.5,18.5" fill="var(--color-cobalt-tint)" stroke="currentColor" stroke-width="1.75" stroke-linejoin="round"/>',
+    '<line x1="3.5" y1="11.5" x2="9.2" y2="11.5" stroke="var(--color-cherry)" stroke-width="1.75" stroke-linecap="round"/>',
+    '<line x1="14.8" y1="11.5" x2="20.5" y2="9.2" stroke="var(--color-yuzu)" stroke-width="1.75" stroke-linecap="round"/>',
+    '<line x1="15.4" y1="13.2" x2="20.5" y2="14.8" stroke="currentColor" stroke-width="1.5" stroke-linecap="round"/>',
   ].join(''),
 
   // Kitchen brew stopwatch
@@ -525,6 +576,7 @@ export function resolveBrewMethodIconId(raw: string): BrewMethodIconId {
   if (key in BREW_METHOD_ICONS) {
     return key as BrewMethodIconId;
   }
+  if (key.includes('xbloom')) return 'xbloom';
   if (key.includes('v60')) return 'v60';
   if (key.includes('kalita') || key.includes('wave')) return 'kalita';
   if (key.includes('chemex')) return 'chemex';

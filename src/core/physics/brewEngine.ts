@@ -817,6 +817,9 @@ function buildPrepTip(p: StepBuildParams): string {
     if (p.methodId === 'chemex') {
       return `Align the 3-ply fold over the front spout, rinse paper hot and discard rinse, then load ${wG(p.iceG)}g ice in the carafe and dose ${dG(p.doseG)}g.`;
     }
+    if (p.methodId === 'xbloom') {
+      return `Rinse your flat paper filter, seat Omni Dripper 2 on the cradle, load ${wG(p.iceG)}g ice in the carafe, and dose ${dG(p.doseG)}g beans.`;
+    }
     return `Rinse your paper filter hot and discard rinse first, then load ${wG(p.iceG)}g ice into the server and dose ${dG(p.doseG)}g grounds.`;
   }
 
@@ -851,6 +854,8 @@ function buildPrepTip(p: StepBuildParams): string {
       return `Rinse basket filter with hot water, discard rinse, level ${dG(p.doseG)}g grounds, and fill the reservoir with ${wG(p.hotWaterG)}g water.`;
     case 'cold':
       return `Set out a clean lidded jar with ${dG(p.doseG)}g coarse grounds and ${wG(p.hotWaterG)}g cool filtered water.`;
+    case 'xbloom':
+      return `Fill the rear water tank past ${Math.max(250, wG(p.hotWaterG + 50))} mL, seat Omni Dripper 2 with a rinsed flat filter, and load ${dG(p.doseG)}g beans.`;
   }
 }
 
@@ -879,6 +884,23 @@ export function computeKettleFillPrediction(params: {
   totalTimeS: number;
   filterMedium: FilterMedium;
 }): KettleFillPrediction | null {
+  if (params.methodId === 'xbloom') {
+    const pourWaterG = r1(Math.max(0, params.hotWaterG));
+    const minReservoirMl = Math.max(
+      250,
+      Math.ceil((pourWaterG + 45) / 10) * 10,
+    );
+    return {
+      applicable: false,
+      pourWaterG,
+      evapLossG: 0,
+      pourBufferG: 0,
+      filterRinseG: 0,
+      recommendedFillG: minReservoirMl,
+      withRinseFillG: minReservoirMl,
+      summary: `xBloom Studio heats water inline from its rear reservoir (no gooseneck kettle needed); keep at least ${minReservoirMl} mL brew water in the tank.`,
+    };
+  }
   if (!KETTLE_POURED_METHODS.has(params.methodId) || params.hotWaterG <= 0) {
     return null;
   }
@@ -963,7 +985,8 @@ function buildPourSteps(p: StepBuildParams): PourStep[] {
     p.methodId === 'switch' ||
     p.methodId === 'clever' ||
     p.methodId === 'aeropress' ||
-    p.methodId === 'drip';
+    p.methodId === 'drip' ||
+    p.methodId === 'xbloom';
   let timeOffset = 0;
   if (isFlashIced) {
     const flashPrepInstruction =
@@ -1880,6 +1903,70 @@ function buildPourSteps(p: StepBuildParams): PourStep[] {
         endTimeS: steepSec + 300,
         pourWaterG: 0,
         cumulativeWaterG: r1(p.hotWaterG),
+      });
+      break;
+    }
+
+    // 15. xBLOOM STUDIO — Integrated 48mm grinder + 3.0-3.5 mL/s kinematic inline-heated spout + Omni Dripper 2 cradle
+    case 'xbloom': {
+      const bWater = Math.min(r1(p.bloomWaterG), r1(p.hotWaterG * 0.3));
+      const rem = r1(p.hotWaterG - bWater);
+      const p1 = r1(rem * 0.54);
+      const p2 = r1(p.hotWaterG - bWater - p1);
+      const t1 = p.bloomTimeS;
+      const span = Math.max(80, p.totalTimeS - t1);
+      const t2 = t1 + Math.round(span * 0.36);
+      const t3 = t1 + Math.round(span * 0.72);
+
+      push({
+        kind: 'bloom',
+        label: 'xBloom Spiral Bloom',
+        instruction: `Dispense ${wG(bWater)}g in a 3.0 mL/s spiral over ${dG(p.doseG)}g grounds in Omni Dripper 2 to bloom.`,
+        startTimeS: 0,
+        endTimeS: t1,
+        pourWaterG: bWater,
+        cumulativeWaterG: bWater,
+        flowRateGps: 3.0,
+        agitationCue:
+          p.agitationLevel === 'gentle'
+            ? 'Spiral nozzle wet, cradle shaker off'
+            : 'Spiral nozzle wet + post-bloom cradle shaker agitation',
+      });
+      push({
+        kind: 'pour',
+        label: 'Kinematic Spiral Pour 1',
+        instruction: `Pour ${wG(p1)}g in a 3.3 mL/s spiral to ${wG(bWater + p1)}g total to extract bright aromatics evenly.`,
+        startTimeS: t1,
+        endTimeS: t2,
+        pourWaterG: p1,
+        cumulativeWaterG: r1(bWater + p1),
+        flowRateGps: 3.3,
+        agitationCue: 'Kinematic spiral trajectory (~3.3 mL/s)',
+      });
+      push({
+        kind: 'pour',
+        label: 'Kinematic Center Pour 2',
+        instruction: `Pour final ${wG(p2)}g in a calm 3.1 mL/s center stream to ${wG(p.hotWaterG)}g total for sweet balance.`,
+        startTimeS: t2,
+        endTimeS: t3,
+        pourWaterG: p2,
+        cumulativeWaterG: r1(p.hotWaterG),
+        flowRateGps: 3.1,
+        agitationCue:
+          p.agitationLevel === 'active'
+            ? 'Circular trajectory + brief tail shaker agitation'
+            : 'Gentle center stream (~3.1 mL/s), zero shaker agitation',
+      });
+      push({
+        kind: 'drawdown',
+        label: 'Omni Flat-Bed Drawdown',
+        instruction:
+          'Let Omni Dripper 2 finish draining completely into the carafe, then swirl gently before serving.',
+        startTimeS: t3,
+        endTimeS: Math.max(t3 + 25, p.totalTimeS),
+        pourWaterG: 0,
+        cumulativeWaterG: r1(p.hotWaterG),
+        agitationCue: 'Hands off cradle until scale drip stabilizes',
       });
       break;
     }
@@ -3666,9 +3753,11 @@ export function synthesizeBrewRecipe(request: BrewRecipeRequest): BrewRecipe {
   let wasBoilCapped = false;
 
   // Compare against sea-level-clamped target so low altitudes (e.g. 820 ft, boil=210.6°F) NEVER falsely show "(Alt)" at 210°F!
+  // xBloom Studio's proportional inline heater regulates numbered steps up to 95°C (203°F).
+  const seaLevelCeilingF = methodId === 'xbloom' ? 203 : 210;
   const seaLevelTargetTempF = isCold
     ? clamp(Math.round(tempF), 38, 75)
-    : Number(clamp(tempF, 175, 210).toFixed(1));
+    : Number(clamp(tempF, 175, seaLevelCeilingF).toFixed(1));
 
   if (!isCold && altitudeM > 0 && practicalPourCapF < seaLevelTargetTempF - 0.05) {
     const deficitC = fToC(seaLevelTargetTempF) - fToC(practicalPourCapF);
@@ -3694,7 +3783,7 @@ export function synthesizeBrewRecipe(request: BrewRecipeRequest): BrewRecipe {
 
   // --- Clamp All Physical Parameters Strictly Within Safe Method Bounds ---
   ratio = Number(clamp(ratio, method.minRatio, method.maxRatio).toFixed(2));
-  const maxHotTempF = Math.min(210, practicalPourCapF);
+  const maxHotTempF = Math.min(seaLevelCeilingF, practicalPourCapF);
   const rawMinHotTempF =
     adaptedFromHistory.source === 'locked_gold'
       ? 175
@@ -4289,12 +4378,15 @@ export function applyRecipeDialInDeltas(
   );
 
   const practicalCapF = Number((recipe.altitudeBoilCapF - 0.5).toFixed(1));
+  const seaLevelCeilingF = recipe.methodId === 'xbloom' ? 203 : 210;
   const nextTempF = isCold
     ? clamp(Math.round(recipe.tempF), 38, 75)
     : Number(
-        clamp(recipe.tempF + tempDelta, 175, Math.min(210, practicalCapF)).toFixed(
-          1,
-        ),
+        clamp(
+          recipe.tempF + tempDelta,
+          175,
+          Math.min(seaLevelCeilingF, practicalCapF),
+        ).toFixed(1),
       );
   const nextTempC = fToC(nextTempF);
   const appliedTempDeltaF = nextTempF - recipe.tempF;
@@ -4347,6 +4439,7 @@ export function applyRecipeDialInDeltas(
       ? predictOmniOpticalD50Um(recipe.grinderId, mapped.setting, omniCalibration)
       : recipe.predictedOpticalD50Um !== undefined
         ? predictOmniOpticalD50Um(recipe.grinderId, mapped.setting, {
+            grinderId: recipe.grinderId,
             dial: recipe.grinderSettingLabel,
             d50Um: recipe.predictedOpticalD50Um,
           })
@@ -5040,7 +5133,8 @@ export function buildRecipeCoaching(
       recipe.methodId === 'switch' ||
       recipe.methodId === 'clever' ||
       recipe.methodId === 'aeropress' ||
-      recipe.methodId === 'drip';
+      recipe.methodId === 'drip' ||
+      recipe.methodId === 'xbloom';
     let quickTip: string;
     if (recipe.co2FreshnessStage === 'peak_degas' && recipe.co2FreshnessDays !== null) {
       if (recipe.methodId === 'espresso') {
@@ -5076,6 +5170,8 @@ export function buildRecipeCoaching(
       quickTip = `Let hot water rise to the upper globe, fold grounds in gently with your paddle, then remove heat so vacuum draws a crisp cup.`;
     } else if (recipe.methodId === 'phin') {
       quickTip = `Set the gravity press gently over your grounds, bloom briefly, cap the lid, and let it drip slowly (~1 drop per second).`;
+    } else if (recipe.methodId === 'xbloom') {
+      quickTip = `Set ${recipe.grinderName} to ${recipe.grinderSettingLabel}, seat Omni Dripper 2 cleanly on the cradle, and let the kinematic spout finish around ${durText}.`;
     } else if (recipe.methodId === 'kalita') {
       quickTip = `Set ${recipe.grinderName} to ${recipe.grinderSettingLabel}, pour in calm nickel-sized center circles without flooding the rim, and aim to finish around ${durText}.`;
     } else {

@@ -11,6 +11,7 @@ import {
   exportNb1BackupCode,
   exportSaveV6Json,
   extractHomePlace,
+  findGrinderByNameOrId,
   generateUniversalCoffeePrompt,
   getShopDrinkId,
   HISTORY_CANONICAL_COLUMNS,
@@ -70,6 +71,7 @@ export interface PersistedSessionMeta {
   readonly activeMethodId?: BrewMethodId;
   readonly activeTechniqueId?: BrewTechniqueId;
   readonly activeGrinderId?: string;
+  readonly lastStandaloneGrinderId?: string;
   readonly activeFilterMedium?: ActiveFilterMedium | null;
   readonly targetWaterG?: number;
   readonly manualRatio?: number | null;
@@ -147,7 +149,23 @@ export interface WorkspaceController {
   toggleShopDrinkFavorite(rowId: string): SavedWorkspaceSnapshot;
   deleteShopDrink(rowId: string): SavedWorkspaceSnapshot;
   updatePreferences(partial: Partial<UserPreferences>): SavedWorkspaceSnapshot;
-  setOmniCalibration(calibration: OmniParticleCalibration | null): SavedWorkspaceSnapshot;
+  setOmniCalibration(
+    calibration: (OmniParticleCalibration & { grinderId?: string }) | null,
+    fallbackGrinderId?: string,
+  ): SavedWorkspaceSnapshot;
+  recordRefractometerReading(input: {
+    tdsPct: number;
+    tempC: number;
+    deviceName?: string;
+    dryRun?: boolean;
+    measuredAt?: string;
+  }): SavedWorkspaceSnapshot;
+  getLastRefractometerReading(): {
+    tdsPct: number | null;
+    tempC: number | null;
+    deviceName: string | null;
+    dryRun: boolean;
+  };
   getXBloomCardVault(): Record<string, XBloomBoundCardEntry>;
   lookupXBloomBoundCard(query: { uid?: string; xid?: string }): XBloomBoundCardEntry | null;
   bindXBloomCardToUid(input: UpsertXBloomBoundCardInput): SavedWorkspaceSnapshot;
@@ -409,7 +427,42 @@ function syncUnbrewedExtraKey(
   return syncJsonExtraKey(extraKeys, UNBREWED_SHELF_EXTRA_KEY, unbrewed, unbrewed.length === 0);
 }
 
-function hydrateImportedSnapshot(imported: SavedWorkspaceSnapshot): SavedWorkspaceSnapshot {
+function scopeLegacyOmniCalibration(imported: SavedWorkspaceSnapshot): SavedWorkspaceSnapshot {
+  const gear = imported.prefs.gear;
+  const rawCal = gear.omniCalibration as (OmniParticleCalibration & { grinderId?: string }) | undefined;
+  if (!rawCal) return imported;
+  const bleKeyRaw =
+    typeof gear.ble?.["omniGrinderKey"] === "string" && gear.ble["omniGrinderKey"].trim()
+      ? gear.ble["omniGrinderKey"].trim()
+      : undefined;
+  const existingScope =
+    (typeof rawCal.grinderId === "string" && rawCal.grinderId.trim() ? rawCal.grinderId.trim() : undefined) ??
+    bleKeyRaw;
+  const legacyOwner =
+    existingScope ??
+    findGrinderByNameOrId(gear.grinderKey || gear.grinderName || "")?.id ??
+    (gear.grinderKey?.trim() || undefined);
+  if (!legacyOwner || rawCal.grinderId === legacyOwner) {
+    return imported;
+  }
+  const scopedCal: OmniParticleCalibration & { grinderId?: string } = {
+    ...rawCal,
+    grinderId: legacyOwner,
+  };
+  return {
+    ...imported,
+    prefs: {
+      ...imported.prefs,
+      gear: {
+        ...gear,
+        omniCalibration: scopedCal,
+      },
+    },
+  };
+}
+
+function hydrateImportedSnapshot(rawImported: SavedWorkspaceSnapshot): SavedWorkspaceSnapshot {
+  const imported = scopeLegacyOmniCalibration(rawImported);
   const savedUnbrewed = parseUnbrewedBagsFromExtra(imported.preservedExtraKeys);
   const overrides = parseBagOverridesFromExtra(imported.preservedExtraKeys);
   const deletedIds = parseDeletedBagIdsFromExtra(imported.preservedExtraKeys);
@@ -1222,7 +1275,10 @@ export function createWorkspaceController(persistence: PersistenceAdapter): Work
       emit();
       return workspace;
     },
-    setOmniCalibration(calibration: OmniParticleCalibration | null): SavedWorkspaceSnapshot {
+    setOmniCalibration(
+      calibration: (OmniParticleCalibration & { grinderId?: string }) | null,
+      fallbackGrinderId?: string,
+    ): SavedWorkspaceSnapshot {
       const now = new Date().toISOString();
       const prevGear = workspace.prefs.gear;
       const nextBle: Record<string, unknown> = { ...prevGear.ble };
@@ -1231,8 +1287,9 @@ export function createWorkspaceController(persistence: PersistenceAdapter): Work
       delete nextBle["omniD50Um"];
       delete nextBle["omniD90Um"];
       delete nextBle["omniSpan"];
+      delete nextBle["omniGrinderKey"];
 
-      let sanitized: OmniParticleCalibration | undefined;
+      let sanitized: (OmniParticleCalibration & { grinderId?: string }) | undefined;
       if (calibration) {
         const dial = typeof calibration.dial === "string" && calibration.dial.trim()
           ? calibration.dial.trim()
@@ -1261,6 +1318,15 @@ export function createWorkspaceController(persistence: PersistenceAdapter): Work
             : d10Um !== undefined && d50Um !== undefined && d90Um !== undefined && d90Um > d10Um
               ? Number(((d90Um - d10Um) / d50Um).toFixed(3))
               : undefined;
+        const rawOwner =
+          (typeof calibration.grinderId === "string" && calibration.grinderId.trim()
+            ? calibration.grinderId.trim()
+            : undefined) ??
+          (typeof fallbackGrinderId === "string" && fallbackGrinderId.trim()
+            ? fallbackGrinderId.trim()
+            : undefined) ??
+          prevGear.grinderKey;
+        const resolvedOwner = rawOwner ? (findGrinderByNameOrId(rawOwner)?.id ?? rawOwner) : undefined;
 
         if (
           dial !== undefined ||
@@ -1270,6 +1336,7 @@ export function createWorkspaceController(persistence: PersistenceAdapter): Work
           rawSpan !== undefined
         ) {
           sanitized = {
+            ...(resolvedOwner !== undefined ? { grinderId: resolvedOwner } : {}),
             ...(dial !== undefined ? { dial } : {}),
             ...(parsedDialNum !== undefined ? { dialNumber: parsedDialNum } : {}),
             ...(d10Um !== undefined ? { d10Um } : {}),
@@ -1277,6 +1344,7 @@ export function createWorkspaceController(persistence: PersistenceAdapter): Work
             ...(d90Um !== undefined ? { d90Um } : {}),
             ...(rawSpan !== undefined ? { span: rawSpan } : {}),
           };
+          if (resolvedOwner !== undefined) nextBle["omniGrinderKey"] = resolvedOwner;
           if (dial !== undefined) nextBle["omniDial"] = dial;
           if (d10Um !== undefined) nextBle["omniD10Um"] = d10Um;
           if (d50Um !== undefined) nextBle["omniD50Um"] = d50Um;
@@ -1308,6 +1376,69 @@ export function createWorkspaceController(persistence: PersistenceAdapter): Work
       persistCurrent();
       emit();
       return workspace;
+    },
+    recordRefractometerReading(input: {
+      tdsPct: number;
+      tempC: number;
+      deviceName?: string;
+      dryRun?: boolean;
+      measuredAt?: string;
+    }): SavedWorkspaceSnapshot {
+      const now = input.measuredAt ?? new Date().toISOString();
+      const safeTds = Number(Math.max(0.1, Math.min(30, input.tdsPct)).toFixed(2));
+      const safeTempC = Number(Math.max(0, Math.min(100, input.tempC)).toFixed(1));
+      const device = input.deviceName?.trim() || "DiFluid R2";
+      const prevGear = workspace.prefs.gear;
+      const nextBle: Record<string, unknown> = { ...prevGear.ble };
+      const existingHistory = Array.isArray(nextBle["r2History"])
+        ? (nextBle["r2History"] as Array<Record<string, unknown>>).slice(-19)
+        : [];
+      existingHistory.push({
+        tdsPct: safeTds,
+        tempC: safeTempC,
+        device,
+        dryRun: Boolean(input.dryRun),
+        measuredAt: now,
+      });
+      nextBle["r2LastTdsPct"] = safeTds;
+      nextBle["r2LastTempC"] = safeTempC;
+      nextBle["r2LastDevice"] = device;
+      nextBle["r2LastDryRun"] = Boolean(input.dryRun);
+      nextBle["r2LastMeasuredAt"] = now;
+      nextBle["r2History"] = existingHistory;
+
+      workspace = {
+        ...workspace,
+        exportedAt: now,
+        prefs: {
+          ...workspace.prefs,
+          gear: {
+            ...prevGear,
+            ble: nextBle,
+          },
+        },
+      };
+      persistCurrent();
+      emit();
+      return workspace;
+    },
+    getLastRefractometerReading(): {
+      tdsPct: number | null;
+      tempC: number | null;
+      deviceName: string | null;
+      dryRun: boolean;
+    } {
+      const ble = workspace.prefs.gear.ble;
+      const rawTds = ble?.["r2LastTdsPct"];
+      const rawTemp = ble?.["r2LastTempC"];
+      const rawDevice = ble?.["r2LastDevice"];
+      const rawDry = ble?.["r2LastDryRun"];
+      return {
+        tdsPct: typeof rawTds === "number" && Number.isFinite(rawTds) ? rawTds : null,
+        tempC: typeof rawTemp === "number" && Number.isFinite(rawTemp) ? rawTemp : null,
+        deviceName: typeof rawDevice === "string" && rawDevice.trim() ? rawDevice : null,
+        dryRun: Boolean(rawDry),
+      };
     },
     getXBloomCardVault(): Record<string, XBloomBoundCardEntry> {
       return parseXBloomCardVaultJson(workspace.preservedKeys[XBLOOM_CARD_VAULT_STORAGE_KEY]);

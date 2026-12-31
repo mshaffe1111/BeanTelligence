@@ -798,9 +798,9 @@ export function buildGeometryProbeExpression(routeName) {
       };
     }
 
-    // Stage 3D geometry audit on #/home and #/brew
+    // Stage 3D geometry audit on #/home, #/brew, and #/brew-xbloom
     let stage = null;
-    if (route === 'home' || route === 'brew') {
+    if (route === 'home' || route === 'brew' || route === 'brew-xbloom') {
       const host = document.querySelector(
         route === 'home' ? '.bt-home-stage__canvas' : '.bt-stage-canvas-host',
       );
@@ -2498,6 +2498,405 @@ async function main() {
             { expression: "sessionStorage.removeItem('beantelligence:qa-sandbox:v6');" },
             18000,
           );
+
+          // Sprint 11 (v1.5.0 Gold Master): Audit xBloom NFC/Card drawer (#/entry), xBloom Multi-Pour Cockpit
+          // & NDEF Hex Inspector (#/gear), 3D xBloom Studio (#/brew + BT-088 Start Pour above nav!),
+          // and 390x460 keyboard visibility on #bt-entry-xbloom-input & #bt-xbloom-bind-uid-input!
+          if (
+            vp.name === "mobile-360" ||
+            vp.name === "mobile-390" ||
+            vp.name === "landscape-844" ||
+            vp.name === "laptop-1280"
+          ) {
+            // 1. #/entry with xBloom NFC/Card drawer open (360, 390, 1280) + 390x460 keyboard focus on #bt-entry-xbloom-input
+            if (vp.name !== "landscape-844") {
+              await cdp.send("Page.navigate", { url: `${BASE_URL}#/entry` });
+              for (let w = 0; w < 20; w += 1) {
+                await sleep(80);
+                const rdy = await cdp.send(
+                  "Runtime.evaluate",
+                  { expression: `Boolean(document.querySelector('#bt-entry-xbloom-toggle'))`, returnByValue: true },
+                  10000,
+                );
+                if (rdy?.result?.value === true) break;
+              }
+              await cdp.send(
+                "Runtime.evaluate",
+                {
+                  expression: `(() => {
+                    const btn = document.querySelector('#bt-entry-xbloom-toggle');
+                    if (btn instanceof HTMLElement && btn.getAttribute('aria-expanded') !== 'true') {
+                      btn.scrollIntoView({ block: 'center', behavior: 'instant' });
+                      btn.click();
+                    }
+                  })()`,
+                },
+                18000,
+              );
+              await sleep(180);
+              const entryXbRes = await cdp.send(
+                "Runtime.evaluate",
+                { expression: buildGeometryProbeExpression("entry-xbloom"), returnByValue: true },
+                18000,
+              );
+              const entryXb = entryXbRes?.result?.value ?? null;
+              if (entryXb) {
+                results.push({ vp: vp.name, ...entryXb });
+                const exTag = `${vp.name} (${vp.width}x${vp.height}) #/entry [Sprint 11 xBloom Drawer]`;
+                if (entryXb.horizontalOverflowPx > 1) {
+                  hardFailures.push(`[${exTag}] Horizontal overflow: +${entryXb.horizontalOverflowPx}px`);
+                }
+                if (entryXb.nativeSelects?.length > 0) {
+                  hardFailures.push(`[${exTag}] Native <select> in DOM: ${entryXb.nativeSelects.join(", ")}`);
+                }
+              }
+
+              if (vp.name === "mobile-390") {
+                await cdp.send("Emulation.setDeviceMetricsOverride", {
+                  width: 390,
+                  height: 460,
+                  deviceScaleFactor: SOFTWARE_GL ? 1 : vp.dpr,
+                  mobile: true,
+                });
+                await sleep(120);
+                await cdp.send(
+                  "Runtime.evaluate",
+                  {
+                    expression: `(() => {
+                      const el = document.querySelector('#bt-entry-xbloom-input');
+                      if (el instanceof HTMLElement) {
+                        el.scrollIntoView({ block: 'center', behavior: 'instant' });
+                        el.focus();
+                        window.dispatchEvent(new Event('resize'));
+                      }
+                    })()`,
+                  },
+                  18000,
+                );
+                await sleep(260);
+                const exKbRes = await cdp.send(
+                  "Runtime.evaluate",
+                  {
+                    expression: `(() => {
+                      const active = document.activeElement;
+                      if (!(active instanceof HTMLInputElement || active instanceof HTMLTextAreaElement)) {
+                        return { activeTag: active ? active.tagName : null };
+                      }
+                      const ir = active.getBoundingClientRect();
+                      const fontPx = Math.round(Number.parseFloat(getComputedStyle(active).fontSize) * 10) / 10;
+                      const nav = document.querySelector('.bt-nav');
+                      const ns = nav ? getComputedStyle(nav) : null;
+                      const nr = nav ? nav.getBoundingClientRect() : null;
+                      const navHidden = !nav || ns.display === 'none' || ns.visibility === 'hidden' || !nr || nr.height <= 1 || nr.top >= 458;
+                      const lbl = active.id ? document.querySelector('label[for="' + active.id + '"]') : null;
+                      const lr = lbl ? lbl.getBoundingClientRect() : null;
+                      active.blur();
+                      return {
+                        activeTag: active.tagName,
+                        id: '#' + active.id,
+                        fontPx,
+                        navHidden,
+                        inputTop: Math.round(ir.top),
+                        inputBottom: Math.round(ir.bottom),
+                        labelVisible: Boolean(lr && lr.width > 1 && lr.height > 1),
+                        labelTop: lr ? Math.round(lr.top) : null,
+                        labelBottom: lr ? Math.round(lr.bottom) : null,
+                      };
+                    })()`,
+                    returnByValue: true,
+                  },
+                  18000,
+                );
+                const exKb = exKbRes?.result?.value;
+                results.push({ vp: "mobile-390", route: "entry-kb-xbloom", labKeyboard: exKb });
+                const exKbTag = "mobile-390 (390x460 KB) #/entry-xbloom";
+                if (!exKb || (exKb.activeTag !== "INPUT" && exKb.activeTag !== "TEXTAREA")) {
+                  hardFailures.push(`[${exKbTag}] Could not focus #bt-entry-xbloom-input.`);
+                } else {
+                  if (exKb.fontPx < 15.9) hardFailures.push(`[${exKbTag}] #bt-entry-xbloom-input fontPx=${exKb.fontPx} < 16px.`);
+                  if (!exKb.navHidden) hardFailures.push(`[${exKbTag}] .bt-nav not hidden during keyboard focus.`);
+                  if (exKb.inputTop < 46 || exKb.inputBottom > 452) {
+                    hardFailures.push(`[${exKbTag}] #bt-entry-xbloom-input outside 46..452px (${exKb.inputTop}..${exKb.inputBottom}).`);
+                  }
+                }
+                await cdp.send("Emulation.setDeviceMetricsOverride", {
+                  width: vp.width,
+                  height: vp.height,
+                  deviceScaleFactor: SOFTWARE_GL ? 1 : vp.dpr,
+                  mobile: vp.mobile,
+                });
+                await sleep(100);
+              }
+            }
+
+            // 2. #/gear with xBloom Studio selected + Inspector open + 390x460 keyboard focus on #bt-xbloom-bind-uid-input
+            await cdp.send("Page.navigate", { url: `${BASE_URL}#/gear` });
+            for (let w = 0; w < 20; w += 1) {
+              await sleep(80);
+              const rdy = await cdp.send(
+                "Runtime.evaluate",
+                { expression: `Boolean(document.querySelector('[data-select-method="xbloom"]'))`, returnByValue: true },
+                10000,
+              );
+              if (rdy?.result?.value === true) break;
+            }
+            const gearSelectRes = await cdp.send(
+              "Runtime.evaluate",
+              {
+                expression: `(() => {
+                  const tile = document.querySelector('[data-select-method="xbloom"]');
+                  if (!(tile instanceof HTMLElement)) return { selected: false };
+                  tile.scrollIntoView({ block: 'center', behavior: 'instant' });
+                  tile.click();
+                  return { selected: true };
+                })()`,
+                returnByValue: true,
+              },
+              18000,
+            );
+            await sleep(220);
+
+            if (vp.name !== "landscape-844") {
+              const inspRes = await cdp.send(
+                "Runtime.evaluate",
+                {
+                  expression: `(() => {
+                    const toggle = document.querySelector('#bt-xbloom-inspector-toggle');
+                    if (toggle instanceof HTMLElement && toggle.getAttribute('aria-expanded') !== 'true') {
+                      toggle.scrollIntoView({ block: 'center', behavior: 'instant' });
+                      toggle.click();
+                    }
+                    const cockpit = document.querySelector('.bt-xbloom-cockpit');
+                    const hexEl = document.querySelector('[data-xb-ndef-hex]');
+                    return {
+                      cockpitVisible: Boolean(cockpit && !cockpit.classList.contains('kp-hidden')),
+                      ndefHexLen: (hexEl?.textContent || '').trim().length,
+                    };
+                  })()`,
+                  returnByValue: true,
+                },
+                18000,
+              );
+              await sleep(160);
+              const gearXbRes = await cdp.send(
+                "Runtime.evaluate",
+                { expression: buildGeometryProbeExpression("gear-xbloom"), returnByValue: true },
+                18000,
+              );
+              const gearXb = gearXbRes?.result?.value ?? null;
+              const inspInfo = inspRes?.result?.value;
+              const gxTag = `${vp.name} (${vp.width}x${vp.height}) #/gear [Sprint 11 xBloom Cockpit]`;
+              if (gearXb) results.push({ vp: vp.name, ...gearXb });
+              if (!gearSelectRes?.result?.value?.selected || !inspInfo?.cockpitVisible) {
+                hardFailures.push(`[${gxTag}] Selecting [data-select-method="xbloom"] did not show .bt-xbloom-cockpit.`);
+              }
+              if ((inspInfo?.ndefHexLen ?? 0) < 20) {
+                hardFailures.push(`[${gxTag}] NDEF Hex Inspector ([data-xb-ndef-hex]) empty or too short (${inspInfo?.ndefHexLen ?? 0} chars).`);
+              }
+              if (gearXb && gearXb.horizontalOverflowPx > 1) {
+                hardFailures.push(`[${gxTag}] Horizontal overflow: +${gearXb.horizontalOverflowPx}px`);
+              }
+
+              // BT-139: Real multi-keystroke typing gate on #bt-xb-temp-0 ("9" then "2" + blur -> "92", NOT "40" or focus loss!)
+              if (vp.name === "mobile-390" || vp.name === "laptop-1280") {
+                const prepTempRes = await cdp.send(
+                  "Runtime.evaluate",
+                  {
+                    expression: `(() => {
+                      const el = document.querySelector('#bt-xb-temp-0');
+                      if (!(el instanceof HTMLInputElement)) return { ok: false };
+                      el.scrollIntoView({ block: 'center', behavior: 'instant' });
+                      el.focus();
+                      el.value = '';
+                      el.dispatchEvent(new Event('input', { bubbles: true }));
+                      return { ok: true, focusedId: document.activeElement?.id || null };
+                    })()`,
+                    returnByValue: true,
+                  },
+                  18000,
+                );
+                await sleep(50);
+                if (!prepTempRes?.result?.value?.ok) {
+                  hardFailures.push(`[${gxTag} BT-139] Missing #bt-xb-temp-0 stage temperature input.`);
+                } else {
+                  await cdp.send("Input.dispatchKeyEvent", { type: "keyDown", key: "9", code: "Digit9", text: "9" });
+                  await cdp.send("Input.dispatchKeyEvent", { type: "keyUp", key: "9", code: "Digit9" });
+                  await sleep(60);
+                  const midCheckRes = await cdp.send(
+                    "Runtime.evaluate",
+                    {
+                      expression: `(() => {
+                        const el = document.querySelector('#bt-xb-temp-0');
+                        return {
+                          activeId: document.activeElement?.id || null,
+                          midVal: el instanceof HTMLInputElement ? el.value : null,
+                        };
+                      })()`,
+                      returnByValue: true,
+                    },
+                    18000,
+                  );
+                  await cdp.send("Input.dispatchKeyEvent", { type: "keyDown", key: "2", code: "Digit2", text: "2" });
+                  await cdp.send("Input.dispatchKeyEvent", { type: "keyUp", key: "2", code: "Digit2" });
+                  await sleep(60);
+                  const finalTempRes = await cdp.send(
+                    "Runtime.evaluate",
+                    {
+                      expression: `(() => {
+                        const el = document.querySelector('#bt-xb-temp-0');
+                        if (el instanceof HTMLInputElement) el.blur();
+                        return {
+                          finalVal: el instanceof HTMLInputElement ? el.value : null,
+                        };
+                      })()`,
+                      returnByValue: true,
+                    },
+                    18000,
+                  );
+                  await sleep(80);
+                  const mid = midCheckRes?.result?.value;
+                  const fin = finalTempRes?.result?.value;
+                  results.push({ vp: vp.name, route: "gear-xbloom-bt139", bt139: { ...mid, ...fin } });
+                  if (mid?.activeId !== "bt-xb-temp-0") {
+                    hardFailures.push(
+                      `[${gxTag} BT-139] #bt-xb-temp-0 lost focus or was torn down after first keystroke "9" (activeElement=${mid?.activeId}, midVal="${mid?.midVal}").`,
+                    );
+                  }
+                  if (fin?.finalVal !== "92") {
+                    hardFailures.push(
+                      `[${gxTag} BT-139] Multi-keystroke typing "9" + "2" into #bt-xb-temp-0 produced "${fin?.finalVal}" instead of "92" (midVal="${mid?.midVal}").`,
+                    );
+                  }
+                }
+              }
+
+              if (vp.name === "mobile-390") {
+                await cdp.send("Emulation.setDeviceMetricsOverride", {
+                  width: 390,
+                  height: 460,
+                  deviceScaleFactor: SOFTWARE_GL ? 1 : vp.dpr,
+                  mobile: true,
+                });
+                await sleep(120);
+                await cdp.send(
+                  "Runtime.evaluate",
+                  {
+                    expression: `(() => {
+                      const el = document.querySelector('#bt-xbloom-bind-uid-input');
+                      if (el instanceof HTMLElement) {
+                        el.scrollIntoView({ block: 'center', behavior: 'instant' });
+                        el.focus();
+                        window.dispatchEvent(new Event('resize'));
+                      }
+                    })()`,
+                  },
+                  18000,
+                );
+                await sleep(260);
+                const gxKbRes = await cdp.send(
+                  "Runtime.evaluate",
+                  {
+                    expression: `(() => {
+                      const active = document.activeElement;
+                      if (!(active instanceof HTMLInputElement)) return { activeTag: active ? active.tagName : null };
+                      const ir = active.getBoundingClientRect();
+                      const fontPx = Math.round(Number.parseFloat(getComputedStyle(active).fontSize) * 10) / 10;
+                      const nav = document.querySelector('.bt-nav');
+                      const ns = nav ? getComputedStyle(nav) : null;
+                      const nr = nav ? nav.getBoundingClientRect() : null;
+                      const navHidden = !nav || ns.display === 'none' || ns.visibility === 'hidden' || !nr || nr.height <= 1 || nr.top >= 458;
+                      const lbl = active.id ? document.querySelector('label[for="' + active.id + '"]') : null;
+                      const lr = lbl ? lbl.getBoundingClientRect() : null;
+                      active.blur();
+                      return {
+                        activeTag: 'INPUT',
+                        id: '#' + active.id,
+                        fontPx,
+                        navHidden,
+                        inputTop: Math.round(ir.top),
+                        inputBottom: Math.round(ir.bottom),
+                        labelVisible: Boolean(lr && lr.width > 1 && lr.height > 1),
+                        labelTop: lr ? Math.round(lr.top) : null,
+                        labelBottom: lr ? Math.round(lr.bottom) : null,
+                      };
+                    })()`,
+                    returnByValue: true,
+                  },
+                  18000,
+                );
+                const gxKb = gxKbRes?.result?.value;
+                results.push({ vp: "mobile-390", route: "gear-kb-xbloom", labKeyboard: gxKb });
+                const gxKbTag = "mobile-390 (390x460 KB) #/gear-xbloom";
+                if (!gxKb || gxKb.activeTag !== "INPUT") {
+                  hardFailures.push(`[${gxKbTag}] Could not focus #bt-xbloom-bind-uid-input.`);
+                } else {
+                  if (gxKb.fontPx < 15.9) hardFailures.push(`[${gxKbTag}] #bt-xbloom-bind-uid-input fontPx=${gxKb.fontPx} < 16px.`);
+                  if (!gxKb.navHidden) hardFailures.push(`[${gxKbTag}] .bt-nav not hidden during keyboard focus.`);
+                  if (gxKb.inputTop < 46 || gxKb.inputBottom > 452) {
+                    hardFailures.push(`[${gxKbTag}] #bt-xbloom-bind-uid-input outside 46..452px (${gxKb.inputTop}..${gxKb.inputBottom}).`);
+                  }
+                }
+                await cdp.send("Emulation.setDeviceMetricsOverride", {
+                  width: vp.width,
+                  height: vp.height,
+                  deviceScaleFactor: SOFTWARE_GL ? 1 : vp.dpr,
+                  mobile: vp.mobile,
+                });
+                await sleep(100);
+              }
+            }
+
+            // 3. #/brew with xBloom Studio selected across 360, 390, 844x390, 1280 + BT-088 Start Pour above nav on 390x844!
+            await cdp.send("Page.navigate", { url: `${BASE_URL}#/brew` });
+            await sleep(SOFTWARE_GL ? 700 : 380);
+            const brewXbRes = await cdp.send(
+              "Runtime.evaluate",
+              { expression: buildGeometryProbeExpression("brew-xbloom"), returnByValue: true },
+              18000,
+            );
+            const brewXb = brewXbRes?.result?.value ?? null;
+            const bxTag = `${vp.name} (${vp.width}x${vp.height}) #/brew [Sprint 11 3D xBloom Studio]`;
+            if (brewXb) {
+              results.push({ vp: vp.name, ...brewXb });
+              if (brewXb.horizontalOverflowPx > 1) {
+                hardFailures.push(`[${bxTag}] Horizontal overflow: +${brewXb.horizontalOverflowPx}px`);
+              }
+              if (brewXb.stage && (!brewXb.stage.hasCanvas || brewXb.stage.canvasW < 100 || brewXb.stage.canvasH < 100)) {
+                hardFailures.push(`[${bxTag}] Missing or collapsed 3D WebGL canvas (${brewXb.stage.canvasW}x${brewXb.stage.canvasH}).`);
+              }
+            }
+
+            if (vp.name === "mobile-390") {
+              const bt088Res = await cdp.send(
+                "Runtime.evaluate",
+                {
+                  expression: `(() => {
+                    window.scrollTo(0, 0);
+                    const btn = document.querySelector('[data-screen="brew"] [data-timer-toggle]');
+                    const nav = document.querySelector('.bt-nav');
+                    const br = btn ? btn.getBoundingClientRect() : null;
+                    const nr = nav ? nav.getBoundingClientRect() : null;
+                    return {
+                      hasStartPour: Boolean(br && br.height > 20),
+                      startBottom: br ? Math.round(br.bottom) : null,
+                      navTop: nr ? Math.round(nr.top) : null,
+                    };
+                  })()`,
+                  returnByValue: true,
+                },
+                18000,
+              );
+              const bt088 = bt088Res?.result?.value;
+              results.push({ vp: "mobile-390", route: "brew-xbloom-bt088", bt088 });
+              if (!bt088?.hasStartPour || bt088.startBottom === null || bt088.navTop === null) {
+                hardFailures.push(`[${bxTag} BT-088] Missing Start Pour button ([data-timer-toggle]) or .bt-nav.`);
+              } else if (bt088.startBottom > bt088.navTop - 6) {
+                hardFailures.push(
+                  `[${bxTag} BT-088] Start Pour button clipped or too close to .bt-nav on initial 390x844 load (startBottom=${bt088.startBottom}px > navTop-6=${bt088.navTop - 6}px).`,
+                );
+              }
+            }
+          }
         }
         if (!JSON_MODE) {
           console.log(` done (${((Date.now() - vpStarted) / 1000).toFixed(1)}s)`);
@@ -2618,7 +3017,19 @@ async function main() {
       for (const kbEntry of results.filter((r) => r.labKeyboard)) {
         const k = kbEntry.labKeyboard;
         console.log(
-          `  Sprint 10 Keyboard Check (${kbEntry.vp} 390x460 #/${kbEntry.route}): input=${k?.id ?? "missing"}, fontPx=${k?.fontPx ?? "n/a"}, navHidden=${k?.navHidden}, inputY=${k?.inputTop ?? "?"}..${k?.inputBottom ?? "?"}, labelY=${k?.labelVisible ? `${k.labelTop}..${k.labelBottom}` : "none"}`,
+          `  Mobile Keyboard Check (${kbEntry.vp} 390x460 #/${kbEntry.route}): input=${k?.id ?? "missing"}, fontPx=${k?.fontPx ?? "n/a"}, navHidden=${k?.navHidden}, inputY=${k?.inputTop ?? "?"}..${k?.inputBottom ?? "?"}, labelY=${k?.labelVisible ? `${k.labelTop}..${k.labelBottom}` : "none"}`,
+        );
+      }
+      for (const btEntry of results.filter((r) => r.bt088)) {
+        const b = btEntry.bt088;
+        console.log(
+          `  Sprint 11 xBloom BT-088 (${btEntry.vp} #/brew): StartPourBottom=${b?.startBottom ?? "?"}px, navTop=${b?.navTop ?? "?"}px (clearance=${b?.navTop != null && b?.startBottom != null ? b.navTop - b.startBottom : "?"}px, min 6px)`,
+        );
+      }
+      for (const kEntry of results.filter((r) => r.bt139)) {
+        const k = kEntry.bt139;
+        console.log(
+          `  Sprint 11 xBloom BT-139 (${kEntry.vp} #/gear Temp typing): after "9" activeId=${k?.activeId}, midVal="${k?.midVal}", after "2"+blur finalVal="${k?.finalVal}"`,
         );
       }
       if (flagshipFindings.length > 0) {

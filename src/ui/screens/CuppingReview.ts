@@ -14,6 +14,7 @@ import type {
   DialInSymptomId,
   MakeAgainChoice,
 } from '../../core/contracts.ts';
+import { solveRefractometerExtraction } from '../../core/index.ts';
 import { createCoffeePickerDropdown } from '../components/CoffeePickerDropdown.ts';
 import { createFlavorWheel } from '../components/FlavorWheel.ts';
 import { renderUiIcon } from '../icons/customIcons.ts';
@@ -245,6 +246,15 @@ export function createCuppingReviewScreen(
             <label class="kp-label" for="bt-cup-ey">Measured EY % (optional)</label>
             <input id="bt-cup-ey" class="kp-input kp-tnum" type="number" min="8" max="30" step="0.1" placeholder="e.g. 19.8" />
           </div>
+        </div>
+        <div class="bt-difluid-row">
+          <button type="button" id="bt-cupping-read-difluid" class="bt-btn bt-btn--compact bt-btn--clay" data-cup-difluid="real">
+            ${renderUiIcon('refractometerPrism', { size: 16 })}
+            <span>Read DiFluid R2</span>
+          </button>
+          <button type="button" id="bt-cupping-sample-difluid" class="bt-btn bt-btn--compact bt-btn--mist" data-cup-difluid="dry">
+            <span>Sample R2 (Dry-Run)</span>
+          </button>
         </div>
       </div>
 
@@ -614,6 +624,39 @@ export function createCuppingReviewScreen(
       return;
     }
 
+    const dfBtn = target.closest<HTMLElement>('[data-cup-difluid]');
+    if (dfBtn?.dataset.cupDifluid) {
+      const isDry = dfBtn.dataset.cupDifluid === 'dry';
+      const applyMeasuredTds = (tdsVal: number | null | undefined): void => {
+        if (typeof tdsVal === 'number' && Number.isFinite(tdsVal) && tdsVal > 0) {
+          const cleanTds = Number(tdsVal.toFixed(2));
+          tdsInput.value = cleanTds.toFixed(2);
+          const rec = latestCupVm?.activeRecipe;
+          const solved = solveRefractometerExtraction({
+            methodId: rec?.methodId ?? 'v60',
+            doseG: rec?.doseG ?? 18,
+            waterPouredG: rec?.waterG ?? 300,
+            tdsPct: cleanTds,
+          });
+          if (Number.isFinite(solved.primaryEyPct) && solved.primaryEyPct > 0) {
+            eyInput.value = solved.primaryEyPct.toFixed(1);
+          }
+        }
+      };
+      if (actions.onReadBleRefractometer) {
+        void Promise.resolve(actions.onReadBleRefractometer(isDry)).then((val) => {
+          if (typeof val === 'number') {
+            applyMeasuredTds(val);
+          } else if (latestCupVm?.hardware?.lastMeasuredTdsPct) {
+            applyMeasuredTds(latestCupVm.hardware.lastMeasuredTdsPct);
+          }
+        });
+      } else if (isDry) {
+        applyMeasuredTds(1.38);
+      }
+      return;
+    }
+
     const saveBtn = target.closest<HTMLElement>('[data-cup-save]');
     if (saveBtn) {
       submit(saveBtn.dataset.cupSave === 'dial');
@@ -685,7 +728,11 @@ export function createCuppingReviewScreen(
       .join('');
   };
 
+  let latestCupVm: UiViewModel | null = null;
+  let lastSyncedHwTds: number | null = null;
+
   const update = (vm: UiViewModel): void => {
+    latestCupVm = vm;
     const coffee = vm.coffees.find((c) => c.id === vm.activeCoffeeId);
     const nextCoffeeId = coffee?.id ?? vm.activeCoffeeId ?? '';
     // BT-050: Reset cupping draft state cleanly when switching to a different coffee
@@ -706,6 +753,27 @@ export function createCuppingReviewScreen(
       const merged = new Set<string>([...bagNotes, ...FALLBACK_QUICK_FLAVORS]);
       availableQuickFlavors = [...merged].slice(0, 12);
       syncQuickFlavorTickets();
+    }
+
+    if (
+      typeof vm.hardware?.lastMeasuredTdsPct === 'number' &&
+      Number.isFinite(vm.hardware.lastMeasuredTdsPct) &&
+      vm.hardware.lastMeasuredTdsPct > 0 &&
+      lastSyncedHwTds !== vm.hardware.lastMeasuredTdsPct
+    ) {
+      lastSyncedHwTds = vm.hardware.lastMeasuredTdsPct;
+      const cleanTds = Number(vm.hardware.lastMeasuredTdsPct.toFixed(2));
+      tdsInput.value = cleanTds.toFixed(2);
+      const rec = vm.activeRecipe;
+      const solved = solveRefractometerExtraction({
+        methodId: rec?.methodId ?? 'v60',
+        doseG: rec?.doseG ?? 18,
+        waterPouredG: rec?.waterG ?? 300,
+        tdsPct: cleanTds,
+      });
+      if (Number.isFinite(solved.primaryEyPct) && solved.primaryEyPct > 0) {
+        eyInput.value = solved.primaryEyPct.toFixed(1);
+      }
     }
   };
 

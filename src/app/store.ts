@@ -16,12 +16,46 @@ import type {
   TasteAnalyticsFilter,
   TempUnit,
   WaterProfileKey,
+  XBloomModelId,
+  XBloomRecipeCard,
 } from "../core/index.ts";
 import type { UiToastMessage } from "../ui/types.ts";
 import type { BrewTimerSnapshot } from "./brewTimer.ts";
+import type {
+  XBloomMachinePhase,
+  XBloomOrchestratorConnectionState,
+} from "./hardware/xbloomOrchestrator.ts";
 import type { PersistenceHealth } from "./persistence.ts";
 import type { AppRoute } from "./router.ts";
 import type { ActiveFilterMedium, PersistedSessionMeta } from "./workspaceController.ts";
+
+export interface HardwareUiRuntimeState {
+  readonly xbloomModel: XBloomModelId;
+  readonly activeXBloomCard: XBloomRecipeCard | null;
+  readonly xbloomCardUserEdited: boolean;
+  readonly xbloomDryRunActive: boolean;
+  readonly xbloomDryRunPhase: XBloomMachinePhase;
+  readonly xbloomDryRunTempC: number | null;
+  readonly xbloomDryRunWeightG: number | null;
+  readonly xbloomDryRunPourStep: number;
+  readonly xbloomConnectionState: XBloomOrchestratorConnectionState;
+  readonly xbloomDeviceName: string;
+  readonly xbloomMachinePhase: XBloomMachinePhase;
+  readonly xbloomLiveTempC: number | null;
+  readonly xbloomLiveWeightG: number | null;
+  readonly xbloomActivePourStep: number;
+  readonly lastScannedNfcUid: string | null;
+  readonly diagnosticLog: readonly string[];
+  readonly lastHardwareNotice: string | null;
+  readonly scaleConnected: boolean;
+  readonly scaleDryRunActive: boolean;
+  readonly scaleDeviceName: string;
+  readonly liveScaleWeightG: number | null;
+  readonly liveScaleFlowGps: number | null;
+  readonly refractometerConnected: boolean;
+  readonly lastMeasuredTdsPct: number | null;
+  readonly lastRefractometerTempC: number | null;
+}
 
 export interface AppState {
   readonly route: AppRoute;
@@ -32,13 +66,16 @@ export interface AppState {
   readonly toast: UiToastMessage | null;
   readonly persistence: PersistenceHealth;
   readonly bleSupported: boolean;
+  readonly nfcSupported: boolean;
   readonly hardwareState: HardwareConnectionState;
   readonly connectedDevices: readonly HardwareDeviceDescriptor[];
+  readonly hardwareUi: HardwareUiRuntimeState;
   readonly workspace: SavedWorkspaceSnapshot;
   readonly activeCoffeeId: string | null;
   readonly activeMethodId: BrewMethodId;
   readonly activeTechniqueId: BrewTechniqueId;
   readonly activeGrinderId: string;
+  readonly lastStandaloneGrinderId: string;
   readonly activeFilterMedium: ActiveFilterMedium | null;
   readonly targetWaterG: number;
   readonly targetDoseG?: number;
@@ -84,6 +121,7 @@ export function createInitialAppState(params: {
   route: AppRoute;
   persistence: PersistenceHealth;
   bleSupported: boolean;
+  nfcSupported?: boolean;
   hardwareState: HardwareConnectionState;
   connectedDevices: readonly HardwareDeviceDescriptor[];
   workspace: SavedWorkspaceSnapshot;
@@ -115,6 +153,31 @@ export function createInitialAppState(params: {
       ? clampMethodWaterG(activeMethodId, session.targetWaterG)
       : methodDefaultWaterG;
 
+  const rawBle = params.workspace.prefs.gear.ble;
+  const savedTds =
+    typeof rawBle?.["r2LastTdsPct"] === "number" && Number.isFinite(rawBle["r2LastTdsPct"])
+      ? rawBle["r2LastTdsPct"]
+      : null;
+  const savedR2Temp =
+    typeof rawBle?.["r2LastTempC"] === "number" && Number.isFinite(rawBle["r2LastTempC"])
+      ? rawBle["r2LastTempC"]
+      : null;
+
+  const activeGrinderId =
+    params.activeGrinderId ??
+    session.activeGrinderId ??
+    params.workspace.prefs.gear.grinderKey ??
+    "timemore-s3";
+  const candidateStandalone =
+    session.lastStandaloneGrinderId && session.lastStandaloneGrinderId !== "xbloom-omni"
+      ? session.lastStandaloneGrinderId
+      : activeGrinderId !== "xbloom-omni"
+        ? activeGrinderId
+        : params.workspace.prefs.gear.grinderKey &&
+            params.workspace.prefs.gear.grinderKey !== "xbloom-omni"
+          ? params.workspace.prefs.gear.grinderKey
+          : "comandante-c40";
+
   return {
     route: params.route,
     experienceLevel: params.workspace.prefs.experienceLevel ?? "newbie",
@@ -127,17 +190,42 @@ export function createInitialAppState(params: {
     toast: null,
     persistence: params.persistence,
     bleSupported: params.bleSupported,
+    nfcSupported: Boolean(params.nfcSupported),
     hardwareState: params.hardwareState,
     connectedDevices: params.connectedDevices,
+    hardwareUi: {
+      xbloomModel: "studio",
+      activeXBloomCard: null,
+      xbloomCardUserEdited: false,
+      xbloomDryRunActive: false,
+      xbloomDryRunPhase: "idle",
+      xbloomDryRunTempC: null,
+      xbloomDryRunWeightG: null,
+      xbloomDryRunPourStep: 0,
+      xbloomConnectionState: "disconnected",
+      xbloomDeviceName: "",
+      xbloomMachinePhase: "idle",
+      xbloomLiveTempC: null,
+      xbloomLiveWeightG: null,
+      xbloomActivePourStep: 0,
+      lastScannedNfcUid: null,
+      diagnosticLog: [],
+      lastHardwareNotice: null,
+      scaleConnected: false,
+      scaleDryRunActive: false,
+      scaleDeviceName: "",
+      liveScaleWeightG: null,
+      liveScaleFlowGps: null,
+      refractometerConnected: false,
+      lastMeasuredTdsPct: savedTds,
+      lastRefractometerTempC: savedR2Temp,
+    },
     workspace: params.workspace,
     activeCoffeeId: firstCoffee?.id ?? null,
     activeMethodId,
     activeTechniqueId: session.activeTechniqueId ?? params.timer.scene3d.techniqueId,
-    activeGrinderId:
-      params.activeGrinderId ??
-      session.activeGrinderId ??
-      params.workspace.prefs.gear.grinderKey ??
-      "timemore-s3",
+    activeGrinderId,
+    lastStandaloneGrinderId: candidateStandalone,
     activeFilterMedium: session.activeFilterMedium ?? null,
     targetWaterG,
     targetDoseG: typeof session.manualDoseG === "number" ? session.manualDoseG : undefined,

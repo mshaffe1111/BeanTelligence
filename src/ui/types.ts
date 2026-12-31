@@ -39,7 +39,42 @@ import type {
   WorkspaceCounts,
   WorkspaceTasteAnalytics,
 } from '../core/contracts.ts';
-import type { DialInTrailEntry } from '../core/index.ts';
+import type {
+  DialInTrailEntry,
+  ParsedXBloomImport,
+  XBloomBoundCardEntry,
+  XBloomModelId,
+  XBloomRecipeCard,
+  XBloomReferenceCardPreset,
+} from '../core/index.ts';
+
+export interface UiHardwareSnapshot {
+  readonly webBluetoothSupported: boolean;
+  readonly webNfcSupported: boolean;
+  readonly xbloomConnectionState: 'disconnected' | 'connecting' | 'connected' | 'error';
+  readonly xbloomDeviceName: string;
+  readonly xbloomDryRunActive: boolean;
+  readonly xbloomMachinePhase: 'idle' | 'grinding' | 'heating' | 'pouring' | 'paused' | 'complete';
+  readonly xbloomLiveTempC: number | null;
+  readonly xbloomLiveWeightG: number | null;
+  readonly xbloomActivePourStep: number;
+  readonly lastScannedNfcUid: string | null;
+  readonly boundCardCount: number;
+  readonly boundCards: readonly XBloomBoundCardEntry[];
+  readonly builtinReferenceCards: readonly XBloomReferenceCardPreset[];
+  readonly activeXBloomCard: XBloomRecipeCard | null;
+  readonly activeCardNdefHex: string;
+  readonly diagnosticLog: readonly string[];
+  readonly lastHardwareNotice: string | null;
+  readonly scaleConnected: boolean;
+  readonly scaleDryRunActive: boolean;
+  readonly scaleDeviceName: string;
+  readonly liveScaleWeightG: number | null;
+  readonly liveScaleFlowGps: number | null;
+  readonly refractometerConnected: boolean;
+  readonly lastMeasuredTdsPct: number | null;
+  readonly lastRefractometerTempC: number | null;
+}
 
 export type UiRoute = 'home' | 'entry' | 'gear' | 'brew' | 'cupping' | 'dial-in' | 'shop' | 'lab';
 export type CameraPreset = 'bar' | 'pour' | 'scale' | 'beanjamin';
@@ -192,6 +227,7 @@ export interface UiViewModel {
   tasteAnalytics?: WorkspaceTasteAnalytics;
   tasteAnalyticsFilter?: TasteAnalyticsFilter;
   priceBags?: readonly PriceBagRecord[];
+  hardware?: UiHardwareSnapshot;
   buildId?: string;
   updateStatusText?: string;
 }
@@ -249,6 +285,31 @@ export interface UiActions {
   onSetTasteAnalyticsFilter?(filter: TasteAnalyticsFilter): void;
   onSaveOmniCalibration?(calibration: OmniParticleCalibration | null): void;
   onPlayTapPacerTick?(): void;
+
+  // Sprint 11 (v1.5.0) — Real xBloom NFC / Web Bluetooth GATT, BLE Scale & DiFluid R2 Refractometer
+  onScanXBloomNfc?(): Promise<ParsedXBloomImport | null> | void;
+  onImportXBloomPayload?(
+    rawInput: string,
+    switchToXbloom?: boolean,
+  ): ParsedXBloomImport | null | Promise<ParsedXBloomImport | null> | void;
+  onSelectBuiltinXBloomCard?(
+    presetId: string,
+    switchToXbloom?: boolean,
+  ): ParsedXBloomImport | null | void;
+  onUpdateActiveXBloomCard?(card: XBloomRecipeCard): void;
+  onResetXBloomCardToScienceRecipe?(): void;
+  onSetXBloomModel?(model: XBloomModelId): void;
+  onBindXBloomCardUid?(uid: string, shareUrl?: string): void;
+  onConnectXBloomBle?(): Promise<unknown> | void;
+  onDisconnectXBloomBle?(): Promise<unknown> | void;
+  onPushRecipeToXBloom?(): Promise<unknown> | void;
+  onStartXBloomMachineBrew?(): Promise<unknown> | void;
+  onStopXBloomMachineBrew?(): Promise<unknown> | void;
+  onToggleXBloomDryRun?(enabled?: boolean): void;
+  onConnectBleScale?(): Promise<unknown> | void;
+  onToggleScaleDryRun?(enabled?: boolean): void;
+  onTareBleScale?(): Promise<unknown> | void;
+  onReadBleRefractometer?(dryRun?: boolean): Promise<number | null> | void;
 }
 
 export interface UiShellController {

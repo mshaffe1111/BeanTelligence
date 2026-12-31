@@ -319,6 +319,7 @@ const METHOD_DISPLAY_BY_ID: Record<LegacyRecordMethodId, string> = {
   espresso: 'Espresso',
   drip: 'Drip machine',
   cold: 'Cold brew',
+  xbloom: 'xBloom Studio',
   philips5500: 'Philips 5500 LatteGo',
   cupping: 'SCA cupping',
 };
@@ -326,6 +327,14 @@ const METHOD_DISPLAY_BY_ID: Record<LegacyRecordMethodId, string> = {
 export function normalizeMethodId(raw?: string | null): LegacyRecordMethodId {
   const s = (raw ?? '').trim().toLowerCase();
   if (!s) return 'v60';
+  if (
+    s === 'xbloom' ||
+    s.includes('xbloom') ||
+    s.includes('omni dripper') ||
+    s.includes('xpod')
+  ) {
+    return 'xbloom';
+  }
   if (s === 'v60' || s.includes('v60') || s.includes('cone pour')) return 'v60';
   if (s === 'kalita' || s.includes('kalita') || s.includes('wave'))
     return 'kalita';

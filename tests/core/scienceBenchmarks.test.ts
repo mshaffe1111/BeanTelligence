@@ -966,10 +966,10 @@ describe('S7-STAGE2-SCI-UPGRADE — Extraction-Order Flavor, Cultivar, Species, 
     expect(freshLightEsp.warnings.some((w) => /12–21 days|smrke/i.test(w))).toBe(true);
   });
 
-  it('S7-WAVE3-SCI-VERIFY: proves all 29 grinders × 14 brewers (406 combos) are strictly monotonic, in-bounds, and emit honest filter-only/blade/burr-rub warnings', () => {
+  it('S7-WAVE3-SCI-VERIFY: proves all 29 grinders × 15 brewers (435 combos) are strictly monotonic, in-bounds, and emit honest filter-only/blade/burr-rub warnings', () => {
     const medBag = makeBag({ roastLevel: 'medium', process: 'washed', elevationClass: 'mid', elevationM: 1450 });
     expect(GRINDER_PROFILES.length).toBe(29);
-    expect(ALL_BREW_METHOD_IDS.length).toBe(14);
+    expect(ALL_BREW_METHOD_IDS.length).toBe(15);
 
     let totalCombos = 0;
     const expectedFilterOnly = new Set([
@@ -1038,7 +1038,7 @@ describe('S7-STAGE2-SCI-UPGRADE — Extraction-Order Flavor, Cultivar, Species, 
     expect(totalCombos).toBe(GRINDER_PROFILES.length * ALL_BREW_METHOD_IDS.length);
   });
 
-  it('S7-WAVE3-SCI-VERIFY: proves all 14 brewers × compatible techniques (37 pairs) have exact pour conservation, clean barista copy, zero rinse-onto-ice bugs, and valid 3-level coaching', () => {
+  it('S7-WAVE3-SCI-VERIFY: proves all 15 brewers × compatible techniques (41 pairs) have exact pour conservation, clean barista copy, zero rinse-onto-ice bugs, and valid 3-level coaching', () => {
     const bag = makeBag({ roastLevel: 'light', process: 'washed', elevationClass: 'high', elevationM: 1950 });
     let pairCount = 0;
 
@@ -1092,7 +1092,7 @@ describe('S7-STAGE2-SCI-UPGRADE — Extraction-Order Flavor, Cultivar, Species, 
         const newbieBlob = `${newbie.headline} ${newbie.quickTip} ${newbie.whyBullets.join(' ')}`;
         expect(newbieBlob).not.toMatch(/\b(EY|TDS|LRR|Clausius|Darcy)\b/);
         expect(newbieBlob).not.toMatch(/\b0 seconds\b|NaN|undefined/i);
-        if (['press', 'moka', 'turkish', 'drip', 'cold', 'espresso', 'aeropress', 'clever', 'siphon', 'phin'].includes(methodId)) {
+        if (['press', 'moka', 'turkish', 'drip', 'cold', 'espresso', 'aeropress', 'clever', 'siphon', 'phin', 'xbloom'].includes(methodId)) {
           expect(newbie.quickTip).not.toMatch(/circular spirals/i);
         }
       }
@@ -1113,7 +1113,7 @@ describe('S7-STAGE2-SCI-UPGRADE — Extraction-Order Flavor, Cultivar, Species, 
       }
     }
 
-    expect(pairCount).toBe(37);
+    expect(pairCount).toBe(41);
   });
 
   it('Wave 5 Frontier Physics: resolves Cafec T-92 (Light Roast = slow paper_thick) vs T-90 (Medium-Dark = fast paper_fast), Coffea eugenioides (~1:15 cooler/coarser vs Gesha ~1:17), and Colombian Pink Bourbon/Chiroso Ethiopian-landrace DNA fines guard', () => {
@@ -1184,11 +1184,11 @@ describe('S7-STAGE2-SCI-UPGRADE — Extraction-Order Flavor, Cultivar, Species, 
     expect(colombiaPinkBourbonV60.grindUm).toBeGreaterThan(panamaGesha.grindUm + 15);
   });
 
-  it('BT-096: models Clausius-Clapeyron kettle evaporation + Gagné spout/thermal heel + filter rinse across all 14 brewers, Flash Iced hotWaterG, altitude boil proximity, and batch dose/water scaling', () => {
+  it('BT-096: models Clausius-Clapeyron kettle evaporation + Gagné spout/thermal heel + filter rinse across all 15 brewers, Flash Iced hotWaterG, altitude boil proximity, and batch dose/water scaling', () => {
     const lightBag = makeBag({ roastLevel: 'light', process: 'washed' });
     const darkBag = makeBag({ roastLevel: 'dark', process: 'washed' });
 
-    // 1. Method honesty: null on cold, espresso, drip, moka, turkish, siphon; populated on all 8 kettle-poured hot methods!
+    // 1. Method honesty: null on cold, espresso, drip, moka, turkish, siphon; applicable: false reservoir guide on xbloom; populated on all 8 kettle-poured hot methods!
     const nonKettleMethods: BrewMethodId[] = ['cold', 'espresso', 'drip', 'moka', 'turkish', 'siphon'];
     const kettleMethods: BrewMethodId[] = ['v60', 'kalita', 'chemex', 'switch', 'clever', 'aeropress', 'press', 'phin'];
 
@@ -1196,6 +1196,11 @@ describe('S7-STAGE2-SCI-UPGRADE — Extraction-Order Flavor, Cultivar, Species, 
       const rec = synthesizeBrewRecipe({ coffee: lightBag, methodId: m, techniqueId: 'standard', grinderId: 'timemore-s3', brewDate });
       expect(rec.kettleFill, m).toBeNull();
     }
+    const xbloomRec = synthesizeBrewRecipe({ coffee: lightBag, methodId: 'xbloom', techniqueId: 'standard', grinderId: 'xbloom-omni', brewDate });
+    expect(xbloomRec.kettleFill).not.toBeNull();
+    expect(xbloomRec.kettleFill!.applicable).toBe(false);
+    expect(xbloomRec.kettleFill!.evapLossG).toBe(0);
+    expect(xbloomRec.kettleFill!.summary).toMatch(/xBloom Studio/i);
     for (const m of kettleMethods) {
       const rec = synthesizeBrewRecipe({ coffee: lightBag, methodId: m, techniqueId: 'standard', grinderId: 'timemore-s3', brewDate });
       expect(rec.kettleFill, m).not.toBeNull();
@@ -1320,7 +1325,7 @@ describe('S7-STAGE2-SCI-UPGRADE — Extraction-Order Flavor, Cultivar, Species, 
     }
 
     for (const sym of ALL_DIAL_IN_SYMPTOM_IDS) {
-      for (const m of ['v60', 'kalita', 'chemex', 'moka', 'press', 'espresso', 'cold'] as BrewMethodId[]) {
+      for (const m of ['v60', 'kalita', 'chemex', 'moka', 'press', 'espresso', 'cold', 'xbloom'] as BrewMethodId[]) {
         const adv = diagnoseBrew(sym, undefined, { methodId: m });
         expect(`${adv.plainSummary} ${adv.likelyCause}`).not.toContain('—');
       }

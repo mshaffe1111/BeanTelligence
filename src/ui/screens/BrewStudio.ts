@@ -93,6 +93,45 @@ function buildStageCoachSnapshot(
   }
 
   const isIdle = !vm.timer.running && vm.timer.elapsedS === 0;
+  if (String(vm.activeMethodId) === 'xbloom') {
+    const xPhase = vm.hardware?.xbloomMachinePhase ?? 'idle';
+    if (isIdle && xPhase === 'idle') {
+      return {
+        tone: 'idle',
+        glyph: 'ready',
+        badgeTitle: 'XBLOOM STUDIO · READY',
+        subCue: 'Spout & grinder armed · Start or run BLE',
+        stepTargetG: Math.round(totalTargetG),
+        waterLeftG: Math.round(totalTargetG),
+        stepRemainingS: activeStep ? Math.max(0, Math.round(activeStep.endTimeS - activeStep.startTimeS)) : 0,
+        stepProgressPct: 0,
+        showTelemetry: false,
+      };
+    }
+    const stepDurationS = activeStep ? Math.max(1, activeStep.endTimeS - activeStep.startTimeS) : 30;
+    const stepElapsedS = activeStep ? Math.max(0, vm.timer.elapsedS - activeStep.startTimeS) : 0;
+    const stepRemainingS = activeStep ? Math.max(0, Math.ceil(activeStep.endTimeS - vm.timer.elapsedS)) : 0;
+    const stepProgressPct = Math.max(0, Math.min(100, Math.round((stepElapsedS / stepDurationS) * 100)));
+    const stepTargetG = activeStep ? Math.round(activeStep.cumulativeWaterG) : Math.round(totalTargetG);
+    const waterLeftG = Math.max(0, Math.round(stepTargetG - vm.timer.targetWaterNowG));
+    const phaseTitle =
+      xPhase === 'grinding'
+        ? 'XBLOOM · GRINDING BEANS'
+        : xPhase === 'heating'
+          ? 'XBLOOM · HEATING NOZZLE'
+          : 'XBLOOM · KINEMATIC POUR';
+    return {
+      tone: 'pour',
+      glyph: 'spiral',
+      badgeTitle: phaseTitle,
+      subCue: activeStep?.agitationCue || 'Automated kinematic nozzle & cradle control active',
+      stepTargetG,
+      waterLeftG,
+      stepRemainingS,
+      stepProgressPct,
+      showTelemetry: true,
+    };
+  }
   if (isIdle || !activeStep) {
     const firstTarget = activeStep ? Math.round(activeStep.cumulativeWaterG) : Math.round(totalTargetG);
     const thirdCam = NON_SCALE_METHODS.has(vm.activeMethodId) ? 'Close-Up' : 'Scale';
@@ -531,7 +570,13 @@ export function createBrewStudioScreen(
   physicsBody.append(scaChartHost, chartCaption, legacyChartMount);
   physicsWrap.append(physicsBtn, physicsBody);
 
-  workbench.append(studioHead, pickerHost, timerPanel, recipePanel, whyWrap, physicsWrap);
+  // Sprint 11 (v1.5.0): Sleek Below-Deck Live Hardware Strip (STRICT BT-088: NEVER above Start Pour!)
+  const hwStripEl = document.createElement('section');
+  hwStripEl.className = 'bt-brew-hw-strip';
+  hwStripEl.dataset.brewHwStrip = '1';
+  hwStripEl.setAttribute('aria-label', 'Live Brew Hardware Telemetry');
+
+  workbench.append(studioHead, pickerHost, timerPanel, hwStripEl, recipePanel, whyWrap, physicsWrap);
   root.append(stageCol, workbench);
 
   // Cached element handles for zero-jank in-place patching
@@ -696,7 +741,8 @@ export function createBrewStudioScreen(
       timerStepLabelEl.textContent = 'Brew complete · Ready to taste';
       timerInstructionEl.textContent = 'Swirl gently, let it cool a moment, and tap Cup This Brew to dial in.';
     } else if (activeStep) {
-      timerStepLabelEl.textContent = `Step ${activeStep.index + 1}/${steps.length} · ${activeStep.label}`;
+      const stepNumber = Math.max(0, steps.indexOf(activeStep)) + 1;
+      timerStepLabelEl.textContent = `Step ${stepNumber}/${steps.length} · ${activeStep.label}`;
       timerInstructionEl.textContent = activeStep.instruction;
     } else {
       timerStepLabelEl.textContent = 'Ready to pour';
@@ -769,7 +815,8 @@ export function createBrewStudioScreen(
           ? `${recipe.grinderSettingLabel} · ${effectiveUm} ${umUnit}`
           : recipe.grinderSettingLabel;
 
-      const kf = (recipe as BrewRecipe & { kettleFill?: KettleFillInfo | null }).kettleFill;
+      const isXbloom = String(vm.activeMethodId) === 'xbloom';
+      const kf = isXbloom ? null : (recipe as BrewRecipe & { kettleFill?: KettleFillInfo | null }).kettleFill;
       const showPrepKettle = Boolean(kf && kf.applicable && !vm.timer.running && vm.timer.elapsedS === 0);
       if (showPrepKettle && kf) {
         cockpitKettlePrepEl.classList.remove('kp-hidden');
@@ -915,6 +962,82 @@ export function createBrewStudioScreen(
         chartCaption.textContent = `Predicted EY ${recipe.predictedEyPct.toFixed(1)}% · TDS ${recipe.predictedTdsPct.toFixed(2)}% · ${zoneSummary}`;
       }
     }
+
+    // Render Sprint 11 Below-Deck Live Hardware Strip (in-place signature guarded so clicks stay crisp)
+    const hw = vm.hardware;
+    const isXbloom = String(vm.activeMethodId) === 'xbloom';
+    const isWeighed = !NON_SCALE_METHODS.has(vm.activeMethodId) || vm.activeMethodId === 'espresso';
+    hwStripEl.classList.toggle('kp-hidden', !isXbloom && !isWeighed);
+    hwStripEl.classList.toggle('bt-brew-hw-strip--xbloom', isXbloom);
+    if (isXbloom) {
+      const phase = (hw?.xbloomMachinePhase ?? 'idle').toUpperCase();
+      const dry = Boolean(hw?.xbloomDryRunActive);
+      const conn = hw?.xbloomConnectionState === 'connected';
+      const running = phase === 'GRINDING' || phase === 'HEATING' || phase === 'POURING';
+      const totalSteps = hw?.activeXBloomCard?.pours.length ?? vm.activeRecipe?.steps.length ?? 0;
+      const stepNum = hw?.xbloomActivePourStep ?? 0;
+      const tempTxt = typeof hw?.xbloomLiveTempC === 'number' ? `${Math.round(hw.xbloomLiveTempC)}°C` : '--°C';
+      const wtTxt = typeof hw?.xbloomLiveWeightG === 'number' ? `${hw.xbloomLiveWeightG.toFixed(1)} g` : '-- g';
+      const stepTxt = stepNum > 0 && totalSteps > 0 ? ` · Pour ${stepNum}/${totalSteps}` : '';
+      const sig = `xb|${phase}|${dry}|${conn}|${tempTxt}|${wtTxt}|${stepTxt}`;
+      if (hwStripEl.dataset.hwSig !== sig) {
+        hwStripEl.dataset.hwSig = sig;
+        hwStripEl.innerHTML = `
+          <div class="bt-brew-hw-strip__head">
+            <span class="bt-brew-hw-strip__title">
+              ${renderUiIcon('brewerXbloom', { size: 16 })}
+              <span>xBloom Live · ${escapeHtml(phase)}</span>
+            </span>
+            ${dry ? '<span class="bt-xbloom-sim-stamp">SIMULATED BENCH</span>' : ''}
+          </div>
+          <div class="bt-brew-hw-strip__readout bt-tnum">${escapeHtml(tempTxt)} &middot; ${escapeHtml(wtTxt)}${escapeHtml(stepTxt)}</div>
+          <div class="bt-brew-hw-strip__actions">
+            <button type="button" id="bt-brew-xbloom-connect" class="bt-btn bt-btn--compact bt-btn--clay" data-brew-xb-connect="1">
+              ${renderUiIcon('bluetoothWave', { size: 15 })}
+              <span>${conn ? 'Disconnect' : 'Connect BLE'}</span>
+            </button>
+            <button type="button" id="bt-brew-xbloom-start" class="bt-btn bt-btn--compact bt-btn--terracotta" data-brew-xb-start="1">
+              <span>${running ? 'Stop xBloom' : 'Start on xBloom'}</span>
+            </button>
+            <button type="button" id="bt-brew-xbloom-dryrun" class="bt-xbloom-ghost-btn" data-brew-xb-dryrun="1" aria-pressed="${dry ? 'true' : 'false'}">
+              <span>Dry-Run Bench</span>
+            </button>
+          </div>
+        `;
+      }
+    } else if (isWeighed) {
+      const sConn = Boolean(hw?.scaleConnected);
+      const sDry = Boolean(hw?.scaleDryRunActive);
+      const wt = typeof hw?.liveScaleWeightG === 'number' ? `${hw.liveScaleWeightG.toFixed(1)} g` : '0.0 g';
+      const fl = typeof hw?.liveScaleFlowGps === 'number' ? `${hw.liveScaleFlowGps.toFixed(1)} g/s` : '0.0 g/s';
+      const name = hw?.scaleDeviceName || 'BLE Scale';
+      const sig = `sc|${sConn}|${sDry}|${wt}|${fl}|${name}`;
+      if (hwStripEl.dataset.hwSig !== sig) {
+        hwStripEl.dataset.hwSig = sig;
+        hwStripEl.innerHTML = `
+          <div class="bt-brew-hw-strip__head">
+            <span class="bt-brew-hw-strip__title">
+              ${renderUiIcon('scale', { size: 16 })}
+              <span>${escapeHtml(sConn || sDry ? name : 'BLE Scale')}</span>
+            </span>
+            ${sDry ? '<span class="bt-xbloom-sim-stamp">SIMULATED</span>' : ''}
+            <span class="bt-brew-hw-strip__readout bt-tnum">${escapeHtml(wt)} &middot; ${escapeHtml(fl)}</span>
+          </div>
+          <div class="bt-brew-hw-strip__actions">
+            <button type="button" id="bt-brew-connect-scale" class="bt-btn bt-btn--compact bt-btn--clay" data-brew-scale-connect="1">
+              ${renderUiIcon('bluetoothWave', { size: 15 })}
+              <span>${sConn ? 'Scale Connected' : 'Connect Scale'}</span>
+            </button>
+            <button type="button" id="bt-brew-dryrun-scale" class="bt-btn bt-btn--compact bt-btn--mist" data-brew-scale-dryrun="1" aria-pressed="${sDry ? 'true' : 'false'}">
+              <span>Dry-Run Scale</span>
+            </button>
+            <button type="button" id="bt-brew-tare-scale" class="bt-btn bt-btn--compact bt-btn--mist" data-brew-scale-tare="1">
+              <span>Tare</span>
+            </button>
+          </div>
+        `;
+      }
+    }
   };
 
   const onClick = (ev: Event): void => {
@@ -1010,6 +1133,40 @@ export function createBrewStudioScreen(
       physicsOpen = !physicsOpen;
       physicsBtn.setAttribute('aria-expanded', physicsOpen ? 'true' : 'false');
       physicsBody.classList.toggle('kp-hidden', !physicsOpen);
+      return;
+    }
+
+    if (target.closest('[data-brew-xb-connect]')) {
+      if (latestVm?.hardware?.xbloomConnectionState === 'connected') {
+        void actions.onDisconnectXBloomBle?.();
+      } else {
+        void actions.onConnectXBloomBle?.();
+      }
+      return;
+    }
+    if (target.closest('[data-brew-xb-start]')) {
+      const ph = latestVm?.hardware?.xbloomMachinePhase ?? 'idle';
+      if (ph === 'grinding' || ph === 'heating' || ph === 'pouring') {
+        void actions.onStopXBloomMachineBrew?.();
+      } else {
+        void actions.onStartXBloomMachineBrew?.();
+      }
+      return;
+    }
+    if (target.closest('[data-brew-xb-dryrun]')) {
+      actions.onToggleXBloomDryRun?.(!latestVm?.hardware?.xbloomDryRunActive);
+      return;
+    }
+    if (target.closest('[data-brew-scale-connect]')) {
+      void actions.onConnectBleScale?.();
+      return;
+    }
+    if (target.closest('[data-brew-scale-dryrun]')) {
+      actions.onToggleScaleDryRun?.(!latestVm?.hardware?.scaleDryRunActive);
+      return;
+    }
+    if (target.closest('[data-brew-scale-tare]')) {
+      void actions.onTareBleScale?.();
     }
   };
 

@@ -108,12 +108,21 @@ function assertRecipeInvariants(
   // KettleFillPrediction finiteness & honesty check
   const kf = recipe.kettleFill;
   if (kf) {
-    expect(kf.applicable, contextLabel).toBe(true);
     expect(Number.isFinite(kf.pourWaterG), contextLabel).toBe(true);
     expect(Number.isFinite(kf.evapLossG), contextLabel).toBe(true);
     expect(Number.isFinite(kf.pourBufferG), contextLabel).toBe(true);
     expect(Number.isFinite(kf.filterRinseG), contextLabel).toBe(true);
-    expect(kf.recommendedFillG, contextLabel).toBeGreaterThan(kf.pourWaterG);
+    if (recipe.methodId === 'xbloom') {
+      expect(kf.applicable, contextLabel).toBe(false);
+      expect(kf.evapLossG, contextLabel).toBe(0);
+      expect(kf.recommendedFillG, contextLabel).toBeGreaterThanOrEqual(
+        Math.round(kf.pourWaterG),
+      );
+      expect(kf.summary, contextLabel).toMatch(/xBloom Studio/i);
+    } else {
+      expect(kf.applicable, contextLabel).toBe(true);
+      expect(kf.recommendedFillG, contextLabel).toBeGreaterThan(kf.pourWaterG);
+    }
     expect(kf.withRinseFillG, contextLabel).toBeGreaterThanOrEqual(
       kf.recommendedFillG,
     );
@@ -230,7 +239,7 @@ describe('S7-M4 Extreme Physics Boundary Matrix (14 Brewers x 4 Techniques x 28 
     },
   ];
 
-  it('verifies all 37 compatible (method x technique) pairs across all 28 grinders (1,036 combinations) at El Alto 4,150 m and Dead Sea -420 m', () => {
+  it('verifies all 41 compatible (method x technique) pairs across all 29 grinders (1,189 combinations) at El Alto 4,150 m and Dead Sea -420 m', () => {
     expect(boilingPointAtAltitudeC(-420)).toBeGreaterThan(101.0);
     expect(boilingPointAtAltitudeC(4150)).toBeLessThan(86.5);
     expect(boilingPointAtAltitudeC(4500)).toBeLessThan(85.0);
@@ -265,7 +274,7 @@ describe('S7-M4 Extreme Physics Boundary Matrix (14 Brewers x 4 Techniques x 28 
         }
       }
     }
-    expect(count).toBe(37 * GRINDER_PROFILES.length);
+    expect(count).toBe(41 * GRINDER_PROFILES.length);
   });
 
   it('survives extreme altitudes (-420 m .. 4,500 m), roast ages (0 .. 365d), and extreme independent targetDoseG (1 .. 180 g) x targetWaterG (15 .. 2,500 g)', () => {

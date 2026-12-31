@@ -287,7 +287,7 @@ export function createCoffeeLabScreen(actions: UiActions): ScreenController {
     <div class="bt-lab-area kp-hidden" data-lab-area="tools" data-lab-tools-host="1"></div>
   `;
 
-  const calculatorsPanel = createLabCalculatorsPanel();
+  const calculatorsPanel = createLabCalculatorsPanel(actions);
   const toolsPanel = createLabBaristaToolsPanel(actions);
   (root.querySelector('[data-lab-calc-host]') as HTMLElement).appendChild(calculatorsPanel.element);
   (root.querySelector('[data-lab-tools-host]') as HTMLElement).appendChild(toolsPanel.element);

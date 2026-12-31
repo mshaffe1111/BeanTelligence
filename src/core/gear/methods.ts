@@ -531,6 +531,73 @@ export const BREW_METHODS: Record<BrewMethodId, BrewMethodRichInfo> = {
     cons: ['Requires overnight steeping (14–16 hours)', 'Mutes delicate florals compared to Flash Iced'],
     gearNeeded: ['Steeping pitcher/jar', 'Fine mesh + paper filter for clean decant', 'Scale'],
   },
+
+  xbloom: {
+    id: 'xbloom',
+    name: 'xBloom Studio',
+    shortName: 'xBloom',
+    legacyDisplayNames: [
+      'xBloom Studio',
+      'xBloom',
+      'xBloom Original',
+      'Omni Dripper 2',
+    ],
+    category: 'percolation',
+    extractionPhysics: 'percolation',
+    supportsTechniques: ['standard', 'pulse', 'flash', 'iceafter'],
+    defaultRatio: 16.0,
+    minRatio: 13.5,
+    maxRatio: 18.5,
+    defaultDoseG: 15,
+    defaultWaterG: 240,
+    minDoseG: 8,
+    maxDoseG: 25,
+    minWaterG: 120,
+    maxWaterG: 380,
+    usesGooseneckKettle: false,
+    supportsIcedFlashBrew: true,
+    supportsPulse46: true,
+    supportedFilters: [
+      'paper_flat',
+      'paper_fast',
+      'paper_cone',
+      'cloth',
+      'metal_mesh',
+    ],
+    defaultTempF: 200,
+    defaultGrindUm: 660,
+    grindRangeUm: [480, 860],
+    defaultBrewTimeS: 190,
+    retentionRatio: 2.0,
+    filterMedium: 'paper_flat',
+    targetTdsRangePct: [1.25, 1.5],
+    targetEyRangePct: [19.0, 22.0],
+    vesselGeometryKey: 'xbloom_studio',
+    description:
+      'Integrated 48mm variable-RPM grinder, inline instant-heater kinematic spout, and Omni Dripper 2 cradle.',
+    scienceNote:
+      'Programmed 3.0–3.5 mL/s spiral/circular/center nozzle trajectories and 60–120 RPM burr shear remove manual pour variance while flat-bottom filtration maximizes extraction uniformity.',
+    thermalLossF: 2.2,
+    cupPresets: [
+      { label: 'xPod 14g (224g)', waterG: 224 },
+      { label: 'Omni 15g (240g)', waterG: 240 },
+      { label: 'Mug 18g (288g)', waterG: 288 },
+      { label: 'Large (360g)', waterG: 360 },
+    ],
+    character:
+      'Precision-repeatable, sweet, high-clarity flat-bottom percolation with zero gooseneck variance.',
+    pros: [
+      'Built-in 80-step 60–120 RPM grinder & scale',
+      'NFC card & Bluetooth stage automation',
+      'Supports Samo RT bloom & thermal step-downs',
+    ],
+    cons: ['Single-cup 8–25g dripper cradle capacity (~380 mL max hot water)'],
+    gearNeeded: [
+      'xBloom Studio or Original',
+      'Omni Dripper 2, xPod, or third-party cone',
+      '155 flat-bottom or cone paper filters',
+    ],
+  },
 };
 
 export const BREW_METHOD_LIST: readonly BrewMethodRichInfo[] =
@@ -628,6 +695,20 @@ export function getMethodWaterBounds(methodId: BrewMethodId): MethodWaterBounds 
           { grams: 150, label: '150g 3-Cup' },
           { grams: 300, label: '300g 6-Cup' },
           { grams: 420, label: '420g 9-Cup' },
+        ],
+      };
+    case 'xbloom':
+      return {
+        minG: 120,
+        maxG: 380,
+        stepG: 10,
+        defaultG: 240,
+        label: 'xBloom Pour Volume (Total Water)',
+        presets: [
+          { grams: 192, label: '192g xPod 12g' },
+          { grams: 240, label: '240g Omni 15g' },
+          { grams: 288, label: '288g Mug 18g' },
+          { grams: 360, label: '360g Max' },
         ],
       };
     case 'cold':

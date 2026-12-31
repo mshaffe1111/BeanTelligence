@@ -37,7 +37,7 @@ import {
   type TactileSelectGroup,
 } from '../components/TactileSelectDropdown.ts';
 import { renderUiIcon } from '../icons/customIcons.ts';
-import type { UiViewModel } from '../types.ts';
+import type { UiActions, UiViewModel } from '../types.ts';
 import { escapeHtml } from '../utils/formatters.ts';
 import {
   formatCurrencySymbol,
@@ -99,7 +99,7 @@ const WATER_PRESETS: readonly WaterPresetSpec[] = [
   { id: 'boiler', label: 'Boiler-Safe', gh: 45, kh: 35, mgPct: 100, buffer: 'khco3' },
 ];
 
-export function createLabCalculatorsPanel(): LabSubPanelController {
+export function createLabCalculatorsPanel(actions?: UiActions): LabSubPanelController {
   const root = document.createElement('div');
   root.className = 'bt-lab-subpanel';
   root.dataset.labCalcRoot = '1';
@@ -139,6 +139,7 @@ export function createLabCalculatorsPanel(): LabSubPanelController {
   let c2Retention = 2.0;
   let c2Reading = 1.38;
   let c2TargetEy = 20.0;
+  let c2LastSyncedHardwareTds: number | null = null;
 
   // ---- Calc 3 State (Caffeine 24h) ----
   let c3WakeMin = 420; // 7:00 AM
@@ -395,6 +396,15 @@ export function createLabCalculatorsPanel(): LabSubPanelController {
               <label class="kp-label" for="bt-c2-val" data-c2-val-label="1">Measured TDS (%)</label>
               <input id="bt-c2-val" class="kp-input kp-tnum" type="number" step="0.02" min="0.2" max="24" value="1.38" data-clamp-min="0.2" data-clamp-max="24" data-clamp-fb="1.38" data-clamp-dec="2" />
             </div>
+          </div>
+          <div class="bt-difluid-row" style="margin-top:8px;">
+            <button type="button" id="bt-lab-read-difluid" class="bt-btn bt-btn--compact bt-btn--clay" data-c2-difluid="real">
+              ${renderUiIcon('refractometerPrism', { size: 16 })}
+              <span>Read DiFluid R2</span>
+            </button>
+            <button type="button" id="bt-lab-sample-difluid" class="bt-btn bt-btn--compact bt-btn--mist" data-c2-difluid="dry">
+              <span>Sample R2 (Dry-Run)</span>
+            </button>
           </div>
         </div>
 
@@ -1496,6 +1506,32 @@ export function createLabCalculatorsPanel(): LabSubPanelController {
       return;
     }
 
+    const c2df = target.closest<HTMLElement>('[data-c2-difluid]');
+    if (c2df?.dataset.c2Difluid) {
+      const isDry = c2df.dataset.c2Difluid === 'dry';
+      const applyTds = (tdsVal: number | null | undefined): void => {
+        if (typeof tdsVal === 'number' && Number.isFinite(tdsVal) && tdsVal > 0) {
+          c2Unit = 'tds';
+          c2Dir = 'tds_to_ey';
+          c2Reading = Math.max(0.2, Math.min(24, Number(tdsVal.toFixed(2))));
+          (root.querySelector('#bt-c2-val') as HTMLInputElement).value = formatBoundValue(c2Reading, 2);
+          renderCalc2();
+        }
+      };
+      if (actions?.onReadBleRefractometer) {
+        void Promise.resolve(actions.onReadBleRefractometer(isDry)).then((val) => {
+          if (typeof val === 'number') {
+            applyTds(val);
+          } else if (latestVm?.hardware?.lastMeasuredTdsPct) {
+            applyTds(latestVm.hardware.lastMeasuredTdsPct);
+          }
+        });
+      } else if (isDry) {
+        applyTds(1.38);
+      }
+      return;
+    }
+
     const c3th = target.closest<HTMLElement>('[data-c3-thresh]');
     if (c3th?.dataset.c3Thresh) {
       c3ThresholdMg = Number(c3th.dataset.c3Thresh);
@@ -1693,6 +1729,18 @@ export function createLabCalculatorsPanel(): LabSubPanelController {
       }
 
       if (activeCalc === 'grinder') renderCalc6();
+      if (
+        typeof vm.hardware?.lastMeasuredTdsPct === 'number' &&
+        Number.isFinite(vm.hardware.lastMeasuredTdsPct) &&
+        vm.hardware.lastMeasuredTdsPct > 0 &&
+        c2LastSyncedHardwareTds !== vm.hardware.lastMeasuredTdsPct
+      ) {
+        c2LastSyncedHardwareTds = vm.hardware.lastMeasuredTdsPct;
+        c2Unit = 'tds';
+        c2Reading = Math.max(0.2, Math.min(24, Number(vm.hardware.lastMeasuredTdsPct.toFixed(2))));
+        (root.querySelector('#bt-c2-val') as HTMLInputElement).value = formatBoundValue(c2Reading, 2);
+        renderCalc2();
+      }
     },
     dispose(): void {
       c1MethodDropdown.dispose();

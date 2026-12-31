@@ -22,7 +22,7 @@
   - **Historical 2D Taste Balance Scatter Map** & **Live Plotted SCA Extraction Control Chart** (`TDS%` vs. `EY%` across real logged cups).
   - **Roast-Age Peak Curve, Dial-In Convergence Sparklines & Café Passport Analytics**.
 
-### 3. Sprint 10 (`v1.4.0`, `01:40` to `02:40`): Dedicated `Lab` Hub — Area 2: Calculators & Area 3: Barista Tools
+### 3. Sprint 10 (`v1.4.0`, SHIPPED `c3f1736` — QA `PASS` `88/100` Zero-Curve, `0` P0/P1s, `84/84` CDP Views): Dedicated `Lab` Hub — Area 2: Calculators & Area 3: Barista Tools
 - **`Calculators`:** Water-Poured vs. Cup-Yield Ratio & Bypass/Dilution Solver, Refractometer `TDS% <-> EY%` Solver, Bedtime Caffeine Half-Life & After-Midnight Decay Curve, 2-Bag Cost-Per-Cup & Yearly Savings Comparator (wired to `Prices CSV`), Custom `GH/KH` Water Mineral Recipe Builder, and Dual-Dial Cross-Grinder Setting Translator.
 - **`Barista Tools`:** Interactive Optical Micron Reference Ruler + DiFluid Omni Calibration Bench, CO2 Roast-Resting & Freezer Window Planner, and Live Tap-Tempo `g/s` Flow-Rate Pacer.
 

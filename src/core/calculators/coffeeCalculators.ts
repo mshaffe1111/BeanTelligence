@@ -200,6 +200,7 @@ const YIELD_RETENTION_BANDS: Record<
   espresso: { r: 1.2, lo: 1.0, hi: 1.5, defaultTds: 9.5 },
   moka: { r: 1.5, lo: 1.2, hi: 1.8, defaultTds: 3.6 },
   turkish: { r: 0.0, lo: 0.0, hi: 0.0, defaultTds: 2.4 },
+  xbloom: { r: 2.0, lo: 1.7, hi: 2.4, defaultTds: 1.35 },
 };
 
 /**
@@ -3019,6 +3020,11 @@ export function translateGrinderSettingAcrossCatalog(
   ) {
     resolvedCalGrinderId = getGrinderProfile(input.calibratedGrinderId).id;
   } else if (
+    typeof activeOmni?.grinderId === 'string' &&
+    activeOmni.grinderId.trim() !== ''
+  ) {
+    resolvedCalGrinderId = getGrinderProfile(activeOmni.grinderId).id;
+  } else if (
     input.calibratedGrinderId === undefined &&
     activeOmni &&
     input.sourceGrinderId
@@ -3557,7 +3563,13 @@ export function evaluateOmniParticleDistribution(
     }
   }
 
+  const resolvedOmniGrinderId = input.grinderId
+    ? getGrinderProfile(input.grinderId).id
+    : undefined;
   const calibration: OmniParticleCalibration = {
+    ...(resolvedOmniGrinderId !== undefined
+      ? { grinderId: resolvedOmniGrinderId }
+      : {}),
     ...(dial !== undefined ? { dial } : {}),
     ...(dialNumber !== undefined ? { dialNumber } : {}),
     d10Um,

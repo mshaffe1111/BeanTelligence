@@ -1068,26 +1068,127 @@ export function parseGrinderSettingLabel(
 }
 
 /**
+ * Extract the raw unclamped numeric setting from a dial string so cross-scale
+ * mismatches (e.g. `65` on a `1..11` Ode dial) can be detected before range clamping.
+ */
+function parseRawUnclampedDialSetting(
+  grinder: GrinderProfile,
+  rawSetting: string | undefined,
+): number | null {
+  if (!rawSetting || !rawSetting.trim()) return null;
+  const text = rawSetting.trim();
+
+  if (grinder.dialNotation === 'tenth_dial') {
+    const clickMatch = text.match(
+      /(\d+(?:\.\d+)?)\s*clicks?\b|clicks?\s*(\d+(?:\.\d+)?)/i,
+    );
+    if (clickMatch) {
+      const n = Number(clickMatch[1] ?? clickMatch[2]);
+      return Number.isFinite(n) ? Math.round(n) : null;
+    }
+    const dialMatch = text.match(/dial\s*(\d+(?:\.\d+)?)/i);
+    if (dialMatch) {
+      const n = Number(dialMatch[1]);
+      if (!Number.isFinite(n)) return null;
+      return n <= 10 ? Math.round(n * 10) : Math.round(n);
+    }
+    const bare = text.match(/([+-]?\d+(?:\.\d+)?)/);
+    if (bare) {
+      const n = Number(bare[1]);
+      if (!Number.isFinite(n)) return null;
+      return n <= 10 ? Math.round(n * 10) : Math.round(n);
+    }
+    return null;
+  }
+
+  const m = text.match(/([+-]?\d+(?:\.\d+)?)/);
+  if (!m) return null;
+  const val = Number(m[1]);
+  return Number.isFinite(val) ? val : null;
+}
+
+/**
+ * Validate whether an `OmniParticleCalibration` applies to `grinder` (`BT-140`):
+ *   1. If `omni.grinderId` is set, it MUST canonically match `grinder.id` (blocking
+ *      Timemore S3 `Dial 6.5 -> 565 µm` from poisoning `xbloom-omni` into `1600 µm` boulders).
+ *   2. If `omni.grinderId` is absent, the raw dial value must sit inside `[minSetting, maxSetting]`
+ *      and must not diverge from `grinder`'s native D50 curve at that setting by `> 2.2x`.
+ */
+function resolveScopedOmniAnchorSetting(
+  grinder: GrinderProfile,
+  omni?: OmniParticleCalibration | null,
+): number | null {
+  if (
+    !omni ||
+    omni.d50Um === undefined ||
+    !Number.isFinite(omni.d50Um) ||
+    omni.d50Um <= 4
+  ) {
+    return null;
+  }
+
+  const hasExplicitScope =
+    typeof omni.grinderId === 'string' && omni.grinderId.trim() !== '';
+  if (hasExplicitScope) {
+    const scopedProfile = findGrinderByNameOrId(omni.grinderId);
+    const scopedId = scopedProfile
+      ? scopedProfile.id
+      : omni.grinderId!.trim().toLowerCase();
+    if (scopedId !== grinder.id) {
+      return null;
+    }
+  }
+
+  const rawOmniDial =
+    omni.dial ??
+    (omni.dialNumber !== undefined && Number.isFinite(omni.dialNumber)
+      ? String(omni.dialNumber)
+      : undefined);
+
+  if (!hasExplicitScope) {
+    const unclamped = parseRawUnclampedDialSetting(grinder, rawOmniDial);
+    if (
+      unclamped === null ||
+      unclamped < grinder.minSetting - 1e-6 ||
+      unclamped > grinder.maxSetting + 1e-6
+    ) {
+      return null;
+    }
+  }
+
+  const omniSetting = parseGrinderSettingLabel(grinder.id, rawOmniDial);
+  if (omniSetting === null) return null;
+
+  if (!hasExplicitScope) {
+    const nativeAtAnchorUm = grinderSettingToMicrons(grinder.id, omniSetting);
+    const shiftRatio = Math.max(
+      omni.d50Um / Math.max(1, nativeAtAnchorUm),
+      nativeAtAnchorUm / Math.max(1, omni.d50Um),
+    );
+    if (shiftRatio > 2.2) {
+      return null;
+    }
+  }
+
+  return omniSetting;
+}
+
+/**
  * Predict real optical volume-median particle size D50 (µm) anchored to a user's
  * DiFluid Omni measurement (e.g. `Dial 6.5 -> 565 µm` => `Dial 5.5 -> ~478 µm`),
- * keeping physical optical D50 strictly distinct from nominal burr-gap microns!
+ * keeping physical optical D50 strictly distinct from nominal burr-gap microns
+ * and strictly scoped to the calibrated grinder (`BT-140`).
  */
 export function predictOmniOpticalD50Um(
   grinderId: string,
   setting: number,
   omni?: OmniParticleCalibration,
 ): number | undefined {
-  if (!omni || omni.d50Um === undefined || !Number.isFinite(omni.d50Um) || omni.d50Um <= 4) {
+  const grinder = getGrinderProfile(grinderId);
+  const omniSetting = resolveScopedOmniAnchorSetting(grinder, omni);
+  if (omniSetting === null || !omni || omni.d50Um === undefined) {
     return undefined;
   }
-  const grinder = getGrinderProfile(grinderId);
-  const rawOmniDial =
-    omni.dial ??
-    (omni.dialNumber !== undefined && Number.isFinite(omni.dialNumber)
-      ? String(omni.dialNumber)
-      : undefined);
-  const omniSetting = parseGrinderSettingLabel(grinderId, rawOmniDial);
-  if (omniSetting === null) return undefined;
 
   const isDetent = grinder.dialNotation === 'third_detent';
   const sCur = isDetent ? detentToContinuous(setting) : setting;
@@ -1116,22 +1217,11 @@ export function invertOmniOpticalD50ToGrinderSetting(
       clamped: boolean;
     }
   | undefined {
-  if (
-    !omni ||
-    omni.d50Um === undefined ||
-    !Number.isFinite(omni.d50Um) ||
-    omni.d50Um <= 4
-  ) {
+  const grinder = getGrinderProfile(grinderId);
+  const omniSetting = resolveScopedOmniAnchorSetting(grinder, omni);
+  if (omniSetting === null || !omni || omni.d50Um === undefined) {
     return undefined;
   }
-  const grinder = getGrinderProfile(grinderId);
-  const rawOmniDial =
-    omni.dial ??
-    (omni.dialNumber !== undefined && Number.isFinite(omni.dialNumber)
-      ? String(omni.dialNumber)
-      : undefined);
-  const omniSetting = parseGrinderSettingLabel(grinder.id, rawOmniDial);
-  if (omniSetting === null) return undefined;
 
   const isDetent = grinder.dialNotation === 'third_detent';
   const sRef = isDetent ? detentToContinuous(omniSetting) : omniSetting;

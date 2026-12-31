@@ -1,17 +1,27 @@
 import {
+  ALL_BREW_METHOD_IDS,
   applyRecipeDialInDeltas,
+  boilingPointAtAltitudeC,
   BREW_METHOD_LIST,
   BREW_METHODS,
   BREW_TECHNIQUE_LIST,
+  buildBrewRecipeFromXBloomCard,
   buildDialInTrail,
+  BUILTIN_XBLOOM_REFERENCE_CARDS,
+  clampXBloomCardToAltitude,
   computeCvaTotal,
   diagnoseBrew,
+  encodeXBloomNfcPayload,
   findGrinderByNameOrId,
   getMethodWaterBounds,
   getWaterProfile,
   GRINDER_PROFILES,
+  snapXBloomRpm,
+  splitVolumeIntoFirmwareSubPackets,
   synthesizeBrewRecipe,
+  synthesizeXBloomCardFromRecipe,
   validateCoffeeBag,
+  XBLOOM_CUP_DOSE_LIMITS_G,
 } from "../core/index.ts";
 import type {
   AiPromptOptions,
@@ -25,6 +35,7 @@ import type {
   DialInTrailEntry,
   ExperienceLevel,
   OmniParticleCalibration,
+  ParsedXBloomImport,
   PriceBagRecord,
   Pulse46Options,
   ShopDrinkRecord,
@@ -34,6 +45,8 @@ import type {
   TempUnit,
   WaterProfileKey,
   WorkspaceTasteAnalytics,
+  XBloomModelId,
+  XBloomRecipeCard,
 } from "../core/index.ts";
 import type {
   BarIntentFocus,
@@ -41,6 +54,7 @@ import type {
   ShopHomePlace,
   UiActions,
   UiCuppingSubmission,
+  UiHardwareSnapshot,
   UiToastMessage,
   UiViewModel,
 } from "../ui/types.ts";
@@ -48,11 +62,16 @@ import type { AudioCueController } from "./audio.ts";
 import { createPlanFromRecipe } from "./brewTimer.ts";
 import type { BrewTimerController } from "./brewTimer.ts";
 import { buildHomeGreetingLine } from "./greetings.ts";
+import type { AppHardwarePort } from "./hardware/bleAdapter.ts";
+import type {
+  XBloomMachinePhase,
+  XBloomOrchestrator,
+} from "./hardware/xbloomOrchestrator.ts";
 import type { PersistenceAdapter } from "./persistence.ts";
 import type { AppRoute, AppRouter } from "./router.ts";
 import type { Stage3DBridge } from "./stageBridge.ts";
 import { clampMethodWaterG, setTasteAnalyticsFilter } from "./store.ts";
-import type { AppState, AppStore } from "./store.ts";
+import type { AppState, AppStore, HardwareUiRuntimeState } from "./store.ts";
 import { checkForAppUpdate, getCurrentBuildId } from "./updateCheck.ts";
 import type { UpdateCheckResult } from "./updateCheck.ts";
 import type {
@@ -78,6 +97,7 @@ export interface ExtendedUiViewModel extends UiViewModel {
   readonly manualDoseG: number | null;
   readonly ratioLocked: boolean;
   readonly omniCalibration: OmniParticleCalibration | null;
+  readonly hardware: UiHardwareSnapshot;
   readonly buildId: string;
 }
 
@@ -102,6 +122,23 @@ export interface ExtendedUiActions extends UiActions {
   onToggleShopFavorite(drinkKey: string): void;
   onDeleteShopDrink(drinkKey: string): void;
   onCheckForUpdates(): Promise<UpdateCheckResult>;
+  onScanXBloomNfc(): Promise<ParsedXBloomImport | null>;
+  onImportXBloomPayload(rawInput: string, applyToWorkspace?: boolean): ParsedXBloomImport;
+  onSelectBuiltinXBloomCard(presetId: string, applyToWorkspace?: boolean): ParsedXBloomImport | null;
+  onUpdateActiveXBloomCard(card: XBloomRecipeCard): void;
+  onResetXBloomCardToScienceRecipe(): void;
+  onSetXBloomModel(model: XBloomModelId): void;
+  onBindXBloomCardUid(uid: string, shareUrl?: string): void;
+  onConnectXBloomBle(): Promise<boolean>;
+  onDisconnectXBloomBle(): Promise<void>;
+  onPushRecipeToXBloom(): Promise<boolean>;
+  onStartXBloomMachineBrew(): Promise<boolean>;
+  onStopXBloomMachineBrew(): Promise<boolean>;
+  onToggleXBloomDryRun(enabled?: boolean): void;
+  onConnectBleScale(): Promise<boolean>;
+  onToggleScaleDryRun(enabled?: boolean): void;
+  onTareBleScale(): Promise<void>;
+  onReadBleRefractometer(dryRunSample?: boolean): Promise<number | null>;
 }
 
 const FALLBACK_COFFEE_BAG: CoffeeBag = {
@@ -130,6 +167,174 @@ function makeToast(tone: UiToastMessage["tone"], text: string): UiToastMessage {
 
 function resolveGrinderId(requested: string): string {
   return findGrinderByNameOrId(requested)?.id ?? GRINDER_PROFILES[0]?.id ?? "timemore-s3";
+}
+
+function isXBloomMethodId(methodId: string): boolean {
+  return methodId === "xbloom";
+}
+
+function resolveXBloomMethodId(): BrewMethodId {
+  return ALL_BREW_METHOD_IDS.find((id) => (id as string) === "xbloom") ?? "kalita";
+}
+
+function formatXBloomNdefHex(card: XBloomRecipeCard | null): string {
+  if (!card) return "";
+  try {
+    const bytes = encodeXBloomNfcPayload(card);
+    const out: string[] = [];
+    for (let i = 0; i < bytes.length; i += 1) {
+      out.push((bytes[i]! & 0xff).toString(16).toUpperCase().padStart(2, "0"));
+    }
+    return out.join(" ");
+  } catch {
+    return "";
+  }
+}
+
+function mapPhaseTo3dState(
+  phase: XBloomMachinePhase,
+): "IDLE" | "GRINDING" | "HEATING" | "POUR" | "PAUSED" | "DONE" {
+  switch (phase) {
+    case "grinding":
+      return "GRINDING";
+    case "heating":
+      return "HEATING";
+    case "pouring":
+      return "POUR";
+    case "paused":
+      return "PAUSED";
+    case "complete":
+      return "DONE";
+    default:
+      return "IDLE";
+  }
+}
+
+type ScopedOmniCalibration = OmniParticleCalibration & { grinderId?: string };
+
+function resolveEffectiveOmniCalibration(
+  workspace: AppState["workspace"],
+  grinderId: string,
+): ScopedOmniCalibration | undefined {
+  const raw = workspace.prefs.gear.omniCalibration as ScopedOmniCalibration | undefined;
+  if (!raw) return undefined;
+  const bleOwner =
+    typeof workspace.prefs.gear.ble?.["omniGrinderKey"] === "string" &&
+    workspace.prefs.gear.ble["omniGrinderKey"].trim()
+      ? workspace.prefs.gear.ble["omniGrinderKey"].trim()
+      : undefined;
+  const ownerRaw =
+    (typeof raw.grinderId === "string" && raw.grinderId.trim() ? raw.grinderId.trim() : undefined) ??
+    bleOwner;
+  if (ownerRaw) {
+    const ownerResolved = findGrinderByNameOrId(ownerRaw)?.id ?? ownerRaw;
+    return ownerResolved === grinderId ? { ...raw, grinderId: ownerResolved } : undefined;
+  }
+  // Never let an unscoped legacy standalone calibration leak onto xBloom's built-in Omni grinder
+  if (grinderId === "xbloom-omni") return undefined;
+  return raw;
+}
+
+function sanitizeXBloomCardForHardware(
+  card: XBloomRecipeCard,
+  altitudeFt = 0,
+): XBloomRecipeCard {
+  const model: XBloomModelId = card.model === "original" ? "original" : "studio";
+  const cupType =
+    card.cupType === "xpod" || card.cupType === "other" || card.cupType === "omni_dripper_2"
+      ? card.cupType
+      : "omni_dripper_2";
+  const limits = XBLOOM_CUP_DOSE_LIMITS_G[cupType];
+  const doseG = Math.max(limits.minG, Math.min(limits.maxG, Math.round(card.doseG || limits.defaultG)));
+  const maxStep = model === "original" ? 30 : 80;
+  const grindSize = card.useBuiltInGrinder
+    ? Math.max(1, Math.min(maxStep, Math.round(card.grindSize ?? (model === "original" ? 15 : 58))))
+    : null;
+  const rpm = model === "original" ? 90 : snapXBloomRpm(card.rpm || 90);
+  const lockAgitationOff = cupType === "other";
+
+  // BT-141: Delegate altitude boiling-point cap to Core's canonical `clampXBloomCardToAltitude`
+  const safeAltFt = Number.isFinite(altitudeFt) ? Math.max(0, altitudeFt) : 0;
+  const boilPointC = boilingPointAtAltitudeC(safeAltFt * 0.3048);
+
+  const pours = (card.pours.length > 0 ? card.pours : []).map((p, idx) => {
+    const volumeMl = Math.max(1, Math.min(500, Math.round(p.volumeMl || 50)));
+    const agitation = lockAgitationOff ? ("none" as const) : p.agitation;
+    const hardwareAgitationMask: 0 | 1 | 2 | 3 =
+      agitation === "before" ? 1 : agitation === "after" ? 2 : agitation === "both" ? 3 : 0;
+    const flowRateMlPerS =
+      model === "original"
+        ? 3.5
+        : Math.round(Math.max(3.0, Math.min(3.5, p.flowRateMlPerS || 3.2)) * 10) / 10;
+    const pauseS = Math.max(0, Math.min(300, Math.round(p.pauseS || 0)));
+
+    return {
+      ...p,
+      pourNumber: idx + 1,
+      volumeMl,
+      flowRateMlPerS,
+      pauseS,
+      agitation,
+      hardwareAgitationMask,
+      firmwareSubPacketsMl: splitVolumeIntoFirmwareSubPackets(volumeMl),
+    };
+  });
+
+  const totalWaterMl = pours.reduce((sum, p) => sum + p.volumeMl, 0);
+  const carafeIceG = Math.max(0, Math.round(card.carafeIceG || 0));
+  const ratio = Math.round(((totalWaterMl + carafeIceG) / Math.max(1, doseG)) * 10) / 10;
+
+  return clampXBloomCardToAltitude(
+    {
+      ...card,
+      model,
+      cupType,
+      doseG,
+      totalWaterMl,
+      carafeIceG,
+      ratio,
+      grindSize,
+      rpm,
+      pours,
+    },
+    boilPointC,
+  );
+}
+
+function buildAltitudeAwareXBloomRecipe(
+  card: XBloomRecipeCard,
+  coffee: Partial<CoffeeBag>,
+  tempUnit: TempUnit,
+  methodOverride: BrewMethodId,
+  altitudeFt: number,
+): BrewRecipe {
+  const safeAltFt = Number.isFinite(altitudeFt) ? Math.max(0, altitudeFt) : 0;
+  const boilC = boilingPointAtAltitudeC(safeAltFt * 0.3048);
+  const boilF = Math.round(((boilC * 9) / 5 + 32) * 10) / 10;
+  const clampedCard = sanitizeXBloomCardForHardware(card, safeAltFt);
+  const built = buildBrewRecipeFromXBloomCard(clampedCard, coffee, tempUnit, {
+    methodOverride,
+  });
+  const capped =
+    built.wasBoilCapped ||
+    clampedCard.notes.some((n) => n.startsWith("Altitude boiling cap:"));
+  return {
+    ...built,
+    altitudeBoilCapC: Math.round(boilC * 10) / 10,
+    altitudeBoilCapF: boilF,
+    wasBoilCapped: capped,
+  };
+}
+
+function isUserCancelledError(err: unknown): boolean {
+  if (!err) return false;
+  const name = err instanceof Error ? err.name : String((err as { name?: unknown }).name ?? "");
+  const message = err instanceof Error ? err.message : String(err);
+  return (
+    name === "NotFoundError" ||
+    name === "AbortError" ||
+    /user cancelled|cancelled|no device selected/i.test(message)
+  );
 }
 
 function computeRecipeForState(
@@ -182,7 +387,7 @@ function computeRecipeForState(
     techniqueId,
     grinderId,
     grinderCalibration: state.workspace.prefs.calibrations[grinderId],
-    omniCalibration: state.workspace.prefs.gear.omniCalibration,
+    omniCalibration: resolveEffectiveOmniCalibration(state.workspace, grinderId),
     ...(filterMedium ? { filterMedium } : {}),
     targetWaterG: targetWaterG > 0 ? targetWaterG : baseSpec.defaultWaterG,
     targetDoseG: manualDoseG ?? undefined,
@@ -386,6 +591,45 @@ export function buildUiViewModel(
     state.tasteAnalyticsFilter,
     activeCoffee?.id ?? state.activeCoffeeId,
   );
+  const hw = state.hardwareUi;
+  const boundCards = Object.values(workspace.getXBloomCardVault());
+  const effectiveDryRun = hw.xbloomDryRunActive && hw.xbloomConnectionState !== "connected";
+  const hardwareSnapshot: UiHardwareSnapshot = {
+    webBluetoothSupported: state.bleSupported,
+    webNfcSupported: state.nfcSupported,
+    xbloomConnectionState: hw.xbloomConnectionState,
+    xbloomDeviceName:
+      hw.xbloomConnectionState === "connected"
+        ? hw.xbloomDeviceName || "xBloom Studio"
+        : effectiveDryRun
+          ? "xBloom Studio (Dry-Run Bench)"
+          : hw.xbloomDeviceName,
+    xbloomDryRunActive: effectiveDryRun,
+    xbloomMachinePhase: effectiveDryRun ? hw.xbloomDryRunPhase : hw.xbloomMachinePhase,
+    xbloomLiveTempC: effectiveDryRun ? hw.xbloomDryRunTempC : hw.xbloomLiveTempC,
+    xbloomLiveWeightG: effectiveDryRun ? hw.xbloomDryRunWeightG : hw.xbloomLiveWeightG,
+    xbloomActivePourStep: effectiveDryRun ? hw.xbloomDryRunPourStep : hw.xbloomActivePourStep,
+    lastScannedNfcUid: hw.lastScannedNfcUid,
+    boundCardCount: boundCards.length,
+    boundCards,
+    builtinReferenceCards: BUILTIN_XBLOOM_REFERENCE_CARDS,
+    activeXBloomCard: hw.activeXBloomCard,
+    activeCardNdefHex: formatXBloomNdefHex(hw.activeXBloomCard),
+    diagnosticLog: hw.diagnosticLog,
+    lastHardwareNotice: hw.lastHardwareNotice,
+    scaleConnected: hw.scaleConnected,
+    scaleDryRunActive: hw.scaleDryRunActive && !hw.scaleConnected,
+    scaleDeviceName: hw.scaleConnected
+      ? hw.scaleDeviceName || "BLE Scale"
+      : hw.scaleDryRunActive
+        ? "Bench Scale (Dry-Run)"
+        : hw.scaleDeviceName,
+    liveScaleWeightG: hw.liveScaleWeightG,
+    liveScaleFlowGps: hw.liveScaleFlowGps,
+    refractometerConnected: hw.refractometerConnected,
+    lastMeasuredTdsPct: hw.lastMeasuredTdsPct,
+    lastRefractometerTempC: hw.lastRefractometerTempC,
+  };
 
   return {
     route: state.route,
@@ -401,6 +645,7 @@ export function buildUiViewModel(
     shopHomePlace,
     tasteAnalytics,
     tasteAnalyticsFilter: state.tasteAnalyticsFilter,
+    hardware: hardwareSnapshot,
 
     coffees: state.workspace.coffees,
     tastings: state.workspace.tastings,
@@ -476,9 +721,238 @@ export function createUiActions(params: {
   timer: BrewTimerController;
   stage3d: Stage3DBridge;
   audio: AudioCueController;
+  hardware: AppHardwarePort;
+  xbloom: XBloomOrchestrator;
 }): UiActionsBundle {
-  const { store, router, persistence, workspace, timer, stage3d, audio } = params;
+  const { store, router, persistence, workspace, timer, stage3d, audio, hardware, xbloom } = params;
   let toastTimer: ReturnType<typeof setTimeout> | null = null;
+  let xbloomDryRunTimer: ReturnType<typeof setInterval> | null = null;
+  let scaleDryRunTimer: ReturnType<typeof setInterval> | null = null;
+  let scaleDryRunTareOffsetG = 0;
+  let scaleDryRunElapsedS = 0;
+  let scaleDryRunPrevWeightG = 0;
+
+  const patchHardwareUi = (partial: Partial<HardwareUiRuntimeState>): void => {
+    store.setState((prev) => ({
+      ...prev,
+      hardwareUi: {
+        ...prev.hardwareUi,
+        ...partial,
+      },
+    }));
+  };
+
+  const syncXBloomStageReadout = (
+    card: XBloomRecipeCard | null,
+    phase: XBloomMachinePhase = "idle",
+    tempC?: number | null,
+    weightG?: number | null,
+    pourStep?: number,
+  ): void => {
+    if (!card) {
+      stage3d.setXBloomReadout(null);
+      return;
+    }
+    const idx0 =
+      pourStep && pourStep > 0 ? Math.min(card.pours.length - 1, pourStep - 1) : 0;
+    const activePour = card.pours[idx0];
+    stage3d.setXBloomReadout({
+      machineState: mapPhaseTo3dState(phase),
+      grindSize: card.useBuiltInGrinder ? card.grindSize : null,
+      rpm: card.rpm,
+      totalWaterMl: card.totalWaterMl,
+      doseG: card.doseG,
+      pourTotal: card.pours.length,
+      pourNumber: pourStep && pourStep > 0 ? Math.min(card.pours.length, pourStep) : 1,
+      pattern: activePour?.pattern,
+      agitation: activePour?.agitation,
+      tempC: tempC !== undefined && tempC !== null ? tempC : activePour?.effectiveTempC,
+      ...(weightG !== undefined && weightG !== null ? { weightG } : {}),
+    });
+  };
+
+  const stopXBloomDryRun = (silent = false): void => {
+    if (xbloomDryRunTimer !== null) {
+      clearInterval(xbloomDryRunTimer);
+      xbloomDryRunTimer = null;
+    }
+    const prev = store.getState();
+    if (!prev.hardwareUi.xbloomDryRunActive && silent) return;
+    patchHardwareUi({
+      xbloomDryRunActive: false,
+      xbloomDryRunPhase: "idle",
+      xbloomDryRunTempC: null,
+      xbloomDryRunWeightG: null,
+      xbloomDryRunPourStep: 0,
+      ...(silent ? {} : { lastHardwareNotice: "xBloom Studio dry-run bench stopped." }),
+    });
+    if (isXBloomMethodId(store.getState().activeMethodId) && store.getState().hardwareUi.activeXBloomCard) {
+      syncXBloomStageReadout(store.getState().hardwareUi.activeXBloomCard, "idle");
+    }
+  };
+
+  const stopScaleDryRun = (silent = false): void => {
+    if (scaleDryRunTimer !== null) {
+      clearInterval(scaleDryRunTimer);
+      scaleDryRunTimer = null;
+    }
+    scaleDryRunTareOffsetG = 0;
+    scaleDryRunElapsedS = 0;
+    scaleDryRunPrevWeightG = 0;
+    if (!store.getState().hardwareUi.scaleDryRunActive && silent) return;
+    patchHardwareUi({
+      scaleDryRunActive: false,
+      liveScaleFlowGps: null,
+      ...(silent ? {} : { lastHardwareNotice: "Bench Scale (Dry-Run) stopped." }),
+    });
+  };
+
+  const upsertCoffeeFromXBloomImport = (
+    bagHint: Partial<CoffeeBag>,
+    fallbackTitle: string,
+  ): { coffeeId: string; bag: CoffeeBag; nextWorkspace: AppState["workspace"] } => {
+    const cleanName = (bagHint.name || fallbackTitle || "xBloom Imported Coffee").trim();
+    const cleanRoaster = (bagHint.roaster || "xBloom Roaster").trim();
+    const currentCoffees = workspace.getWorkspace().coffees;
+    const existing = currentCoffees.find(
+      (c) =>
+        c.name.trim().toLowerCase() === cleanName.toLowerCase() &&
+        c.roaster.trim().toLowerCase() === cleanRoaster.toLowerCase(),
+    );
+    if (existing) {
+      return {
+        coffeeId: existing.id,
+        bag: existing,
+        nextWorkspace: workspace.getWorkspace(),
+      };
+    }
+
+    const newBag: Omit<CoffeeBag, "id" | "coffeeId"> = {
+      roaster: cleanRoaster,
+      name: cleanName,
+      origin: (bagHint.origin || "Single Origin").trim(),
+      ...(bagHint.region ? { region: bagHint.region } : {}),
+      ...(bagHint.varietal ? { varietal: bagHint.varietal } : {}),
+      species: bagHint.species ?? "arabica",
+      blend: bagHint.blend ?? false,
+      roastLevel: bagHint.roastLevel ?? "light",
+      process: bagHint.process ?? "washed",
+      decaf: bagHint.decaf ?? false,
+      ...(bagHint.decafProcess ? { decafProcess: bagHint.decafProcess } : {}),
+      elevationClass: bagHint.elevationClass ?? "high",
+      ...(bagHint.elevationM ? { elevationM: bagHint.elevationM } : {}),
+      ...(bagHint.roastDate ? { roastDate: bagHint.roastDate } : {}),
+      ...(bagHint.bagWeightG ? { bagWeightG: bagHint.bagWeightG } : {}),
+      ...(bagHint.price ? { price: bagHint.price } : {}),
+      ...(bagHint.currency ? { currency: bagHint.currency } : {}),
+      bagNotes: bagHint.bagNotes?.length ? [...bagHint.bagNotes] : ["Clean", "Sweet"],
+    };
+    const nextWorkspace = workspace.addCoffeeBag(newBag);
+    const created =
+      nextWorkspace.coffees.find(
+        (c) =>
+          c.name.trim().toLowerCase() === cleanName.toLowerCase() &&
+          c.roaster.trim().toLowerCase() === cleanRoaster.toLowerCase(),
+      ) ?? nextWorkspace.coffees[0]!;
+    return { coffeeId: created.id, bag: created, nextWorkspace };
+  };
+
+  const armXBloomCardInWorkspace = (
+    rawCard: XBloomRecipeCard,
+    coffeeHint: Partial<CoffeeBag>,
+    notice: string,
+    switchToXBloom = true,
+  ): void => {
+    const prev = store.getState();
+    const card = sanitizeXBloomCardForHardware(rawCard, prev.altitudeFt);
+    let activeCoffeeId = prev.activeCoffeeId;
+    let activeCoffee =
+      prev.workspace.coffees.find((c) => c.id === activeCoffeeId || c.coffeeId === activeCoffeeId) ??
+      prev.workspace.coffees[0] ??
+      FALLBACK_COFFEE_BAG;
+    let nextWorkspace = prev.workspace;
+
+    if (switchToXBloom) {
+      const preservedStandalone =
+        prev.activeGrinderId !== "xbloom-omni"
+          ? prev.activeGrinderId
+          : prev.lastStandaloneGrinderId;
+      const upserted = upsertCoffeeFromXBloomImport(coffeeHint, card.title);
+      activeCoffeeId = upserted.coffeeId;
+      activeCoffee = upserted.bag;
+      nextWorkspace = upserted.nextWorkspace;
+
+      const xbloomMethodId = resolveXBloomMethodId();
+      const omniGrinder = GRINDER_PROFILES.find((g) => g.id === "xbloom-omni");
+      if (omniGrinder) {
+        nextWorkspace = workspace.updatePreferences({
+          gear: {
+            ...nextWorkspace.prefs.gear,
+            grinderKey: omniGrinder.id,
+            grinderName: omniGrinder.name,
+            grinderType: omniGrinder.burrType,
+          },
+        });
+      }
+      workspace.updateSessionMeta({
+        activeCoffeeId,
+        activeMethodId: xbloomMethodId,
+        activeGrinderId: "xbloom-omni",
+        lastStandaloneGrinderId: preservedStandalone,
+        targetWaterG: card.totalWaterMl,
+        manualDoseG: card.doseG,
+        manualRatio: card.ratio,
+      });
+
+      const recipe = buildAltitudeAwareXBloomRecipe(
+        card,
+        activeCoffee,
+        prev.tempUnit,
+        xbloomMethodId,
+        prev.altitudeFt,
+      );
+      timer.setPlan(createPlanFromRecipe(recipe, activeCoffee.roastLevel), prev.scene3d.reducedMotion);
+      const latestTimer = timer.getSnapshot();
+      xbloom.setActiveCard(card, false);
+      syncXBloomStageReadout(card, "idle");
+
+      store.setState((s) => ({
+        ...s,
+        workspace: nextWorkspace,
+        activeCoffeeId,
+        activeMethodId: xbloomMethodId,
+        activeTechniqueId: "standard",
+        activeGrinderId: "xbloom-omni",
+        lastStandaloneGrinderId: preservedStandalone,
+        targetWaterG: card.totalWaterMl,
+        targetDoseG: card.doseG,
+        manualDoseG: card.doseG,
+        manualRatio: card.ratio,
+        activeRecipe: recipe,
+        timer: latestTimer,
+        scene3d: latestTimer.scene3d,
+        hardwareUi: {
+          ...s.hardwareUi,
+          xbloomModel: card.model,
+          activeXBloomCard: card,
+          xbloomCardUserEdited: true,
+          lastHardwareNotice: notice,
+        },
+        statusMessage: notice,
+        toast: pushToast("matcha", notice),
+      }));
+      stage3d.updateState(latestTimer.scene3d);
+      stage3d.setScaleReadout(latestTimer.liveTargetWaterG, latestTimer.elapsedS);
+      return;
+    }
+
+    xbloom.setActiveCard(card, false);
+    patchHardwareUi({
+      xbloomModel: card.model,
+      activeXBloomCard: card,
+      lastHardwareNotice: notice,
+    });
+  };
 
   const clearToast = (): void => {
     if (toastTimer !== null) {
@@ -511,12 +985,73 @@ export function createUiActions(params: {
       overrides?.coffeeId !== undefined
         ? overrides.coffeeId
         : prev.activeCoffeeId ?? prev.workspace.coffees[0]?.id ?? null;
+    const nextMethodId = overrides?.methodId ?? prev.activeMethodId;
+    const coffeeChanged = resolvedCoffeeId !== prev.activeCoffeeId;
+    const methodChanged = nextMethodId !== prev.activeMethodId;
     const persistedDialOverride = workspace.getDialInOverride(resolvedCoffeeId);
-    const { coffee, recipe } = computeRecipeForState(prev, {
+    const computed = computeRecipeForState(prev, {
       ...overrides,
       coffeeId: resolvedCoffeeId,
       dialInOverride: persistedDialOverride,
     });
+    const coffee = computed.coffee;
+    let recipe = computed.recipe;
+    let nextActiveCard = prev.hardwareUi.activeXBloomCard;
+    let nextCardUserEdited = prev.hardwareUi.xbloomCardUserEdited;
+
+    if (isXBloomMethodId(nextMethodId)) {
+      const targetTech = computed.recipe.techniqueId;
+      const effectiveAltFt = overrides?.altitudeFt ?? prev.altitudeFt;
+      if (
+        nextCardUserEdited &&
+        nextActiveCard &&
+        !coffeeChanged &&
+        !methodChanged &&
+        overrides?.techniqueId === undefined &&
+        overrides?.targetWaterG === undefined &&
+        overrides?.manualDoseG === undefined &&
+        overrides?.manualRatio === undefined
+      ) {
+        nextActiveCard = sanitizeXBloomCardForHardware(nextActiveCard, effectiveAltFt);
+        const built = buildAltitudeAwareXBloomRecipe(
+          nextActiveCard,
+          coffee,
+          prev.tempUnit,
+          nextMethodId,
+          effectiveAltFt,
+        );
+        recipe = { ...built, techniqueId: targetTech };
+      } else {
+        nextCardUserEdited = false;
+        nextActiveCard = sanitizeXBloomCardForHardware(
+          synthesizeXBloomCardFromRecipe(recipe, coffee, {
+            model: prev.hardwareUi.xbloomModel,
+            altitudeFt: effectiveAltFt,
+          }),
+          effectiveAltFt,
+        );
+        const built = buildAltitudeAwareXBloomRecipe(
+          nextActiveCard,
+          coffee,
+          prev.tempUnit,
+          nextMethodId,
+          effectiveAltFt,
+        );
+        recipe = { ...built, techniqueId: targetTech };
+      }
+      xbloom.setActiveCard(nextActiveCard, false);
+      syncXBloomStageReadout(
+        nextActiveCard,
+        prev.hardwareUi.xbloomDryRunActive
+          ? prev.hardwareUi.xbloomDryRunPhase
+          : prev.hardwareUi.xbloomMachinePhase,
+      );
+    } else if (methodChanged) {
+      stopXBloomDryRun(true);
+      nextCardUserEdited = false;
+      stage3d.setXBloomReadout(null);
+    }
+
     timer.setPlan(createPlanFromRecipe(recipe, coffee.roastLevel), prev.scene3d.reducedMotion);
     const latestTimer = timer.getSnapshot();
 
@@ -553,6 +1088,11 @@ export function createUiActions(params: {
       activeRecipe: recipe,
       timer: latestTimer,
       scene3d: latestTimer.scene3d,
+      hardwareUi: {
+        ...prev.hardwareUi,
+        activeXBloomCard: nextActiveCard,
+        xbloomCardUserEdited: nextCardUserEdited,
+      },
       ...(overrides?.statusMessage !== undefined ? { statusMessage: overrides.statusMessage } : {}),
     });
     stage3d.updateState(latestTimer.scene3d);
@@ -627,15 +1167,21 @@ export function createUiActions(params: {
             nextSnapshot.prefs.gear.grinderName ||
             store.getState().activeGrinderId,
         );
+        const nextStandaloneGrinder =
+          importedGrinderId !== "xbloom-omni"
+            ? importedGrinderId
+            : store.getState().lastStandaloneGrinderId;
         workspace.updateSessionMeta({
           activeCoffeeId: importedFirstCoffeeId,
           activeGrinderId: importedGrinderId,
+          lastStandaloneGrinderId: nextStandaloneGrinder,
         });
 
         store.setState({
           workspace: nextSnapshot,
           activeCoffeeId: importedFirstCoffeeId,
           activeGrinderId: importedGrinderId,
+          lastStandaloneGrinderId: nextStandaloneGrinder,
           altitudeFt: importedAltitude,
           waterProfileKey: importedWaterKey,
           persistence: health,
@@ -794,21 +1340,82 @@ export function createUiActions(params: {
     onSelectMethod(methodId: BrewMethodId): void {
       const spec = BREW_METHODS[methodId];
       const bounds = getMethodWaterBounds(methodId);
-      const currentTech = store.getState().activeTechniqueId;
+      const state = store.getState();
+      const currentTech = state.activeTechniqueId;
       const validTech = spec.supportsTechniques.includes(currentTech) ? currentTech : "standard";
+      const choosingXBloom = isXBloomMethodId(methodId);
+      let nextGrinderId = state.activeGrinderId;
+      let nextStandaloneGrinderId = state.lastStandaloneGrinderId;
+
+      if (choosingXBloom) {
+        if (state.activeGrinderId !== "xbloom-omni") {
+          nextStandaloneGrinderId = state.activeGrinderId;
+        }
+        if (state.activeGrinderId !== "xbloom-omni") {
+          const omni = GRINDER_PROFILES.find((g) => g.id === "xbloom-omni");
+          if (omni) {
+            nextGrinderId = omni.id;
+            workspace.updatePreferences({
+              gear: {
+                ...workspace.getWorkspace().prefs.gear,
+                grinderKey: omni.id,
+                grinderName: omni.name,
+                grinderType: omni.burrType,
+              },
+            });
+          }
+        }
+      } else {
+        stopXBloomDryRun(true);
+        stage3d.setXBloomReadout(null);
+        // BT-140: Switching from xBloom Studio to a manual brewer automatically restores the user's standalone grinder!
+        if (state.activeGrinderId === "xbloom-omni") {
+          const candidate = resolveGrinderId(
+            state.lastStandaloneGrinderId && state.lastStandaloneGrinderId !== "xbloom-omni"
+              ? state.lastStandaloneGrinderId
+              : "comandante-c40",
+          );
+          const restoredId = candidate === "xbloom-omni" ? "comandante-c40" : candidate;
+          const restoredGrinder = GRINDER_PROFILES.find((g) => g.id === restoredId);
+          nextGrinderId = restoredId;
+          nextStandaloneGrinderId = restoredId;
+          if (restoredGrinder) {
+            workspace.updatePreferences({
+              gear: {
+                ...workspace.getWorkspace().prefs.gear,
+                grinderKey: restoredGrinder.id,
+                grinderName: restoredGrinder.name,
+                grinderType: restoredGrinder.burrType,
+              },
+            });
+          }
+        }
+      }
       workspace.updateSessionMeta({
         activeMethodId: methodId,
         activeTechniqueId: validTech,
+        activeGrinderId: nextGrinderId,
+        lastStandaloneGrinderId: nextStandaloneGrinderId,
         activeFilterMedium: null,
         targetWaterG: bounds.defaultG,
         manualRatio: null,
         manualDoseG: null,
         ratioLocked: true,
       });
-      store.setState({ ratioLocked: true });
+      store.setState((prev) => ({
+        ...prev,
+        workspace: workspace.getWorkspace(),
+        lastStandaloneGrinderId: nextStandaloneGrinderId,
+        ratioLocked: true,
+        hardwareUi: {
+          ...prev.hardwareUi,
+          xbloomCardUserEdited: false,
+        },
+      }));
       recomputeActiveRecipe({
         methodId,
         techniqueId: validTech,
+        grinderId: nextGrinderId,
         filterMedium: null,
         targetWaterG: bounds.defaultG,
         manualRatio: null,
@@ -845,7 +1452,16 @@ export function createUiActions(params: {
           },
         });
       }
-      workspace.updateSessionMeta({ activeGrinderId: resolved });
+      const nextStandalone =
+        resolved !== "xbloom-omni" ? resolved : store.getState().lastStandaloneGrinderId;
+      workspace.updateSessionMeta({
+        activeGrinderId: resolved,
+        lastStandaloneGrinderId: nextStandalone,
+      });
+      store.setState({
+        workspace: workspace.getWorkspace(),
+        lastStandaloneGrinderId: nextStandalone,
+      });
       recomputeActiveRecipe({ grinderId: resolved });
     },
     onSetTargetWater(waterG: number): void {
@@ -885,13 +1501,28 @@ export function createUiActions(params: {
       // BT-085: Guard NaN/partial input during live typing & collapse state writes so typing '5280' never steals focus
       if (!Number.isFinite(altitudeFt)) return;
       const clamped = Math.max(0, Math.min(15000, Math.round(altitudeFt)));
-      if (clamped === store.getState().altitudeFt) return;
+      const prev = store.getState();
+      if (clamped === prev.altitudeFt) return;
       workspace.updatePreferences({
         gear: {
           ...workspace.getWorkspace().prefs.gear,
           altitudeFt: clamped,
         },
       });
+      // BT-141: Re-clamp any active xBloom card stage temperatures to the new altitude's local boiling point!
+      if (prev.hardwareUi.activeXBloomCard) {
+        const clampedCard = sanitizeXBloomCardForHardware(prev.hardwareUi.activeXBloomCard, clamped);
+        patchHardwareUi({ activeXBloomCard: clampedCard });
+        xbloom.setActiveCard(clampedCard, false);
+        if (isXBloomMethodId(prev.activeMethodId)) {
+          syncXBloomStageReadout(
+            clampedCard,
+            prev.hardwareUi.xbloomDryRunActive
+              ? prev.hardwareUi.xbloomDryRunPhase
+              : prev.hardwareUi.xbloomMachinePhase,
+          );
+        }
+      }
       recomputeActiveRecipe({
         altitudeFt: clamped,
         statusMessage: `Altitude set to ${clamped} ft.`,
@@ -982,8 +1613,637 @@ export function createUiActions(params: {
       const clamped = Math.max(15, Math.min(60, Math.round(icePct)));
       recomputeActiveRecipe({ iceSharePct: clamped });
     },
+    async onScanXBloomNfc(): Promise<ParsedXBloomImport | null> {
+      try {
+        if (!xbloom.getState().webNfcSupported) {
+          const msg =
+            "Web NFC requires Chrome on Android. Paste an xBloom Share Link / JSON or select a built-in reference card below.";
+          patchHardwareUi({ lastHardwareNotice: msg });
+          store.setState({
+            statusMessage: msg,
+            toast: pushToast("yuzu", "Web NFC needs Chrome on Android. Paste a Share Link or pick a card."),
+          });
+          return null;
+        }
+        const scanRes = await xbloom.scanNfcCard();
+        const card = scanRes.boundCard?.card ?? xbloom.getState().activeCard;
+        if (!scanRes.ok || !card) {
+          const hint =
+            scanRes.fallbackHint ??
+            scanRes.warnings[0] ??
+            "Card scanned! Paste an xBloom Share Link or pick a reference card to save it.";
+          patchHardwareUi({
+            lastScannedNfcUid: scanRes.uid ?? store.getState().hardwareUi.lastScannedNfcUid,
+            lastHardwareNotice: hint,
+          });
+          store.setState({
+            statusMessage: hint,
+            toast: pushToast("yuzu", scanRes.uid ? `Card UID ${scanRes.uid} scanned. Link a recipe to save it.` : hint),
+          });
+          return null;
+        }
+
+        const mergedBag: Partial<CoffeeBag> = {
+          ...scanRes.coffeeBagHint,
+          ...scanRes.boundCard?.bag,
+        };
+        const notice = `Scanned xBloom NFC card: ${card.title} (${card.doseG}g / ${card.totalWaterMl}mL)`;
+        armXBloomCardInWorkspace(card, mergedBag, notice, true);
+        audio.playCue("step");
+        const stAfter = store.getState();
+        const activeCoffee =
+          stAfter.workspace.coffees.find(
+            (c) => c.id === stAfter.activeCoffeeId || c.coffeeId === stAfter.activeCoffeeId,
+          ) ??
+          stAfter.workspace.coffees[0] ??
+          FALLBACK_COFFEE_BAG;
+        return {
+          coffee: { ...activeCoffee, ...mergedBag },
+          card: stAfter.hardwareUi.activeXBloomCard ?? card,
+          recipe: stAfter.activeRecipe!,
+        };
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        const calm = `NFC scan unavailable: ${msg}`;
+        patchHardwareUi({ lastHardwareNotice: calm });
+        store.setState({
+          statusMessage: calm,
+          toast: pushToast("yuzu", "NFC scan did not finish. Paste a Share Link or pick a card."),
+        });
+        return null;
+      }
+    },
+    onImportXBloomPayload(rawInput: string, applyToWorkspace = true): ParsedXBloomImport {
+      const parsed = xbloom.importCardOrSharePayload(rawInput);
+      const sanitizedCard = sanitizeXBloomCardForHardware(parsed.card, store.getState().altitudeFt);
+      const notice = `Loaded xBloom card "${sanitizedCard.title}" (${sanitizedCard.doseG}g · ${sanitizedCard.totalWaterMl}mL · ${sanitizedCard.pours.length} pours).`;
+      armXBloomCardInWorkspace(sanitizedCard, parsed.coffee, notice, applyToWorkspace);
+      audio.playCue("step");
+      return {
+        ...parsed,
+        card: sanitizedCard,
+        recipe: store.getState().activeRecipe ?? parsed.recipe,
+      };
+    },
+    onSelectBuiltinXBloomCard(presetId: string, applyToWorkspace = true): ParsedXBloomImport | null {
+      const preset = BUILTIN_XBLOOM_REFERENCE_CARDS.find(
+        (p) => p.id === presetId || p.card.id === presetId || p.card.xid === presetId,
+      );
+      if (!preset) return null;
+      const sanitizedCard = sanitizeXBloomCardForHardware(preset.card, store.getState().altitudeFt);
+      const notice = `Loaded xBloom reference card "${preset.label}" (${sanitizedCard.doseG}g · ${sanitizedCard.totalWaterMl}mL).`;
+      armXBloomCardInWorkspace(sanitizedCard, preset.bag, notice, applyToWorkspace);
+      audio.playCue("step");
+      const stAfter = store.getState();
+      const presetCoffee: CoffeeBag = {
+        ...FALLBACK_COFFEE_BAG,
+        id: `xbloom-preset-${preset.id}`,
+        coffeeId: `xbloom-preset-${preset.id}`,
+        ...preset.bag,
+      };
+      const resolvedCoffee = applyToWorkspace
+        ? (stAfter.workspace.coffees.find(
+            (c) => c.id === stAfter.activeCoffeeId || c.coffeeId === stAfter.activeCoffeeId,
+          ) ?? presetCoffee)
+        : presetCoffee;
+      return {
+        coffee: resolvedCoffee,
+        card: sanitizedCard,
+        recipe:
+          stAfter.activeRecipe ??
+          buildAltitudeAwareXBloomRecipe(
+            sanitizedCard,
+            preset.bag,
+            stAfter.tempUnit,
+            resolveXBloomMethodId(),
+            stAfter.altitudeFt,
+          ),
+      };
+    },
+    onUpdateActiveXBloomCard(card: XBloomRecipeCard): void {
+      const prev = store.getState();
+      const sanitized = sanitizeXBloomCardForHardware(card, prev.altitudeFt);
+      const coffee =
+        prev.workspace.coffees.find(
+          (c) => c.id === prev.activeCoffeeId || c.coffeeId === prev.activeCoffeeId,
+        ) ??
+        prev.workspace.coffees[0] ??
+        FALLBACK_COFFEE_BAG;
+      const methodId = isXBloomMethodId(prev.activeMethodId)
+        ? prev.activeMethodId
+        : resolveXBloomMethodId();
+      const recipe = buildAltitudeAwareXBloomRecipe(
+        sanitized,
+        coffee,
+        prev.tempUnit,
+        methodId,
+        prev.altitudeFt,
+      );
+      timer.setPlan(createPlanFromRecipe(recipe, coffee.roastLevel), prev.scene3d.reducedMotion);
+      const latestTimer = timer.getSnapshot();
+      xbloom.setActiveCard(sanitized, false);
+      syncXBloomStageReadout(
+        sanitized,
+        prev.hardwareUi.xbloomDryRunActive
+          ? prev.hardwareUi.xbloomDryRunPhase
+          : prev.hardwareUi.xbloomMachinePhase,
+      );
+      store.setState((s) => ({
+        ...s,
+        targetWaterG: sanitized.totalWaterMl,
+        targetDoseG: sanitized.doseG,
+        manualDoseG: sanitized.doseG,
+        manualRatio: sanitized.ratio,
+        activeRecipe: recipe,
+        timer: latestTimer,
+        scene3d: latestTimer.scene3d,
+        hardwareUi: {
+          ...s.hardwareUi,
+          xbloomModel: sanitized.model,
+          activeXBloomCard: sanitized,
+          xbloomCardUserEdited: true,
+        },
+      }));
+      stage3d.updateState(latestTimer.scene3d);
+      stage3d.setScaleReadout(latestTimer.liveTargetWaterG, latestTimer.elapsedS);
+    },
+    onResetXBloomCardToScienceRecipe(): void {
+      patchHardwareUi({
+        xbloomCardUserEdited: false,
+        lastHardwareNotice: "Reset xBloom recipe card to BeanTelligence science recommendation.",
+      });
+      recomputeActiveRecipe({
+        manualDoseG: null,
+        manualRatio: null,
+        statusMessage: "xBloom recipe reset to science recommendation.",
+      });
+      store.setState({
+        toast: pushToast("cobalt", "xBloom card reset to science recipe"),
+      });
+    },
+    onSetXBloomModel(model: XBloomModelId): void {
+      const safeModel: XBloomModelId = model === "original" ? "original" : "studio";
+      const prev = store.getState();
+      patchHardwareUi({ xbloomModel: safeModel });
+      if (prev.hardwareUi.activeXBloomCard && prev.hardwareUi.xbloomCardUserEdited) {
+        actions.onUpdateActiveXBloomCard({
+          ...prev.hardwareUi.activeXBloomCard,
+          model: safeModel,
+          rpm: safeModel === "original" ? 90 : prev.hardwareUi.activeXBloomCard.rpm,
+        });
+        return;
+      }
+      recomputeActiveRecipe({
+        statusMessage: `xBloom hardware model set to ${safeModel === "original" ? "xBloom Original" : "xBloom Studio"}.`,
+      });
+    },
+    onBindXBloomCardUid(uid: string, shareUrl?: string): void {
+      const trimmed = uid.trim();
+      if (!trimmed) {
+        const msg = "Enter or scan an NFC card UID before binding.";
+        patchHardwareUi({ lastHardwareNotice: msg });
+        store.setState({ toast: pushToast("yuzu", msg) });
+        return;
+      }
+      const state = store.getState();
+      const coffee =
+        state.workspace.coffees.find(
+          (c) => c.id === state.activeCoffeeId || c.coffeeId === state.activeCoffeeId,
+        ) ??
+        state.workspace.coffees[0] ??
+        FALLBACK_COFFEE_BAG;
+      const card =
+        state.hardwareUi.activeXBloomCard ??
+        (state.activeRecipe
+          ? sanitizeXBloomCardForHardware(
+              synthesizeXBloomCardFromRecipe(state.activeRecipe, coffee, {
+                model: state.hardwareUi.xbloomModel,
+                altitudeFt: state.altitudeFt,
+              }),
+              state.altitudeFt,
+            )
+          : sanitizeXBloomCardForHardware(BUILTIN_XBLOOM_REFERENCE_CARDS[0]!.card, state.altitudeFt));
+      const entry = xbloom.bindActiveCardToUid(trimmed, card, coffee, shareUrl);
+      const notice = `Bound card UID ${entry.uid} -> ${card.title} (saved losslessly in vault).`;
+      store.setState((prev) => ({
+        ...prev,
+        workspace: workspace.getWorkspace(),
+        hardwareUi: {
+          ...prev.hardwareUi,
+          lastScannedNfcUid: entry.uid,
+          activeXBloomCard: card,
+          lastHardwareNotice: notice,
+        },
+        statusMessage: notice,
+        toast: pushToast("matcha", `Bound UID ${entry.uid}`),
+      }));
+    },
+    async onConnectXBloomBle(): Promise<boolean> {
+      if (!xbloom.getState().webBluetoothSupported) {
+        const msg =
+          "Web Bluetooth requires Chrome or Edge on desktop or Android. Use Dry-Run Bench Simulator to preview the 3D xBloom OLED & pour stages offline.";
+        patchHardwareUi({
+          xbloomConnectionState: "disconnected",
+          lastHardwareNotice: msg,
+        });
+        store.setState({
+          statusMessage: msg,
+          toast: pushToast("yuzu", "Web Bluetooth unavailable here. Try Dry-Run Bench to preview."),
+        });
+        return false;
+      }
+      try {
+        stopXBloomDryRun(true);
+        const st = await xbloom.connectBluetooth();
+        const notice = `Connected to ${st.deviceName || "xBloom"} via Web Bluetooth.`;
+        patchHardwareUi({ lastHardwareNotice: notice });
+        store.setState({
+          statusMessage: notice,
+          toast: pushToast("matcha", notice),
+        });
+        return true;
+      } catch (err) {
+        const cancelled = isUserCancelledError(err);
+        const detail = err instanceof Error ? err.message : String(err);
+        const msg = cancelled
+          ? "xBloom Bluetooth pairing cancelled. No machine was selected."
+          : `Could not connect xBloom via Bluetooth: ${detail}`;
+        patchHardwareUi({
+          xbloomConnectionState: cancelled ? "disconnected" : "error",
+          lastHardwareNotice: msg,
+        });
+        store.setState({
+          statusMessage: msg,
+          toast: pushToast(cancelled ? "yuzu" : "berry", msg),
+        });
+        return false;
+      }
+    },
+    async onDisconnectXBloomBle(): Promise<void> {
+      try {
+        await xbloom.disconnectBluetooth();
+        const msg = "Disconnected from xBloom Bluetooth.";
+        patchHardwareUi({
+          xbloomConnectionState: "disconnected",
+          lastHardwareNotice: msg,
+        });
+        store.setState({ statusMessage: msg, toast: pushToast("yuzu", msg) });
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        patchHardwareUi({ lastHardwareNotice: `Disconnect error: ${msg}` });
+      }
+    },
+    async onPushRecipeToXBloom(): Promise<boolean> {
+      const state = store.getState();
+      const card = state.hardwareUi.activeXBloomCard;
+      if (!card) {
+        const msg = "Select xBloom Studio or load an xBloom card before sending a recipe.";
+        patchHardwareUi({ lastHardwareNotice: msg });
+        store.setState({ toast: pushToast("yuzu", msg) });
+        return false;
+      }
+      if (state.hardwareUi.xbloomConnectionState !== "connected") {
+        const msg =
+          "Connect a real xBloom over Bluetooth first, or toggle Dry-Run Bench to simulate the pour locally.";
+        patchHardwareUi({ lastHardwareNotice: msg });
+        store.setState({ statusMessage: msg, toast: pushToast("yuzu", msg) });
+        return false;
+      }
+      try {
+        const res = await xbloom.pushRecipeToMachine(card);
+        const msg = res.ok
+          ? `Sent "${card.title}" to xBloom (${res.echoedCount} frames ACKed).`
+          : "xBloom did not confirm the recipe yet. Wake the machine to Home screen and try again.";
+        patchHardwareUi({ lastHardwareNotice: msg });
+        store.setState({
+          statusMessage: msg,
+          toast: pushToast(res.ok ? "matcha" : "berry", msg),
+        });
+        return res.ok;
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        patchHardwareUi({ lastHardwareNotice: `Recipe push failed: ${msg}` });
+        store.setState({ toast: pushToast("berry", `Push failed: ${msg}`) });
+        return false;
+      }
+    },
+    async onStartXBloomMachineBrew(): Promise<boolean> {
+      const state = store.getState();
+      const card = state.hardwareUi.activeXBloomCard;
+      if (!card) {
+        const msg = "No active xBloom recipe card to start.";
+        patchHardwareUi({ lastHardwareNotice: msg });
+        return false;
+      }
+      if (state.hardwareUi.xbloomConnectionState !== "connected") {
+        if (state.hardwareUi.xbloomDryRunActive) {
+          actions.onToggleXBloomDryRun(true);
+          return true;
+        }
+        const msg =
+          "No xBloom connected via Bluetooth. Pair your machine or enable Dry-Run Bench Simulator.";
+        patchHardwareUi({ lastHardwareNotice: msg });
+        store.setState({ statusMessage: msg, toast: pushToast("yuzu", msg) });
+        return false;
+      }
+      try {
+        const { push, start } = await xbloom.startMachineBrew(card);
+        const ok = push.ok && start.ok;
+        const msg = ok
+          ? `Started "${card.title}" on xBloom!`
+          : `xBloom start refused (${start.reason || "check Standby screen"}).`;
+        patchHardwareUi({ lastHardwareNotice: msg });
+        store.setState({
+          statusMessage: msg,
+          toast: pushToast(ok ? "matcha" : "berry", msg),
+        });
+        return ok;
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        patchHardwareUi({ lastHardwareNotice: `Start brew failed: ${msg}` });
+        store.setState({ toast: pushToast("berry", `Start failed: ${msg}`) });
+        return false;
+      }
+    },
+    async onStopXBloomMachineBrew(): Promise<boolean> {
+      if (store.getState().hardwareUi.xbloomDryRunActive) {
+        stopXBloomDryRun(false);
+        return true;
+      }
+      try {
+        const ok = await xbloom.stopMachineBrew();
+        const msg = ok ? "Sent Stop / Standby command to xBloom." : "xBloom stop command not acknowledged.";
+        patchHardwareUi({ lastHardwareNotice: msg });
+        store.setState({ statusMessage: msg, toast: pushToast("yuzu", msg) });
+        return ok;
+      } catch (err) {
+        const msg = err instanceof Error ? err.message : String(err);
+        patchHardwareUi({ lastHardwareNotice: `Stop command failed: ${msg}` });
+        return false;
+      }
+    },
+    onToggleXBloomDryRun(enabled?: boolean): void {
+      const prev = store.getState();
+      const targetOn = enabled !== undefined ? Boolean(enabled) : !prev.hardwareUi.xbloomDryRunActive;
+      if (!targetOn) {
+        stopXBloomDryRun(false);
+        return;
+      }
+
+      stopXBloomDryRun(true);
+      const coffee =
+        prev.workspace.coffees.find(
+          (c) => c.id === prev.activeCoffeeId || c.coffeeId === prev.activeCoffeeId,
+        ) ??
+        prev.workspace.coffees[0] ??
+        FALLBACK_COFFEE_BAG;
+      const card =
+        prev.hardwareUi.activeXBloomCard ??
+        (prev.activeRecipe
+          ? sanitizeXBloomCardForHardware(
+              synthesizeXBloomCardFromRecipe(prev.activeRecipe, coffee, {
+                model: prev.hardwareUi.xbloomModel,
+                altitudeFt: prev.altitudeFt,
+              }),
+              prev.altitudeFt,
+            )
+          : sanitizeXBloomCardForHardware(BUILTIN_XBLOOM_REFERENCE_CARDS[0]!.card, prev.altitudeFt));
+
+      const grindMs = card.useBuiltInGrinder ? 3000 : 0;
+      const heatMs = 2000;
+      const perPourMs = 2500;
+      const totalPourMs = Math.max(1, card.pours.length) * perPourMs;
+      const startedAt = Date.now();
+      const firstTempC = card.pours[0]?.effectiveTempC ?? 93;
+
+      patchHardwareUi({
+        activeXBloomCard: card,
+        xbloomDryRunActive: true,
+        xbloomDryRunPhase: card.useBuiltInGrinder ? "grinding" : "heating",
+        xbloomDryRunTempC: card.useBuiltInGrinder ? 25 : Math.round(firstTempC * 0.6),
+        xbloomDryRunWeightG: 0,
+        xbloomDryRunPourStep: card.useBuiltInGrinder ? 0 : 1,
+        lastHardwareNotice:
+          "Dry-Run Bench active (simulated OLED & telemetry, not a live Bluetooth machine).",
+      });
+      syncXBloomStageReadout(
+        card,
+        card.useBuiltInGrinder ? "grinding" : "heating",
+        card.useBuiltInGrinder ? 25 : Math.round(firstTempC * 0.6),
+        0,
+        card.useBuiltInGrinder ? 0 : 1,
+      );
+
+      xbloomDryRunTimer = setInterval(() => {
+        const elapsed = Date.now() - startedAt;
+        if (elapsed < grindMs) {
+          patchHardwareUi({
+            xbloomDryRunPhase: "grinding",
+            xbloomDryRunTempC: 25,
+            xbloomDryRunWeightG: 0,
+            xbloomDryRunPourStep: 0,
+          });
+          syncXBloomStageReadout(card, "grinding", 25, 0, 0);
+          return;
+        }
+        if (elapsed < grindMs + heatMs) {
+          const frac = (elapsed - grindMs) / Math.max(1, heatMs);
+          const rampTemp = Math.round((25 + (firstTempC - 25) * frac) * 10) / 10;
+          patchHardwareUi({
+            xbloomDryRunPhase: "heating",
+            xbloomDryRunTempC: rampTemp,
+            xbloomDryRunWeightG: 0,
+            xbloomDryRunPourStep: 1,
+          });
+          syncXBloomStageReadout(card, "heating", rampTemp, 0, 1);
+          return;
+        }
+        const pourElapsed = elapsed - (grindMs + heatMs);
+        if (pourElapsed < totalPourMs) {
+          const stageIdx = Math.min(card.pours.length - 1, Math.floor(pourElapsed / perPourMs));
+          const stageFrac = (pourElapsed - stageIdx * perPourMs) / perPourMs;
+          let cumulativeBefore = 0;
+          for (let i = 0; i < stageIdx; i += 1) {
+            cumulativeBefore += card.pours[i]!.volumeMl;
+          }
+          const stageVol = card.pours[stageIdx]!.volumeMl;
+          const liveWeight = Math.round((cumulativeBefore + stageVol * stageFrac) * 10) / 10;
+          const stageTemp = card.pours[stageIdx]!.effectiveTempC;
+          const pourStep = stageIdx + 1;
+          patchHardwareUi({
+            xbloomDryRunPhase: "pouring",
+            xbloomDryRunTempC: stageTemp,
+            xbloomDryRunWeightG: liveWeight,
+            xbloomDryRunPourStep: pourStep,
+          });
+          syncXBloomStageReadout(card, "pouring", stageTemp, liveWeight, pourStep);
+          return;
+        }
+
+        // Complete!
+        const finalTemp = card.pours[card.pours.length - 1]?.effectiveTempC ?? firstTempC;
+        patchHardwareUi({
+          xbloomDryRunPhase: "complete",
+          xbloomDryRunTempC: finalTemp,
+          xbloomDryRunWeightG: card.totalWaterMl,
+          xbloomDryRunPourStep: card.pours.length,
+          lastHardwareNotice: `Dry-Run Bench complete (${card.totalWaterMl}mL poured across ${card.pours.length} stages).`,
+        });
+        syncXBloomStageReadout(card, "complete", finalTemp, card.totalWaterMl, card.pours.length);
+        if (xbloomDryRunTimer !== null) {
+          clearInterval(xbloomDryRunTimer);
+          xbloomDryRunTimer = null;
+        }
+      }, 250);
+    },
+    async onConnectBleScale(): Promise<boolean> {
+      const res = await hardware.connectBleScale();
+      patchHardwareUi({
+        scaleConnected: res.ok,
+        scaleDeviceName: res.ok ? res.deviceName : store.getState().hardwareUi.scaleDeviceName,
+        ...(res.ok ? { scaleDryRunActive: false } : {}),
+        lastHardwareNotice: res.message,
+      });
+      store.setState({
+        statusMessage: res.message,
+        toast: pushToast(res.ok ? "matcha" : "yuzu", res.message),
+      });
+      return res.ok;
+    },
+    onToggleScaleDryRun(enabled?: boolean): void {
+      const prev = store.getState();
+      const targetOn = enabled !== undefined ? Boolean(enabled) : !prev.hardwareUi.scaleDryRunActive;
+      if (!targetOn) {
+        stopScaleDryRun(false);
+        return;
+      }
+      stopScaleDryRun(true);
+      scaleDryRunTareOffsetG = 0;
+      scaleDryRunElapsedS = 0;
+      scaleDryRunPrevWeightG = 0;
+      patchHardwareUi({
+        scaleDryRunActive: true,
+        scaleDeviceName: "Bench Scale (Dry-Run)",
+        liveScaleWeightG: 0,
+        liveScaleFlowGps: 0,
+        lastHardwareNotice: "Bench Scale (Dry-Run) streaming simulated weight & g/s flow.",
+      });
+      stage3d.setScaleReadout(0, prev.timer.elapsedS);
+
+      scaleDryRunTimer = setInterval(() => {
+        const cur = store.getState();
+        const targetG = Math.max(30, cur.activeRecipe?.waterG ?? cur.targetWaterG ?? 250);
+        scaleDryRunElapsedS += 0.25;
+        let rawWeightG: number;
+        if (cur.timer.status === "running" && cur.timer.liveTargetWaterG > 0) {
+          rawWeightG = cur.timer.liveTargetWaterG;
+        } else {
+          // Smooth bench ramp ~4.2 g/s up to targetG
+          rawWeightG = Math.min(targetG, scaleDryRunElapsedS * 4.2);
+        }
+        const netWeightG = Math.max(0, Math.round((rawWeightG - scaleDryRunTareOffsetG) * 10) / 10);
+        const rawFlow = Math.max(0, (netWeightG - scaleDryRunPrevWeightG) / 0.25);
+        const prevFlow = cur.hardwareUi.liveScaleFlowGps ?? rawFlow;
+        const smoothedFlow = Math.round((prevFlow * 0.65 + rawFlow * 0.35) * 10) / 10;
+        scaleDryRunPrevWeightG = netWeightG;
+
+        patchHardwareUi({
+          liveScaleWeightG: netWeightG,
+          liveScaleFlowGps: smoothedFlow,
+        });
+        stage3d.setScaleReadout(netWeightG, cur.timer.elapsedS);
+      }, 250);
+    },
+    async onTareBleScale(): Promise<void> {
+      const cur = store.getState();
+      if (cur.hardwareUi.scaleDryRunActive) {
+        const currentRaw = (cur.hardwareUi.liveScaleWeightG ?? 0) + scaleDryRunTareOffsetG;
+        scaleDryRunTareOffsetG = currentRaw;
+        scaleDryRunPrevWeightG = 0;
+      }
+      if (cur.hardwareUi.scaleConnected || cur.hardwareUi.xbloomConnectionState === "connected") {
+        await hardware.tareScale().catch(() => undefined);
+      }
+      patchHardwareUi({
+        liveScaleWeightG: 0,
+        liveScaleFlowGps: 0,
+        lastHardwareNotice: "Scale tared to 0.0 g.",
+      });
+      stage3d.setScaleReadout(0, cur.timer.elapsedS);
+      audio.playTimerTick();
+    },
+    async onReadBleRefractometer(dryRunSample = false): Promise<number | null> {
+      if (dryRunSample) {
+        const predicted = store.getState().activeRecipe?.predictedTdsPct;
+        const sampleTds =
+          typeof predicted === "number" && Number.isFinite(predicted) && predicted >= 0.6 && predicted <= 18
+            ? Number(predicted.toFixed(2))
+            : 1.38;
+        const sampleTempC = 24.1;
+        const nextWorkspace = workspace.recordRefractometerReading({
+          tdsPct: sampleTds,
+          tempC: sampleTempC,
+          deviceName: "DiFluid R2 (Dry-Run Sample)",
+          dryRun: true,
+        });
+        const notice = `Sample R2 (Dry-Run): ${sampleTds.toFixed(2)}% TDS at ${sampleTempC.toFixed(1)}°C (saved to your log).`;
+        store.setState((prev) => ({
+          ...prev,
+          workspace: nextWorkspace,
+          hardwareUi: {
+            ...prev.hardwareUi,
+            lastMeasuredTdsPct: sampleTds,
+            lastRefractometerTempC: sampleTempC,
+            lastHardwareNotice: notice,
+          },
+          statusMessage: notice,
+          toast: pushToast("matcha", `R2 Sample: ${sampleTds.toFixed(2)}% TDS`),
+        }));
+        audio.playCue("step");
+        return sampleTds;
+      }
+
+      const res = await hardware.readBleRefractometer();
+      if (!res.ok || res.tdsPct === null) {
+        patchHardwareUi({
+          refractometerConnected: false,
+          lastHardwareNotice: res.message,
+        });
+        store.setState({
+          statusMessage: res.message,
+          toast: pushToast("yuzu", res.message),
+        });
+        return null;
+      }
+
+      const tempC = res.tempC ?? 24.0;
+      const nextWorkspace = workspace.recordRefractometerReading({
+        tdsPct: res.tdsPct,
+        tempC,
+        deviceName: res.deviceName || "DiFluid R2",
+        dryRun: false,
+      });
+      store.setState((prev) => ({
+        ...prev,
+        workspace: nextWorkspace,
+        hardwareUi: {
+          ...prev.hardwareUi,
+          refractometerConnected: true,
+          lastMeasuredTdsPct: res.tdsPct,
+          lastRefractometerTempC: tempC,
+          lastHardwareNotice: res.message,
+        },
+        statusMessage: res.message,
+        toast: pushToast("matcha", res.message),
+      }));
+      audio.playCue("step");
+      return res.tdsPct;
+    },
     onSaveOmniCalibration(calibration: OmniParticleCalibration | null): void {
-      const nextWorkspace = workspace.setOmniCalibration(calibration);
+      const nextWorkspace = workspace.setOmniCalibration(
+        calibration as ScopedOmniCalibration | null,
+        store.getState().activeGrinderId,
+      );
       const saved = nextWorkspace.prefs.gear.omniCalibration ?? null;
       const msg = saved
         ? `Saved DiFluid Omni calibration${saved.dial ? ` (Dial ${saved.dial}` : " ("}${saved.d50Um ? ` · D50 ${saved.d50Um} µm` : ""}).`
@@ -1262,6 +2522,8 @@ export function createUiActions(params: {
     recomputeActiveRecipe,
     clearToast,
     dispose(): void {
+      stopXBloomDryRun(true);
+      stopScaleDryRun(true);
       if (toastTimer !== null) {
         clearTimeout(toastTimer);
         toastTimer = null;

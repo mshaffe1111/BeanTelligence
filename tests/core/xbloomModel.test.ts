@@ -14,32 +14,47 @@ import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
   ALL_BREW_METHOD_IDS,
+  applyRecipeDialInDeltas,
   apportionIntegerPourVolumes,
+  boilingPointAtAltitudeC,
+  BREW_METHODS,
   buildBrewRecipeFromXBloomCard,
   BUILTIN_XBLOOM_REFERENCE_CARDS,
   buildXBloomBleBrewSequence,
   buildXBloomBleCommandPacket,
   bytesToHex,
+  clampXBloomCardToAltitude,
+  computeKettleFillPrediction,
   computeXBloomBleCrc16,
   computeXBloomNfcCrc8,
+  decodeXBloomNfcBinary,
   decodeXBloomNfcPayload,
   diagnoseXBloomDialIn,
+  encodeXBloomNfcBinary,
   encodeXBloomNfcPayload,
+  exportHistoryCsv,
   exportSaveV6Json,
   extractXBloomShareId,
+  formatXBloomNdefHex,
+  HISTORY_CANONICAL_COLUMNS,
   hexToBytes,
   importSaveData,
   lookupXBloomCardByUidOrXid,
+  normalizeMethodId,
   normalizeNfcUid,
   parseXBloomCardToCoffeeAndRecipe,
   parseXBloomCardVaultJson,
+  predictOmniOpticalD50Um,
   recommendXBloomGrinderRpm,
   removeXBloomBoundCard,
+  serializeCsv,
   serializeXBloomCardVaultJson,
   snapXBloomRpm,
   splitVolumeIntoFirmwareSubPackets,
+  STORAGE_KEYS,
   synthesizeBrewRecipe,
   synthesizeXBloomCardFromRecipe,
+  translateGrinderSettingAcrossCatalog,
   upsertXBloomBoundCard,
   XBLOOM_BLE_COMMANDS,
   XBLOOM_CARD_VAULT_STORAGE_KEY,
@@ -69,8 +84,9 @@ const SAMPLE_COFFEE: CoffeeBag = {
 };
 
 describe('xBloom Recipe Synthesis, Safety Locks & Bidirectional Import', () => {
-  it('keeps BREW_METHOD_LIST strictly at 14 classic methods while synthesizing integer-exact xBloom cards', () => {
-    expect(ALL_BREW_METHOD_IDS).toHaveLength(14);
+  it('includes xbloom as the 15th canonical brewer in ALL_BREW_METHOD_IDS while synthesizing integer-exact xBloom cards', () => {
+    expect(ALL_BREW_METHOD_IDS).toHaveLength(15);
+    expect(ALL_BREW_METHOD_IDS).toContain('xbloom');
     expect(XBLOOM_GATT_UUIDS.service).toBe(
       '0000e0ff-3c17-d293-8e48-14fe2e4da212',
     );
@@ -492,7 +508,7 @@ describe('xBloom Recipe Synthesis, Safety Locks & Bidirectional Import', () => {
   });
 
   it('S10-WP2: buildBrewRecipeFromXBloomCard bridges RT Samo blooms, thermal step-downs, Flash-Iced carafe ice, and Omni Step + RPM into NaN-free BrewRecipes', () => {
-    expect(ALL_BREW_METHOD_IDS).toHaveLength(14);
+    expect(ALL_BREW_METHOD_IDS).toHaveLength(15);
 
     // 1. Standard Studio card: Omni Step 48 · 90 RPM + Center/Circular/Spiral + shaker agitation + exact step durations
     const dakImport = parseXBloomCardToCoffeeAndRecipe({
@@ -521,6 +537,8 @@ describe('xBloom Recipe Synthesis, Safety Locks & Bidirectional Import', () => {
     expect(dakRecipe.grindUm).toBeGreaterThan(500);
     expect(dakRecipe.grindUm).toBeLessThan(800);
     expect(dakRecipe.steps).toHaveLength(3);
+    // 0-based PourStep.index contract (0..N-1) so UI renders "Step 1/3 · Bloom" at 00:00, never "Step 2/3"!
+    expect(dakRecipe.steps.map((s) => s.index)).toEqual([0, 1, 2]);
     expect(dakRecipe.steps[0]?.instruction).toContain('90 RPM');
     expect(dakRecipe.steps[0]?.instruction).toContain('Spiral');
     expect(dakRecipe.steps[0]?.instruction).toContain('shaker agitation after pour');
@@ -553,6 +571,9 @@ describe('xBloom Recipe Synthesis, Safety Locks & Bidirectional Import', () => {
         const sumStepsWater = rec.steps.reduce((s, st) => s + st.pourWaterG, 0);
         expect(sumStepsWater).toBe(rec.waterG);
         expect(rec.steps[rec.steps.length - 1]?.cumulativeWaterG).toBe(rec.waterG);
+        expect(rec.steps.map((st) => st.index)).toEqual(
+          rec.steps.map((_, idx) => idx),
+        );
 
         if (preset.id === 'light-floral-xpod') {
           expect(rec.steps[0]?.instruction).toContain('Room-Temp');
@@ -580,5 +601,470 @@ describe('xBloom Recipe Synthesis, Safety Locks & Bidirectional Import', () => {
     const coarseRec = buildBrewRecipeFromXBloomCard(coarseCard, dakImport.coffee);
     expect(fineRec.grindUm).toBeLessThan(coarseRec.grindUm);
     expect(fineRec.predictedEyPct).toBeGreaterThan(coarseRec.predictedEyPct);
+  });
+
+  it('S11-CORE: xBloom 15th brewer physics, dual-order synthesizeXBloomCardFromRecipe, altitude boil cap, formatXBloomNdefHex <-> decodeXBloomNfcBinary, and lossless BLE/NFC/CSV v6 round-trip', () => {
+    // 1. 15th brewer catalog & schema aliases
+    const xbSpec = BREW_METHODS.xbloom;
+    expect(xbSpec.name).toBe('xBloom Studio');
+    expect(xbSpec.usesGooseneckKettle).toBe(false);
+    expect(xbSpec.minDoseG).toBe(8);
+    expect(xbSpec.maxDoseG).toBe(25);
+    expect(xbSpec.minWaterG).toBe(120);
+    expect(xbSpec.maxWaterG).toBe(380);
+    expect(xbSpec.supportsTechniques).toEqual([
+      'standard',
+      'pulse',
+      'flash',
+      'iceafter',
+    ]);
+    expect(normalizeMethodId('xBloom Studio')).toBe('xbloom');
+    expect(normalizeMethodId('Omni Dripper 2')).toBe('xbloom');
+    expect(normalizeMethodId('xPod')).toBe('xbloom');
+
+    // Direct kettle-fill contract on xBloom: applicable === false + rear reservoir guidance
+    const directKf = computeKettleFillPrediction({
+      methodId: 'xbloom',
+      hotWaterG: 240,
+      tempF: 200,
+      altitudeBoilCapF: 212,
+      totalTimeS: 175,
+      filterMedium: 'paper_flat',
+    });
+    expect(directKf).not.toBeNull();
+    expect(directKf!.applicable).toBe(false);
+    expect(directKf!.evapLossG).toBe(0);
+    expect(directKf!.recommendedFillG).toBeGreaterThanOrEqual(240);
+    expect(directKf!.summary).toContain('xBloom Studio heats water inline');
+
+    // Recipe synthesis & 95°C (203°F) proportional inline heater ceiling even after +8°F dial-in bump
+    const xbRecipe = synthesizeBrewRecipe({
+      coffee: SAMPLE_COFFEE,
+      methodId: 'xbloom',
+      techniqueId: 'standard',
+      grinderId: 'xbloom-omni',
+      targetDoseG: 15,
+      targetWaterG: 245,
+      brewDate: '2026-12-30',
+    });
+    expect(xbRecipe.methodId).toBe('xbloom');
+    expect(xbRecipe.tempC).toBeLessThanOrEqual(95);
+    expect(xbRecipe.tempF).toBeLessThanOrEqual(203);
+    expect(xbRecipe.kettleFill?.applicable).toBe(false);
+    const bumpedXb = applyRecipeDialInDeltas(xbRecipe, {
+      grindDeltaUm: -25,
+      tempDeltaF: 8,
+      timeDeltaS: 0,
+    });
+    expect(bumpedXb.tempF).toBeLessThanOrEqual(203);
+    expect(bumpedXb.tempC).toBeLessThanOrEqual(95);
+
+    // 2. Dual-signature overload parity: (recipe, coffee, options) === (coffee, recipe, options)
+    const cardRecipeFirst = synthesizeXBloomCardFromRecipe(
+      xbRecipe,
+      SAMPLE_COFFEE,
+      {
+        model: 'studio',
+        cupType: 'omni_dripper_2',
+        xid: 'XB01',
+      },
+    );
+    const cardBagFirst = synthesizeXBloomCardFromRecipe(
+      SAMPLE_COFFEE,
+      xbRecipe,
+      {
+        model: 'studio',
+        cupType: 'omni_dripper_2',
+        xid: 'XB01',
+      },
+    );
+    expect(cardBagFirst).toEqual(cardRecipeFirst);
+    expect(cardRecipeFirst.grindSize).toBeGreaterThanOrEqual(1);
+    expect(cardRecipeFirst.grindSize).toBeLessThanOrEqual(80);
+    expect(cardRecipeFirst.rpm).toBeGreaterThanOrEqual(60);
+    expect(cardRecipeFirst.rpm).toBeLessThanOrEqual(120);
+    expect(
+      cardRecipeFirst.pours.every(
+        (p) => p.flowRateMlPerS >= 3.0 && p.flowRateMlPerS <= 3.5,
+      ),
+    ).toBe(true);
+    expect(
+      cardRecipeFirst.pours.reduce((sum, p) => sum + p.volumeMl, 0),
+    ).toBe(cardRecipeFirst.totalWaterMl);
+
+    // xBloom Original model hardware limits: Step 1-30, fixed 80 RPM, fixed 3.5 mL/s
+    const origCard = synthesizeXBloomCardFromRecipe(
+      SAMPLE_COFFEE,
+      xbRecipe,
+      {
+        model: 'original',
+        cupType: 'xpod',
+        xid: 'XBOR1',
+      },
+    );
+    expect(origCard.model).toBe('original');
+    expect(origCard.grindSize).toBeGreaterThanOrEqual(1);
+    expect(origCard.grindSize).toBeLessThanOrEqual(30);
+    expect(origCard.rpm).toBe(80);
+    expect(origCard.pours.every((p) => p.flowRateMlPerS === 3.5)).toBe(true);
+    expect(origCard.pours.reduce((sum, p) => sum + p.volumeMl, 0)).toBe(
+      origCard.totalWaterMl,
+    );
+
+    // 3. Clausius-Clapeyron altitude boiling-point cap on pour stages:
+    //    0 ft -> <= 95°C; 5,280 ft Denver (~94.6°C boil) -> <= 94°C; 8,660 ft Bogotá (~91.2°C boil) -> <= 90°C
+    const hotV60 = synthesizeBrewRecipe({
+      coffee: SAMPLE_COFFEE,
+      methodId: 'v60',
+      techniqueId: 'pulse',
+      grinderId: 'xbloom-omni',
+      altitudeFt: 0,
+      brewDate: '2026-12-30',
+    });
+    const seaCard = synthesizeXBloomCardFromRecipe(hotV60, SAMPLE_COFFEE, {
+      altitudeFt: 0,
+    });
+    for (const p of seaCard.pours) {
+      if (typeof p.tempC === 'number') {
+        expect(p.tempC).toBeLessThanOrEqual(95);
+      }
+    }
+
+    const denverCard = synthesizeXBloomCardFromRecipe(hotV60, SAMPLE_COFFEE, {
+      altitudeFt: 5280,
+    });
+    for (const p of denverCard.pours) {
+      if (typeof p.tempC === 'number') {
+        expect(p.tempC).toBeLessThanOrEqual(94);
+      }
+    }
+
+    const bogotaCard = synthesizeXBloomCardFromRecipe(hotV60, SAMPLE_COFFEE, {
+      altitudeFt: 8660,
+    });
+    for (const p of bogotaCard.pours) {
+      if (typeof p.tempC === 'number') {
+        expect(p.tempC).toBeLessThanOrEqual(90);
+      }
+    }
+
+    // Also caps automatically when the input recipe itself was synthesized at 5,280 ft without options.altitudeFt
+    const denverRecipe = synthesizeBrewRecipe({
+      coffee: SAMPLE_COFFEE,
+      methodId: 'xbloom',
+      techniqueId: 'standard',
+      grinderId: 'xbloom-omni',
+      altitudeFt: 5280,
+      brewDate: '2026-12-30',
+    });
+    const denverAutoCard = synthesizeXBloomCardFromRecipe(
+      denverRecipe,
+      SAMPLE_COFFEE,
+    );
+    for (const p of denverAutoCard.pours) {
+      if (typeof p.tempC === 'number') {
+        expect(p.tempC).toBeLessThanOrEqual(94);
+      }
+    }
+
+    // 4. formatXBloomNdefHex + encodeXBloomNfcBinary <-> decodeXBloomNfcBinary byte-exact round-trip
+    const ndefHex = formatXBloomNdefHex(cardRecipeFirst);
+    expect(ndefHex.startsWith('58 42 30 31 ')).toBe(true); // ASCII "XB01"
+    expect(ndefHex).toMatch(/^[0-9A-F]{2}(?: [0-9A-F]{2})+$/);
+
+    const nfcBytes = encodeXBloomNfcBinary(cardRecipeFirst);
+    const decodedFromHex = decodeXBloomNfcBinary(ndefHex);
+    const decodedFromBytes = decodeXBloomNfcBinary(nfcBytes);
+    expect(decodedFromHex.checksumValid).toBe(true);
+    expect(decodedFromHex).toEqual(decodedFromBytes);
+    expect(decodedFromHex.xid).toBe('XB01');
+    expect(decodedFromHex.doseG).toBe(cardRecipeFirst.doseG);
+    expect(decodedFromHex.totalWaterMl).toBe(cardRecipeFirst.totalWaterMl);
+    expect(decodedFromHex.grindSize).toBe(cardRecipeFirst.grindSize);
+    expect(decodedFromHex.rpm).toBe(cardRecipeFirst.rpm);
+
+    // Default methodId from buildBrewRecipeFromXBloomCard is now 'xbloom' for omni_dripper_2/xpod and 'v60' for other
+    expect(
+      buildBrewRecipeFromXBloomCard(cardRecipeFirst, SAMPLE_COFFEE).methodId,
+    ).toBe('xbloom');
+    const thirdPartyCard = synthesizeXBloomCardFromRecipe(
+      xbRecipe,
+      SAMPLE_COFFEE,
+      { cupType: 'other' },
+    );
+    expect(thirdPartyCard.pours.every((p) => p.agitation === 'none')).toBe(
+      true,
+    );
+    expect(
+      buildBrewRecipeFromXBloomCard(thirdPartyCard, SAMPLE_COFFEE).methodId,
+    ).toBe('v60');
+
+    // 5. 100% lossless v6 JSON & 129-col History CSV round-trip preserving prefs.gear.ble (DiFluid R2 + Omni), ownedBrewers ['xbloom'], and xBloom card vault
+    const xbHistoryCsv = serializeCsv(HISTORY_CANONICAL_COLUMNS, [
+      {
+        schema_version: '6.0',
+        id: 'xb-brew-1',
+        coffee_id: 'eth-gesha-1',
+        saved_at: '2026-12-30T14:00:00.000Z',
+        cupping_date: '2026-12-30',
+        mode: 'single_cup',
+        roaster: 'Sey Coffee',
+        coffee_name: 'Worka Chelbesa',
+        origin: 'Ethiopia',
+        process: 'Washed',
+        roast_level: 'Light',
+        brew_method: 'xBloom Studio',
+        brew_dose_g: '15',
+        brew_water_g: '245',
+        brew_tds_pct: '1.38',
+        brew_ey_pct: '19.78',
+        score_kind: 'quick',
+        my_rating_stars: '4.5',
+      },
+    ]);
+    const vaultJson = serializeXBloomCardVaultJson(
+      upsertXBloomBoundCard(
+        {},
+        {
+          uid: 'E0:04:01:00:88:99:AA:BB',
+          card: cardRecipeFirst,
+          bag: SAMPLE_COFFEE,
+          nowIso: '2026-12-30T14:05:00.000Z',
+        },
+      ),
+    );
+    const v6Input = JSON.stringify({
+      schema: 'beantelligence-save-v6',
+      version: 6,
+      exportedAt: '2026-12-30T14:10:00.000Z',
+      keys: {
+        [STORAGE_KEYS.history]: xbHistoryCsv,
+        [STORAGE_KEYS.prefsMirror]: JSON.stringify({
+          level: 'expert',
+          tempUnit: 'C',
+          gear: {
+            grinderKey: 'xbloom-omni',
+            altitudeFt: 5280,
+            ownedBrewers: ['v60', 'xbloom'],
+            ble: {
+              omniDial: '46',
+              omniD50Um: 615,
+              r2History: [
+                {
+                  ts: '2026-12-30T14:02:00.000Z',
+                  tdsPct: 1.38,
+                  tempC: 24.1,
+                },
+              ],
+              xbloomLastDevice: 'xBloom Studio 4F2A',
+            },
+          },
+        }),
+        [XBLOOM_CARD_VAULT_STORAGE_KEY]: vaultJson,
+      },
+      extraKeys: {},
+    });
+
+    const snap1 = importSaveData(v6Input);
+    expect(snap1.tastings).toHaveLength(1);
+    expect(snap1.tastings[0]!.brew.methodId).toBe('xbloom');
+    expect(snap1.tastings[0]!.brew.methodRaw).toBe('xBloom Studio');
+
+    // CSV round-trip preserves xBloom Studio method
+    const csvRoundTrip = importSaveData(exportHistoryCsv(snap1));
+    expect(csvRoundTrip.tastings[0]!.brew.methodId).toBe('xbloom');
+    expect(csvRoundTrip.tastings[0]!.brew.methodRaw).toBe('xBloom Studio');
+
+    // Full v6 JSON round-trip preserves prefs.gear.ble, omniCalibration, ownedBrewers, and xBloom card vault
+    const snap2 = importSaveData(exportSaveV6Json(snap1));
+    expect(snap2.prefs.gear.ownedBrewers).toEqual(['v60', 'xbloom']);
+    expect(snap2.prefs.gear.omniCalibration).toEqual({
+      grinderId: 'xbloom-omni',
+      dial: '46',
+      dialNumber: 46,
+      d50Um: 615,
+    });
+    expect(snap2.prefs.gear.ble).toEqual({
+      omniDial: '46',
+      omniD50Um: 615,
+      r2History: [
+        {
+          ts: '2026-12-30T14:02:00.000Z',
+          tdsPct: 1.38,
+          tempC: 24.1,
+        },
+      ],
+      xbloomLastDevice: 'xBloom Studio 4F2A',
+    });
+    expect(
+      parseXBloomCardVaultJson(
+        snap2.preservedKeys[XBLOOM_CARD_VAULT_STORAGE_KEY],
+      )['E0:04:01:00:88:99:AA:BB']?.card.xid,
+    ).toBe('XB01');
+  });
+
+  it('BT-140 & BT-141: prevents cross-grinder DiFluid Omni 1600 µm boulder poisoning (V60 -> xBloom -> V60) and clamps 95°C presets via clampXBloomCardToAltitude', () => {
+    // 1. BT-140: Legacy v6 save with Timemore S3 grinderKey + unscoped ble { omniDial: "6.5", omniD50Um: 565 }
+    const legacyV6Payload = JSON.stringify({
+      schema: 'beantelligence-save-v6',
+      version: 6,
+      exportedAt: '2026-12-30T15:00:00.000Z',
+      keys: {
+        [STORAGE_KEYS.prefsMirror]: JSON.stringify({
+          level: 'enthusiast',
+          tempUnit: 'F',
+          gear: {
+            grinderKey: 'timemore-s3',
+            grinderName: 'Timemore Chestnut S3',
+            grinderType: 'burr',
+            ownedBrewers: ['v60', 'xbloom'],
+            ble: {
+              omniDial: '6.5',
+              omniD50Um: 565,
+              omniSpan: 1.18,
+            },
+          },
+        }),
+      },
+      extraKeys: {},
+    });
+
+    const snap = importSaveData(legacyV6Payload);
+    const omni = snap.prefs.gear.omniCalibration;
+    expect(omni).toBeDefined();
+    expect(omni!.grinderId).toBe('timemore-s3');
+    expect(omni!.d50Um).toBe(565);
+
+    // Untouched legacy export does NOT inject unsolicited omniGrinderKey into ble
+    const untouchedExport = importSaveData(exportSaveV6Json(snap));
+    expect(untouchedExport.prefs.gear.ble).toEqual({
+      omniDial: '6.5',
+      omniD50Um: 565,
+      omniSpan: 1.18,
+    });
+
+    // Timemore S3 continues honoring Dial 6.5 -> 565 µm D50 (BT-101 intact!)
+    expect(predictOmniOpticalD50Um('timemore-s3', 65, omni)).toBe(565);
+    const v60OnS3 = synthesizeBrewRecipe({
+      coffee: SAMPLE_COFFEE,
+      methodId: 'v60',
+      techniqueId: 'standard',
+      grinderId: 'timemore-s3',
+      omniCalibration: omni,
+      brewDate: '2026-12-30',
+    });
+    expect(v60OnS3.predictedOpticalD50Um).toBeDefined();
+    expect(v60OnS3.predictedOpticalD50Um!).toBeGreaterThanOrEqual(420);
+    expect(v60OnS3.predictedOpticalD50Um!).toBeLessThanOrEqual(680);
+
+    // Switching active grinder to 'xbloom-omni' (both xBloom & V60) NEVER produces 1600 µm boulders!
+    const xbOnOmni = synthesizeBrewRecipe({
+      coffee: SAMPLE_COFFEE,
+      methodId: 'xbloom',
+      techniqueId: 'standard',
+      grinderId: 'xbloom-omni',
+      omniCalibration: omni,
+      brewDate: '2026-12-30',
+    });
+    expect(xbOnOmni.predictedOpticalD50Um).toBeUndefined();
+    expect(xbOnOmni.grindUm).toBeGreaterThanOrEqual(500);
+    expect(xbOnOmni.grindUm).toBeLessThanOrEqual(850);
+
+    const v60OnOmni = synthesizeBrewRecipe({
+      coffee: SAMPLE_COFFEE,
+      methodId: 'v60',
+      techniqueId: 'standard',
+      grinderId: 'xbloom-omni',
+      omniCalibration: omni,
+      brewDate: '2026-12-30',
+    });
+    expect(v60OnOmni.predictedOpticalD50Um).toBeUndefined();
+    expect(v60OnOmni.grindUm).toBeGreaterThanOrEqual(500);
+    expect(v60OnOmni.grindUm).toBeLessThanOrEqual(850);
+
+    // Even an unscoped in-memory { dial: '6.5', d50Um: 565 } (without grinderId) is blocked by the >2.2x cross-scale guard on xbloom-omni!
+    expect(
+      predictOmniOpticalD50Um('xbloom-omni', 42, {
+        dial: '6.5',
+        d50Um: 565,
+      }),
+    ).toBeUndefined();
+
+    // Cross-grinder translator with sourceGrinderId='xbloom-omni' and Timemore S3 omniCalibration ALSO ignores S3 Omni on xbloom-omni
+    const translatedXb = translateGrinderSettingAcrossCatalog({
+      sourceGrinderId: 'xbloom-omni',
+      sourceSettingNumber: 46,
+      omniCalibration: omni,
+    });
+    expect(translatedXb.predictedOmniOpticalD50Um).toBeUndefined();
+    expect(translatedXb.resolvedMicrons).toBeGreaterThanOrEqual(500);
+    expect(translatedXb.resolvedMicrons).toBeLessThanOrEqual(800);
+
+    // When active grinderKey is switched to 'xbloom-omni' and saved, omniGrinderKey='timemore-s3' IS persisted losslessly so reload never re-poisons!
+    snap.prefs.gear.grinderKey = 'xbloom-omni';
+    snap.prefs.gear.grinderName = 'xBloom Studio 48mm Omni Grinder';
+    const switchedSnap = importSaveData(exportSaveV6Json(snap));
+    expect(switchedSnap.prefs.gear.grinderKey).toBe('xbloom-omni');
+    expect(switchedSnap.prefs.gear.ble?.['omniGrinderKey']).toBe('timemore-s3');
+    expect(switchedSnap.prefs.gear.omniCalibration?.grinderId).toBe(
+      'timemore-s3',
+    );
+
+    // Real 25-coffee local save fixture check (if present)
+    const fixturePath = path.resolve(
+      process.cwd(),
+      '.local-fixtures/user-save-v6.json',
+    );
+    if (
+      process.env['CI_SKIP_LOCAL_FIXTURES'] !== '1' &&
+      fs.existsSync(fixturePath)
+    ) {
+      const realSnap = importSaveData(fs.readFileSync(fixturePath, 'utf8'));
+      expect(realSnap.prefs.gear.omniCalibration?.grinderId).toBe(
+        'timemore-s3',
+      );
+      const realXb = synthesizeBrewRecipe({
+        coffee: realSnap.coffees[0]!,
+        methodId: 'xbloom',
+        techniqueId: 'standard',
+        grinderId: 'xbloom-omni',
+        omniCalibration: realSnap.prefs.gear.omniCalibration,
+        brewDate: '2026-12-30',
+      });
+      expect(realXb.predictedOpticalD50Um).toBeUndefined();
+      expect(realXb.grindUm).toBeGreaterThanOrEqual(500);
+      expect(realXb.grindUm).toBeLessThanOrEqual(850);
+    }
+
+    // 2. BT-141: clampXBloomCardToAltitude clamps 95°C presets & manual stages to 94°C at 5,280 ft and 91°C/90°C at 8,000–8,660 ft while preserving 'RT' & 'BP'
+    const basePreset = BUILTIN_XBLOOM_REFERENCE_CARDS[0]!.card;
+    const cardWith95AndRt = {
+      ...basePreset,
+      pours: [
+        { ...basePreset.pours[0]!, tempC: 'RT' as const, effectiveTempC: 22 },
+        { ...basePreset.pours[1]!, tempC: 95, effectiveTempC: 95 },
+        { ...basePreset.pours[2]!, tempC: 'BP' as const, effectiveTempC: 100 },
+      ],
+    };
+
+    const boil5280C = boilingPointAtAltitudeC(5280 * 0.3048); // ~94.6°C -> cap 94°C
+    const clamped5280 = clampXBloomCardToAltitude(cardWith95AndRt, boil5280C);
+    expect(clamped5280.pours[0]?.tempC).toBe('RT');
+    expect(clamped5280.pours[1]?.tempC).toBe(94);
+    expect(clamped5280.pours[1]?.effectiveTempC).toBe(94);
+    expect(clamped5280.pours[2]?.tempC).toBe('BP');
+    expect(
+      clamped5280.notes.some((n) => n.startsWith('Altitude boiling cap:')),
+    ).toBe(true);
+
+    const boil8000C = boilingPointAtAltitudeC(8000 * 0.3048); // ~91.8°C -> cap 91°C
+    const clamped8000 = clampXBloomCardToAltitude(cardWith95AndRt, boil8000C);
+    expect(clamped8000.pours[1]?.tempC).toBe(91);
+    expect(clamped8000.pours[1]?.effectiveTempC).toBe(91);
+
+    const boil8660C = boilingPointAtAltitudeC(8660 * 0.3048); // ~91.2°C -> cap 90°C
+    const clamped8660 = clampXBloomCardToAltitude(cardWith95AndRt, boil8660C);
+    expect(clamped8660.pours[1]?.tempC).toBe(90);
+    expect(clamped8660.pours[1]?.effectiveTempC).toBe(90);
   });
 });

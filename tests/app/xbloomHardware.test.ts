@@ -1113,4 +1113,121 @@ describe("xBloom App Orchestrator (Sprint 11 Hardware Seam)", () => {
     xbloomClient.dispose();
     workspace.dispose();
   });
+
+  it("handles real BLE Scale & DiFluid R2 GATT frames cleanly and survives NotFoundError/unsupported zero-crash", async () => {
+    const origBt = (navigator as Navigator & { bluetooth?: unknown }).bluetooth;
+    try {
+      // 1. Unsupported environment returns clean ok=false with zero throws
+      Object.defineProperty(navigator, "bluetooth", {
+        configurable: true,
+        writable: true,
+        value: undefined,
+      });
+      const unsupportedSeam = createBleHardwareSeam();
+      expect((await unsupportedSeam.connectBleScale()).ok).toBe(false);
+      expect((await unsupportedSeam.readBleRefractometer()).ok).toBe(false);
+      unsupportedSeam.dispose();
+
+      // 2. Mock Web Bluetooth Decent Scale notifications + DiFluid R2 0xDF 0xDF 0x03 binary packet
+      const scaleNotifyRef: { cb: ((ev: Event) => void) | null } = { cb: null };
+      const mockScaleChar = {
+        uuid: "0000fff4-0000-1000-8000-00805f9b34fb",
+        properties: { notify: true },
+        value: null as DataView | null,
+        addEventListener: (_t: string, cb: (ev: Event) => void) => {
+          scaleNotifyRef.cb = cb;
+        },
+        removeEventListener: () => {
+          scaleNotifyRef.cb = null;
+        },
+        startNotifications: async () => undefined,
+        stopNotifications: async () => undefined,
+      };
+      // DiFluid R2 binary payload: 0xDF 0xDF 0x03 0x00 0x04 temp=241 (24.1C) tds=142 (1.42%)
+      const r2Bytes = Uint8Array.from([0xdf, 0xdf, 0x03, 0x00, 0x04, 0x00, 0xf1, 0x00, 0x8e]);
+      const mockR2Char = {
+        uuid: "0000ff01-0000-1000-8000-00805f9b34fb",
+        properties: { read: true },
+        readValue: async () => new DataView(r2Bytes.buffer),
+      };
+
+      let callCount = 0;
+      Object.defineProperty(navigator, "bluetooth", {
+        configurable: true,
+        writable: true,
+        value: {
+          requestDevice: async () => {
+            callCount += 1;
+            if (callCount === 1) {
+              return {
+                id: "scale-decent-1",
+                name: "Decent Scale",
+                gatt: {
+                  connected: true,
+                  connect: async () => ({
+                    connected: true,
+                    disconnect: () => undefined,
+                    getPrimaryServices: async () => [
+                      {
+                        uuid: "0000fff0-0000-1000-8000-00805f9b34fb",
+                        getCharacteristics: async () => [mockScaleChar],
+                      },
+                    ],
+                  }),
+                  disconnect: () => undefined,
+                },
+              };
+            }
+            return {
+              id: "difluid-r2-1",
+              name: "R2 Extract",
+              gatt: {
+                connected: true,
+                connect: async () => ({
+                  connected: true,
+                  disconnect: () => undefined,
+                  getPrimaryServices: async () => [
+                    {
+                      uuid: "000000ff-0000-1000-8000-00805f9b34fb",
+                      getCharacteristics: async () => [mockR2Char],
+                    },
+                  ],
+                }),
+                disconnect: () => undefined,
+              },
+            };
+          },
+        },
+      });
+
+      const liveSeam = createBleHardwareSeam();
+      const readings: Array<{ weightG: number; flowRateGps?: number }> = [];
+      liveSeam.onScaleReading((r) => readings.push(r));
+
+      const scaleRes = await liveSeam.connectBleScale();
+      expect(scaleRes.ok).toBe(true);
+      expect(scaleRes.deviceName).toBe("Decent Scale");
+
+      // Emit Decent Scale 142.5g frame: [0x03, 0xCE, 0x05, 0x91] (1425 / 10 = 142.5g)
+      const decentFrame = Uint8Array.from([0x03, 0xce, 0x05, 0x91, 0x00, 0x00, 0x00]);
+      mockScaleChar.value = new DataView(decentFrame.buffer);
+      scaleNotifyRef.cb?.({ target: mockScaleChar } as unknown as Event);
+      expect(readings).toHaveLength(1);
+      expect(readings[0]?.weightG).toBeCloseTo(142.5, 1);
+
+      const r2Res = await liveSeam.readBleRefractometer();
+      expect(r2Res.ok).toBe(true);
+      expect(r2Res.tdsPct).toBeCloseTo(1.42, 2);
+      expect(r2Res.tempC).toBeCloseTo(24.1, 1);
+
+      await liveSeam.disconnectBleScale();
+      liveSeam.dispose();
+    } finally {
+      Object.defineProperty(navigator, "bluetooth", {
+        configurable: true,
+        writable: true,
+        value: origBt,
+      });
+    }
+  });
 });

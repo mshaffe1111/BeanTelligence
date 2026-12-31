@@ -44,9 +44,9 @@ function makeCoffee(overrides: Partial<CoffeeBag> = {}): CoffeeBag {
   };
 }
 
-describe('Universal Gear Catalog (14 Brewers, 4 Techniques, 26 Calibrated Grinders)', () => {
-  it('defines all 14 canonical brew methods with physically valid bounds', () => {
-    expect(BREW_METHOD_LIST).toHaveLength(14);
+describe('Universal Gear Catalog (15 Brewers, 4 Techniques, 29 Calibrated Grinders)', () => {
+  it('defines all 15 canonical brew methods with physically valid bounds', () => {
+    expect(BREW_METHOD_LIST).toHaveLength(15);
     for (const id of ALL_BREW_METHOD_IDS) {
       const m = BREW_METHODS[id];
       expect(m).toBeDefined();
@@ -159,7 +159,7 @@ describe('Universal Gear Catalog (14 Brewers, 4 Techniques, 26 Calibrated Grinde
 });
 
 describe('Peer-Reviewed Coffee Physics Engine Invariants', () => {
-  it('synthesizes distinct, valid, zero-NaN recipes across ALL 14 brew methods x 4 techniques', () => {
+  it('synthesizes distinct, valid, zero-NaN recipes across ALL 15 brew methods x 4 techniques', () => {
     const coffee = makeCoffee();
     const seenFirstStepLabels = new Set<string>();
 
@@ -202,7 +202,7 @@ describe('Peer-Reviewed Coffee Physics Engine Invariants', () => {
       }
     }
 
-    expect(seenFirstStepLabels.size).toBe(14);
+    expect(seenFirstStepLabels.size).toBe(15);
   });
 
   it('strictly separates Liang (2021) immersion total-water EY from Gagné percolation beverage-weight EY + brixToTds', () => {

@@ -11,6 +11,8 @@
 
 import type { BrewRecipe } from '../../core/contracts.ts';
 import {
+  boilingPointAtAltitudeC,
+  boilingPointAtAltitudeF,
   getMethodWaterBounds,
   WATER_PROFILES,
   type BrewMethodCategory,
@@ -22,6 +24,7 @@ import {
   type WaterProfileKey,
 } from '../../core/index.ts';
 import { createCoffeePickerDropdown } from '../components/CoffeePickerDropdown.ts';
+import { createXBloomCockpit } from '../components/XBloomCockpit.ts';
 import { renderBrewMethodIcon, renderUiIcon } from '../icons/customIcons.ts';
 import type { KettleFillInfo, ScreenController, UiActions, UiViewModel } from '../types.ts';
 import {
@@ -230,7 +233,7 @@ export function createMethodGearScreen(
           <div class="bt-row bt-row--between">
             <h2>1. Brew Method</h2>
             <div class="bt-underline-index" style="width:auto;" role="group" aria-label="Filter brew methods">
-              <button type="button" class="bt-underline-index__tab" data-method-cat="all" aria-pressed="true">All 14</button>
+              <button type="button" class="bt-underline-index__tab" data-method-cat="all" aria-pressed="true" data-method-cat-all-label="1">All 15</button>
               <button type="button" class="bt-underline-index__tab" data-method-cat="pourover" aria-pressed="false">Pour-over</button>
               <button type="button" class="bt-underline-index__tab" data-method-cat="hybrid_immersion" aria-pressed="false">Steep</button>
               <button type="button" class="bt-underline-index__tab" data-method-cat="pressure_cold" aria-pressed="false">Pressure</button>
@@ -238,11 +241,13 @@ export function createMethodGearScreen(
           </div>
           <div class="bt-method-grid" data-method-grid="1"></div>
           <button type="button" class="bt-btn bt-btn--mist bt-btn--compact kp-hidden" data-toggle-all-methods="1" aria-expanded="false">
-            <span data-all-methods-label="1">Show all 14 brewers</span>
+            <span data-all-methods-label="1">Show all 15 brewers</span>
             ${renderUiIcon('chevronDown', { size: 15 })}
           </button>
           <div class="kp-hidden" data-legacy-philips="1"></div>
         </div>
+
+        <div data-xbloom-cockpit-slot="1"></div>
 
         <div class="kp-panel bt-stack">
           <div class="bt-row bt-row--between">
@@ -414,7 +419,12 @@ export function createMethodGearScreen(
   const pickerSlot = root.querySelector('[data-gear-picker-slot]') as HTMLElement;
   pickerSlot.appendChild(coffeePicker.element);
 
+  const xbloomCockpit = createXBloomCockpit(actions);
+  const xbloomCockpitSlot = root.querySelector('[data-xbloom-cockpit-slot]') as HTMLElement;
+  xbloomCockpitSlot.appendChild(xbloomCockpit.element);
+
   const methodGridEl = root.querySelector('[data-method-grid]') as HTMLElement;
+  const methodCatAllLabelEl = root.querySelector('[data-method-cat-all-label]') as HTMLElement;
   const toggleAllMethodsBtn = root.querySelector('[data-toggle-all-methods]') as HTMLButtonElement;
   const allMethodsLabelEl = root.querySelector('[data-all-methods-label]') as HTMLElement;
   const legacyPhilipsEl = root.querySelector('[data-legacy-philips]') as HTMLElement;
@@ -480,8 +490,9 @@ export function createMethodGearScreen(
     sciencePanelEl.classList.toggle('kp-hidden', !open);
   };
 
-  const CORE_METHOD_IDS = new Set<BrewMethodId>([
+  const CORE_METHOD_IDS = new Set<string>([
     'v60',
+    'xbloom',
     'chemex',
     'kalita',
     'aeropress',
@@ -490,11 +501,12 @@ export function createMethodGearScreen(
   ]);
 
   const renderMethods = (vm: UiViewModel): void => {
+    methodCatAllLabelEl.textContent = `All ${vm.brewMethods.length}`;
     const filtered = vm.brewMethods.filter((m) => matchesCategory(m.category, categoryFilter));
-    const canCollapse = categoryFilter === 'all' && filtered.length > 6;
+    const canCollapse = categoryFilter === 'all' && filtered.length > 7;
     const visible =
       canCollapse && !showAllMethods
-        ? filtered.filter((m) => CORE_METHOD_IDS.has(m.id) || m.id === vm.activeMethodId)
+        ? filtered.filter((m) => CORE_METHOD_IDS.has(String(m.id)) || m.id === vm.activeMethodId)
         : filtered;
 
     toggleAllMethodsBtn.classList.toggle('kp-hidden', !canCollapse);
@@ -693,11 +705,18 @@ export function createMethodGearScreen(
     });
 
     const wp = WATER_PROFILES[wpKey];
-    const boilCapF = vm.activeRecipe?.altitudeBoilCapF ?? 212;
+    const altBoilC = boilingPointAtAltitudeC(altVal * 0.3048);
+    const altBoilF = boilingPointAtAltitudeF(altVal);
+    const boilCapC =
+      vm.activeRecipe && Number.isFinite(vm.activeRecipe.altitudeBoilCapC)
+        ? Math.min(altBoilC, vm.activeRecipe.altitudeBoilCapC)
+        : altBoilC;
+    const boilCapF =
+      vm.activeRecipe && Number.isFinite(vm.activeRecipe.altitudeBoilCapF)
+        ? Math.min(altBoilF, vm.activeRecipe.altitudeBoilCapF)
+        : altBoilF;
     const brewTempF = vm.activeRecipe?.tempF ?? 200;
-    const boilCap = vm.activeRecipe
-      ? ` · Boil cap ${Math.round(boilCapF)}°F`
-      : '';
+    const boilCap = ` · Boil cap ${formatTemp(boilCapF, boilCapC, vm.tempUnit)}`;
     labWaterDetailEl.textContent = `${wp.ghPpm} GH · ${wp.khPpm} KH ppm${boilCap}`;
 
     labGaugesEl.innerHTML = `
@@ -753,7 +772,17 @@ export function createMethodGearScreen(
     const methodLabel = activeMethod?.shortName ?? r.methodId;
     const tempStr = formatTemp(r.tempF, r.tempC, vm.tempUnit);
     const waterSummary = r.iceG > 0 ? `${Math.round(r.hotWaterG)}+${Math.round(r.iceG)}g` : `${Math.round(r.waterG)}g`;
-    const dockMeta = `${methodLabel} · ${r.grinderSettingLabel}`;
+    const compactGrind = (() => {
+      const clean = r.grinderSettingLabel.trim();
+      const omniMatch = /^Omni\s+Step\s+(\d+)\s*·\s*(\d+)\s*RPM$/i.exec(clean);
+      if (omniMatch) return `Step ${omniMatch[1]} · ${omniMatch[2]}R`;
+      return clean
+        .replace(/^Omni\s+Step\s+/i, 'Step ')
+        .replace(/\bclicks?\b/i, 'clk')
+        .replace(/\s*\([^)]*\)/g, '')
+        .trim();
+    })();
+    const dockMeta = `${methodLabel} · ${compactGrind}`;
     const dockNumbers = `${r.doseG.toFixed(1)}g · ${waterSummary} · ${tempStr}`;
     const nextDockSig = `${dockMeta}|${dockNumbers}`;
 
@@ -774,7 +803,7 @@ export function createMethodGearScreen(
 
     const coaching = buildRecipeCoaching(r);
     const compass = computeFlavorCompass(r.ratio, r.tempF);
-    const kf = readKettleFill(r);
+    const kf = String(r.methodId) === 'xbloom' ? null : readKettleFill(r);
     const kettleFillHtml = kf
       ? `<div class="bt-kettle-fill-strip" data-gear-kettle-fill="1">
           <span class="bt-kettle-fill-strip__icon">${renderUiIcon('brewer', { size: 20 })}</span>
@@ -895,6 +924,7 @@ export function createMethodGearScreen(
 
     coffeePicker.update(vm.coffees, vm.tastings, vm.activeCoffeeId);
     renderMethods(vm);
+    xbloomCockpit.update(vm);
     renderTechniques(vm);
     renderGrinders(vm);
     renderScienceControls(vm);
@@ -1156,6 +1186,7 @@ export function createMethodGearScreen(
     dispose(): void {
       if (dockPulseTimer !== null) clearTimeout(dockPulseTimer);
       coffeePicker.dispose();
+      xbloomCockpit.dispose();
       grinderSearchInput.removeEventListener('input', onGrinderSearch);
       directDoseInput.removeEventListener('input', onDirectDoseInput);
       directDoseInput.removeEventListener('blur', onDirectDoseBlur);

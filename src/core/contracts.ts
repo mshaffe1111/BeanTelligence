@@ -39,7 +39,7 @@ export type EvidenceTier =
   | 'craft_convention';
 
 // ---------------------------------------------------------------------------
-// 2. Universal Gear: 14 Brew Methods, 4 Techniques, 24+ Calibrated Grinders
+// 2. Universal Gear: 15 Brew Methods, 4 Techniques, 29 Calibrated Grinders
 // ---------------------------------------------------------------------------
 
 export const ALL_BREW_METHOD_IDS = [
@@ -57,6 +57,7 @@ export const ALL_BREW_METHOD_IDS = [
   'espresso',
   'drip',
   'cold',
+  'xbloom',
 ] as const;
 
 export type BrewMethodId = (typeof ALL_BREW_METHOD_IDS)[number];
@@ -117,6 +118,14 @@ export interface BrewMethodSpec {
   maxRatio: number;
   defaultDoseG: number;
   defaultWaterG: number;
+  minDoseG?: number;
+  maxDoseG?: number;
+  minWaterG?: number;
+  maxWaterG?: number;
+  usesGooseneckKettle?: boolean;
+  supportsIcedFlashBrew?: boolean;
+  supportsPulse46?: boolean;
+  supportedFilters?: FilterMedium[];
   defaultTempF: number;
   defaultGrindUm: number;
   grindRangeUm: [number, number];
@@ -191,6 +200,8 @@ export interface GrinderProfile {
 }
 
 export interface OmniParticleCalibration {
+  /** Canonical grinder ID on which this DiFluid Omni scan was recorded (e.g. `'timemore-s3'`). */
+  readonly grinderId?: string;
   /** Dial setting label recorded during DiFluid Omni scan (e.g. "6.5"). */
   dial?: string;
   /** Parsed numeric dial value if available. */

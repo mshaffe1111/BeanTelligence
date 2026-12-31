@@ -12,6 +12,7 @@
 
 import {
   BUILTIN_XBLOOM_REFERENCE_CARDS,
+  encodeXBloomNfcPayload,
   normalizeNfcUid,
   parseXBloomCardToCoffeeAndRecipe,
 } from "../../core/index.ts";
@@ -97,6 +98,8 @@ export interface XBloomOrchestrator {
     bag?: Partial<CoffeeBag>,
     shareUrl?: string,
   ): XBloomBoundCardEntry;
+  setActiveCard(card: XBloomRecipeCard | null, sync3d?: boolean): void;
+  formatNdefHex(card?: XBloomRecipeCard | null): string;
   connectBluetooth(): Promise<Readonly<XBloomOrchestratorState>>;
   disconnectBluetooth(): Promise<void>;
   pushRecipeToMachine(card: XBloomRecipeCard): Promise<XBloomPushRecipeResult>;
@@ -437,6 +440,26 @@ export function createXBloomOrchestrator(deps: XBloomOrchestratorDeps): XBloomOr
       });
       return entry;
     },
+    setActiveCard(card: XBloomRecipeCard | null, sync3d = true): void {
+      updateState({ activeCard: card }, sync3d);
+      if (card === null && sync3d) {
+        stage3d.setXBloomReadout(null);
+      }
+    },
+    formatNdefHex(card?: XBloomRecipeCard | null): string {
+      const target = card === undefined ? state.activeCard : card;
+      if (!target) return "";
+      try {
+        const bytes = encodeXBloomNfcPayload(target);
+        const parts: string[] = [];
+        for (let i = 0; i < bytes.length; i += 1) {
+          parts.push((bytes[i]! & 0xff).toString(16).toUpperCase().padStart(2, "0"));
+        }
+        return parts.join(" ");
+      } catch {
+        return "";
+      }
+    },
     async connectBluetooth(): Promise<Readonly<XBloomOrchestratorState>> {
       appendEvent("BLE", "Connecting to xBloom via Web Bluetooth GATT...");
       try {
@@ -444,11 +467,17 @@ export function createXBloomOrchestrator(deps: XBloomOrchestratorDeps): XBloomOr
         appendEvent("BLE", `Connected to ${xbloom.getState().deviceName || "xBloom"}`);
         return state;
       } catch (err) {
+        const name = err instanceof Error ? err.name : "";
         const message = err instanceof Error ? err.message : String(err);
-        appendEvent("BLE", `Connect failed: ${message}`);
+        const cancelled =
+          name === "NotFoundError" ||
+          name === "AbortError" ||
+          xbloom.getState().lastErrorCode === "picker_cancelled" ||
+          /cancel|no device selected/i.test(message);
+        appendEvent("BLE", cancelled ? "Bluetooth chooser cancelled by user." : `Connect failed: ${message}`);
         updateState({
-          connectionState: "error",
-          lastError: message,
+          connectionState: cancelled ? "disconnected" : "error",
+          lastError: cancelled ? null : message,
         });
         throw err;
       }

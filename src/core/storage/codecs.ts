@@ -35,6 +35,7 @@ import {
   canonicalizeOriginCountry,
   splitCombinedOriginAndRegion,
 } from '../coffeeCatalogs';
+import { findGrinderByNameOrId } from '../gear/grinders';
 import {
   formatElevationClassCsv,
   formatMethodDisplayName,
@@ -1168,7 +1169,22 @@ export function parsePrefsMirror(
         ) {
           return undefined;
         }
-        const cal: OmniParticleCalibration = {};
+        const explicitOmniGrinder =
+          typeof bleObj['omniGrinderKey'] === 'string'
+            ? bleObj['omniGrinderKey'].trim()
+            : '';
+        const fallbackGearGrinder =
+          typeof gearRaw['grinderKey'] === 'string' &&
+          gearRaw['grinderKey'].trim()
+            ? gearRaw['grinderKey'].trim()
+            : defaults.gear.grinderKey;
+        const rawScopeKey = explicitOmniGrinder || fallbackGearGrinder;
+        const canonicalScopeId = rawScopeKey
+          ? (findGrinderByNameOrId(rawScopeKey)?.id ?? rawScopeKey)
+          : undefined;
+        const cal: OmniParticleCalibration = canonicalScopeId
+          ? { grinderId: canonicalScopeId }
+          : {};
         if (dial !== undefined) cal.dial = dial;
         if (dialNumber !== undefined) cal.dialNumber = dialNumber;
         if (d10 !== undefined) cal.d10Um = d10;
@@ -1206,8 +1222,9 @@ export function serializePrefsMirror(prefs: UserPreferences): string {
     mergedGear['preheat'] = prefs.gear.preheat;
   }
   if (prefs.gear.ble !== undefined || prefs.gear.omniCalibration !== undefined) {
+    const rawBle = prefs.gear.ble;
     const mergedBle: Record<string, unknown> = {
-      ...prefs.gear.ble,
+      ...rawBle,
     };
     const omni = prefs.gear.omniCalibration;
     if (omni) {
@@ -1216,6 +1233,42 @@ export function serializePrefsMirror(prefs: UserPreferences): string {
       if (omni.d50Um !== undefined) mergedBle['omniD50Um'] = omni.d50Um;
       if (omni.d90Um !== undefined) mergedBle['omniD90Um'] = omni.d90Um;
       if (omni.span !== undefined) mergedBle['omniSpan'] = omni.span;
+
+      // Persist omniGrinderKey when already present or whenever Omni / active grinder was updated,
+      // while leaving untouched legacy v6 saves 100% byte-identical.
+      const hadExplicitOmniGrinderKey =
+        Boolean(rawBle) &&
+        Object.prototype.hasOwnProperty.call(rawBle, 'omniGrinderKey');
+      const rawOrigGrinderKey =
+        typeof prefs.gear.rawExtra?.['grinderKey'] === 'string'
+          ? prefs.gear.rawExtra['grinderKey'].trim()
+          : '';
+      const origCanonicalGrinderId = rawOrigGrinderKey
+        ? (findGrinderByNameOrId(rawOrigGrinderKey)?.id ?? rawOrigGrinderKey)
+        : '';
+      const currentCanonicalGrinderId =
+        findGrinderByNameOrId(prefs.gear.grinderKey)?.id ??
+        prefs.gear.grinderKey;
+      const omniValuesChangedFromRawBle =
+        !rawBle ||
+        (omni.dial !== undefined &&
+          String(rawBle['omniDial'] ?? '') !== omni.dial) ||
+        (omni.d50Um !== undefined && Number(rawBle['omniD50Um']) !== omni.d50Um) ||
+        (omni.d10Um !== undefined && Number(rawBle['omniD10Um']) !== omni.d10Um) ||
+        (omni.d90Um !== undefined && Number(rawBle['omniD90Um']) !== omni.d90Um);
+      const activeGrinderDivergedFromOmni =
+        Boolean(omni.grinderId) &&
+        (omni.grinderId !== currentCanonicalGrinderId ||
+          (origCanonicalGrinderId !== '' &&
+            omni.grinderId !== origCanonicalGrinderId));
+      if (
+        omni.grinderId &&
+        (hadExplicitOmniGrinderKey ||
+          omniValuesChangedFromRawBle ||
+          activeGrinderDivergedFromOmni)
+      ) {
+        mergedBle['omniGrinderKey'] = omni.grinderId;
+      }
     }
     mergedGear['ble'] = mergedBle;
   }

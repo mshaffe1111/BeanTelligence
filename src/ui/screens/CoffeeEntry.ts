@@ -21,14 +21,18 @@ import {
   BAG_TASTING_NOTE_GROUPS,
   BAG_WEIGHT_PRESET_OPTIONS,
   BAG_WEIGHT_PRESETS_G,
+  BUILTIN_XBLOOM_REFERENCE_CARDS,
   COFFEE_ORIGIN_CATALOG,
   createBlankCoffeeBagDraft,
   ELEVATION_PRESETS_M,
   findOriginCatalogEntry,
   getRegionsForOrigin,
   inferCountryFromRegion,
+  parseXBloomCardToCoffeeAndRecipe,
   SPECIALTY_VARIETAL_CATALOG,
   splitCombinedOriginAndRegion,
+  type ParsedXBloomImport,
+  type XBloomRecipeCard,
 } from '../../core/index.ts';
 import {
   createTactileSelectDropdown,
@@ -572,7 +576,10 @@ export function createCoffeeEntryScreen(actions: UiActions): CoffeeEntryControll
   let labDrawerOpen = false;
   let moreProcessOpen = false;
   let editAiOpen = false;
+  let xbloomDrawerOpen = false;
+  let decodedXBloomCard: XBloomRecipeCard | null = null;
   let lastParseResult: AiCoffeeParseResult | null = null;
+  let latestEntryVm: UiViewModel | null = null;
   let savedRoasters: string[] = [];
   let savedOrigins: string[] = [];
   let savedRegions: string[] = [];
@@ -597,6 +604,47 @@ export function createCoffeeEntryScreen(actions: UiActions): CoffeeEntryControll
         <button type="button" class="bt-sliding-track__opt" data-entry-tab="manual" aria-pressed="false">Enter Manually</button>
       </div>
     </div>
+
+    <section class="bt-entry-xbloom-strip" aria-label="xBloom NFC card and share link import">
+      <div class="bt-entry-xbloom-strip__actions">
+        <button type="button" id="bt-entry-scan-nfc" class="bt-btn bt-btn--compact bt-btn--clay" data-entry-scan-nfc="1">
+          ${renderUiIcon('nfcCard', { size: 17 })}
+          <span>Scan xBloom NFC Card</span>
+        </button>
+        <button type="button" id="bt-entry-xbloom-toggle" class="bt-btn bt-btn--compact bt-btn--mist" data-entry-xbloom-toggle="1" aria-expanded="false">
+          ${renderUiIcon('brewerXbloom', { size: 17 })}
+          <span>Import xBloom Card</span>
+          ${renderUiIcon('chevronDown', { size: 15 })}
+        </button>
+      </div>
+      <p class="bt-entry-xbloom-cap" data-entry-nfc-cap="1">Desktop / iOS: Paste xBloom Share Link, JSON, or Pick Reference Card</p>
+
+      <div class="bt-entry-xbloom-drawer kp-hidden" data-entry-xbloom-drawer="1">
+        <div class="kp-field">
+          <label class="kp-label" for="bt-entry-xbloom-input">xBloom Share Link, Card JSON, or NDEF Hex</label>
+          <textarea id="bt-entry-xbloom-input" class="kp-textarea bt-entry-xbloom-input" rows="2" placeholder="Paste xBloom share link, JSON, or NDEF hex..."></textarea>
+        </div>
+        <div class="bt-row" style="gap:8px;">
+          <button type="button" id="bt-entry-xbloom-apply" class="bt-btn bt-btn--compact bt-btn--terracotta" data-entry-xbloom-apply="1">
+            ${renderUiIcon('paste', { size: 16 })}
+            <span>Decode &amp; Populate Bag</span>
+          </button>
+        </div>
+        <div class="kp-field">
+          <span class="kp-label">Quick Reference xBloom Cards (1-Tap Offline Test)</span>
+          <div class="bt-entry-xbloom-presets" data-entry-xbloom-presets="1"></div>
+        </div>
+        <div class="bt-entry-xbloom-summary kp-hidden" data-entry-xbloom-summary="1" role="status">
+          <p class="bt-entry-xbloom-summary__spec bt-tnum" data-entry-xbloom-spec="1"></p>
+          <button type="button" id="bt-entry-xbloom-brew" class="bt-btn bt-btn--compact bt-btn--terracotta" data-entry-xbloom-brew="1">
+            ${renderUiIcon('brewerXbloom', { size: 16 })}
+            <span>Save &amp; Open in xBloom Studio</span>
+            ${renderUiIcon('chevronRight', { size: 15 })}
+          </button>
+        </div>
+        <p class="kp-hint kp-hidden" data-entry-xbloom-feedback="1" role="status"></p>
+      </div>
+    </section>
 
     <div class="bt-entry-undo-bar kp-hidden" data-entry-undo-banner="1" role="status" aria-live="polite">
       <span>Coffee form cleared.</span>
@@ -2099,6 +2147,97 @@ export function createCoffeeEntryScreen(actions: UiActions): CoffeeEntryControll
     if (target.closest('[data-entry-clear-all]')) {
       resetForm(true);
       aiCopyStatus.textContent = '';
+      decodedXBloomCard = null;
+      syncXBloomEntrySummary();
+      return;
+    }
+
+    if (target.closest('[data-entry-xbloom-toggle]')) {
+      xbloomDrawerOpen = !xbloomDrawerOpen;
+      syncXBloomEntryUi();
+      return;
+    }
+
+    if (target.closest('[data-entry-scan-nfc]')) {
+      xbloomDrawerOpen = true;
+      syncXBloomEntryUi();
+      if (actions.onScanXBloomNfc) {
+        void Promise.resolve(actions.onScanXBloomNfc()).then((res) => {
+          if (res && typeof res === 'object' && 'card' in res && 'coffee' in res) {
+            applyDecodedXBloomImport(res);
+          }
+        });
+      } else {
+        xbloomFeedbackEl.textContent =
+          'Web NFC scan requires Android Chrome. Paste a share link or pick a Reference Card below.';
+        xbloomFeedbackEl.classList.remove('kp-hidden');
+      }
+      return;
+    }
+
+    if (target.closest('[data-entry-xbloom-apply]')) {
+      const raw = xbloomInputEl.value.trim();
+      if (!raw) {
+        xbloomFeedbackEl.textContent = 'Paste an xBloom share link, recipe JSON, or NDEF hex first.';
+        xbloomFeedbackEl.classList.remove('kp-hidden');
+        return;
+      }
+      if (actions.onImportXBloomPayload) {
+        void Promise.resolve(actions.onImportXBloomPayload(raw, false)).then((res) => {
+          if (res && typeof res === 'object' && 'card' in res && 'coffee' in res) {
+            applyDecodedXBloomImport(res);
+          } else {
+            try {
+              applyDecodedXBloomImport(parseXBloomCardToCoffeeAndRecipe(raw));
+            } catch {
+              xbloomFeedbackEl.textContent = 'Could not decode xBloom payload. Check share URL or JSON format.';
+              xbloomFeedbackEl.classList.remove('kp-hidden');
+            }
+          }
+        });
+      } else {
+        try {
+          applyDecodedXBloomImport(parseXBloomCardToCoffeeAndRecipe(raw));
+        } catch {
+          xbloomFeedbackEl.textContent = 'Could not decode xBloom payload. Check share URL or JSON format.';
+          xbloomFeedbackEl.classList.remove('kp-hidden');
+        }
+      }
+      return;
+    }
+
+    const xbPresetBtn = target.closest<HTMLElement>('[data-entry-xb-preset]');
+    if (xbPresetBtn?.dataset.entryXbPreset) {
+      const pid = xbPresetBtn.dataset.entryXbPreset;
+      const fromAction = actions.onSelectBuiltinXBloomCard?.(pid, false);
+      if (fromAction && typeof fromAction === 'object' && 'card' in fromAction) {
+        applyDecodedXBloomImport(fromAction);
+      } else {
+        const ref = (latestEntryVm?.hardware?.builtinReferenceCards ?? BUILTIN_XBLOOM_REFERENCE_CARDS).find(
+          (p) => p.id === pid,
+        );
+        if (ref) {
+          const parsedRef = parseXBloomCardToCoffeeAndRecipe(JSON.stringify(ref.card));
+          applyDecodedXBloomImport({
+            ...parsedRef,
+            coffee: { ...parsedRef.coffee, ...ref.bag },
+          });
+        }
+      }
+      return;
+    }
+
+    if (target.closest('[data-entry-xbloom-brew]')) {
+      const bag = buildBagFromForm();
+      if (!bag) return;
+      if (decodedXBloomCard) {
+        actions.onUpdateActiveXBloomCard?.(decodedXBloomCard);
+      }
+      actions.onSaveCoffee(bag, true);
+      actions.onSelectMethod('xbloom' as Parameters<UiActions['onSelectMethod']>[0]);
+      resetForm();
+      decodedXBloomCard = null;
+      syncXBloomEntrySummary();
     }
   };
 
@@ -2151,7 +2290,71 @@ export function createCoffeeEntryScreen(actions: UiActions): CoffeeEntryControll
     aiParseBtn.classList.remove('bt-btn--clay');
   };
 
+  const xbloomToggleBtn = root.querySelector('#bt-entry-xbloom-toggle') as HTMLButtonElement;
+  const xbloomCapEl = root.querySelector('[data-entry-nfc-cap]') as HTMLElement;
+  const xbloomDrawerEl = root.querySelector('[data-entry-xbloom-drawer]') as HTMLElement;
+  const xbloomInputEl = root.querySelector('#bt-entry-xbloom-input') as HTMLTextAreaElement;
+  const xbloomPresetsEl = root.querySelector('[data-entry-xbloom-presets]') as HTMLElement;
+  const xbloomSummaryEl = root.querySelector('[data-entry-xbloom-summary]') as HTMLElement;
+  const xbloomSpecEl = root.querySelector('[data-entry-xbloom-spec]') as HTMLElement;
+  const xbloomFeedbackEl = root.querySelector('[data-entry-xbloom-feedback]') as HTMLElement;
+
+  const syncXBloomEntrySummary = (): void => {
+    if (!decodedXBloomCard) {
+      xbloomSummaryEl.classList.add('kp-hidden');
+      return;
+    }
+    const c = decodedXBloomCard;
+    const sumMl = c.pours.reduce((s, p) => s + p.volumeMl, 0);
+    const pct = c.totalWaterMl > 0 ? ((sumMl / c.totalWaterMl) * 100).toFixed(0) : '100';
+    const stepStr =
+      c.model === 'studio'
+        ? `Studio Step ${c.grindSize ?? '--'} · ${c.rpm} RPM`
+        : `Original Step ${c.grindSize ?? '--'}`;
+    xbloomSpecEl.textContent = `${stepStr} · ${c.doseG.toFixed(1)}g : ${c.totalWaterMl}mL (1:${c.ratio.toFixed(1)}) · ${c.pours.length} Pours = ${pct}%`;
+    xbloomSummaryEl.classList.remove('kp-hidden');
+  };
+
+  const syncXBloomEntryUi = (): void => {
+    xbloomToggleBtn.setAttribute('aria-expanded', xbloomDrawerOpen ? 'true' : 'false');
+    xbloomDrawerEl.classList.toggle('kp-hidden', !xbloomDrawerOpen);
+    const hw = latestEntryVm?.hardware;
+    const nfcSupported = hw ? hw.webNfcSupported : typeof window !== 'undefined' && 'NDEFReader' in window;
+    xbloomCapEl.textContent = nfcSupported
+      ? 'Android Chrome NFC Ready · Tap Scan xBloom NFC Card or paste a share link'
+      : 'Desktop / iOS: Paste xBloom Share Link, JSON, or Pick Reference Card';
+    const presets =
+      hw?.builtinReferenceCards && hw.builtinReferenceCards.length > 0
+        ? hw.builtinReferenceCards
+        : BUILTIN_XBLOOM_REFERENCE_CARDS;
+    xbloomPresetsEl.innerHTML = presets
+      .map(
+        (preset) =>
+          `<button type="button" class="kp-ticket kp-ticket--btn" data-entry-xb-preset="${escapeHtml(preset.id)}">${escapeHtml(preset.label)}</button>`,
+      )
+      .join('');
+    syncXBloomEntrySummary();
+  };
+
+  const applyDecodedXBloomImport = (parsed: ParsedXBloomImport): void => {
+    resetManualFieldsOnly();
+    decodedXBloomCard = parsed.card;
+    const touchedLab = populateFormFromBag(parsed.coffee);
+    if (touchedLab) setLabDrawer(true);
+    entryTab = 'manual';
+    aiPaneEl.classList.add('kp-hidden');
+    form.classList.remove('kp-hidden');
+    root.querySelectorAll<HTMLElement>('[data-entry-tab]').forEach((b) => {
+      b.setAttribute('aria-pressed', b.dataset.entryTab === 'manual' ? 'true' : 'false');
+    });
+    xbloomDrawerOpen = true;
+    xbloomFeedbackEl.classList.add('kp-hidden');
+    syncXBloomEntryUi();
+    updateBagPreview();
+  };
+
   syncExtraControlsUi();
+  syncXBloomEntryUi();
   setLabDrawer(false);
   updateBagPreview();
 
@@ -2166,6 +2369,8 @@ export function createCoffeeEntryScreen(actions: UiActions): CoffeeEntryControll
   let lastSavedCatalogKey = '';
 
   const update = (vm: UiViewModel): void => {
+    latestEntryVm = vm;
+    syncXBloomEntryUi();
     const roasters = buildNormalizedSavedRoasters(vm.coffees);
     const rKey = roasters.join('|');
     if (rKey !== lastRoasterListKey) {

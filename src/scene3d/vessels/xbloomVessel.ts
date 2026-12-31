@@ -37,10 +37,10 @@ import {
   updateDeformableSlurryDisc,
 } from '../geometry/lathe.ts';
 import { KILN_POP_PALETTE } from '../sceneTypes.ts';
-import type { BrewMethodId, RoastLevel } from '../sceneTypes.ts';
+import type { RoastLevel } from '../sceneTypes.ts';
 import type { VesselRig } from './vesselFactory.ts';
 
-/** Bespoke zero-clip camera AABBs for xBloom Studio (`Bar`, `Pour`, `Scale` / `Close-Up`). */
+/** Bespoke zero-clip camera AABBs for xBloom Studio (`Bar`, `Pour`, `Scale` macro). */
 export const XBLOOM_STUDIO_CAMERA_BOUNDS = {
   pour: {
     minX: -0.80,
@@ -51,12 +51,13 @@ export const XBLOOM_STUDIO_CAMERA_BOUNDS = {
     maxZ: 0.64,
   },
   scale: {
-    minX: -0.74,
-    maxX: 0.88,
-    minY: -0.06,
-    maxY: 1.12,
-    minZ: -0.20,
-    maxZ: 0.86,
+    // Tight perpendicular front-console macro framing all 3 knurled dials + enlarged 512x160 OLED + lower server meniscus (`BT-142`)!
+    minX: -0.52,
+    maxX: 0.56,
+    minY: -0.02,
+    maxY: 0.46,
+    minZ: 0.20,
+    maxZ: 0.72,
   },
 } as const;
 
@@ -98,6 +99,7 @@ function smoothstep01(t: number): number {
 interface XBloomDotMatrixDisplay {
   readonly texture: Texture;
   update(topLeft: string, topRight: string, bottomLine: string, accentHex: string): void;
+  forceRedraw(): void;
   dispose(): void;
 }
 
@@ -118,6 +120,13 @@ function createXBloomDotMatrixDisplay(): XBloomDotMatrixDisplay | null {
   const texture = Texture.from(canvas);
   let lastKey = '';
 
+  let lastArgs: [string, string, string, string] = [
+    'GRIND 58 · 90R',
+    'IDLE',
+    '93°C · 15g',
+    '#8ef0c8',
+  ];
+
   const redraw = (
     topLeft: string,
     topRight: string,
@@ -127,6 +136,7 @@ function createXBloomDotMatrixDisplay(): XBloomDotMatrixDisplay | null {
     const key = `${topLeft}|${topRight}|${bottomLine}|${accentHex}`;
     if (key === lastKey) return;
     lastKey = key;
+    lastArgs = [topLeft, topRight, bottomLine, accentHex];
 
     ctx.fillStyle = '#090d0c';
     ctx.fillRect(0, 0, W, H);
@@ -145,24 +155,24 @@ function createXBloomDotMatrixDisplay(): XBloomDotMatrixDisplay | null {
     }
 
     // Subtle hairline separator between telemetry meta row & hero readout
-    ctx.fillStyle = 'rgba(255, 245, 228, 0.14)';
-    ctx.fillRect(18, 70, W - 36, 2);
+    ctx.fillStyle = 'rgba(255, 245, 228, 0.16)';
+    ctx.fillRect(16, 68, W - 32, 2);
 
     ctx.textBaseline = 'alphabetic';
     ctx.textAlign = 'left';
     ctx.fillStyle = '#9ef6d2';
-    ctx.font = '800 28px monospace';
-    ctx.fillText(topLeft, 20, 52);
+    ctx.font = '800 32px monospace';
+    ctx.fillText(topLeft, 18, 52);
 
     ctx.textAlign = 'right';
     ctx.fillStyle = accentHex;
-    ctx.font = '800 28px monospace';
-    ctx.fillText(topRight, W - 20, 52);
+    ctx.font = '800 32px monospace';
+    ctx.fillText(topRight, W - 18, 52);
 
     ctx.textAlign = 'left';
     ctx.fillStyle = '#ffffff';
-    ctx.font = '800 46px monospace';
-    ctx.fillText(bottomLine, 20, 130);
+    ctx.font = '800 52px monospace';
+    ctx.fillText(bottomLine, 18, 134);
 
     texture.source.update();
   };
@@ -172,8 +182,14 @@ function createXBloomDotMatrixDisplay(): XBloomDotMatrixDisplay | null {
   return {
     texture,
     update: redraw,
+    forceRedraw(): void {
+      lastKey = '';
+      redraw(lastArgs[0], lastArgs[1], lastArgs[2], lastArgs[3]);
+    },
     dispose(): void {
       texture.destroy(true);
+      canvas.width = 0;
+      canvas.height = 0;
     },
   };
 }
@@ -734,13 +750,14 @@ export function createXBloomStudioVessel(): VesselRig {
     parent: grinderChuteGroup,
   });
 
-  // Roasted coffee-grounds stream strictly visible ONLY during `phase === 'prep'` grinding!
+  // Roasted coffee-grounds stream strictly visible ONLY during `prep` / `GRINDING`!
+  // Centered around local `(0, y, 0)` so radial width pulsing NEVER drifts horizontally out of the chute!
   const groundsStreamGeo = trackGeo(
     createTubeAlongCurveGeometry({
       path: [
-        { x: -0.34, y: 1.63, z: 0.19 },
-        { x: -0.35, y: 1.04, z: 0.185 },
-        { x: -0.36, y: 0.44, z: 0.18 },
+        { x: 0.005, y: 1.63, z: 0.005 },
+        { x: 0, y: 1.04, z: 0 },
+        { x: -0.015, y: 0.44, z: -0.005 },
       ],
       radius: (t) => 0.022 + t * 0.010,
       radialSegments: 12,
@@ -750,6 +767,7 @@ export function createXBloomStudioVessel(): VesselRig {
     label: 'xbloomGrindGroundsStream',
     geometry: groundsStreamGeo,
     material: groundsStreamMat,
+    position: { x: -0.345, y: 0, z: 0.185 },
     visible: false,
     parent: grinderChuteGroup,
   });
@@ -1182,7 +1200,7 @@ export function createXBloomStudioVessel(): VesselRig {
     parent: root,
   });
 
-  const fasciaGeo = trackGeo(new PlaneGeometry({ width: 1.12, height: 0.15 }));
+  const fasciaGeo = trackGeo(new PlaneGeometry({ width: 1.16, height: 0.162 }));
   new Mesh3D({
     label: 'xbloomControlFasciaPlate',
     geometry: fasciaGeo,
@@ -1218,7 +1236,7 @@ export function createXBloomStudioVessel(): VesselRig {
   const dialHaloGeo = trackGeo(
     new TorusGeometry({ radius: 0.059, tube: 0.0045, radialSegments: 8, tubularSegments: 32 }),
   );
-  const dialXs = [-0.40, -0.22, -0.04];
+  const dialXs = [-0.41, -0.24, -0.07];
   const dialRotors: Container3D[] = [];
   for (let i = 0; i < dialXs.length; i++) {
     const dialMount = new Container3D({
@@ -1259,7 +1277,7 @@ export function createXBloomStudioVessel(): VesselRig {
   // Dynamic string-diff cached 512x160 dot-matrix OLED readout (`flipV: true` for right-side-up text!)
   const oledDisplay = createXBloomDotMatrixDisplay();
   if (oledDisplay) {
-    const oledGeo = trackGeo(new PlaneGeometry({ width: 0.45, height: 0.134, flipV: true }));
+    const oledGeo = trackGeo(new PlaneGeometry({ width: 0.50, height: 0.146, flipV: true }));
     const oledMat = trackMat(
       new FlatMaterial({
         baseColorTexture: oledDisplay.texture,
@@ -1270,7 +1288,7 @@ export function createXBloomStudioVessel(): VesselRig {
       label: 'xbloomDotMatrixOled',
       geometry: oledGeo,
       material: oledMat,
-      position: { x: 0.285, y: 0, z: 0.016 },
+      position: { x: 0.275, y: 0, z: 0.016 },
       parent: consoleGroup,
     });
   }
@@ -1278,7 +1296,7 @@ export function createXBloomStudioVessel(): VesselRig {
   const dialAngles = [0, 0, 0];
 
   return {
-    methodId: 'xbloom' as BrewMethodId,
+    methodId: 'xbloom',
     root,
     pourTargetLocal: { x: 0.18, y: 1.56, z: 0.18 },
     pourEnvelope: { topRimY: 2.54, rimOuterRadius: 0.66, rightExtentX: 0.82 },
@@ -1297,6 +1315,10 @@ export function createXBloomStudioVessel(): VesselRig {
         explicitState === 'DONE' ||
         (!explicitState && (p.phase === 'complete' || p.phase === 'cupping'));
       const isDrawdown = !explicitState && (p.phase === 'drawdown' || p.phase === 'steep');
+      const liveFlow01 =
+        ro?.flowRateMlPerS !== undefined && Number.isFinite(ro.flowRateMlPerS)
+          ? Math.max(0, Math.min(1, ro.flowRateMlPerS / 3.5))
+          : p.pourFlow01;
       const activePour =
         !isIdle &&
         !isPrepGrind &&
@@ -1305,7 +1327,7 @@ export function createXBloomStudioVessel(): VesselRig {
         !isDone &&
         (explicitState === 'POUR' ||
           p.phase === 'bloom' ||
-          (p.phase === 'pour' && p.pourFlow01 > 0.06));
+          (p.phase === 'pour' && liveFlow01 > 0.06));
       const hasBrew =
         !isIdle &&
         !isPrepGrind &&
@@ -1315,11 +1337,17 @@ export function createXBloomStudioVessel(): VesselRig {
           explicitState === 'DONE' ||
           (p.phase !== 'idle' && p.phase !== 'prep' && p.waterLevel01 > 0.005));
 
-      // 1. Resolve canonical xBloom BLE / NFC telemetry (`grindSize` 1-80, `tempC` / 'RT' / 'BP', `rpm` 60-120, `pattern`)
+      // 1. Resolve canonical xBloom BLE (`FFE2`) / Bench Simulator / NFC telemetry
+      const rawGrindInput =
+        ro?.grindSize !== undefined
+          ? ro.grindSize
+          : ro?.grindSetting !== undefined
+            ? ro.grindSetting
+            : ro?.grindStep;
       const rawGrind =
-        ro?.grindSize === null
+        rawGrindInput === null
           ? 0
-          : (ro?.grindSize ?? ro?.grindStep ?? 58);
+          : (rawGrindInput ?? 58);
       const grindStep = Math.max(0, Math.min(80, Math.round(rawGrind)));
       const rpm = Math.max(60, Math.min(120, Math.round(ro?.rpm ?? 90)));
 
@@ -1337,7 +1365,12 @@ export function createXBloomStudioVessel(): VesselRig {
       const liveWeightG = ro?.weightG ?? p.scaleWeightG ?? 0;
       const totalWaterMl = ro?.totalWaterMl && ro.totalWaterMl > 0 ? Math.round(ro.totalWaterMl) : 0;
 
-      const rawPat = (ro?.pattern ?? ro?.patternLabel ?? (p.phase === 'bloom' ? 'CENTER' : 'SPIRAL')).toUpperCase();
+      const rawPat = (
+        ro?.pattern ??
+        ro?.pourPattern ??
+        ro?.patternLabel ??
+        (p.phase === 'bloom' ? 'CENTER' : 'SPIRAL')
+      ).toUpperCase();
       const normPattern: 'CENTER' | 'CIRCULAR' | 'SPIRAL' =
         rawPat === 'CENTER' || rawPat === 'CENTERED'
           ? 'CENTER'
@@ -1346,9 +1379,22 @@ export function createXBloomStudioVessel(): VesselRig {
             : 'SPIRAL';
 
       // Machine state badge (`IDLE / GRINDING / HEATING / POUR 1/4 / PAUSED / DONE`)
+      const resolvedTotalSteps = ro?.pourTotal ?? ro?.totalSteps;
+      const resolvedPourNum =
+        ro?.pourNumber && ro.pourNumber > 0
+          ? Math.round(ro.pourNumber)
+          : ro?.stepIndex !== undefined && Number.isFinite(ro.stepIndex)
+            ? Math.max(
+                1,
+                Math.min(
+                  resolvedTotalSteps && resolvedTotalSteps > 0 ? Math.round(resolvedTotalSteps) : 99,
+                  Math.round(ro.stepIndex) + 1,
+                ),
+              )
+            : undefined;
       const pourBadge =
-        ro?.pourNumber && ro?.pourTotal
-          ? `POUR ${ro.pourNumber}/${ro.pourTotal}`
+        resolvedPourNum && resolvedTotalSteps && resolvedTotalSteps > 0
+          ? `POUR ${resolvedPourNum}/${Math.round(resolvedTotalSteps)}`
           : normPattern;
       const statusBadge = isPrepGrind
         ? 'GRINDING'
@@ -1397,7 +1443,7 @@ export function createXBloomStudioVessel(): VesselRig {
       const rightDialNorm = isPrepGrind
         ? (rpm - 60) / 60
         : activePour
-          ? Math.max(0.05, Math.min(0.98, patternNorm * 0.72 + p.pourFlow01 * 0.28))
+          ? Math.max(0.05, Math.min(0.98, patternNorm * 0.72 + liveFlow01 * 0.28))
           : patternNorm;
       const dialTargets = [
         (grindNorm - 0.5) * 3.8,
@@ -1498,7 +1544,8 @@ export function createXBloomStudioVessel(): VesselRig {
 
       streamMesh.visible = activePour;
       if (activePour) {
-        const pulse = p.reducedMotion ? 1 : 1 + 0.10 * Math.sin(p.timeSec * 16);
+        const flowScale = 0.76 + 0.36 * Math.max(0.25, liveFlow01);
+        const pulse = p.reducedMotion ? flowScale : flowScale * (1 + 0.08 * Math.sin(p.timeSec * 16));
         streamMesh.scale.set(pulse, 1, pulse);
       }
 
@@ -1558,12 +1605,12 @@ export function createXBloomStudioVessel(): VesselRig {
       if (hasBrew) {
         const wetness = Math.min(1, 0.35 + p.progress01 * 0.65);
         slurryMat.baseColor = computeBedHex(p.roastLevel, wetness);
-        const bedRise = 1.31 + Math.min(0.16, p.bloom01 * 0.12 + p.pourFlow01 * 0.05);
+        const bedRise = 1.31 + Math.min(0.16, p.bloom01 * 0.12 + liveFlow01 * 0.05);
         slurryMesh.position.y = bedRise;
         updateDeformableSlurryDisc(slurry, {
           timeSec: p.timeSec,
           bloom01: p.bloom01,
-          pourFlow01: activePour ? Math.max(0.55, p.pourFlow01) : 0,
+          pourFlow01: activePour ? Math.max(0.55, liveFlow01) : 0,
           pourX: nozzleArmPivot.position.x - 0.18,
           pourZ: nozzleArmPivot.position.z - 0.18,
           reducedMotion: p.reducedMotion,
@@ -1595,7 +1642,11 @@ export function createXBloomStudioVessel(): VesselRig {
         liquidMat.baseColor = computeBrewLiquidHex(p.progress01);
       }
     },
+    onContextRestored() {
+      oledDisplay?.forceRedraw();
+    },
     dispose() {
+      root.removeFromParent();
       oledDisplay?.dispose();
       for (const g of geometries) g.destroy(true);
       for (const m of materials) m.destroy();

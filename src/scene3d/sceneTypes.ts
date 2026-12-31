@@ -11,20 +11,26 @@
 
 import type {
   BeanjaminMood,
-  BrewMethodId,
+  BrewMethodId as CoreBrewMethodId,
   BrewTechniqueId,
   RoastLevel,
   Scene3DPhase,
-  Scene3DState,
+  Scene3DState as CoreScene3DState,
 } from '../core/contracts.ts';
+
+/** All 15 sculpted 3D brew methods (14 classic brewers + live `xbloom` Studio tower). */
+export type BrewMethodId = CoreBrewMethodId | 'xbloom';
+
+/** Typed 3D stage state contract supporting all 15 canonical brew methods including `'xbloom'`. */
+export type Scene3DState = Omit<CoreScene3DState, 'methodId'> & {
+  readonly methodId: BrewMethodId;
+};
 
 export type {
   BeanjaminMood,
-  BrewMethodId,
   BrewTechniqueId,
   RoastLevel,
   Scene3DPhase,
-  Scene3DState,
 };
 
 /** Responsive layout profile matching BeanTelligence UI breakpoints. */
@@ -82,16 +88,22 @@ export type XBloomMachineState =
   | 'PAUSED'
   | 'DONE';
 
-/** Optional live xBloom Studio NFC card / BLE machine telemetry mirrored onto the 3D OLED & rotary dials. */
+/** Optional live xBloom Studio NFC card / BLE (`FFE2`) / Bench Simulator telemetry mirrored onto the 3D OLED & rotary dials. */
 export interface XBloomReadoutTelemetry {
   /** Conical burr grind size (`1..80` on Studio, `null` or `0` for grinder off / pre-ground). */
   readonly grindSize?: number | null;
+  /** BLE / Bench Simulator alias for `grindSize` (`1..80`, or `null` / `0` for pre-ground). */
+  readonly grindSetting?: number | null;
   /** Legacy alias for `grindSize` (`1..80`, or `0` for pre-ground). */
   readonly grindStep?: number;
   /** Conical burr motor speed (`60..120` RPM). */
   readonly rpm?: number;
+  /** Live kinematic water spout flow rate in mL/s (`0..3.5`). */
+  readonly flowRateMlPerS?: number;
   /** Canonical xBloom pour pattern (`'center' | 'circular' | 'spiral' | 'river'`). */
   readonly pattern?: 'center' | 'circular' | 'spiral' | 'river' | 'CENTER' | 'CIRCULAR' | 'SPIRAL';
+  /** BLE / Bench Simulator alias for `pattern`. */
+  readonly pourPattern?: 'center' | 'circular' | 'spiral' | 'river' | 'CENTER' | 'CIRCULAR' | 'SPIRAL';
   /** Legacy uppercase pattern label override. */
   readonly patternLabel?: string;
   /** Live machine operating state (`IDLE / GRINDING / HEATING / POUR / PAUSED / DONE`). */
@@ -100,6 +112,10 @@ export interface XBloomReadoutTelemetry {
   readonly pourNumber?: number;
   /** Total pour stages in active recipe (e.g. `4` in `POUR 1/4`). */
   readonly pourTotal?: number;
+  /** Zero-based active step index from BLE / Bench Simulator (`0` renders `POUR 1/N`). */
+  readonly stepIndex?: number;
+  /** Total recipe steps alias from BLE / Bench Simulator (`4` renders `POUR X/4`). */
+  readonly totalSteps?: number;
   /** Water temperature in °C (`40..95`) or xBloom special markers `'RT'` (room temp) / `'BP'` (boil). */
   readonly tempC?: number | 'RT' | 'BP';
   /** Live dispensed water / integrated scale readout in grams. */

@@ -114,12 +114,30 @@ function resolveBrewPlatformMode(methodId: BrewMethodId): 'scale' | 'trivet' | '
     methodId === 'drip' ||
     methodId === 'espresso' ||
     methodId === 'cold' ||
-    (methodId as string) === 'xbloom'
+    methodId === 'xbloom'
   ) {
     return 'none';
   }
   return 'scale';
 }
+
+const VALID_QA_VESSELS: ReadonlySet<string> = new Set([
+  'v60',
+  'kalita',
+  'chemex',
+  'switch',
+  'clever',
+  'siphon',
+  'aeropress',
+  'press',
+  'moka',
+  'turkish',
+  'phin',
+  'espresso',
+  'drip',
+  'cold',
+  'xbloom',
+]);
 
 /** Optional QA-only preview overrides (`?qa=1&previewVessel=xbloom&previewState=...&previewTemp=...`). */
 function resolveQaPreviewOverrides(): {
@@ -139,8 +157,11 @@ function resolveQaPreviewOverrides(): {
   const tempRaw = params.get('previewTemp');
   const grindRaw = params.get('previewGrind');
   const rpmRaw = params.get('previewRpm');
+  const flowRaw = params.get('previewFlow');
   const pourIdxRaw = params.get('previewPourIdx');
   const pourTotalRaw = params.get('previewPourTotal');
+  const stepIdxRaw = params.get('previewStepIdx');
+  const totalStepsRaw = params.get('previewTotalSteps');
   const weightRaw = params.get('previewWeight');
   const waterMlRaw = params.get('previewWaterMl');
   if (!vesselRaw && !phaseRaw && !stateRaw && !patternRaw && !progressRaw) return null;
@@ -170,8 +191,11 @@ function resolveQaPreviewOverrides(): {
   const parsedGrind =
     grindRaw !== null && !isPreGround ? Number(grindRaw) : Number.NaN;
   const parsedRpm = rpmRaw !== null ? Number(rpmRaw) : Number.NaN;
+  const parsedFlow = flowRaw !== null ? Number(flowRaw) : Number.NaN;
   const parsedPourIdx = pourIdxRaw !== null ? Number(pourIdxRaw) : Number.NaN;
   const parsedPourTotal = pourTotalRaw !== null ? Number(pourTotalRaw) : Number.NaN;
+  const parsedStepIdx = stepIdxRaw !== null ? Number(stepIdxRaw) : Number.NaN;
+  const parsedTotalSteps = totalStepsRaw !== null ? Number(totalStepsRaw) : Number.NaN;
   const parsedWeight = weightRaw !== null ? Number(weightRaw) : Number.NaN;
   const parsedWaterMl = waterMlRaw !== null ? Number(waterMlRaw) : Number.NaN;
   const parsedTemp: number | 'RT' | 'BP' | undefined =
@@ -188,13 +212,15 @@ function resolveQaPreviewOverrides(): {
       isPreGround ||
       Number.isFinite(parsedGrind) ||
       Number.isFinite(parsedRpm) ||
+      Number.isFinite(parsedFlow) ||
       Number.isFinite(parsedPourIdx) ||
+      Number.isFinite(parsedStepIdx) ||
       Number.isFinite(parsedWeight) ||
       Number.isFinite(parsedWaterMl),
   );
 
   return {
-    vessel: vesselRaw === 'xbloom' ? ('xbloom' as BrewMethodId) : undefined,
+    vessel: vesselRaw && VALID_QA_VESSELS.has(vesselRaw) ? (vesselRaw as BrewMethodId) : undefined,
     phase: phaseRaw && validPhases.has(phaseRaw) ? (phaseRaw as Scene3DPhase) : undefined,
     progress01: Number.isFinite(parsedProg) ? Math.max(0, Math.min(1, parsedProg)) : undefined,
     readout: hasReadout
@@ -211,8 +237,11 @@ function resolveQaPreviewOverrides(): {
               ? parsedGrind
               : undefined,
           rpm: Number.isFinite(parsedRpm) ? parsedRpm : undefined,
+          flowRateMlPerS: Number.isFinite(parsedFlow) ? parsedFlow : undefined,
           pourNumber: Number.isFinite(parsedPourIdx) ? parsedPourIdx : undefined,
           pourTotal: Number.isFinite(parsedPourTotal) ? parsedPourTotal : undefined,
+          stepIndex: Number.isFinite(parsedStepIdx) ? parsedStepIdx : undefined,
+          totalSteps: Number.isFinite(parsedTotalSteps) ? parsedTotalSteps : undefined,
           weightG: Number.isFinite(parsedWeight) ? parsedWeight : undefined,
           totalWaterMl: Number.isFinite(parsedWaterMl) ? parsedWaterMl : undefined,
         }
@@ -244,6 +273,8 @@ interface CameraDirectionSpec {
   readonly targetBiasX?: number;
   readonly targetBiasY?: number;
   readonly targetBiasZ?: number;
+  /** Optional minimum camera distance floor override for tight macro close-ups (default `2.2`). */
+  readonly minDist?: number;
 }
 
 /** Exact outer hero AABB enclosing the full Oiled American Walnut tabletop (`x: -1.86..+2.02`) + brass rim + bud vase. */
@@ -337,7 +368,8 @@ function fitBoundsToViewport(
   const tanHalfV = Math.tan(vFovRad * 0.5);
   const tanHalfH = tanHalfV * aspect;
 
-  let requiredDist = 2.2;
+  const minFloor = spec.minDist ?? 2.2;
+  let requiredDist = minFloor;
   const xs = [box.minX, box.maxX];
   const ys = [box.minY, box.maxY];
   const zs = [box.minZ, box.maxZ];
@@ -360,7 +392,7 @@ function fitBoundsToViewport(
     }
   }
 
-  const paddedDist = Math.max(1.45, Math.min(20.0, requiredDist * (1 + spec.margin)));
+  const paddedDist = Math.max(Math.min(1.45, minFloor), Math.min(20.0, requiredDist * (1 + spec.margin)));
   outPos.set(
     cx + fx * paddedDist,
     Math.max(0.32, cy + fy * paddedDist),
@@ -525,6 +557,7 @@ export class BrewStage3D {
     this._contextRestoredHandler = (): void => {
       if (this._disposed || !this._app) return;
       this._diorama?.forceRedrawScaleOled();
+      this._activeVessel?.onContextRestored?.();
       if (!this._paused) {
         this._app.ticker.start();
       }
@@ -567,6 +600,8 @@ export class BrewStage3D {
     });
     app.stage.addChild(view);
     this._view = view;
+    // Pause auto-started ticker during bounded GLB preload so Frame 0 NEVER renders from origin (0,0,0) before camera fit!
+    app.ticker.stop();
 
     // Dedicated structural subtrees under `view.root` — NEVER clear or hide `view.root`.
     this._lightingRig = new Container3D({ label: 'lightingRig', parent: view.root });
@@ -655,7 +690,7 @@ export class BrewStage3D {
       dampingFactor: 0.09,
       enablePan: false,
       enableZoom: false,
-      minDistance: initIsWelcome ? this._welcomeFittedDist : 1.40,
+      minDistance: initIsWelcome ? this._welcomeFittedDist : 0.95,
       maxDistance: initIsWelcome ? this._welcomeFittedDist : 22.0,
       minPolarAngle: initIsWelcome ? 1.08 : 0.34,
       maxPolarAngle: initIsWelcome ? 1.38 : 1.44,
@@ -732,7 +767,10 @@ export class BrewStage3D {
     this.resizeToHost();
     this._applyModeAndPose(true);
     orbit.saveState();
-    app.render();
+    if (!this._paused) {
+      app.ticker.start();
+      app.render();
+    }
 
     if (this._governor.supportsFloatColorBuffer) {
       const upgradeIbl = (): void => {
@@ -929,10 +967,13 @@ export class BrewStage3D {
     this._diorama?.setScaleReadout(weightG, elapsedS, this._state.extractionEyPct);
   }
 
-  /** Streams live xBloom NFC card / BLE machine telemetry onto the 3D xBloom Studio OLED & rotary dials. */
+  /** Streams live xBloom NFC card / BLE (`FFE2`) / Bench Simulator telemetry onto the 3D xBloom Studio OLED & rotary dials. */
   setXBloomReadout(readout: Partial<XBloomReadoutTelemetry> | null): void {
     if (readout === null) {
       this._xbloomReadout = null;
+      if (this._activeVessel?.methodId !== 'xbloom') {
+        this._disposeXBloomVessel();
+      }
       return;
     }
     this._xbloomReadout = this._xbloomReadout
@@ -1407,7 +1448,7 @@ export class BrewStage3D {
           targetBiasX: 0.04,
           targetBiasY: -0.02,
         };
-      } else if ((methodId as string) === 'xbloom') {
+      } else if (methodId === 'xbloom') {
         // Focused overhead Omni Dripper 2 + orbiting kinematic nozzle & 48mm grinder shoulder,
         // with extra compact-viewport top clearance so floating UI status pills never overlap the hopper!
         const compactXBloomPour = width <= 520 || height <= 360;
@@ -1492,11 +1533,11 @@ export class BrewStage3D {
           };
           macroDirX = 0.06;
           macroDirY = 0.30;
-        } else if ((methodId as string) === 'xbloom') {
-          // Close-up triple knurled metallic rotary dials, dot-matrix OLED & integrated scale server!
+        } else if (methodId === 'xbloom') {
+          // BT-142: Tight perpendicular front-console macro framing 3 knurled dials + enlarged 512x160 OLED + lower server meniscus!
           macroBounds = XBLOOM_STUDIO_CAMERA_BOUNDS.scale;
-          macroDirX = 0.08;
-          macroDirY = 0.32;
+          macroDirX = 0.03;
+          macroDirY = 0.42;
         } else if (methodId === 'siphon') {
           // Full lower vacuum bulb + glowing halogen burner (`y = 0..1.38`)!
           macroBounds = {
@@ -1541,31 +1582,37 @@ export class BrewStage3D {
       }
 
       const compactScaleViewport = width <= 520 || height <= 320;
-      const isXBloomScale = (methodId as string) === 'xbloom';
+      const isXBloomScale = methodId === 'xbloom';
       const isOledScaleMacro = isScalePlatform || isXBloomScale;
       fitBoundsToViewport(
         macroBounds,
         {
           dirX: macroDirX,
-          dirY: isOledScaleMacro && compactScaleViewport ? 0.34 : macroDirY,
+          dirY: isXBloomScale
+            ? 0.42
+            : isOledScaleMacro && compactScaleViewport
+              ? 0.34
+              : macroDirY,
           dirZ: 1.0,
           margin: isXBloomScale
             ? compactScaleViewport
-              ? 0.09
-              : 0.07
+              ? 0.05
+              : 0.06
             : isOledScaleMacro && compactScaleViewport
               ? 0.14
               : 0.08,
-          // Lift the 3D OLED LCD / xBloom rotary dials cleanly clear of the bottom canvas edge on compact mobile (`BT-102`)!
+          // Keep the 3D OLED LCD / xBloom front console dead-center & crisp with generous clearance below top-left pill (`BT-102` / `BT-142`)!
+          targetBiasX: isXBloomScale ? 0.02 : 0,
           targetBiasY: isXBloomScale
             ? compactScaleViewport
-              ? -0.02
-              : -0.03
+              ? 0.02
+              : 0.02
             : isOledScaleMacro
               ? compactScaleViewport
                 ? -0.06
                 : -0.03
               : -0.03,
+          minDist: isXBloomScale ? 1.05 : undefined,
         },
         width,
         height,
@@ -1580,7 +1627,7 @@ export class BrewStage3D {
     const compactMobileBrew = width <= 460 && height <= 360;
     const usesKettle = this._activeVessel?.usesGooseneckPour ?? true;
     const env = this._activeVessel?.pourEnvelope;
-    const isXBloom = (this._activeVessel?.methodId as string | undefined) === 'xbloom';
+    const isXBloom = this._activeVessel?.methodId === 'xbloom';
     const soloTopY = Math.max(
       BREW_SOLO_BOUNDS.maxY,
       this._activeVesselBaseY + (env?.topRimY ?? 2.2) + 0.36,
@@ -1675,7 +1722,7 @@ export class BrewStage3D {
       this._orbit.minDistance = goalDist;
       this._orbit.maxDistance = goalDist;
     } else {
-      this._orbit.minDistance = 1.40;
+      this._orbit.minDistance = 0.95;
       this._orbit.maxDistance = 22.0;
     }
   }
@@ -1734,7 +1781,7 @@ export class BrewStage3D {
       this._orbit.maxAzimuthAngle = 0.78;
       this._orbit.minPolarAngle = 0.34;
       this._orbit.maxPolarAngle = 1.44;
-      this._orbit.minDistance = 1.40;
+      this._orbit.minDistance = 0.95;
       this._orbit.maxDistance = 22.0;
       this._orbit.enableZoom = Boolean(this._options.allowWheelZoom);
       this._orbit.enablePan = false;
@@ -1785,6 +1832,20 @@ export class BrewStage3D {
     }
   }
 
+  /**
+   * Immediately disposes the xBloom Studio vessel rig + dynamic 512x160 Canvas2D OLED GPU texture
+   * when switching away to another brewer or clearing telemetry while inactive (zero VRAM leaks!).
+   */
+  private _disposeXBloomVessel(): void {
+    const xb = this._vesselCache.get('xbloom');
+    if (!xb) return;
+    if (this._activeVessel === xb) {
+      this._activeVessel = null;
+    }
+    this._vesselCache.delete('xbloom');
+    xb.dispose();
+  }
+
   private _activateVessel(methodId: BrewMethodId): void {
     if (!this._vesselSlot) return;
     const resolvedMethodId = resolveQaPreviewMethodOverride(methodId);
@@ -1795,7 +1856,11 @@ export class BrewStage3D {
     }
 
     if (this._activeVessel) {
-      this._activeVessel.root.visible = false;
+      if (this._activeVessel.methodId === 'xbloom' && resolvedMethodId !== 'xbloom') {
+        this._disposeXBloomVessel();
+      } else {
+        this._activeVessel.root.visible = false;
+      }
     }
 
     let rig = this._vesselCache.get(resolvedMethodId);
@@ -2136,6 +2201,10 @@ export class BrewStage3D {
 
     // 6. Drive complete Meshy Gooseneck Kettle, calibrated water stream, steam, and active vessel!
     const isBrewMode = this._displayMode === 'brew';
+    const qaMethodOverride = resolveQaPreviewMethodOverride(this._state.methodId);
+    if (isBrewMode && this._activeVessel && qaMethodOverride !== this._activeVessel.methodId) {
+      this._activateVessel(this._state.methodId);
+    }
     if (isBrewMode && this._activeVessel) {
       const vessel = this._activeVessel;
       const baseY = this._activeVesselBaseY;

@@ -3410,6 +3410,19 @@
   padding: 10px 14px;
 }
 
+@media (max-width: 400px) {
+  .bt-gear-dock {
+    left: 10px;
+    right: 10px;
+    gap: 8px;
+    padding: 8px 10px 8px 12px;
+  }
+
+  .bt-gear-dock__cta {
+    padding: 9px 11px;
+  }
+}
+
 @media (max-width: 768px) {
   html.bt-kb-open .bt-gear-dock,
   .bt-app.bt-kb-open .bt-gear-dock {
@@ -4761,4 +4774,564 @@
   font-size: var(--text-xs);
   font-weight: 700;
   line-height: 1.35;
+}
+
+/* ==========================================================================
+   Sprint 11 (v1.5.0) — xBloom Smart Machine Cockpit, NFC Import & Hardware Strip
+   Zero new 1px solid borders (9/28 preserved), zero 999px pillboxes,
+   zero glowing dots, all inputs 16px + scroll-margin 108px, >=44px touch targets.
+   ========================================================================== */
+
+/* #/entry Phone NFC Card Scanner & xBloom Share/JSON Drawer */
+.bt-entry-xbloom-strip {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px 14px;
+  border-radius: var(--radius-card);
+  background-color: var(--surface-card);
+  box-shadow: var(--shadow-soft);
+}
+
+.bt-entry-xbloom-strip__actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: stretch;
+  gap: 8px;
+}
+
+.bt-entry-xbloom-strip__actions > button {
+  flex: 1 1 168px;
+  justify-content: center;
+}
+
+.bt-entry-xbloom-cap {
+  margin: 0;
+  font-size: var(--text-xs);
+  font-weight: 600;
+  color: var(--ink-secondary);
+  line-height: 1.35;
+}
+
+.bt-entry-xbloom-drawer {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding-top: 10px;
+  box-shadow: inset 0 1px 0 var(--hairline-strong);
+}
+
+.bt-entry-xbloom-input {
+  min-height: 82px;
+  font-size: 1rem;
+  scroll-margin-top: 108px;
+  scroll-margin-bottom: 108px;
+}
+
+.bt-entry-xbloom-presets {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+@media (max-width: 639px) {
+  .bt-entry-xbloom-presets > button {
+    width: 100%;
+    justify-content: flex-start;
+    text-align: left;
+  }
+}
+
+.bt-entry-xbloom-summary {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px 12px;
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  background-color: var(--surface-ticket);
+  box-shadow: inset 0 0 0 1.5px var(--surface-forest-band);
+}
+
+.bt-entry-xbloom-summary__spec {
+  margin: 0;
+  font-size: var(--text-xs);
+  font-weight: 700;
+  color: var(--ink-primary);
+  line-height: 1.4;
+}
+
+/* #/gear #183628 Matte Forest & Brass xBloom Studio Cockpit */
+.bt-xbloom-cockpit {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px;
+  border-radius: var(--radius-lg);
+  background-color: var(--surface-forest-bar);
+  color: var(--ink-on-forest);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.08),
+    0 4px 0 var(--lip-forest),
+    var(--shadow-card);
+}
+
+.bt-xbloom-cockpit__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.bt-xbloom-cockpit__titles {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.bt-xbloom-mode-group,
+.bt-xbloom-cradle-track {
+  display: inline-grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 3px;
+  padding: 3px;
+  border-radius: var(--radius-md);
+  background-color: #0d2017;
+}
+
+.bt-xbloom-cradle-track {
+  display: grid;
+  width: 100%;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}
+
+.bt-xbloom-reconcile {
+  padding: 8px 11px;
+  border-radius: var(--radius-md);
+  background-color: #0d2017;
+  box-shadow: inset 0 0 0 1px rgba(245, 190, 79, 0.34);
+  color: #f5be4f;
+  font-size: var(--text-xs);
+  font-weight: 700;
+  line-height: 1.4;
+}
+
+.bt-xbloom-cradle-row,
+.bt-xbloom-pours-section,
+.bt-xbloom-hw-bar,
+.bt-xbloom-inspector-wrap,
+.bt-xbloom-inspector-block {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.bt-xbloom-sublabel {
+  font-size: 0.75rem;
+  font-weight: 700;
+  letter-spacing: 0.04em;
+  text-transform: uppercase;
+  color: var(--ink-on-forest-muted);
+}
+
+.bt-xbloom-safety-note {
+  padding: 8px 11px;
+  border-radius: var(--radius-md);
+  background-color: rgba(245, 190, 79, 0.16);
+  box-shadow: inset 0 0 0 1.5px #f5be4f;
+  color: #fff8e7;
+  font-size: var(--text-xs);
+  font-weight: 700;
+}
+
+.bt-xbloom-grinder-bar {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+}
+
+@media (min-width: 540px) {
+  .bt-xbloom-grinder-bar {
+    grid-template-columns: 140px minmax(0, 1fr);
+    align-items: end;
+  }
+}
+
+.bt-xbloom-grinder-field,
+.bt-xbloom-rpm-block {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+}
+
+.bt-xbloom-rpm-keys {
+  display: grid;
+  grid-template-columns: repeat(7, minmax(0, 1fr));
+  gap: 4px;
+}
+
+@media (max-width: 440px) {
+  .bt-xbloom-rpm-keys {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+
+.bt-xbloom-rpm-key {
+  min-height: 44px;
+  padding: 6px 4px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background-color: #122a1f;
+  color: var(--ink-on-forest);
+  box-shadow: inset 0 0 0 1px rgba(246, 243, 236, 0.16);
+  font-size: var(--text-xs);
+  font-weight: 700;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.bt-xbloom-rpm-key[aria-pressed='true'] {
+  background-color: var(--accent-hero);
+  color: var(--ink-white);
+  box-shadow: none;
+}
+
+.bt-xbloom-dark-input {
+  background-color: #0d2017;
+  color: var(--ink-white);
+  box-shadow: inset 0 0 0 1px rgba(246, 243, 236, 0.24);
+  font-size: 1rem;
+  min-height: 44px;
+  scroll-margin-top: 108px;
+  scroll-margin-bottom: 108px;
+}
+
+.bt-xbloom-dark-input::placeholder {
+  color: rgba(246, 243, 236, 0.48);
+}
+
+.bt-xbloom-ghost-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-height: 44px;
+  padding: 8px 11px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background-color: #122a1f;
+  color: var(--ink-on-forest);
+  box-shadow: inset 0 0 0 1px rgba(246, 243, 236, 0.2);
+  font-size: var(--text-xs);
+  font-weight: 700;
+  cursor: pointer;
+  touch-action: manipulation;
+  transition:
+    background-color var(--dur-ui) var(--ease-tactile),
+    color var(--dur-ui) var(--ease-tactile);
+}
+
+.bt-xbloom-ghost-btn:hover {
+  background-color: #1f4734;
+  color: var(--ink-white);
+}
+
+.bt-xbloom-ghost-btn[aria-pressed='true'] {
+  background-color: #f5be4f;
+  color: #0d2017;
+  box-shadow: none;
+}
+
+.bt-xbloom-pour-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.bt-xbloom-pour-row {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 10px 11px;
+  border-radius: var(--radius-md);
+  background-color: #122a1f;
+  box-shadow: inset 0 0 0 1px rgba(246, 243, 236, 0.14);
+}
+
+.bt-xbloom-pour-row__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: var(--text-xs);
+  color: #f5be4f;
+}
+
+.bt-xbloom-packet-note {
+  margin-left: auto;
+  color: #f5be4f;
+  font-size: 0.75rem;
+  font-weight: 700;
+}
+
+.bt-xbloom-rm-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 44px;
+  min-height: 44px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background-color: transparent;
+  color: var(--ink-on-forest-muted);
+  cursor: pointer;
+}
+
+.bt-xbloom-rm-btn:hover {
+  background-color: rgba(255, 255, 255, 0.1);
+  color: var(--ink-white);
+}
+
+.bt-xbloom-pour-controls {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+
+@media (max-width: 420px) {
+  .bt-xbloom-pour-controls {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.bt-xbloom-mini-field {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.bt-xbloom-mini-label {
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: var(--ink-on-forest-muted);
+}
+
+.bt-xbloom-temp-pair {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) 44px;
+  gap: 4px;
+}
+
+.bt-xbloom-pour-toggles {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 5px;
+}
+
+.bt-xbloom-chip-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-height: 44px;
+  padding: 6px 6px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background-color: #0d2017;
+  color: var(--ink-white);
+  box-shadow: inset 0 0 0 1px rgba(246, 243, 236, 0.18);
+  font-size: 0.75rem;
+  font-weight: 700;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.bt-xbloom-chip-btn:disabled {
+  opacity: 0.48;
+  cursor: not-allowed;
+}
+
+.bt-xbloom-hw-bar {
+  padding-top: 10px;
+  box-shadow: inset 0 1px 0 rgba(246, 243, 236, 0.14);
+}
+
+.bt-xbloom-hw-status {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 10px;
+  font-size: var(--text-xs);
+  font-weight: 600;
+  color: var(--ink-on-forest);
+}
+
+.bt-xbloom-sim-stamp {
+  padding: 3px 7px;
+  border-radius: 3px;
+  background-color: #f5be4f;
+  color: #0d2017;
+  font-size: 0.72rem;
+  font-weight: 800;
+  letter-spacing: 0.05em;
+}
+
+.bt-xbloom-action-blades {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.bt-xbloom-notice {
+  margin: 0;
+  font-size: var(--text-xs);
+  font-weight: 600;
+  color: #f5be4f;
+}
+
+.bt-xbloom-inspector-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  width: 100%;
+  min-height: 44px;
+  padding: 8px 12px;
+  border: 0;
+  border-radius: var(--radius-md);
+  background-color: #0d2017;
+  color: var(--ink-on-forest);
+  box-shadow: inset 0 0 0 1px rgba(246, 243, 236, 0.18);
+  font-size: var(--text-xs);
+  font-weight: 700;
+  text-align: left;
+  cursor: pointer;
+}
+
+.bt-xbloom-inspector-body {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 12px;
+  border-radius: var(--radius-md);
+  background-color: #122a1f;
+}
+
+.bt-xbloom-inline-form {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 6px;
+  align-items: center;
+}
+
+.bt-xbloom-bound-list {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: var(--text-xs);
+}
+
+.bt-xbloom-bound-row {
+  display: flex;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 5px 0;
+  box-shadow: inset 0 -1px 0 rgba(246, 243, 236, 0.12);
+  color: var(--ink-white);
+}
+
+.bt-xbloom-muted {
+  color: var(--ink-on-forest-muted);
+}
+
+.bt-xbloom-presets-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.bt-xbloom-copy-status {
+  font-size: var(--text-xs);
+  font-weight: 700;
+  color: #f5be4f;
+}
+
+.bt-xbloom-mono-box {
+  margin: 0;
+  padding: 9px 10px;
+  border-radius: var(--radius-sm);
+  background-color: #0a1811;
+  color: #c2e5cf;
+  font-family: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 0.75rem;
+  line-height: 1.45;
+  white-space: pre-wrap;
+  word-break: break-all;
+  max-height: 128px;
+  overflow-y: auto;
+}
+
+.bt-xbloom-mono-box--log {
+  white-space: pre-wrap;
+  word-break: break-word;
+  max-height: 164px;
+}
+
+/* #/brew Below-Deck Live Hardware Strip (STRICT BT-088: Never above Start Pour!) */
+.bt-brew-hw-strip {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 11px 13px;
+  border-radius: var(--radius-card);
+  background-color: var(--surface-card);
+  box-shadow: var(--shadow-soft);
+}
+
+.bt-brew-hw-strip--xbloom {
+  background-color: var(--surface-forest-bar);
+  color: var(--ink-on-forest);
+}
+
+.bt-brew-hw-strip__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 10px;
+}
+
+.bt-brew-hw-strip__title {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--text-xs);
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  text-transform: uppercase;
+}
+
+.bt-brew-hw-strip__readout {
+  font-size: var(--text-sm);
+  font-weight: 700;
+}
+
+.bt-brew-hw-strip__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.bt-difluid-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
 }

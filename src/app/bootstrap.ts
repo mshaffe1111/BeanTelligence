@@ -310,6 +310,7 @@ export function bootstrapApp(rootEl: HTMLElement): AppRuntime {
       route: router.current(),
       persistence: initialHealth,
       bleSupported: hardware.isSupported(),
+      nfcSupported: hardware.nfc.isSupported(),
       hardwareState: hardware.getConnectionState(),
       connectedDevices: hardware.getConnectedDevices(),
       workspace: initialWorkspace,
@@ -371,6 +372,8 @@ export function bootstrapApp(rootEl: HTMLElement): AppRuntime {
     timer,
     stage3d,
     audio,
+    hardware,
+    xbloom,
   });
 
   // Compute initial tailored coffee science recipe immediately
@@ -442,10 +445,61 @@ export function bootstrapApp(rootEl: HTMLElement): AppRuntime {
   });
 
   const unsubHardware = hardware.onConnectionChange((hardwareState) => {
-    store.setState({
+    const connectedDevices = hardware.getConnectedDevices();
+    const scaleDev = connectedDevices.find((d) => d.kind === "scale");
+    store.setState((prev) => ({
+      ...prev,
       hardwareState,
-      connectedDevices: hardware.getConnectedDevices(),
-    });
+      connectedDevices,
+      hardwareUi: {
+        ...prev.hardwareUi,
+        scaleConnected: Boolean(scaleDev),
+        scaleDeviceName: scaleDev
+          ? scaleDev.name
+          : prev.hardwareUi.scaleDryRunActive
+            ? prev.hardwareUi.scaleDeviceName
+            : "",
+        ...(scaleDev ? { scaleDryRunActive: false } : {}),
+      },
+    }));
+  });
+
+  const unsubScaleReading = hardware.onScaleReading((reading) => {
+    if (disposed) return;
+    store.setState((prev) => ({
+      ...prev,
+      hardwareUi: {
+        ...prev.hardwareUi,
+        liveScaleWeightG: reading.weightG,
+        liveScaleFlowGps:
+          reading.flowRateGps !== undefined
+            ? reading.flowRateGps
+            : prev.hardwareUi.liveScaleFlowGps,
+      },
+    }));
+    stage3d.setScaleReadout(reading.weightG, store.getState().timer.elapsedS);
+  });
+
+  const unsubXBloomOrch = xbloom.subscribe((xb) => {
+    if (disposed) return;
+    store.setState((prev) => ({
+      ...prev,
+      hardwareUi: {
+        ...prev.hardwareUi,
+        xbloomConnectionState: xb.connectionState,
+        xbloomDeviceName:
+          xb.connectionState === "connected" || !prev.hardwareUi.xbloomDryRunActive
+            ? xb.deviceName
+            : prev.hardwareUi.xbloomDeviceName,
+        xbloomMachinePhase: xb.machinePhase,
+        xbloomLiveTempC: xb.liveTempC,
+        xbloomLiveWeightG: xb.liveWeightG,
+        xbloomActivePourStep: xb.activePourStep,
+        lastScannedNfcUid: xb.lastScannedUid ?? prev.hardwareUi.lastScannedNfcUid,
+        diagnosticLog: xb.diagnosticLog,
+        ...(xb.connectionState === "connected" ? { xbloomDryRunActive: false } : {}),
+      },
+    }));
   });
 
   const unsubTimer = timer.subscribe((timerSnap) => {
@@ -469,7 +523,7 @@ export function bootstrapApp(rootEl: HTMLElement): AppRuntime {
 
   if (globalThis.window) {
     globalThis.window.__BEANTELLIGENCE_READY__ = {
-      version: "1.4.0",
+      version: "1.5.0",
       buildId: getCurrentBuildId(),
       mountedAt: new Date().toISOString(),
       qaSandbox: persistence.isSandboxed(),
@@ -501,6 +555,8 @@ export function bootstrapApp(rootEl: HTMLElement): AppRuntime {
       unsubStore();
       unsubRoute();
       unsubHardware();
+      unsubScaleReading();
+      unsubXBloomOrch();
       unsubTimer();
       unsubWorkspace();
       detachKeyboardGuard();

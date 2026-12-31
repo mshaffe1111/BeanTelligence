@@ -3190,9 +3190,10 @@ describe("App Platform & Sprint 3 Integration", () => {
       runtime.uiActions.onSelectTechnique("flash");
       expect(runtime.getUiViewModel().activeTechniqueId).toBe("standard");
 
-      // 3. Exhaustive 14 brewers x 4 techniques AppStore transition torture
+      // 3. Exhaustive 15 brewers (incl. xBloom Studio) x 4 techniques AppStore transition torture
       const vmInit = runtime.getUiViewModel();
-      expect(vmInit.brewMethods.length).toBe(14);
+      expect(vmInit.brewMethods.length).toBe(15);
+      expect(vmInit.brewMethods.some((m) => m.id === "xbloom")).toBe(true);
       expect(vmInit.techniques.length).toBe(4);
       expect(vmInit.grinders.length).toBe(29);
       expect(vmInit.grinders.some((g) => g.id === "xbloom-omni")).toBe(true);
@@ -4134,6 +4135,295 @@ describe("App Platform & Sprint 3 Integration", () => {
       runtime2?.dispose();
       errSpy.mockRestore();
       warnSpy.mockRestore();
+    }
+  });
+
+  it("S11-XBLOOM-NFC-BLE-DRYRUN-AND-SAVE-ROUNDTRIP-E2E: covers 15th brewer xBloom Studio, NFC/Share import, NotFoundError/missing-NDEFReader zero-crash guards, xBloom & Scale Dry-Run + Tare, and DiFluid R2 lossless v6/CSV/UID-vault round-trip", async () => {
+    localStorage.clear();
+    sessionStorage.clear();
+    window.location.hash = "#/home";
+
+    const errSpy = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+    const origBluetooth = (navigator as Navigator & { bluetooth?: unknown }).bluetooth;
+    const origNdefReader = (window as Window & { NDEFReader?: unknown }).NDEFReader;
+
+    const root1 = document.createElement("div");
+    document.body.appendChild(root1);
+    let runtime1: ReturnType<typeof bootstrapApp> | null = bootstrapApp(root1);
+    let runtime2: ReturnType<typeof bootstrapApp> | null = null;
+
+    try {
+      // 1. Missing NDEFReader (Desktop/iOS) + missing Web Bluetooth: ZERO ReferenceError / unhandled rejections!
+      delete (window as Window & { NDEFReader?: unknown }).NDEFReader;
+      const nfcMissingRes = await runtime1.uiActions.onScanXBloomNfc();
+      expect(nfcMissingRes).toBeNull();
+      expect(runtime1.getUiViewModel().hardware.webNfcSupported).toBe(false);
+      expect(runtime1.getUiViewModel().hardware.lastHardwareNotice).toMatch(/Android|Share Link/i);
+
+      // 2. Web Bluetooth NotFoundError chooser cancel on xBloom, BLE Scale & DiFluid R2 -> ZERO crash, stays disconnected!
+      Object.defineProperty(navigator, "bluetooth", {
+        configurable: true,
+        writable: true,
+        value: {
+          requestDevice: vi.fn(async () => {
+            const err = new Error("User cancelled the requestDevice() chooser.");
+            err.name = "NotFoundError";
+            throw err;
+          }),
+        },
+      });
+      expect(await runtime1.uiActions.onConnectXBloomBle()).toBe(false);
+      expect(runtime1.getUiViewModel().hardware.xbloomConnectionState).toBe("disconnected");
+      expect(await runtime1.uiActions.onConnectBleScale()).toBe(false);
+      expect(runtime1.getUiViewModel().hardware.scaleConnected).toBe(false);
+      expect(await runtime1.uiActions.onReadBleRefractometer(false)).toBeNull();
+      expect(runtime1.getUiViewModel().hardware.refractometerConnected).toBe(false);
+
+      // 3. Selecting 15th brew method 'xbloom' auto-selects 'xbloom-omni', arms card & uppercase NDEF hex
+      runtime1.uiActions.onSelectMethod("xbloom");
+      const xbVm = runtime1.getUiViewModel();
+      expect(xbVm.activeMethodId).toBe("xbloom");
+      expect(xbVm.activeGrinderId).toBe("xbloom-omni");
+      expect(xbVm.hardware.activeXBloomCard).not.toBeNull();
+      expect(xbVm.hardware.activeCardNdefHex).toMatch(/^[0-9A-F]{2}( [0-9A-F]{2})+$/);
+      expect(xbVm.hardware.builtinReferenceCards.length).toBeGreaterThanOrEqual(4);
+
+      // 4. Share-URL / recipeVo JSON import auto-populates CoffeeBag + xbloom + xbloom-omni + exact 100.0% integer pour sum
+      const sharePayload = JSON.stringify({
+        recipeVo: {
+          theName: "Sey Coffee | Worka Sakaro",
+          dose: 15,
+          grandWater: 16,
+          grinderSize: 58,
+          isSetGrinderSize: 1,
+          rpm: 80,
+          cupType: 2,
+          podsVo: {
+            id: "S11WRK",
+            origin: "Ethiopia",
+            region: "Yirgacheffe",
+            process: "Washed",
+            roast: "Light",
+          },
+          pourList: [
+            { volume: 45, temperature: 94, flowRate: 3.1, pattern: 2, pausing: 30, isEnableVibrationAfter: 1 },
+            { volume: 95, temperature: 93, flowRate: 3.2, pattern: 3, pausing: 15 },
+            { volume: 100, temperature: 91, flowRate: 3.0, pattern: 1, pausing: 0 },
+          ],
+        },
+      });
+      const imported = runtime1.uiActions.onImportXBloomPayload(sharePayload, true);
+      const afterImportVm = runtime1.getUiViewModel();
+      expect(afterImportVm.activeMethodId).toBe("xbloom");
+      expect(afterImportVm.activeGrinderId).toBe("xbloom-omni");
+      expect(afterImportVm.coffees.some((c) => c.name.includes("Worka Sakaro"))).toBe(true);
+      const sumMl = imported.card.pours.reduce((acc, p) => acc + p.volumeMl, 0);
+      expect(sumMl).toBe(imported.card.totalWaterMl);
+      expect(sumMl).toBe(240);
+
+      // Enforce 'other' third-party cradle shaker safety lock (agitation === 'none')
+      runtime1.uiActions.onUpdateActiveXBloomCard({
+        ...imported.card,
+        cupType: "other",
+        pours: imported.card.pours.map((p) => ({ ...p, agitation: "both" as const })),
+      });
+      expect(
+        runtime1.getUiViewModel().hardware.activeXBloomCard!.pours.every((p) => p.agitation === "none"),
+      ).toBe(true);
+
+      // Built-in reference card selection works cleanly offline
+      const presetRes = runtime1.uiActions.onSelectBuiltinXBloomCard("light-washed-omni2", true);
+      expect(presetRes).not.toBeNull();
+      expect(runtime1.getUiViewModel().hardware.activeXBloomCard!.pours.length).toBeGreaterThanOrEqual(3);
+
+      // 5. xBloom Dry-Run Bench Simulator NEVER fakes real BLE connection, streams phase/telemetry, and cleans up!
+      runtime1.uiActions.onToggleXBloomDryRun(true);
+      const dryVm = runtime1.getUiViewModel();
+      expect(dryVm.hardware.xbloomDryRunActive).toBe(true);
+      expect(dryVm.hardware.xbloomConnectionState).toBe("disconnected");
+      expect(dryVm.hardware.xbloomDeviceName).toContain("Dry-Run");
+      expect(["grinding", "heating", "pouring"]).toContain(dryVm.hardware.xbloomMachinePhase);
+      runtime1.uiActions.onToggleXBloomDryRun(false);
+      expect(runtime1.getUiViewModel().hardware.xbloomDryRunActive).toBe(false);
+
+      // 6. Scale Dry-Run + Tare resets cleanly to 0.0 g
+      runtime1.uiActions.onToggleScaleDryRun(true);
+      expect(runtime1.getUiViewModel().hardware.scaleDryRunActive).toBe(true);
+      expect(runtime1.getUiViewModel().hardware.scaleConnected).toBe(false);
+      await runtime1.uiActions.onTareBleScale();
+      expect(runtime1.getUiViewModel().hardware.liveScaleWeightG).toBe(0);
+      expect(runtime1.getUiViewModel().hardware.liveScaleFlowGps).toBe(0);
+      runtime1.uiActions.onToggleScaleDryRun(false);
+      expect(runtime1.getUiViewModel().hardware.scaleDryRunActive).toBe(false);
+
+      // 7. Save Omni calibration + DiFluid R2 Dry-Run Sample + Bind NFC UID -> verify 100% lossless v6 JSON + 129-col CSV + reload!
+      runtime1.uiActions.onSaveOmniCalibration({ dial: "6.5", d10Um: 280, d50Um: 565, d90Um: 920, span: 1.133 });
+      const sampleTds = await runtime1.uiActions.onReadBleRefractometer(true);
+      expect(typeof sampleTds === "number" && sampleTds > 0.5 && sampleTds < 20).toBe(true);
+      expect(runtime1.getUiViewModel().hardware.lastMeasuredTdsPct).toBe(sampleTds);
+      expect(runtime1.getUiViewModel().hardware.lastRefractometerTempC).toBeCloseTo(24.1, 1);
+
+      runtime1.uiActions.onBindXBloomCardUid("e0:04:01:00:55:aa:11:99", "https://share-h5.xbloom.com/?id=S11VAULT");
+      expect(runtime1.getUiViewModel().hardware.boundCardCount).toBe(1);
+      expect(runtime1.getUiViewModel().hardware.lastScannedNfcUid).toBe("E0:04:01:00:55:AA:11:99");
+
+      // Export v6 JSON + CSV and assert ZERO dropped prefs.gear.ble keys, 129 canonical CSV columns, and UID vault preserved!
+      const v6Text = exportSaveV6Json(runtime1.workspace.getWorkspace(), { pretty: false });
+      const reimported = importSaveData(v6Text);
+      expect(reimported.prefs.gear.omniCalibration?.d50Um).toBe(565);
+      expect(reimported.prefs.gear.ble?.["omniD50Um"]).toBe(565);
+      expect(reimported.prefs.gear.ble?.["r2LastTdsPct"]).toBe(sampleTds);
+      expect(reimported.prefs.gear.ble?.["r2LastTempC"]).toBeCloseTo(24.1, 1);
+      expect(reimported.preservedKeys[XBLOOM_CARD_VAULT_STORAGE_KEY]).toContain("E0:04:01:00:55:AA:11:99");
+      expect(reimported.historyHeaders.length).toBe(129);
+
+      // Cold reload restores DiFluid R2 reading + Omni calibration + xBloom UID vault cleanly!
+      runtime1.dispose();
+      runtime1 = null;
+
+      const root2 = document.createElement("div");
+      document.body.appendChild(root2);
+      runtime2 = bootstrapApp(root2);
+      expect(runtime2.getUiViewModel().hardware.lastMeasuredTdsPct).toBe(sampleTds);
+      expect(runtime2.getUiViewModel().hardware.boundCardCount).toBe(1);
+      expect(runtime2.getUiViewModel().omniCalibration?.d50Um).toBe(565);
+
+      expect(errSpy).not.toHaveBeenCalled();
+      expect(warnSpy).not.toHaveBeenCalled();
+    } finally {
+      runtime1?.dispose();
+      runtime2?.dispose();
+      Object.defineProperty(navigator, "bluetooth", {
+        configurable: true,
+        writable: true,
+        value: origBluetooth,
+      });
+      if (origNdefReader !== undefined) {
+        Object.defineProperty(window, "NDEFReader", {
+          configurable: true,
+          writable: true,
+          value: origNdefReader,
+        });
+      }
+      errSpy.mockRestore();
+      warnSpy.mockRestore();
+    }
+  });
+
+  it("BT-140 & BT-141: restores standalone grinder on xBloom -> V60, scopes legacy Timemore S3 Omni D50 away from xbloom-omni, and enforces altitude boil-cap across presets, imports, stage edits & altitude changes", async () => {
+    localStorage.clear();
+    sessionStorage.clear();
+    window.location.hash = "#/gear";
+
+    const root = document.createElement("div");
+    document.body.appendChild(root);
+    const runtime = bootstrapApp(root);
+
+    try {
+      // 1. BT-140: Import a legacy v6 save with Timemore S3 + unscoped ble: { omniDial: "6.5", omniD50Um: 565 }
+      const legacyV6 = JSON.stringify({
+        schemaVersion: 6,
+        exportedAt: "2026-12-30T12:00:00.000Z",
+        keys: {
+          "brew-and-cup-prefs-mirror-v1": JSON.stringify({
+            experienceLevel: "enthusiast",
+            tempUnit: "F",
+            sound: "off",
+            gear: {
+              grinderKey: "timemore-s3",
+              grinderName: "Timemore Chestnut S3",
+              altitudeFt: 0,
+              ble: {
+                omniDial: "6.5",
+                omniD50Um: 565,
+                scaleBrand: "Acaia",
+              },
+            },
+          }),
+        },
+        extraKeys: {},
+      });
+      const fakeFile = {
+        name: "legacy-timemore-omni.json",
+        text: async () => legacyV6,
+      } as File;
+      await runtime.uiActions.onImportSaveFile(fakeFile);
+
+      // On V60 with Timemore S3, active grinder is timemore-s3 and Omni D50 applies cleanly
+      runtime.uiActions.onSelectMethod("v60");
+      const v60Before = runtime.getUiViewModel();
+      expect(v60Before.activeGrinderId).toBe("timemore-s3");
+      expect(v60Before.omniCalibration?.d50Um).toBe(565);
+      expect(v60Before.activeRecipe!.predictedOpticalD50Um).toBeGreaterThan(400);
+      expect(v60Before.activeRecipe!.predictedOpticalD50Um).toBeLessThan(900);
+
+      // Switch V60 -> xBloom: auto-pairs xbloom-omni AND legacy Timemore S3 calibration MUST NOT inflate xBloom grindUm to ~1600!
+      runtime.uiActions.onSelectMethod("xbloom");
+      const xbVm = runtime.getUiViewModel();
+      expect(xbVm.activeMethodId).toBe("xbloom");
+      expect(xbVm.activeGrinderId).toBe("xbloom-omni");
+      expect(xbVm.activeRecipe!.grindUm).toBeGreaterThanOrEqual(480);
+      expect(xbVm.activeRecipe!.grindUm).toBeLessThanOrEqual(900);
+
+      // Switch xBloom -> V60: MUST automatically restore Timemore S3 with Dial 6.5 / ~565 µm intact!
+      runtime.uiActions.onSelectMethod("v60");
+      const v60After = runtime.getUiViewModel();
+      expect(v60After.activeMethodId).toBe("v60");
+      expect(v60After.activeGrinderId).toBe("timemore-s3");
+      expect(v60After.omniCalibration?.d50Um).toBe(565);
+      expect(v60After.activeRecipe!.predictedOpticalD50Um).toBeGreaterThan(400);
+      expect(v60After.activeRecipe!.predictedOpticalD50Um).toBeLessThan(900);
+
+      // Saving a new Omni calibration writes omniGrinderKey into prefs.gear.ble while keeping scaleBrand
+      runtime.uiActions.onSaveOmniCalibration({ dial: "6.5", d10Um: 280, d50Um: 565, d90Um: 920 });
+      expect(runtime.workspace.getWorkspace().prefs.gear.ble?.["omniGrinderKey"]).toBe("timemore-s3");
+      expect(runtime.workspace.getWorkspace().prefs.gear.ble?.["scaleBrand"]).toBe("Acaia");
+
+      // 2. BT-141: Altitude boiling-point cap on Denver (5,280 ft -> <= 94°C) and 8,000 ft (-> <= 91°C)
+      runtime.uiActions.onSetAltitudeFt(5280);
+      runtime.uiActions.onSelectBuiltinXBloomCard("light-washed-omni2", true);
+      const denverVm = runtime.getUiViewModel();
+      const denverCard = denverVm.hardware.activeXBloomCard!;
+      expect(denverVm.activeRecipe!.altitudeBoilCapC).toBeLessThan(95);
+      for (const stage of denverCard.pours) {
+        if (typeof stage.tempC === "number") {
+          expect(stage.tempC).toBeLessThanOrEqual(94);
+        }
+      }
+
+      runtime.uiActions.onSetAltitudeFt(8000);
+      const alt8kVm = runtime.getUiViewModel();
+      const alt8kAfterMove = alt8kVm.hardware.activeXBloomCard!;
+      expect(alt8kVm.activeRecipe!.altitudeBoilCapC).toBeLessThan(92.5);
+      expect(alt8kVm.activeRecipe!.wasBoilCapped).toBe(true);
+      for (const stage of alt8kAfterMove.pours) {
+        if (typeof stage.tempC === "number") {
+          expect(stage.tempC).toBeLessThanOrEqual(91);
+        }
+      }
+
+      // Loading preset or editing a stage to 95°C at 8,000 ft MUST clamp every numeric stage <= 91°C!
+      runtime.uiActions.onSelectBuiltinXBloomCard("light-washed-omni2", true);
+      const preset8k = runtime.getUiViewModel().hardware.activeXBloomCard!;
+      for (const stage of preset8k.pours) {
+        if (typeof stage.tempC === "number") {
+          expect(stage.tempC).toBeLessThanOrEqual(91);
+        }
+      }
+
+      runtime.uiActions.onUpdateActiveXBloomCard({
+        ...preset8k,
+        pours: preset8k.pours.map((p) => ({ ...p, tempC: 95, effectiveTempC: 95 })),
+      });
+      const edited8k = runtime.getUiViewModel().hardware.activeXBloomCard!;
+      for (const stage of edited8k.pours) {
+        if (typeof stage.tempC === "number") {
+          expect(stage.tempC).toBeLessThanOrEqual(91);
+        }
+      }
+    } finally {
+      runtime.dispose();
     }
   });
 });
