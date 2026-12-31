@@ -15,6 +15,7 @@ import { describe, expect, it } from 'vitest';
 import {
   ALL_BREW_METHOD_IDS,
   apportionIntegerPourVolumes,
+  buildBrewRecipeFromXBloomCard,
   BUILTIN_XBLOOM_REFERENCE_CARDS,
   buildXBloomBleBrewSequence,
   buildXBloomBleCommandPacket,
@@ -488,5 +489,96 @@ describe('xBloom Recipe Synthesis, Safety Locks & Bidirectional Import', () => {
     expect(fromSummary.card.grindSize).toBe(47);
     expect(fromSummary.card.rpm).toBe(90);
     expect(fromSummary.card.totalWaterMl).toBe(240);
+  });
+
+  it('S10-WP2: buildBrewRecipeFromXBloomCard bridges RT Samo blooms, thermal step-downs, Flash-Iced carafe ice, and Omni Step + RPM into NaN-free BrewRecipes', () => {
+    expect(ALL_BREW_METHOD_IDS).toHaveLength(14);
+
+    // 1. Standard Studio card: Omni Step 48 · 90 RPM + Center/Circular/Spiral + shaker agitation + exact step durations
+    const dakImport = parseXBloomCardToCoffeeAndRecipe({
+      recipeVo: {
+        theName: 'DAK | Milky Cake',
+        grinderSize: 48,
+        isSetGrinderSize: 1,
+        dose: 15,
+        pourCount: 3,
+        rpm: 90,
+        cupType: 2,
+        podsVo: { id: 'DAK01', subtitle: 'Cardamom, Pistachio, Vanilla' },
+        pourList: [
+          { volume: 45, temperature: 93, flowRate: 3.0, pattern: 2, pausing: 30, isEnableVibrationAfter: 1 },
+          { volume: 100, temperature: 92, flowRate: 3.3, pattern: 3, pausing: 15, isEnableVibrationAfter: 0 },
+          { volume: 95, temperature: 90, flowRate: 3.2, pattern: 1, pausing: 20, isEnableVibrationAfter: 0 },
+        ],
+      },
+    });
+    const dakRecipe = buildBrewRecipeFromXBloomCard(
+      dakImport.card,
+      dakImport.coffee,
+      'C',
+    );
+    expect(dakRecipe.grinderSettingLabel).toBe('Omni Step 48 · 90 RPM');
+    expect(dakRecipe.grindUm).toBeGreaterThan(500);
+    expect(dakRecipe.grindUm).toBeLessThan(800);
+    expect(dakRecipe.steps).toHaveLength(3);
+    expect(dakRecipe.steps[0]?.instruction).toContain('90 RPM');
+    expect(dakRecipe.steps[0]?.instruction).toContain('Spiral');
+    expect(dakRecipe.steps[0]?.instruction).toContain('shaker agitation after pour');
+    expect(dakRecipe.steps[0]?.agitationCue).toContain('agitation');
+    expect(dakRecipe.steps[1]?.instruction).toContain('Circular');
+    expect(dakRecipe.steps[2]?.instruction).toContain('Center');
+
+    // Exact timing invariant: endTimeS - startTimeS === round(volumeMl / flowRateMlPerS) + pauseS
+    dakImport.card.pours.forEach((p, idx) => {
+      const step = dakRecipe.steps[idx]!;
+      const expectedDur = Math.round(p.volumeMl / p.flowRateMlPerS) + p.pauseS;
+      expect(step.endTimeS - step.startTimeS).toBe(expectedDur);
+    });
+    expect(dakRecipe.steps[dakRecipe.steps.length - 1]?.cumulativeWaterG).toBe(240);
+    expect(dakRecipe.totalTimeS).toBe(
+      dakRecipe.steps[dakRecipe.steps.length - 1]?.endTimeS,
+    );
+
+    // 2. All 4 built-in reference cards (including Samo 'RT' bloom & Flash-Iced 105g carafeIceG) in both °C and °F
+    for (const preset of BUILTIN_XBLOOM_REFERENCE_CARDS) {
+      for (const unit of ['C', 'F'] as const) {
+        const rec = buildBrewRecipeFromXBloomCard(preset.card, preset.bag, unit);
+        expect(JSON.stringify(rec)).not.toMatch(/\b(?:NaN|Infinity)\b/);
+        expect(JSON.stringify(rec)).not.toContain('—');
+        expect(rec.predictedEyPct).toBeGreaterThanOrEqual(13.5);
+        expect(rec.predictedEyPct).toBeLessThanOrEqual(25.5);
+        expect(rec.predictedTdsPct).toBeGreaterThan(0.8);
+        expect(rec.predictedTdsPct).toBeLessThan(3.0);
+
+        const sumStepsWater = rec.steps.reduce((s, st) => s + st.pourWaterG, 0);
+        expect(sumStepsWater).toBe(rec.waterG);
+        expect(rec.steps[rec.steps.length - 1]?.cumulativeWaterG).toBe(rec.waterG);
+
+        if (preset.id === 'light-floral-xpod') {
+          expect(rec.steps[0]?.instruction).toContain('Room-Temp');
+          if (unit === 'F') {
+            expect(rec.steps[0]?.instruction).toContain('72°F');
+          }
+          // Primary hot extraction temp comes from the 93..91°C extraction pours, not 22°C RT bloom!
+          expect(rec.tempC).toBeGreaterThanOrEqual(91);
+        }
+        if (preset.id === 'flash-iced-japanese-omni') {
+          expect(rec.techniqueId).toBe('flash');
+          expect(rec.iceG).toBe(105);
+          expect(rec.hotWaterG).toBe(175);
+          expect(rec.waterG).toBe(280);
+          expect(rec.steps[0]?.isIceStep).toBe(true);
+          expect(rec.steps[0]?.pourWaterG).toBe(105);
+        }
+      }
+    }
+
+    // 3. Finer xBloom step monotonically predicts higher EY% than coarser step on identical pours
+    const fineCard = { ...dakImport.card, grindSize: 36, predictedMicrons: null };
+    const coarseCard = { ...dakImport.card, grindSize: 58, predictedMicrons: null };
+    const fineRec = buildBrewRecipeFromXBloomCard(fineCard, dakImport.coffee);
+    const coarseRec = buildBrewRecipeFromXBloomCard(coarseCard, dakImport.coffee);
+    expect(fineRec.grindUm).toBeLessThan(coarseRec.grindUm);
+    expect(fineRec.predictedEyPct).toBeGreaterThan(coarseRec.predictedEyPct);
   });
 });

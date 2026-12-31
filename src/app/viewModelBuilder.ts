@@ -93,6 +93,7 @@ export interface ExtendedUiActions extends UiActions {
   onSetDoseOverride(doseG: number | null): void;
   onSetRatioLocked(locked: boolean): void;
   onSaveOmniCalibration(calibration: OmniParticleCalibration | null): void;
+  onPlayTapPacerTick(): void;
   onSetTasteAnalyticsFilter(filter: TasteAnalyticsFilter): void;
   onSetCameraPreset(preset: CameraPreset): void;
   onBarIntentFocus(intent: BarIntentFocus): void;
@@ -993,6 +994,9 @@ export function createUiActions(params: {
         toast: pushToast(saved ? "matcha" : "yuzu", saved ? `Omni D50 ${saved.d50Um ?? ""} µm saved` : "Omni calibration cleared"),
       });
       recomputeActiveRecipe();
+    },
+    onPlayTapPacerTick(): void {
+      audio.playTimerTick();
     },
     onSetTasteAnalyticsFilter(filter: TasteAnalyticsFilter): void {
       setTasteAnalyticsFilter(store, filter);

@@ -43,10 +43,10 @@ import type { VesselRig } from './vesselFactory.ts';
 /** Bespoke zero-clip camera AABBs for xBloom Studio (`Bar`, `Pour`, `Scale` / `Close-Up`). */
 export const XBLOOM_STUDIO_CAMERA_BOUNDS = {
   pour: {
-    minX: -0.78,
+    minX: -0.80,
     maxX: 0.90,
-    minY: 1.06,
-    maxY: 2.58,
+    minY: 1.04,
+    maxY: 2.74,
     minZ: -0.45,
     maxZ: 0.64,
   },
@@ -54,7 +54,7 @@ export const XBLOOM_STUDIO_CAMERA_BOUNDS = {
     minX: -0.74,
     maxX: 0.88,
     minY: -0.06,
-    maxY: 1.16,
+    maxY: 1.12,
     minZ: -0.20,
     maxZ: 0.86,
   },
@@ -80,8 +80,8 @@ function computeBedHex(roastLevel: RoastLevel, wetness01: number): number {
 }
 
 function computeBrewLiquidHex(progress01: number): number {
-  const light = new Color(0x461605);
-  const rich = new Color(0x130401);
+  const light = new Color(0x5c1f08);
+  const rich = new Color(0x2d0b03);
   const t = Math.min(1, Math.max(0, progress01));
   return new Color([
     light.red + (rich.red - light.red) * t,
@@ -107,8 +107,8 @@ interface XBloomDotMatrixDisplay {
  */
 function createXBloomDotMatrixDisplay(): XBloomDotMatrixDisplay | null {
   if (typeof document === 'undefined') return null;
-  const W = 256;
-  const H = 80;
+  const W = 512;
+  const H = 160;
   const canvas = document.createElement('canvas');
   canvas.width = W;
   canvas.height = H;
@@ -128,41 +128,46 @@ function createXBloomDotMatrixDisplay(): XBloomDotMatrixDisplay | null {
     if (key === lastKey) return;
     lastKey = key;
 
-    ctx.fillStyle = '#0c100f';
+    ctx.fillStyle = '#090d0c';
     ctx.fillRect(0, 0, W, H);
 
     // Subtle recessed brushed hairline bezel
-    ctx.strokeStyle = 'rgba(204, 184, 150, 0.38)';
-    ctx.lineWidth = 3;
-    ctx.strokeRect(2, 2, W - 4, H - 4);
+    ctx.strokeStyle = 'rgba(204, 184, 150, 0.44)';
+    ctx.lineWidth = 5;
+    ctx.strokeRect(3, 3, W - 6, H - 6);
 
     // Micro LED matrix grid dots
-    ctx.fillStyle = 'rgba(255, 245, 228, 0.065)';
-    for (let y = 10; y < H - 8; y += 6) {
-      for (let x = 10; x < W - 8; x += 6) {
-        ctx.fillRect(x, y, 2, 2);
+    ctx.fillStyle = 'rgba(255, 245, 228, 0.055)';
+    for (let y = 14; y < H - 12; y += 10) {
+      for (let x = 14; x < W - 12; x += 10) {
+        ctx.fillRect(x, y, 3, 3);
       }
     }
 
+    // Subtle hairline separator between telemetry meta row & hero readout
+    ctx.fillStyle = 'rgba(255, 245, 228, 0.14)';
+    ctx.fillRect(18, 70, W - 36, 2);
+
     ctx.textBaseline = 'alphabetic';
     ctx.textAlign = 'left';
-    ctx.fillStyle = '#8ef0c8';
-    ctx.font = '700 13px monospace';
-    ctx.fillText(topLeft, 14, 29);
+    ctx.fillStyle = '#9ef6d2';
+    ctx.font = '800 28px monospace';
+    ctx.fillText(topLeft, 20, 52);
 
     ctx.textAlign = 'right';
     ctx.fillStyle = accentHex;
-    ctx.fillText(topRight, W - 14, 29);
+    ctx.font = '800 28px monospace';
+    ctx.fillText(topRight, W - 20, 52);
 
     ctx.textAlign = 'left';
-    ctx.fillStyle = '#fffaf0';
-    ctx.font = '700 25px monospace';
-    ctx.fillText(bottomLine, 14, 62);
+    ctx.fillStyle = '#ffffff';
+    ctx.font = '800 46px monospace';
+    ctx.fillText(bottomLine, 20, 130);
 
     texture.source.update();
   };
 
-  redraw('GRIND 58', 'READY', '93°C · 15g', '#8ef0c8');
+  redraw('GRIND 58 · 90R', 'IDLE', '93°C · 15g', '#8ef0c8');
 
   return {
     texture,
@@ -224,10 +229,10 @@ export function createXBloomStudioVessel(): VesselRig {
   );
   const dialNotchMat = trackMat(
     new Material3D({
-      baseColor: 0x1a1e22,
-      roughness: 0.72,
+      baseColor: 0x0f1215,
+      roughness: 0.78,
       metallic: 0,
-      specular: { factor: 0.20 },
+      specular: { factor: 0.12 },
     }),
   );
   const champagneBrassMat = trackMat(
@@ -266,14 +271,14 @@ export function createXBloomStudioVessel(): VesselRig {
   );
   const serverGlassMat = trackMat(
     new Material3D({
-      baseColor: 0xbdd5d9,
-      roughness: 0.025,
-      metallic: 0.10,
+      baseColor: 0xdff0f3,
+      roughness: 0.03,
+      metallic: 0.04,
       ior: 1.47,
       alphaMode: 'blend',
-      alpha: 0.34,
-      specular: { factor: 1.0, color: 0xffffff },
-      clearcoat: { factor: 1.0, roughness: 0.015 },
+      alpha: 0.17,
+      specular: { factor: 0.85, color: 0xffffff },
+      clearcoat: { factor: 0.72, roughness: 0.04 },
     }),
   );
   const glassRimMat = trackMat(
@@ -383,11 +388,13 @@ export function createXBloomStudioVessel(): VesselRig {
   );
   const liquidMat = trackMat(
     new Material3D({
-      baseColor: 0x2c0d04,
-      roughness: 0.22,
+      baseColor: 0x3b1205,
+      roughness: 0.24,
       metallic: 0,
-      emissive: { color: 0x2a0b02, strength: 0.14 },
-      clearcoat: { factor: 0.28, roughness: 0.14 },
+      ior: 1.34,
+      specular: { factor: 0.26, color: 0xe6a56e },
+      emissive: { color: 0x3d1103, strength: 0.24 },
+      clearcoat: { factor: 0.16, roughness: 0.20 },
     }),
   );
 
@@ -842,7 +849,7 @@ export function createXBloomStudioVessel(): VesselRig {
     label: 'xbloomKinematicNozzleTip',
     geometry: nozzleStemGeo,
     material: brushedAluminumMat,
-    castShadow: true,
+    castShadow: false,
     parent: nozzleArmPivot,
   });
   new Mesh3D({
@@ -1201,10 +1208,10 @@ export function createXBloomStudioVessel(): VesselRig {
   const dialNotchGeo = trackGeo(
     createTubeAlongCurveGeometry({
       path: [
-        { x: 0, y: 0.044, z: -0.014 },
-        { x: 0, y: 0.044, z: -0.038 },
+        { x: 0, y: 0.0445, z: -0.008 },
+        { x: 0, y: 0.0445, z: -0.044 },
       ],
-      radius: 0.0042,
+      radius: 0.0062,
       radialSegments: 8,
     }),
   );
@@ -1249,10 +1256,10 @@ export function createXBloomStudioVessel(): VesselRig {
     });
   }
 
-  // Dynamic string-diff cached dot-matrix OLED readout (`flipV: true` for right-side-up text!)
+  // Dynamic string-diff cached 512x160 dot-matrix OLED readout (`flipV: true` for right-side-up text!)
   const oledDisplay = createXBloomDotMatrixDisplay();
   if (oledDisplay) {
-    const oledGeo = trackGeo(new PlaneGeometry({ width: 0.42, height: 0.125, flipV: true }));
+    const oledGeo = trackGeo(new PlaneGeometry({ width: 0.45, height: 0.134, flipV: true }));
     const oledMat = trackMat(
       new FlatMaterial({
         baseColorTexture: oledDisplay.texture,
@@ -1263,7 +1270,7 @@ export function createXBloomStudioVessel(): VesselRig {
       label: 'xbloomDotMatrixOled',
       geometry: oledGeo,
       material: oledMat,
-      position: { x: 0.30, y: 0, z: 0.016 },
+      position: { x: 0.285, y: 0, z: 0.016 },
       parent: consoleGroup,
     });
   }
@@ -1280,61 +1287,122 @@ export function createXBloomStudioVessel(): VesselRig {
     usesGooseneckPour: false,
     beanjaminAnchor: { x: -1.48, z: 0.34, rotY: 0.38 },
     update(p) {
-      const isPrepGrind = p.phase === 'prep';
+      const ro = p.xbloomReadout;
+      const explicitState = ro?.machineState;
+      const isIdle = explicitState === 'IDLE';
+      const isPaused = explicitState === 'PAUSED';
+      const isHeating = explicitState === 'HEATING';
+      const isPrepGrind = explicitState === 'GRINDING' || (!explicitState && p.phase === 'prep');
+      const isDone =
+        explicitState === 'DONE' ||
+        (!explicitState && (p.phase === 'complete' || p.phase === 'cupping'));
+      const isDrawdown = !explicitState && (p.phase === 'drawdown' || p.phase === 'steep');
       const activePour =
-        p.phase === 'bloom' || (p.phase === 'pour' && p.pourFlow01 > 0.06);
-      const isDrawdown = p.phase === 'drawdown' || p.phase === 'steep';
+        !isIdle &&
+        !isPrepGrind &&
+        !isPaused &&
+        !isHeating &&
+        !isDone &&
+        (explicitState === 'POUR' ||
+          p.phase === 'bloom' ||
+          (p.phase === 'pour' && p.pourFlow01 > 0.06));
       const hasBrew =
-        p.phase !== 'idle' && p.phase !== 'prep' && p.waterLevel01 > 0.005;
+        !isIdle &&
+        !isPrepGrind &&
+        !isHeating &&
+        (explicitState === 'POUR' ||
+          explicitState === 'PAUSED' ||
+          explicitState === 'DONE' ||
+          (p.phase !== 'idle' && p.phase !== 'prep' && p.waterLevel01 > 0.005));
 
-      // 1. Live telemetry values (from optional NFC/BLE `xbloomReadout` or live `Scene3DState`)
-      const grindStep = Math.max(0, Math.min(80, Math.round(p.xbloomReadout?.grindStep ?? 58)));
-      const rpm = Math.max(60, Math.min(120, Math.round(p.xbloomReadout?.rpm ?? 90)));
-      const tempC = Math.max(60, Math.min(100, Math.round(p.xbloomReadout?.tempC ?? p.tempC ?? 93)));
-      const doseG = Math.max(5, Math.min(30, p.xbloomReadout?.doseG ?? 15));
-      const liveWeightG = p.xbloomReadout?.weightG ?? p.scaleWeightG ?? 0;
+      // 1. Resolve canonical xBloom BLE / NFC telemetry (`grindSize` 1-80, `tempC` / 'RT' / 'BP', `rpm` 60-120, `pattern`)
+      const rawGrind =
+        ro?.grindSize === null
+          ? 0
+          : (ro?.grindSize ?? ro?.grindStep ?? 58);
+      const grindStep = Math.max(0, Math.min(80, Math.round(rawGrind)));
+      const rpm = Math.max(60, Math.min(120, Math.round(ro?.rpm ?? 90)));
 
-      const patternLabel = (
-        p.xbloomReadout?.patternLabel ??
-        (isPrepGrind
-          ? `${rpm}RPM`
-          : p.phase === 'bloom'
-            ? 'CENTER'
-            : p.phase === 'pour'
-              ? 'SPIRAL'
-              : isDrawdown
-                ? 'DRAWDOWN'
-                : p.phase === 'complete' || p.phase === 'cupping'
-                  ? 'DONE'
-                  : 'READY')
-      )
-        .toUpperCase()
-        .slice(0, 8);
+      const rawTemp = ro?.tempC ?? p.tempC ?? 93;
+      const isRoomTemp = rawTemp === 'RT';
+      const isBoilTemp = rawTemp === 'BP';
+      const numericTempC = isRoomTemp
+        ? 22
+        : isBoilTemp
+          ? 100
+          : Math.max(40, Math.min(100, Math.round(rawTemp)));
+      const tempLabel = isRoomTemp ? 'RT' : isBoilTemp ? 'BP' : `${numericTempC}°C`;
 
-      const topLeft = grindStep === 0 ? 'PRE-GRND' : `GRIND ${grindStep}`;
+      const doseG = Math.max(5, Math.min(30, ro?.doseG ?? 15));
+      const liveWeightG = ro?.weightG ?? p.scaleWeightG ?? 0;
+      const totalWaterMl = ro?.totalWaterMl && ro.totalWaterMl > 0 ? Math.round(ro.totalWaterMl) : 0;
+
+      const rawPat = (ro?.pattern ?? ro?.patternLabel ?? (p.phase === 'bloom' ? 'CENTER' : 'SPIRAL')).toUpperCase();
+      const normPattern: 'CENTER' | 'CIRCULAR' | 'SPIRAL' =
+        rawPat === 'CENTER' || rawPat === 'CENTERED'
+          ? 'CENTER'
+          : rawPat === 'CIRCULAR' || rawPat === 'CIRCLE' || rawPat === 'RIVER'
+            ? 'CIRCULAR'
+            : 'SPIRAL';
+
+      // Machine state badge (`IDLE / GRINDING / HEATING / POUR 1/4 / PAUSED / DONE`)
+      const pourBadge =
+        ro?.pourNumber && ro?.pourTotal
+          ? `POUR ${ro.pourNumber}/${ro.pourTotal}`
+          : normPattern;
+      const statusBadge = isPrepGrind
+        ? 'GRINDING'
+        : isHeating
+          ? 'HEATING'
+          : isPaused
+            ? 'PAUSED'
+            : isDone
+              ? 'DONE'
+              : activePour
+                ? pourBadge
+                : isDrawdown
+                  ? 'DRAWDOWN'
+                  : 'IDLE';
+
+      const topLeft = grindStep === 0 ? 'PRE-GRND' : `GRIND ${grindStep} · ${rpm}R`;
       const weightText =
-        hasBrew && liveWeightG > 0.1
-          ? `${liveWeightG.toFixed(1)}g`
+        hasBrew && (liveWeightG > 0.1 || totalWaterMl > 0)
+          ? totalWaterMl > 0
+            ? `${Math.round(liveWeightG)}/${totalWaterMl}mL`
+            : `${liveWeightG.toFixed(1)}g`
           : `${doseG.toFixed(0)}g`;
       const accentHex = isPrepGrind
         ? '#f2be6b'
-        : activePour
-          ? '#ff8447'
-          : isDrawdown
-            ? '#a9e6c4'
-            : '#8ef0c8';
-      oledDisplay?.update(topLeft, patternLabel, `${tempC}°C · ${weightText}`, accentHex);
+        : isHeating
+          ? '#ffaa55'
+          : isPaused
+            ? '#d9cba6'
+            : activePour
+              ? '#ff8447'
+              : isRoomTemp
+                ? '#7be8d8'
+                : '#8ef0c8';
+      oledDisplay?.update(topLeft, statusBadge, `${tempLabel} · ${weightText}`, accentHex);
 
-      // 2. Smoothly rotate the 3 knurled front dials proportionally to grindStep, tempC & pourFlow01!
+      // 2. Proportionally rotate the 3 brushed-aluminum knurled rotary dials:
+      //    Left = `grindSize` (1..80), Center = `tempC` ('RT'..95..'BP'), Right = `rpm` (60..120) / `pattern`!
       const grindNorm = grindStep / 80;
-      const tempNorm = Math.max(0, Math.min(1, (tempC - 80) / 20));
-      const flowNorm = isPrepGrind
+      const tempNorm = isRoomTemp
+        ? 0.0
+        : isBoilTemp
+          ? 1.0
+          : Math.max(0.08, Math.min(0.94, (numericTempC - 40) / 60));
+      const patternNorm =
+        normPattern === 'CENTER' ? 0.18 : normPattern === 'CIRCULAR' ? 0.5 : 0.84;
+      const rightDialNorm = isPrepGrind
         ? (rpm - 60) / 60
-        : Math.max(0, Math.min(1, p.pourFlow01));
+        : activePour
+          ? Math.max(0.05, Math.min(0.98, patternNorm * 0.72 + p.pourFlow01 * 0.28))
+          : patternNorm;
       const dialTargets = [
         (grindNorm - 0.5) * 3.8,
         (tempNorm - 0.5) * 3.8,
-        (flowNorm - 0.5) * 3.8,
+        (rightDialNorm - 0.5) * 3.8,
       ];
       const dialK = p.reducedMotion ? 1 : 0.14;
       for (let i = 0; i < dialRotors.length; i++) {
@@ -1343,8 +1411,8 @@ export function createXBloomStudioVessel(): VesselRig {
       }
       grindCollarMesh.rotation.y = dialAngles[0] * 0.45;
 
-      // 3. `phase === 'prep'` sliding bean cap + roasted grounds stream + magnetic dosing-cup transfer
-      //    (strictly hidden & cleanly docked at `phase === 'idle'`!)
+      // 3. `GRINDING` / `prep` sliding bean cap + roasted grounds stream + magnetic dosing-cup transfer
+      //    (strictly hidden & cleanly docked at `IDLE`!)
       const activeGrindWindow = isPrepGrind && grindStep > 0 && p.progress01 < 0.72;
       const activeTransferWindow =
         isPrepGrind && grindStep > 0 && p.progress01 >= 0.72 && !p.reducedMotion;
@@ -1377,7 +1445,6 @@ export function createXBloomStudioVessel(): VesselRig {
           groundsStreamMesh.scale.set(1, 1, 1);
         }
       } else if (activeTransferWindow) {
-        // Collision-free forward-arc dosing transfer from magnetic dock to Omni Dripper 2 lip!
         grinderChuteGroup.position.set(0, 0, 0);
         omniDripperGroup.position.set(0, 0, 0);
         const u = Math.max(0, Math.min(1, (p.progress01 - 0.72) / 0.28));
@@ -1392,14 +1459,23 @@ export function createXBloomStudioVessel(): VesselRig {
         dosingMoundMesh.scale.set(1, Math.max(0.15, 1 - Math.max(0, (u - 0.45) * 1.9)), 1);
       } else {
         grinderChuteGroup.position.set(0, 0, 0);
-        omniDripperGroup.position.set(0, 0, 0);
         dosingCupGroup.position.set(-0.36, 0.145, 0.18);
         dosingCupGroup.rotation.set(0, 0, 0);
+        // Optional Omni Dripper 2 mechanical cradle agitation swirl when enabled on xBloom recipe!
+        if (activePour && ro?.agitation && ro.agitation !== 'none' && !p.reducedMotion) {
+          omniDripperGroup.position.set(
+            Math.sin(p.timeSec * 14) * 0.004,
+            0,
+            Math.cos(p.timeSec * 14) * 0.003,
+          );
+        } else {
+          omniDripperGroup.position.set(0, 0, 0);
+        }
       }
 
       // 4. Animate kinematic omni-directional water nozzle along `CENTER`, `CIRCULAR`, or `SPIRAL`!
-      const isCenterPattern = patternLabel === 'CENTER';
-      const isCircularPattern = patternLabel === 'CIRCULAR' || patternLabel === 'CIRCLE';
+      const isCenterPattern = normPattern === 'CENTER';
+      const isCircularPattern = normPattern === 'CIRCULAR';
       if (activePour) {
         const ang = p.reducedMotion ? 0.65 : p.timeSec * (isCenterPattern ? 2.4 : isCircularPattern ? 2.8 : 3.2);
         const radialOffset = isCenterPattern
@@ -1441,7 +1517,7 @@ export function createXBloomStudioVessel(): VesselRig {
         patternInnerMat.alpha = isCenterPattern ? 0.78 + breath * 0.18 : 0.52 + (1 - breath) * 0.20;
       }
 
-      // 5. Status LED rings: Golden-Amber during prep grind, Persimmon-Amber pouring, Sage-Emerald idle/done
+      // 5. Status LED rings: Golden-Amber grinding, Warm Orange heating, Sand paused, Persimmon pouring, Emerald idle/done
       if (dialGlowMat.emissive) {
         if (isPrepGrind) {
           dialGlowMat.baseColor = 0xc9933b;
@@ -1449,6 +1525,16 @@ export function createXBloomStudioVessel(): VesselRig {
           dialGlowMat.emissive.strength = p.reducedMotion
             ? 1.0
             : 0.95 + 0.30 * Math.sin(p.timeSec * 6.0);
+        } else if (isHeating) {
+          dialGlowMat.baseColor = 0xd97a26;
+          dialGlowMat.emissive.color = 0xffa64d;
+          dialGlowMat.emissive.strength = p.reducedMotion
+            ? 1.0
+            : 0.85 + 0.40 * Math.sin(p.timeSec * 3.2);
+        } else if (isPaused) {
+          dialGlowMat.baseColor = 0xb8a57a;
+          dialGlowMat.emissive.color = 0xd9cba6;
+          dialGlowMat.emissive.strength = 0.65;
         } else if (activePour) {
           dialGlowMat.baseColor = 0xd95826;
           dialGlowMat.emissive.color = 0xff7a3d;
@@ -1463,11 +1549,11 @@ export function createXBloomStudioVessel(): VesselRig {
       }
 
       // 6. Slurry bed, bloom CO2 micro-bubbles, Hyperflow amber drip stream, & rising server coffee
-      //    (ALL strictly hidden at `0.0g IDLE` & `prep`!)
       slurryMesh.visible = hasBrew;
       liquidMesh.visible = hasBrew;
-      bloomBubbleGroup.visible = hasBrew && p.phase === 'bloom';
-      extractionDripMesh.visible = hasBrew && (p.phase === 'pour' || isDrawdown);
+      bloomBubbleGroup.visible = hasBrew && p.phase === 'bloom' && !isPaused;
+      extractionDripMesh.visible =
+        hasBrew && !isPaused && !isDone && (activePour || isDrawdown);
 
       if (hasBrew) {
         const wetness = Math.min(1, 0.35 + p.progress01 * 0.65);
@@ -1500,7 +1586,11 @@ export function createXBloomStudioVessel(): VesselRig {
           extractionDripMesh.scale.set(dripPulse, 1, dripPulse);
         }
 
-        const lvl = Math.max(0.05, Math.min(1, p.waterLevel01));
+        const weightFrac =
+          totalWaterMl > 0 && liveWeightG > 0
+            ? Math.min(1, liveWeightG / totalWaterMl)
+            : p.waterLevel01;
+        const lvl = Math.max(0.05, Math.min(1, weightFrac));
         liquidMesh.scale.set(1, Math.min(1, 0.08 + lvl * 0.92), 1);
         liquidMat.baseColor = computeBrewLiquidHex(p.progress01);
       }

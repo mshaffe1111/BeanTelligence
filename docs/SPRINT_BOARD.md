@@ -16,7 +16,7 @@
 - **3D Matte Clay Beanjamin & Satin Roastery Bar (`src/scene3d/**`):** Eliminating the glassy/shiny plastic sheen on 3D Beanjamin and Front-Door props (`roughness: 0.80-0.88, clearcoat: 0` velvety matte roasted-bean clay/vinyl body, `roughness: 0.92` woven cotton apron, matte Hasami stoneware cup, hand-rubbed satin oiled walnut `clearcoat: 0.02`, and soft cosine-feathered window daylight IBL) + balanced mobile `#/` vertical framing.
 - **Core & Hardware Foundations (`src/core/**`, `src/app/hardware/**`):** Pure TypeScript Taste Analytics engine, Build-145-verified Calculators & Tools engine, xBloom recipe/Omni-grinder model, and hardware-verified xBloom BLE (`FFE1/FFE2/FFE3`) + NFC binary/NDEF/share-link decoders with deterministic unit tests.
 
-### 2. Sprint 9 (`v1.3.0`, `00:40` to `01:40`): Dedicated `Lab` Hub — Area 1: Taste Profile Charts & Graphs
+### 2. Sprint 9 (`v1.3.0`, SHIPPED `61ddcff` — QA `PASS` `86/100` Zero-Curve, `0` P0/P1s, `60/60` CDP Views): Dedicated `Lab` Hub — Area 1: Taste Profile Charts & Graphs
 - Dedicated top-level **`Lab`** workspace with 3 clean sub-areas (**`Charts & Graphs`**, **`Calculators`**, **`Barista Tools`**) built to Rotary-Dial custom SVG instrument quality:
   - **Sensory Taste Profile Radar & 9-Family Flavor Breakdown** (Personal Sweet-Spot vs. Selected Coffee / Origin / Process / Brewer).
   - **Historical 2D Taste Balance Scatter Map** & **Live Plotted SCA Extraction Control Chart** (`TDS%` vs. `EY%` across real logged cups).

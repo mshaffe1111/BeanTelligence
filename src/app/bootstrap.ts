@@ -11,6 +11,8 @@ import { createBrewTimer, createDefaultBrewPlan } from "./brewTimer.ts";
 import type { BrewTimerController } from "./brewTimer.ts";
 import { createBleHardwareSeam } from "./hardware/bleAdapter.ts";
 import type { AppHardwarePort } from "./hardware/bleAdapter.ts";
+import { createXBloomOrchestrator } from "./hardware/xbloomOrchestrator.ts";
+import type { XBloomOrchestrator } from "./hardware/xbloomOrchestrator.ts";
 import { createLocalPersistence, isQaSandboxSearch } from "./persistence.ts";
 import type { PersistenceAdapter } from "./persistence.ts";
 import { APP_ROUTES, createAppRouter, runGracefulViewTransition } from "./router.ts";
@@ -38,6 +40,7 @@ export interface AppRuntime {
   readonly stage3d: Stage3DBridge;
   readonly audio: AudioCueController;
   readonly hardware: AppHardwarePort;
+  readonly xbloom: XBloomOrchestrator;
   readonly uiActions: ExtendedUiActions;
   getUiViewModel(): ExtendedUiViewModel;
   dispose(): void;
@@ -138,10 +141,13 @@ function attachMobileKeyboardViewportGuard(
     const viewportHeight = vv?.height ?? win.innerHeight;
     if (viewportHeight <= 0) return;
 
-    const fieldEl = target.closest<HTMLElement>(".kp-field") ?? target;
+    const fieldEl =
+      target.closest<HTMLElement>(".kp-field, .bt-lab-field, .bt-calc-field") ?? target;
     const rect = target.getBoundingClientRect();
+    const fieldRect = fieldEl.getBoundingClientRect();
+    const topEdge = Math.min(rect.top, fieldRect.top);
     const visibleBottom = viewportTop + viewportHeight - 16;
-    if (rect.bottom > visibleBottom || rect.top < viewportTop + 56) {
+    if (rect.bottom > visibleBottom || topEdge < viewportTop + 56) {
       clearScrollTimer();
       scrollTimer = setTimeout(() => {
         scrollTimer = null;
@@ -324,6 +330,13 @@ export function bootstrapApp(rootEl: HTMLElement): AppRuntime {
     },
   });
 
+  const xbloom = createXBloomOrchestrator({
+    xbloom: hardware.xbloom,
+    nfc: hardware.nfc,
+    workspace,
+    stage3d,
+  });
+
   const syncSharedStageToRoute = (route = store.getState().route): void => {
     if (!uiShell || disposed) return;
     const state = store.getState();
@@ -456,7 +469,7 @@ export function bootstrapApp(rootEl: HTMLElement): AppRuntime {
 
   if (globalThis.window) {
     globalThis.window.__BEANTELLIGENCE_READY__ = {
-      version: "1.3.0",
+      version: "1.4.0",
       buildId: getCurrentBuildId(),
       mountedAt: new Date().toISOString(),
       qaSandbox: persistence.isSandboxed(),
@@ -479,6 +492,7 @@ export function bootstrapApp(rootEl: HTMLElement): AppRuntime {
     stage3d,
     audio,
     hardware,
+    xbloom,
     uiActions: actionsBundle.actions,
     getUiViewModel: currentVm,
     dispose(): void {
@@ -494,6 +508,7 @@ export function bootstrapApp(rootEl: HTMLElement): AppRuntime {
       uiShell?.dispose();
       uiShell = null;
       timer.dispose();
+      xbloom.dispose();
       stage3d.dispose();
       workspace.dispose();
       router.dispose();

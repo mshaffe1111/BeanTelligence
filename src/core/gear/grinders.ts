@@ -939,12 +939,17 @@ function clamp(val: number, min: number, max: number): number {
 
 /**
  * Convert physical third-detent notation (`5`, `5.1`, `5.2` on Fellow Ode Gen 2 & OXO)
- * to continuous mathematical thirds (`5.0`, `5.333`, `5.667`) for exact linear interpolation.
+ * OR continuous mathematical third-fractions (`5.33`, `5.67`) to continuous thirds (`5.0`, `5.333`, `5.667`).
  */
 function detentToContinuous(setting: number): number {
   const whole = Math.floor(setting + 1e-6);
-  const sub = clamp(Math.round((setting - whole) * 10), 0, 2);
-  return whole + sub / 3;
+  const frac = Math.max(0, setting - whole);
+  if (frac < 0.05) return whole;
+  if (frac < 0.15) return whole + 1 / 3; // physical .1 detent (1/3 step)
+  if (frac < 0.25) return whole + 2 / 3; // physical .2 detent (2/3 step)
+  if (frac < 0.5) return whole + 1 / 3; // continuous ~0.33 third
+  if (frac < 0.84) return whole + 2 / 3; // continuous ~0.67 two-thirds
+  return whole + 1;
 }
 
 /**
@@ -1092,6 +1097,76 @@ export function predictOmniOpticalD50Um(
   const denom = Math.max(0.5, sRef - zeroRef);
   const numer = Math.max(0.25, sCur - zeroRef);
   return Math.round(clamp(omni.d50Um * (numer / denom), 5, 1600));
+}
+
+/**
+ * Exact mathematical inverse of `predictOmniOpticalD50Um`: map a target optical D50 (µm)
+ * back onto the calibrated grinder's physical dial/click setting so `A -> B -> A` swaps
+ * preserve round-trip bijection when DiFluid Omni calibration is active.
+ */
+export function invertOmniOpticalD50ToGrinderSetting(
+  grinderId: string,
+  targetD50Um: number,
+  omni?: OmniParticleCalibration | null,
+):
+  | {
+      grinder: GrinderProfile;
+      setting: number;
+      label: string;
+      clamped: boolean;
+    }
+  | undefined {
+  if (
+    !omni ||
+    omni.d50Um === undefined ||
+    !Number.isFinite(omni.d50Um) ||
+    omni.d50Um <= 4
+  ) {
+    return undefined;
+  }
+  const grinder = getGrinderProfile(grinderId);
+  const rawOmniDial =
+    omni.dial ??
+    (omni.dialNumber !== undefined && Number.isFinite(omni.dialNumber)
+      ? String(omni.dialNumber)
+      : undefined);
+  const omniSetting = parseGrinderSettingLabel(grinder.id, rawOmniDial);
+  if (omniSetting === null) return undefined;
+
+  const isDetent = grinder.dialNotation === 'third_detent';
+  const sRef = isDetent ? detentToContinuous(omniSetting) : omniSetting;
+  const zeroRef =
+    grinder.minSetting === 0 ? 0 : Math.max(0, grinder.minSetting - 1);
+  const denom = Math.max(0.5, sRef - zeroRef);
+  const safeD50 = Number.isFinite(targetD50Um) ? Math.max(5, targetD50Um) : 565;
+  const rawContinuous = zeroRef + denom * (safeD50 / omni.d50Um);
+
+  if (isDetent) {
+    const snapped = continuousToDetent(
+      rawContinuous,
+      grinder.minSetting,
+      grinder.maxSetting,
+    );
+    return {
+      grinder,
+      setting: snapped.setting,
+      label: formatGrinderSetting(grinder, snapped.setting),
+      clamped: snapped.clamped,
+    };
+  }
+
+  const unclampedRounded = roundToStep(rawContinuous, grinder.stepSize);
+  const setting = clamp(
+    unclampedRounded,
+    grinder.minSetting,
+    grinder.maxSetting,
+  );
+  return {
+    grinder,
+    setting,
+    label: formatGrinderSetting(grinder, setting),
+    clamped: setting !== unclampedRounded,
+  };
 }
 
 /**

@@ -1,5 +1,12 @@
 import { describe, expect, it } from "vitest";
 import { createBleHardwareSeam } from "../../src/app/hardware/bleAdapter.ts";
+import { createXBloomOrchestrator } from "../../src/app/hardware/xbloomOrchestrator.ts";
+import type { XBloomOrchestratorState } from "../../src/app/hardware/xbloomOrchestrator.ts";
+import { createLocalPersistence } from "../../src/app/persistence.ts";
+import { createStage3DBridge } from "../../src/app/stageBridge.ts";
+import { createWorkspaceController } from "../../src/app/workspaceController.ts";
+import { BUILTIN_XBLOOM_REFERENCE_CARDS } from "../../src/core/index.ts";
+import type { XBloomReadoutTelemetry } from "../../src/scene3d/index.ts";
 import {
   XBLOOM_CMD,
   XBLOOM_OPTIONAL_SERVICES,
@@ -914,5 +921,196 @@ describe("xBloom Web NFC (NDEFReader) & Universal Share-Payload Decoder", () => 
     expect(shareHit.format).toBe("xbloom-vault-uid");
     expect(shareHit.coffeeBagHint.name).toBe("Finca Hartmann");
     seam.dispose();
+  });
+});
+
+describe("xBloom App Orchestrator (Sprint 11 Hardware Seam)", () => {
+  it("coordinates NFC scan, UID vault binding, share/reference import, real-GATT connect/push/start/stop, 3D readout mirroring, and diagnostic report", async () => {
+    const persistence = createLocalPersistence({ sandbox: true });
+    const workspace = createWorkspaceController(persistence);
+
+    const rxHook: { emit: ((chunk: Uint8Array) => void) | null } = { emit: null };
+    let rxAcc = new Uint8Array(0);
+    const feedMockPeripheral = (chunk: Uint8Array): void => {
+      const next = new Uint8Array(rxAcc.length + chunk.length);
+      next.set(rxAcc, 0);
+      next.set(chunk, rxAcc.length);
+      rxAcc = next;
+      if (rxAcc.length >= 9 && rxAcc[0] === 0x58) {
+        const len = new DataView(rxAcc.buffer, rxAcc.byteOffset, rxAcc.byteLength).getUint32(5, true);
+        if (rxAcc.length >= len) {
+          const frame = rxAcc.subarray(0, len);
+          const cmd = new DataView(frame.buffer, frame.byteOffset, frame.byteLength).getUint16(3, true);
+          rxAcc = rxAcc.slice(len);
+          queueMicrotask(() => {
+            rxHook.emit?.(buildDeviceNotifyFrame(cmd, new Uint8Array(0), 0xc2));
+          });
+        }
+      }
+    };
+
+    const transport: XBloomBleTransport = {
+      kind: "mock",
+      isSupported: () => true,
+      async requestDevice() {
+        return { deviceId: "xb-orch-1", name: "XBLOOM STUDIO ORCH" };
+      },
+      async connectGatt(dev): Promise<XBloomGattLink> {
+        let alive = true;
+        return {
+          deviceId: dev.deviceId,
+          name: dev.name,
+          isConnected: () => alive,
+          discoverServices: async () => makeStandardStudioServices(),
+          getCharacteristicProperties: () => ({ writeWithoutResponse: true, write: true }),
+          async startNotifications(_s, _c, onBytes) {
+            rxHook.emit = onBytes;
+          },
+          async read() {
+            return Uint8Array.from([0x01, 0x02]);
+          },
+          async write(_s, _c, bytes) {
+            feedMockPeripheral(bytes);
+            return true;
+          },
+          async resetConnection() {
+            alive = true;
+          },
+          async disconnect() {
+            alive = false;
+            rxHook.emit = null;
+          },
+        };
+      },
+    };
+
+    const xbloomClient = createXBloomBleClient({ transport, timings: FAST_TIMINGS });
+    const makeIsoReader = (): WebNfcReaderLike => {
+      let onRead: ((ev: WebNfcReadingEventLike) => void) | null = null;
+      return {
+        addEventListener(type, fn) {
+          if (type === "reading") onRead = fn as (ev: WebNfcReadingEventLike) => void;
+        },
+        removeEventListener(type) {
+          if (type === "reading") onRead = null;
+        },
+        async scan() {
+          queueMicrotask(() => {
+            onRead?.({
+              serialNumber: "e0:04:01:50:de:ad:be:ef",
+              message: { records: [] },
+            });
+          });
+        },
+      };
+    };
+    const nfcCtrl = createXBloomNfcController({ readerFactory: makeIsoReader });
+
+    const stageBridge = createStage3DBridge();
+    const mirroredReadouts: Array<Partial<XBloomReadoutTelemetry> | null> = [];
+    const stagePort = {
+      setXBloomReadout(readout: Partial<XBloomReadoutTelemetry> | null): void {
+        mirroredReadouts.push(readout);
+        stageBridge.setXBloomReadout(readout);
+      },
+    };
+
+    const orch = createXBloomOrchestrator({
+      xbloom: xbloomClient,
+      nfc: nfcCtrl,
+      workspace,
+      stage3d: stagePort,
+    });
+
+    const snapshots: Array<Readonly<XBloomOrchestratorState>> = [];
+    const unsub = orch.subscribe((s) => snapshots.push(s));
+
+    // 1. Scan unbound physical ISO-15693 card -> records normalized UID cleanly
+    const firstScan = await orch.scanNfcCard();
+    expect(firstScan.ok).toBe(false);
+    expect(firstScan.format).toBe("iso15693-raw-non-ndef");
+    expect(orch.getState().lastScannedUid).toBe("E0:04:01:50:DE:AD:BE:EF");
+
+    // 2. Import built-in reference card by preset id -> activates card & mirrors 3D readout
+    const refPreset = BUILTIN_XBLOOM_REFERENCE_CARDS[0]!;
+    const importedRef = orch.importCardOrSharePayload(refPreset.id);
+    expect(importedRef.card.title).toBe(refPreset.card.title);
+    expect(orch.getState().activeCard?.xid).toBe(refPreset.card.xid);
+    expect(mirroredReadouts.at(-1)?.grindSize).toBe(
+      refPreset.card.useBuiltInGrinder ? refPreset.card.grindSize : null,
+    );
+
+    // 3. Bind active card to scanned UID -> persisted in workspace vault & resolves offline on re-scan
+    const bound = orch.bindActiveCardToUid(
+      "e0:04:01:50:de:ad:be:ef",
+      importedRef.card,
+      { roaster: "Onyx Coffee Lab", name: "Ethiopia Worka Ref", origin: "Ethiopia" },
+      "https://share-h5.xbloom.com/?id=ORCH_REF_1",
+    );
+    expect(bound.uid).toBe("E0:04:01:50:DE:AD:BE:EF");
+    expect(Object.keys(workspace.getXBloomCardVault())).toContain("E0:04:01:50:DE:AD:BE:EF");
+
+    const secondScan = await orch.scanNfcCard();
+    expect(secondScan.ok).toBe(true);
+    expect(secondScan.format).toBe("xbloom-vault-uid");
+    expect(secondScan.coffeeBagHint.roaster).toBe("Onyx Coffee Lab");
+
+    // Vault import lookup by UID also hydrates bag hints
+    const fromVaultImport = orch.importCardOrSharePayload("E0:04:01:50:DE:AD:BE:EF");
+    expect(fromVaultImport.coffee.roaster).toBe("Onyx Coffee Lab");
+
+    // 4. Connect real-GATT mock -> pushRecipeToMachine -> startMachineBrew -> live scale telemetry -> stop -> disconnect
+    const connState = await orch.connectBluetooth();
+    expect(connState.connectionState).toBe("connected");
+    expect(connState.deviceName).toBe("XBLOOM STUDIO ORCH");
+
+    const { push, start } = await orch.startMachineBrew(importedRef.card);
+    expect(push.ok).toBe(true);
+    expect(push.armed).toBe(true);
+    expect(start.ok).toBe(true);
+    expect(start.started).toBe(true);
+    expect(orch.getState().machinePhase).toBe(
+      importedRef.card.useBuiltInGrinder ? "grinding" : "heating",
+    );
+
+    // Emit live scale weight (74.5g) & legacy pouring telemetry (93C, 140g, pour #2)
+    const wPay = new Uint8Array(4);
+    new DataView(wPay.buffer).setFloat32(0, 74.5, true);
+    rxHook.emit?.(buildDeviceNotifyFrame(20501, wPay, 0xc1));
+    expect(orch.getState().liveWeightG).toBe(74.5);
+    expect(mirroredReadouts.at(-1)?.weightG).toBe(74.5);
+
+    const legBody = Uint8Array.from([0x58, 0x42, 0x41, 0x05, 0x03, 93, 0x05, 0x78, 0x02]);
+    const legCrc = crc16Modbus(legBody);
+    rxHook.emit?.(Uint8Array.from([...legBody, legCrc[0], legCrc[1]]));
+    expect(orch.getState().machinePhase).toBe("pouring");
+    expect(orch.getState().liveTempC).toBe(93);
+    expect(orch.getState().activePourStep).toBe(2);
+    expect(mirroredReadouts.at(-1)?.machineState).toBe("POUR");
+    expect(mirroredReadouts.at(-1)?.tempC).toBe(93);
+    expect(mirroredReadouts.at(-1)?.pourNumber).toBe(2);
+
+    const stopped = await orch.stopMachineBrew();
+    expect(stopped).toBe(true);
+    expect(orch.getState().machinePhase).toBe("idle");
+    expect(mirroredReadouts.at(-1)?.machineState).toBe("IDLE");
+
+    const diagReport = orch.getDiagnosticReportText();
+    expect(diagReport).toContain("BeanTelligence xBloom Hardware Diagnostic Report");
+    expect(diagReport).toContain("XBLOOM STUDIO ORCH");
+    expect(diagReport).toContain("E0:04:01:50:DE:AD:BE:EF");
+    expect(diagReport).toContain("Bound Vault Cards: 1");
+    expect(orch.getState().diagnosticLog.length).toBeGreaterThan(3);
+
+    await orch.disconnectBluetooth();
+    expect(orch.getState().connectionState).toBe("disconnected");
+    expect(snapshots.length).toBeGreaterThan(5);
+
+    unsub();
+    orch.dispose();
+    stageBridge.dispose();
+    nfcCtrl.dispose();
+    xbloomClient.dispose();
+    workspace.dispose();
   });
 });

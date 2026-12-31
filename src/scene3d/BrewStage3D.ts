@@ -75,6 +75,7 @@ import type {
   StageDisplayMode,
   ViewportMode,
   ViewportSafeArea,
+  XBloomMachineState,
   XBloomReadoutTelemetry,
 } from './sceneTypes.ts';
 import { createVesselRig } from './vessels/vesselFactory.ts';
@@ -120,21 +121,30 @@ function resolveBrewPlatformMode(methodId: BrewMethodId): 'scale' | 'trivet' | '
   return 'scale';
 }
 
-/** Optional QA-only preview overrides (`?qa=1&previewVessel=xbloom&previewPhase=...&previewPattern=...`). */
+/** Optional QA-only preview overrides (`?qa=1&previewVessel=xbloom&previewState=...&previewTemp=...`). */
 function resolveQaPreviewOverrides(): {
   readonly vessel?: BrewMethodId;
   readonly phase?: Scene3DPhase;
-  readonly pattern?: string;
   readonly progress01?: number;
+  readonly readout?: XBloomReadoutTelemetry;
 } | null {
   if (typeof window === 'undefined') return null;
   const params = new URLSearchParams(window.location.search);
   if (params.get('qa') !== '1') return null;
   const vesselRaw = params.get('previewVessel');
   const phaseRaw = params.get('previewPhase');
+  const stateRaw = params.get('previewState');
   const patternRaw = params.get('previewPattern');
   const progressRaw = params.get('previewProgress');
-  if (!vesselRaw && !phaseRaw && !patternRaw && !progressRaw) return null;
+  const tempRaw = params.get('previewTemp');
+  const grindRaw = params.get('previewGrind');
+  const rpmRaw = params.get('previewRpm');
+  const pourIdxRaw = params.get('previewPourIdx');
+  const pourTotalRaw = params.get('previewPourTotal');
+  const weightRaw = params.get('previewWeight');
+  const waterMlRaw = params.get('previewWaterMl');
+  if (!vesselRaw && !phaseRaw && !stateRaw && !patternRaw && !progressRaw) return null;
+
   const validPhases: ReadonlySet<string> = new Set([
     'idle',
     'prep',
@@ -145,12 +155,68 @@ function resolveQaPreviewOverrides(): {
     'complete',
     'cupping',
   ]);
+  const validStates: ReadonlySet<string> = new Set([
+    'IDLE',
+    'GRINDING',
+    'HEATING',
+    'POUR',
+    'PAUSED',
+    'DONE',
+  ]);
   const parsedProg = progressRaw !== null ? Number(progressRaw) : Number.NaN;
+  const isPreGround =
+    grindRaw !== null &&
+    (grindRaw.toLowerCase() === 'null' || grindRaw.toLowerCase() === 'preground');
+  const parsedGrind =
+    grindRaw !== null && !isPreGround ? Number(grindRaw) : Number.NaN;
+  const parsedRpm = rpmRaw !== null ? Number(rpmRaw) : Number.NaN;
+  const parsedPourIdx = pourIdxRaw !== null ? Number(pourIdxRaw) : Number.NaN;
+  const parsedPourTotal = pourTotalRaw !== null ? Number(pourTotalRaw) : Number.NaN;
+  const parsedWeight = weightRaw !== null ? Number(weightRaw) : Number.NaN;
+  const parsedWaterMl = waterMlRaw !== null ? Number(waterMlRaw) : Number.NaN;
+  const parsedTemp: number | 'RT' | 'BP' | undefined =
+    tempRaw === 'RT' || tempRaw === 'BP'
+      ? tempRaw
+      : tempRaw !== null && Number.isFinite(Number(tempRaw))
+        ? Number(tempRaw)
+        : undefined;
+
+  const hasReadout = Boolean(
+    stateRaw ||
+      patternRaw ||
+      parsedTemp !== undefined ||
+      isPreGround ||
+      Number.isFinite(parsedGrind) ||
+      Number.isFinite(parsedRpm) ||
+      Number.isFinite(parsedPourIdx) ||
+      Number.isFinite(parsedWeight) ||
+      Number.isFinite(parsedWaterMl),
+  );
+
   return {
     vessel: vesselRaw === 'xbloom' ? ('xbloom' as BrewMethodId) : undefined,
     phase: phaseRaw && validPhases.has(phaseRaw) ? (phaseRaw as Scene3DPhase) : undefined,
-    pattern: patternRaw ? patternRaw.toUpperCase() : undefined,
     progress01: Number.isFinite(parsedProg) ? Math.max(0, Math.min(1, parsedProg)) : undefined,
+    readout: hasReadout
+      ? {
+          machineState:
+            stateRaw && validStates.has(stateRaw.toUpperCase())
+              ? (stateRaw.toUpperCase() as XBloomMachineState)
+              : undefined,
+          patternLabel: patternRaw ? patternRaw.toUpperCase() : undefined,
+          tempC: parsedTemp,
+          grindSize: isPreGround
+            ? null
+            : Number.isFinite(parsedGrind)
+              ? parsedGrind
+              : undefined,
+          rpm: Number.isFinite(parsedRpm) ? parsedRpm : undefined,
+          pourNumber: Number.isFinite(parsedPourIdx) ? parsedPourIdx : undefined,
+          pourTotal: Number.isFinite(parsedPourTotal) ? parsedPourTotal : undefined,
+          weightG: Number.isFinite(parsedWeight) ? parsedWeight : undefined,
+          totalWaterMl: Number.isFinite(parsedWaterMl) ? parsedWaterMl : undefined,
+        }
+      : undefined,
   };
 }
 
@@ -1342,15 +1408,17 @@ export class BrewStage3D {
           targetBiasY: -0.02,
         };
       } else if ((methodId as string) === 'xbloom') {
-        // Focused overhead Omni Dripper 2 + orbiting kinematic nozzle & 48mm grinder shoulder!
+        // Focused overhead Omni Dripper 2 + orbiting kinematic nozzle & 48mm grinder shoulder,
+        // with extra compact-viewport top clearance so floating UI status pills never overlap the hopper!
+        const compactXBloomPour = width <= 520 || height <= 360;
         dynamicPourBounds = XBLOOM_STUDIO_CAMERA_BOUNDS.pour;
         pourSpec = {
           dirX: 0.16,
-          dirY: 0.56,
+          dirY: compactXBloomPour ? 0.52 : 0.56,
           dirZ: 1.0,
-          margin: 0.08,
+          margin: compactXBloomPour ? 0.16 : 0.08,
           targetBiasX: 0.03,
-          targetBiasY: -0.02,
+          targetBiasY: compactXBloomPour ? 0.12 : 0.02,
         };
       } else if (methodId === 'siphon') {
         // Upper vacuum glass brewing globe + slurry + stainless collar (`y = 1.12..2.48`)!
@@ -1473,20 +1541,31 @@ export class BrewStage3D {
       }
 
       const compactScaleViewport = width <= 520 || height <= 320;
-      const isOledScaleMacro = isScalePlatform || (methodId as string) === 'xbloom';
+      const isXBloomScale = (methodId as string) === 'xbloom';
+      const isOledScaleMacro = isScalePlatform || isXBloomScale;
       fitBoundsToViewport(
         macroBounds,
         {
           dirX: macroDirX,
-          dirY: isOledScaleMacro && compactScaleViewport ? 0.36 : macroDirY,
+          dirY: isOledScaleMacro && compactScaleViewport ? 0.34 : macroDirY,
           dirZ: 1.0,
-          margin: isOledScaleMacro && compactScaleViewport ? 0.14 : 0.08,
-          // Lift the 3D OLED LCD / xBloom rotary dials cleanly clear of the bottom canvas edge on compact mobile (`BT-102`)!
-          targetBiasY: isOledScaleMacro
+          margin: isXBloomScale
             ? compactScaleViewport
-              ? -0.06
+              ? 0.09
+              : 0.07
+            : isOledScaleMacro && compactScaleViewport
+              ? 0.14
+              : 0.08,
+          // Lift the 3D OLED LCD / xBloom rotary dials cleanly clear of the bottom canvas edge on compact mobile (`BT-102`)!
+          targetBiasY: isXBloomScale
+            ? compactScaleViewport
+              ? -0.02
               : -0.03
-            : -0.03,
+            : isOledScaleMacro
+              ? compactScaleViewport
+                ? -0.06
+                : -0.03
+              : -0.03,
         },
         width,
         height,
@@ -1544,7 +1623,7 @@ export class BrewStage3D {
           minX: hasBeanjamin ? (compactMobileBrew ? -1.68 : -1.96) : -1.38,
           maxX: soloRightX,
           minY,
-          maxY: soloTopY + (compactMobileBrew ? (isXBloom ? 0.34 : 0.16) : 0),
+          maxY: soloTopY + (compactMobileBrew ? (isXBloom ? 0.56 : 0.16) : 0),
         };
 
     fitBoundsToViewport(
@@ -1553,9 +1632,9 @@ export class BrewStage3D {
         dirX: usesKettle ? 0.10 : 0.20,
         dirY: 0.32,
         dirZ: 1.0,
-        margin: compactMobileBrew ? 0.05 : 0.09,
+        margin: compactMobileBrew ? (isXBloom ? 0.08 : 0.05) : 0.09,
         targetBiasX: usesKettle ? (compactMobileBrew ? 0.06 : 0.04) : 0.0,
-        targetBiasY: compactMobileBrew ? -0.04 : -0.04,
+        targetBiasY: compactMobileBrew ? (isXBloom ? 0.06 : -0.04) : -0.04,
       },
       width,
       height,
@@ -2092,27 +2171,24 @@ export class BrewStage3D {
       const qaPreview = resolveQaPreviewOverrides();
       const effectivePhase = qaPreview?.phase ?? this._state.phase;
       const effectiveProgress = qaPreview?.progress01 ?? this._state.progress01;
+      const qaState = qaPreview?.readout?.machineState;
       const effectiveWater =
-        qaPreview?.phase && qaPreview.phase !== 'idle' && qaPreview.phase !== 'prep'
+        (qaState && qaState !== 'IDLE' && qaState !== 'GRINDING' && qaState !== 'HEATING') ||
+        (qaPreview?.phase && qaPreview.phase !== 'idle' && qaPreview.phase !== 'prep')
           ? Math.max(0.45, this._smoothedWater01)
           : this._smoothedWater01;
       const effectiveBloom =
         qaPreview?.phase === 'bloom' ? 0.85 : this._smoothedBloom01;
       const effectivePour =
-        qaPreview?.phase === 'pour' || qaPreview?.phase === 'bloom'
+        qaState === 'POUR' || qaPreview?.phase === 'pour' || qaPreview?.phase === 'bloom'
           ? Math.max(0.72, this._smoothedPour01)
-          : qaPreview?.phase
+          : qaState || qaPreview?.phase
             ? 0
             : this._smoothedPour01;
-      const effectiveReadout = qaPreview?.pattern
-        ? {
-            ...(this._xbloomReadout ?? undefined),
-            patternLabel: qaPreview.pattern,
-            weightG:
-              effectivePhase === 'idle' || effectivePhase === 'prep'
-                ? 0
-                : Math.max(24, this._lastScaleWeightG),
-          }
+      const effectiveReadout = qaPreview?.readout
+        ? this._xbloomReadout
+          ? { ...this._xbloomReadout, ...qaPreview.readout }
+          : qaPreview.readout
         : (this._xbloomReadout ?? undefined);
 
       vessel.update({

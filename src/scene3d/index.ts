@@ -81,5 +81,6 @@ export type {
   StageDisplayMode,
   ViewportMode,
   ViewportSafeArea,
+  XBloomMachineState,
   XBloomReadoutTelemetry,
 } from './sceneTypes.ts';

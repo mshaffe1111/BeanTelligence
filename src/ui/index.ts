@@ -260,10 +260,13 @@ export function mountBeanTelligenceUI(
     drawer.classList.toggle('kp-hidden', !open);
     settingsToggleBtn.setAttribute('aria-expanded', open ? 'true' : 'false');
     if (open) {
+      delete settingsToggleBtn.dataset.escapeRestored;
       drawer.querySelector<HTMLElement>('[data-close-settings]')?.focus();
     } else if (restoreKeyboardFocus) {
-      settingsToggleBtn.focus();
+      settingsToggleBtn.dataset.escapeRestored = '1';
+      settingsToggleBtn.focus({ preventScroll: true });
     } else {
+      delete settingsToggleBtn.dataset.escapeRestored;
       settingsToggleBtn.blur();
       const activeEl = document.activeElement;
       if (activeEl instanceof HTMLElement && (drawer.contains(activeEl) || activeEl === settingsToggleBtn)) {
@@ -479,13 +482,20 @@ export function mountBeanTelligenceUI(
   const onKeyDown = (ev: KeyboardEvent): void => {
     if (ev.key === 'Escape' && settingsOpen) {
       setSettingsOpen(false, true);
+    } else if (ev.key === 'Tab' && settingsToggleBtn.dataset.escapeRestored) {
+      delete settingsToggleBtn.dataset.escapeRestored;
     }
+  };
+
+  const onSettingsBtnBlur = (): void => {
+    delete settingsToggleBtn.dataset.escapeRestored;
   };
 
   // BT-087: Mobile virtual keyboard state (`html.bt-kb-open` & `--kb-inset`) is owned canonically
   // by `src/app/bootstrap.ts` (`attachMobileKeyboardViewportGuard`) — zero duplicate listeners here.
   fileInput.addEventListener('change', onFileChange);
   shell.addEventListener('click', onShellClick);
+  settingsToggleBtn.addEventListener('blur', onSettingsBtnBlur);
   document.addEventListener('keydown', onKeyDown);
   update(initialVm);
 
@@ -497,6 +507,7 @@ export function mountBeanTelligenceUI(
     dispose(): void {
       fileInput.removeEventListener('change', onFileChange);
       shell.removeEventListener('click', onShellClick);
+      settingsToggleBtn.removeEventListener('blur', onSettingsBtnBlur);
       document.removeEventListener('keydown', onKeyDown);
       for (const screen of Object.values(screens)) {
         screen.dispose();

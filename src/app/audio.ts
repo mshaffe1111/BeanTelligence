@@ -21,6 +21,7 @@ export interface AudioCueController {
   getMode(): SoundMode;
   setMode(mode: SoundMode): void;
   playCue(kind: BrewCueKind): void;
+  playTimerTick(): void;
   playVoiceClip(clip: BeanjaminVoiceClip, fallbackText?: string): void;
   speak(text: string): void;
   dispose(): void;
@@ -302,6 +303,10 @@ export function createAudioCueController(initialMode: SoundMode = "chime"): Audi
           // Never throw uncaught audio errors on revoked or restricted browser audio contexts
         }
       }
+    },
+    playTimerTick(): void {
+      if (mode === "off") return;
+      this.playCue("click");
     },
     playVoiceClip(clip: BeanjaminVoiceClip, fallbackText?: string): void {
       if (mode !== "voice") return;

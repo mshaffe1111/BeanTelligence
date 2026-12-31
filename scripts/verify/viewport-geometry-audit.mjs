@@ -603,11 +603,17 @@ export function buildGeometryProbeExpression(routeName) {
       }
     }
 
-    // Sprint 9 (#/lab): SVG NaN/Infinity, rendered pixel font-size >= 11.5px (rect.height >= 10px),
+    // Sprint 9 & 10 (#/lab): SVG NaN/Infinity, rendered pixel font-size >= 11.5px (rect.height >= 10px),
     // zero '...' ellipsis truncation, zero overlapping sibling <svg> text boxes,
-    // BT-114 SCA Control Chart marker-vs-label clearance, and >= 44px HTML controls
+    // BT-114 SCA Control Chart marker-vs-label clearance, zero NaN/Infinity DOM text, and >= 44px HTML controls
     let labSvgAudit = null;
-    if (route === 'lab' || route === 'lab-loaded' || route === 'lab-loaded-control') {
+    if (
+      route === 'lab' ||
+      route === 'lab-loaded' ||
+      route === 'lab-loaded-control' ||
+      route.startsWith('lab-calculators') ||
+      route.startsWith('lab-tools')
+    ) {
       const labRoot = document.querySelector('[data-screen="lab"]') || document.querySelector('main') || document;
       const svgAttrNames = ['d', 'points', 'cx', 'cy', 'x', 'y', 'x1', 'y1', 'x2', 'y2', 'r', 'rx', 'ry', 'width', 'height', 'viewBox', 'transform'];
       const nanSvgAttrs = [];
@@ -615,6 +621,7 @@ export function buildGeometryProbeExpression(routeName) {
       const ellipsisSvgTexts = [];
       const overlappingSvgTexts = [];
       const markerTextCollisions = [];
+      const nanDomTexts = [];
       const under44LabControls = [];
       const svgs = [...labRoot.querySelectorAll('svg')];
       let visibleSvgCount = 0;
@@ -726,6 +733,33 @@ export function buildGeometryProbeExpression(routeName) {
             }
           }
         }
+
+        // BT-122: On Tool 03 Gooseneck Flow Pacer at high flow (e.g. 10.0 g/s "TURBULENT STREAM"),
+        // verify the live speedometer needle (<line> / <circle>) never overlaps any visible SVG label!
+        if (route === 'lab-tools-pacer' && svg.closest('[data-t3-svg]')) {
+          const needleShapes = [...svg.querySelectorAll('line, circle')].filter(isVisible);
+          for (const shape of needleShapes) {
+            const sr = shape.getBoundingClientRect();
+            if (sr.width < 1 && sr.height < 1) continue;
+            const padX = sr.width < 4 ? 2 : 0;
+            const padY = sr.height < 4 ? 2 : 0;
+            const left = sr.left - padX;
+            const right = sr.right + padX;
+            const top = sr.top - padY;
+            const bottom = sr.bottom + padY;
+            for (const tb of textBoxes) {
+              const ix = Math.max(0, Math.min(right, tb.r.right) - Math.max(left, tb.r.left));
+              const iy = Math.max(0, Math.min(bottom, tb.r.bottom) - Math.max(top, tb.r.top));
+              if (ix > 1.5 && iy > 1.5) {
+                markerTextCollisions.push({
+                  marker: 'pacer-' + shape.tagName.toLowerCase(),
+                  text: tb.text,
+                  svg: describeEl(svg),
+                });
+              }
+            }
+          }
+        }
       }
 
       const labInteractive = [...labRoot.querySelectorAll(interactiveSelector)]
@@ -736,6 +770,15 @@ export function buildGeometryProbeExpression(routeName) {
         const h = Math.round(r.height * 10) / 10;
         if (h < 43.5 || w < 43.5) {
           under44LabControls.push({ el: describeEl(el), w, h });
+        }
+      }
+
+      // Sprint 10: Check visible #/lab DOM text for any raw "NaN" or "Infinity" output
+      for (const node of labRoot.querySelectorAll('span, p, div, strong, b, td, th, dd, dt, h1, h2, h3, h4, output, button')) {
+        if (node.children.length > 0 || !isVisible(node)) continue;
+        const txt = (node.textContent || '').replace(/\\s+/g, ' ').trim();
+        if (txt && /\\b(?:NaN|Infinity)\\b/.test(txt)) {
+          nanDomTexts.push({ el: describeEl(node), text: txt.slice(0, 40) });
         }
       }
 
@@ -750,6 +793,7 @@ export function buildGeometryProbeExpression(routeName) {
         ellipsisSvgTexts: ellipsisSvgTexts.slice(0, 12),
         overlappingSvgTexts: overlappingSvgTexts.slice(0, 12),
         markerTextCollisions: markerTextCollisions.slice(0, 12),
+        nanDomTexts: nanDomTexts.slice(0, 12),
         under44LabControls: under44LabControls.slice(0, 12),
       };
     }
@@ -2011,12 +2055,19 @@ async function main() {
           });
         }
 
-        // Sprint 9 (#/lab-loaded) + BT-114 (SCA Control Chart mode):
+        // Sprint 9 (#/lab-loaded) + BT-114 (SCA Control Chart mode) + Sprint 10 (3-Area Lab & 390x460 Keyboard):
         // Seed a realistic multi-origin Tasting + CVA + Shop Passport workspace strictly inside ?qa=1
-        // sessionStorage and audit BOTH Taste Balance AND SCA Control Chart ([data-lab-scope-mode="control"])
-        // across mobile-360, mobile-390, and laptop-1280 for SVG NaN, minFontPx >= 11.5px, text overlaps
-        // (e.g., "0.8" <-> "14%"), and plotted marker centers overlapping text labels (e.g., "SCA IDEAL")!
-        if (vp.name === "mobile-360" || vp.name === "mobile-390" || vp.name === "laptop-1280") {
+        // sessionStorage and audit:
+        //   - Charts & Graphs + BT-114 SCA Control Chart on mobile-360, mobile-390, laptop-1280
+        //   - Calculators ([data-lab-subarea="calculators"]) & Barista Tools ([data-lab-subarea="tools"])
+        //     across mobile-360, mobile-390, landscape-844, laptop-1280
+        //   - Simulated 390x460 mobile keyboard visibility check on Calculators & Barista Tools inputs
+        if (
+          vp.name === "mobile-360" ||
+          vp.name === "mobile-390" ||
+          vp.name === "landscape-844" ||
+          vp.name === "laptop-1280"
+        ) {
           const labHistoryCsv = [
             "schema_version,id,coffee_id,saved_at,cupping_date,mode,roaster,coffee_name,origin,process,roast_level,elevation_class,roast_date,days_since_roast,varietal,bag_notes,brew_method,brew_attempt,brew_dose_g,brew_water_g,brew_ratio,brew_temp_f,brew_grind_target_um,brew_time_s,fragrance,aroma,fragrance_aroma,flavor,aftertaste,acidity,body,balance,overall,sweetness,total_score,score_kind,general_notes,my_rating_stars,make_again,q_smell,q_taste,q_acidity,q_sweetness,q_body,flavors_liked,dial_symptom,dial_locked,brew_tds_pct,brew_ey_pct",
             `6,lab-t1,lab-bag-1,2026-12-20T12:00:00Z,2026-12-20,cva,Sey Coffee,Worka Sakaro,Ethiopia,washed,light,very_high,2026-12-08,12,Heirloom,"Jasmine, White Peach, Bergamot",Hario V60,1,15,250,16.7,205,610,165,8.5,8.5,8.5,8.5,8.2,8.5,7.8,8.3,8.5,8.4,88.5,cva_affective,Silky floral sweetness,5,yes,good,good,good,good,okay,"Jasmine, White Peach",great,true,1.36,20.4`,
@@ -2094,22 +2145,27 @@ async function main() {
             if (lab) {
               if (lab.nanSvgAttrs.length > 0) {
                 hardFailures.push(
-                  `[${llTag}] Sprint 9 SVG NaN/Infinity attribute(s): ${lab.nanSvgAttrs.map((a) => `${a.el}@${a.attr}="${a.val}"`).join(", ")}`,
+                  `[${llTag}] SVG NaN/Infinity attribute(s): ${lab.nanSvgAttrs.map((a) => `${a.el}@${a.attr}="${a.val}"`).join(", ")}`,
+                );
+              }
+              if (lab.nanDomTexts?.length > 0) {
+                hardFailures.push(
+                  `[${llTag}] Raw NaN/Infinity text rendered in DOM: ${lab.nanDomTexts.map((t) => `${t.el}("${t.text}")`).join(", ")}`,
                 );
               }
               if (lab.tinySvgTexts.length > 0) {
                 hardFailures.push(
-                  `[${llTag}] Sprint 9 SVG text below 11.5px / 10px height floor: ${lab.tinySvgTexts.map((t) => `"${t.text}"(${t.renderedFontPx}px,h=${t.rectH}px)`).join(", ")}`,
+                  `[${llTag}] SVG text below 11.5px / 10px height floor: ${lab.tinySvgTexts.map((t) => `"${t.text}"(${t.renderedFontPx}px,h=${t.rectH}px)`).join(", ")}`,
                 );
               }
               if (lab.ellipsisSvgTexts.length > 0) {
                 hardFailures.push(
-                  `[${llTag}] Sprint 9 SVG text ellipsis truncation: ${lab.ellipsisSvgTexts.map((t) => `"${t.text}"`).join(", ")}`,
+                  `[${llTag}] SVG text ellipsis truncation: ${lab.ellipsisSvgTexts.map((t) => `"${t.text}"`).join(", ")}`,
                 );
               }
               if (lab.overlappingSvgTexts.length > 0) {
                 hardFailures.push(
-                  `[${llTag}] BT-114/Sprint 9 overlapping sibling <svg> text labels: ${lab.overlappingSvgTexts.map((o) => `"${o.a}"<->"${o.b}"(${o.overlapPx})`).join(", ")}`,
+                  `[${llTag}] BT-114/Lab overlapping sibling <svg> text labels: ${lab.overlappingSvgTexts.map((o) => `"${o.a}"<->"${o.b}"(${o.overlapPx})`).join(", ")}`,
                 );
               }
               if (lab.markerTextCollisions?.length > 0) {
@@ -2119,57 +2175,322 @@ async function main() {
               }
               if (lab.under44LabControls.length > 0) {
                 hardFailures.push(
-                  `[${llTag}] Sprint 9 #/lab interactive filter/tab trigger(s) < 44px: ${lab.under44LabControls.map((c) => `${c.el}(${c.w}x${c.h})`).join(", ")}`,
+                  `[${llTag}] #/lab interactive filter/tab trigger(s) < 44px: ${lab.under44LabControls.map((c) => `${c.el}(${c.w}x${c.h})`).join(", ")}`,
                 );
               }
             }
           };
 
-          const labLoadedRes = await cdp.send(
-            "Runtime.evaluate",
-            {
-              expression: buildGeometryProbeExpression("lab-loaded"),
-              returnByValue: true,
-            },
-            18000,
-          );
-          evaluateLabProbe(
-            labLoadedRes?.result?.value ?? null,
-            `${vp.name} (${vp.width}x${vp.height}) #/lab [Populated 5-Brew Taste Balance]`,
-          );
-
-          // BT-114: Switch to SCA Control Chart mode ([data-lab-scope-mode="control"]) and audit SVG collisions + marker-vs-label overlap!
-          const controlToggleRes = await cdp.send(
-            "Runtime.evaluate",
-            {
-              expression: `(() => {
-                const btn = document.querySelector('[data-screen="lab"] [data-lab-scope-mode="control"]');
-                if (!(btn instanceof HTMLElement)) return { clicked: false, pressed: null };
-                btn.scrollIntoView({ block: 'center', behavior: 'instant' });
-                btn.click();
-                return { clicked: true, pressed: btn.getAttribute('aria-pressed') };
-              })()`,
-              returnByValue: true,
-            },
-            18000,
-          );
-          await sleep(180);
-          const ctrlToggle = controlToggleRes?.result?.value;
-          const ctrlTag = `${vp.name} (${vp.width}x${vp.height}) #/lab [BT-114 SCA Control Chart]`;
-          if (!ctrlToggle?.clicked || ctrlToggle.pressed !== "true") {
-            hardFailures.push(
-              `[${ctrlTag}] Failed to activate [data-lab-scope-mode="control"] (clicked=${ctrlToggle?.clicked}, aria-pressed=${ctrlToggle?.pressed}).`,
-            );
-          } else {
-            const labControlRes = await cdp.send(
+          if (vp.name === "mobile-360" || vp.name === "mobile-390" || vp.name === "laptop-1280") {
+            const labLoadedRes = await cdp.send(
               "Runtime.evaluate",
               {
-                expression: buildGeometryProbeExpression("lab-loaded-control"),
+                expression: buildGeometryProbeExpression("lab-loaded"),
                 returnByValue: true,
               },
               18000,
             );
-            evaluateLabProbe(labControlRes?.result?.value ?? null, ctrlTag);
+            evaluateLabProbe(
+              labLoadedRes?.result?.value ?? null,
+              `${vp.name} (${vp.width}x${vp.height}) #/lab [Populated 5-Brew Taste Balance]`,
+            );
+
+            // BT-114: Switch to SCA Control Chart mode ([data-lab-scope-mode="control"]) and audit SVG collisions + marker-vs-label overlap!
+            const controlToggleRes = await cdp.send(
+              "Runtime.evaluate",
+              {
+                expression: `(() => {
+                  const btn = document.querySelector('[data-screen="lab"] [data-lab-scope-mode="control"]');
+                  if (!(btn instanceof HTMLElement)) return { clicked: false, pressed: null };
+                  btn.scrollIntoView({ block: 'center', behavior: 'instant' });
+                  btn.click();
+                  return { clicked: true, pressed: btn.getAttribute('aria-pressed') };
+                })()`,
+                returnByValue: true,
+              },
+              18000,
+            );
+            await sleep(180);
+            const ctrlToggle = controlToggleRes?.result?.value;
+            const ctrlTag = `${vp.name} (${vp.width}x${vp.height}) #/lab [BT-114 SCA Control Chart]`;
+            if (!ctrlToggle?.clicked || ctrlToggle.pressed !== "true") {
+              hardFailures.push(
+                `[${ctrlTag}] Failed to activate [data-lab-scope-mode="control"] (clicked=${ctrlToggle?.clicked}, aria-pressed=${ctrlToggle?.pressed}).`,
+              );
+            } else {
+              const labControlRes = await cdp.send(
+                "Runtime.evaluate",
+                {
+                  expression: buildGeometryProbeExpression("lab-loaded-control"),
+                  returnByValue: true,
+                },
+                18000,
+              );
+              evaluateLabProbe(labControlRes?.result?.value ?? null, ctrlTag);
+            }
+          }
+
+          // Sprint 10: Audit Calculators ([data-lab-subarea="calculators"]) & Barista Tools ([data-lab-subarea="tools"])
+          // across mobile-360, mobile-390, landscape-844, and laptop-1280 — including ALL 6 calculator sub-tabs
+          // and ALL 3 barista tool sub-tabs on mobile-390 & laptop-1280 so all 9 SVG instruments are verified!
+          const subAreaPlan = [
+            {
+              subArea: "calculators",
+              tabAttr: "data-calc-tab",
+              tabs:
+                vp.name === "mobile-390" || vp.name === "laptop-1280"
+                  ? ["yield", "refractometer", "caffeine", "value", "water", "grinder"]
+                  : ["yield"],
+            },
+            {
+              subArea: "tools",
+              tabAttr: "data-tool-tab",
+              tabs:
+                vp.name === "mobile-390" || vp.name === "laptop-1280"
+                  ? ["omni", "rest", "pacer"]
+                  : ["omni"],
+            },
+          ];
+
+          for (const plan of subAreaPlan) {
+            const { subArea, tabAttr, tabs } = plan;
+            const subToggleRes = await cdp.send(
+              "Runtime.evaluate",
+              {
+                expression: `(() => {
+                  const btn = document.querySelector('[data-screen="lab"] [data-lab-subarea="${subArea}"]');
+                  if (!(btn instanceof HTMLElement)) return { exists: false, active: false };
+                  btn.scrollIntoView({ block: 'center', behavior: 'instant' });
+                  btn.click();
+                  const active =
+                    btn.getAttribute('aria-selected') === 'true' ||
+                    btn.getAttribute('aria-pressed') === 'true' ||
+                    btn.classList.contains('is-active');
+                  return { exists: true, active };
+                })()`,
+                returnByValue: true,
+              },
+              18000,
+            );
+            await sleep(200);
+            const stInfo = subToggleRes?.result?.value;
+            const baseSubTag = `${vp.name} (${vp.width}x${vp.height}) #/lab [Sprint 10 ${subArea}]`;
+            if (!stInfo?.exists) {
+              hardFailures.push(
+                `[${baseSubTag}] Missing [data-lab-subarea="${subArea}"] tab trigger on #/lab.`,
+              );
+              continue;
+            }
+            if (!stInfo.active) {
+              hardFailures.push(
+                `[${baseSubTag}] Clicking [data-lab-subarea="${subArea}"] did not mark tab active.`,
+              );
+              continue;
+            }
+
+            for (const tabKey of tabs) {
+              if (tabs.length > 1) {
+                await cdp.send(
+                  "Runtime.evaluate",
+                  {
+                    expression: `(() => {
+                      const tbtn = document.querySelector('[data-screen="lab"] [${tabAttr}="${tabKey}"]');
+                      if (tbtn instanceof HTMLElement) {
+                        tbtn.scrollIntoView({ block: 'center', behavior: 'instant' });
+                        tbtn.click();
+                      }
+                    })()`,
+                  },
+                  18000,
+                );
+                await sleep(140);
+              }
+              const routeId = tabs.length > 1 ? `lab-${subArea}-${tabKey}` : `lab-${subArea}`;
+              if (routeId === "lab-tools-pacer") {
+                // BT-122: Rapidly tap 3x (~40ms spacing -> 10.0 g/s "TURBULENT STREAM") so needle-vs-label clearance is proven!
+                for (let tapIdx = 0; tapIdx < 3; tapIdx += 1) {
+                  await cdp.send(
+                    "Runtime.evaluate",
+                    {
+                      expression: `(() => {
+                        const tap = document.querySelector('[data-screen="lab"] [data-t3-tap]');
+                        if (tap instanceof HTMLElement) tap.click();
+                      })()`,
+                    },
+                    18000,
+                  );
+                  await sleep(40);
+                }
+                await sleep(80);
+              }
+              const subProbeRes = await cdp.send(
+                "Runtime.evaluate",
+                {
+                  expression: buildGeometryProbeExpression(routeId),
+                  returnByValue: true,
+                },
+                18000,
+              );
+              evaluateLabProbe(
+                subProbeRes?.result?.value ?? null,
+                `${vp.name} (${vp.width}x${vp.height}) #/lab [Sprint 10 ${subArea}:${tabKey}]`,
+              );
+              if (routeId === "lab-tools-pacer") {
+                await cdp.send(
+                  "Runtime.evaluate",
+                  {
+                    expression: `(() => {
+                      const rst = document.querySelector('[data-screen="lab"] [data-t3-reset]');
+                      if (rst instanceof HTMLElement) rst.click();
+                    })()`,
+                  },
+                  18000,
+                );
+              }
+            }
+          }
+
+          // Sprint 10 Kill-Criterion #5: Simulated 390x460 Mobile Keyboard Visibility Check on Calculators & Barista Tools
+          if (vp.name === "mobile-390") {
+            await cdp.send("Emulation.setDeviceMetricsOverride", {
+              width: 390,
+              height: 460,
+              deviceScaleFactor: SOFTWARE_GL ? 1 : vp.dpr,
+              mobile: true,
+            });
+            await sleep(120);
+
+            for (const kbSub of ["calculators", "tools"]) {
+              await cdp.send(
+                "Runtime.evaluate",
+                {
+                  expression: `(() => {
+                    const btn = document.querySelector('[data-screen="lab"] [data-lab-subarea="${kbSub}"]');
+                    if (btn instanceof HTMLElement) btn.click();
+                  })()`,
+                },
+                18000,
+              );
+              await sleep(160);
+
+              const kbFocusRes = await cdp.send(
+                "Runtime.evaluate",
+                {
+                  expression: `(() => {
+                    const labRoot = document.querySelector('[data-screen="lab"]');
+                    if (!labRoot) return { found: false };
+                    const inputs = [...labRoot.querySelectorAll('input')].filter((el) => {
+                      const t = (el.getAttribute('type') || 'text').toLowerCase();
+                      if (['range', 'hidden', 'checkbox', 'radio', 'file', 'button', 'submit', 'reset'].includes(t)) return false;
+                      if (el.closest('[hidden], .kp-hidden')) return false;
+                      const st = getComputedStyle(el);
+                      if (st.display === 'none' || st.visibility === 'hidden') return false;
+                      const r = el.getBoundingClientRect();
+                      return r.width > 10 && r.height > 10;
+                    });
+                    const target = inputs[0];
+                    if (!target) return { found: false };
+                    target.scrollIntoView({ block: 'center', behavior: 'instant' });
+                    target.focus();
+                    window.dispatchEvent(new Event('resize'));
+                    return { found: true, id: target.id || target.name || target.className || 'input' };
+                  })()`,
+                  returnByValue: true,
+                },
+                18000,
+              );
+              await sleep(260);
+              const kbProbeRes = await cdp.send(
+                "Runtime.evaluate",
+                {
+                  expression: `(() => {
+                    const active = document.activeElement;
+                    if (!(active instanceof HTMLInputElement)) {
+                      return { activeTag: active ? active.tagName : null };
+                    }
+                    const ir = active.getBoundingClientRect();
+                    const fontPx = Math.round(Number.parseFloat(getComputedStyle(active).fontSize) * 10) / 10;
+                    const nav = document.querySelector('.bt-nav');
+                    const navStyle = nav ? getComputedStyle(nav) : null;
+                    const navRect = nav ? nav.getBoundingClientRect() : null;
+                    const navHidden =
+                      !nav ||
+                      navStyle.display === 'none' ||
+                      navStyle.visibility === 'hidden' ||
+                      !navRect ||
+                      navRect.height <= 1 ||
+                      navRect.top >= 458;
+                    const kbOpen = document.documentElement.classList.contains('bt-kb-open');
+
+                    let labelEl = active.id ? document.querySelector('label[for="' + active.id + '"]') : null;
+                    if (!labelEl) labelEl = active.closest('label');
+                    if (!labelEl) {
+                      const fieldWrap = active.closest('.kp-field, .bt-lab-field, .bt-calc-field, .bt-field');
+                      if (fieldWrap) {
+                        labelEl = fieldWrap.querySelector('label, .kp-label, [data-field-label]');
+                      }
+                    }
+                    const lr = labelEl ? labelEl.getBoundingClientRect() : null;
+                    const labelVisible = Boolean(lr && lr.width > 1 && lr.height > 1);
+                    const idDesc = active.id ? '#' + active.id : (active.getAttribute('aria-label') || 'input');
+                    active.blur();
+                    return {
+                      activeTag: 'INPUT',
+                      id: idDesc,
+                      fontPx,
+                      kbOpen,
+                      navHidden,
+                      inputTop: Math.round(ir.top),
+                      inputBottom: Math.round(ir.bottom),
+                      labelVisible,
+                      labelTop: lr ? Math.round(lr.top) : null,
+                      labelBottom: lr ? Math.round(lr.bottom) : null,
+                    };
+                  })()`,
+                  returnByValue: true,
+                },
+                18000,
+              );
+              await sleep(100);
+              const kbFocus = kbFocusRes?.result?.value;
+              const kb = kbProbeRes?.result?.value;
+              const kbTag = `mobile-390 (390x460 KB) #/lab-${kbSub}`;
+              results.push({ vp: "mobile-390", route: `lab-kb-${kbSub}`, labKeyboard: kb });
+              if (!kbFocus?.found || kb?.activeTag !== "INPUT") {
+                hardFailures.push(
+                  `[${kbTag}] No focusable text/number <input> found in #/lab ${kbSub} sub-area.`,
+                );
+              } else {
+                if (kb.fontPx < 15.9) {
+                  hardFailures.push(
+                    `[${kbTag}] Focused ${kb.id} computed font-size ${kb.fontPx}px < 16px (triggers iOS Safari auto-zoom).`,
+                  );
+                }
+                if (!kb.navHidden) {
+                  hardFailures.push(
+                    `[${kbTag}] Bottom .bt-nav remained visible/occluding during 390x460 keyboard focus (kbOpen=${kb.kbOpen}).`,
+                  );
+                }
+                if (kb.inputTop < 46 || kb.inputBottom > 452) {
+                  hardFailures.push(
+                    `[${kbTag}] Focused ${kb.id} outside visible 48..450px keyboard corridor (top=${kb.inputTop}px, bottom=${kb.inputBottom}px).`,
+                  );
+                }
+                if (kb.labelVisible && (kb.labelTop < 46 || kb.labelBottom > 452)) {
+                  hardFailures.push(
+                    `[${kbTag}] Focused ${kb.id} label outside visible 48..450px corridor (labelTop=${kb.labelTop}px, labelBottom=${kb.labelBottom}px).`,
+                  );
+                }
+              }
+            }
+
+            await cdp.send("Emulation.setDeviceMetricsOverride", {
+              width: vp.width,
+              height: vp.height,
+              deviceScaleFactor: SOFTWARE_GL ? 1 : vp.dpr,
+              mobile: vp.mobile,
+            });
+            await sleep(100);
           }
 
           await cdp.send(
@@ -2284,11 +2605,20 @@ async function main() {
       for (const labEntry of results.filter(
         (r) =>
           r.labSvgAudit &&
-          (r.vp === "mobile-360" || r.vp === "mobile-390" || r.vp === "laptop-1280"),
+          (r.vp === "mobile-360" ||
+            r.vp === "mobile-390" ||
+            r.vp === "landscape-844" ||
+            r.vp === "laptop-1280"),
       )) {
         const l = labEntry.labSvgAudit;
         console.log(
-          `  Lab SVG Telemetry (${labEntry.vp} #/${labEntry.route}): screen=${l.hasLabScreen}, svgs=${l.visibleSvgCount}/${l.svgCount}, texts=${l.visibleTextCount}, minFontPx=${l.minRenderedFontPx ?? "n/a"}, nanAttrs=${l.nanSvgAttrs.length}, ellipsis=${l.ellipsisSvgTexts.length}, overlaps=${l.overlappingSvgTexts.length}, markerTextHits=${l.markerTextCollisions?.length ?? 0}, under44=${l.under44LabControls.length}`,
+          `  Lab SVG Telemetry (${labEntry.vp} #/${labEntry.route}): screen=${l.hasLabScreen}, svgs=${l.visibleSvgCount}/${l.svgCount}, texts=${l.visibleTextCount}, minFontPx=${l.minRenderedFontPx ?? "n/a"}, nanAttrs=${l.nanSvgAttrs.length}, nanDom=${l.nanDomTexts?.length ?? 0}, ellipsis=${l.ellipsisSvgTexts.length}, overlaps=${l.overlappingSvgTexts.length}, markerTextHits=${l.markerTextCollisions?.length ?? 0}, under44=${l.under44LabControls.length}`,
+        );
+      }
+      for (const kbEntry of results.filter((r) => r.labKeyboard)) {
+        const k = kbEntry.labKeyboard;
+        console.log(
+          `  Sprint 10 Keyboard Check (${kbEntry.vp} 390x460 #/${kbEntry.route}): input=${k?.id ?? "missing"}, fontPx=${k?.fontPx ?? "n/a"}, navHidden=${k?.navHidden}, inputY=${k?.inputTop ?? "?"}..${k?.inputBottom ?? "?"}, labelY=${k?.labelVisible ? `${k.labelTop}..${k.labelBottom}` : "none"}`,
         );
       }
       if (flagshipFindings.length > 0) {
@@ -2317,8 +2647,14 @@ async function main() {
     }
   } finally {
     killBrowserTree(child);
+    await sleep(150);
     try {
-      fs.rmSync(tempProfile, { recursive: true, force: true });
+      fs.rmSync(tempProfile, {
+        recursive: true,
+        force: true,
+        maxRetries: 6,
+        retryDelay: 150,
+      });
     } catch {
       // ignore temp cleanup errors on Windows file lock race
     }

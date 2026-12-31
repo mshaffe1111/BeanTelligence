@@ -3750,4 +3750,390 @@ describe("App Platform & Sprint 3 Integration", () => {
       runtime3.dispose();
     }
   });
+
+  it("S10-TAP-PACER-AUDIO-ACTION: routes onPlayTapPacerTick -> audio.playTimerTick() using pure-sine wooden detent and stays strictly muted when soundMode is off", () => {
+    localStorage.clear();
+    sessionStorage.clear();
+
+    const oscTypes: OscillatorType[] = [];
+    const origAudioCtx = window.AudioContext;
+    class MockTapAudioCtx {
+      state: AudioContextState = "running";
+      currentTime = 0;
+      destination = {} as AudioDestinationNode;
+      resume = vi.fn(() => Promise.resolve());
+      close = vi.fn(() => Promise.resolve());
+      createBiquadFilter() {
+        return {
+          type: "lowpass" as BiquadFilterType,
+          frequency: { setValueAtTime: vi.fn() },
+          Q: { setValueAtTime: vi.fn() },
+          connect: vi.fn(),
+          disconnect: vi.fn(),
+        } as unknown as BiquadFilterNode;
+      }
+      createGain() {
+        return {
+          gain: {
+            setValueAtTime: vi.fn(),
+            linearRampToValueAtTime: vi.fn(),
+            exponentialRampToValueAtTime: vi.fn(),
+          },
+          connect: vi.fn(),
+          disconnect: vi.fn(),
+        } as unknown as GainNode;
+      }
+      createOscillator() {
+        const osc = {
+          _type: "sine" as OscillatorType,
+          get type() {
+            return this._type;
+          },
+          set type(next: OscillatorType) {
+            this._type = next;
+            oscTypes.push(next);
+          },
+          frequency: { setValueAtTime: vi.fn() },
+          onended: null as (() => void) | null,
+          connect: vi.fn(),
+          start: vi.fn(),
+          stop: vi.fn(),
+          disconnect: vi.fn(),
+        };
+        return osc as unknown as OscillatorNode;
+      }
+    }
+
+    Object.defineProperty(window, "AudioContext", {
+      configurable: true,
+      writable: true,
+      value: MockTapAudioCtx,
+    });
+
+    const root = document.createElement("div");
+    document.body.appendChild(root);
+    const runtime = bootstrapApp(root);
+    try {
+      runtime.uiActions.onSetSoundMode("chime");
+      const beforeChime = oscTypes.length;
+      runtime.uiActions.onPlayTapPacerTick();
+      expect(oscTypes.length).toBeGreaterThan(beforeChime);
+      expect(oscTypes.slice(beforeChime).every((t) => t === "sine")).toBe(true);
+
+      runtime.uiActions.onSetSoundMode("off");
+      const beforeOff = oscTypes.length;
+      runtime.uiActions.onPlayTapPacerTick();
+      runtime.audio.playTimerTick();
+      expect(oscTypes.length).toBe(beforeOff);
+    } finally {
+      runtime.dispose();
+      Object.defineProperty(window, "AudioContext", {
+        configurable: true,
+        writable: true,
+        value: origAudioCtx,
+      });
+    }
+  });
+
+  it("S10-LAB-CALCULATORS-AND-TOOLS-E2E: switches 3-area #/lab, verifies active-bag Cost-Per-Cup, Bypass EY% invariance, 29-Grinder translation, Omni persistence across reload/v6, and hostile BT-103 blur-resync torture", () => {
+    localStorage.clear();
+    sessionStorage.clear();
+    window.location.hash = "#/home";
+
+    const errSpy = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+
+    const assertLabDomClean = (labEl: HTMLElement, contextLabel: string): void => {
+      const fullText = labEl.textContent ?? "";
+      expect(fullText, `Raw NaN/Infinity text in ${contextLabel}`).not.toMatch(/\b(?:NaN|Infinity)\b/);
+      for (const node of labEl.querySelectorAll("svg, svg *")) {
+        for (const attr of ["d", "points", "cx", "cy", "x", "y", "x1", "y1", "x2", "y2", "width", "height", "viewBox"]) {
+          const val = node.getAttribute(attr);
+          if (val) {
+            expect(val, `Non-finite SVG attr ${attr} in ${contextLabel}: ${val}`).not.toMatch(/\b(?:NaN|Infinity)\b/i);
+          }
+        }
+      }
+    };
+
+    const root1 = document.createElement("div");
+    document.body.appendChild(root1);
+    let runtime1: ReturnType<typeof bootstrapApp> | null = bootstrapApp(root1);
+    let runtime2: ReturnType<typeof bootstrapApp> | null = null;
+
+    try {
+      // 1. Seed a priced active coffee bag & navigate #/lab
+      runtime1.uiActions.onSaveCoffee(
+        {
+          id: "s10-bag-sey",
+          coffeeId: "s10-bag-sey",
+          roaster: "Sey Coffee",
+          name: "Worka Sakaro",
+          origin: "Ethiopia",
+          region: "Yirgacheffe",
+          varietal: "Heirloom",
+          species: "arabica",
+          blend: false,
+          roastLevel: "light",
+          process: "washed",
+          decaf: false,
+          elevationClass: "very_high",
+          elevationM: 2100,
+          bagWeightG: 250,
+          price: 26,
+          currency: "USD",
+          bagNotes: ["Jasmine", "White Peach"],
+        },
+        false,
+      );
+      runtime1.uiActions.onSelectGrinder("timemore-s3");
+      runtime1.uiActions.onNavigate("lab");
+
+      const labScreen = root1.querySelector<HTMLElement>('[data-screen="lab"]');
+      expect(labScreen).not.toBeNull();
+
+      // 2. Switch across all 3 top-level #/lab sub-areas: Charts -> Calculators -> Barista Tools
+      const chartsBtn = labScreen!.querySelector<HTMLButtonElement>('[data-lab-subarea="charts"]');
+      const calcBtn = labScreen!.querySelector<HTMLButtonElement>('[data-lab-subarea="calculators"]');
+      const toolsBtn = labScreen!.querySelector<HTMLButtonElement>('[data-lab-subarea="tools"]');
+      expect(chartsBtn).not.toBeNull();
+      expect(calcBtn).not.toBeNull();
+      expect(toolsBtn).not.toBeNull();
+
+      chartsBtn!.click();
+      assertLabDomClean(labScreen!, "charts");
+
+      calcBtn!.click();
+      expect(calcBtn!.getAttribute("aria-selected") === "true" || calcBtn!.classList.contains("is-active")).toBe(true);
+      assertLabDomClean(labScreen!, "calculators:yield");
+
+      // 3. Bypass Dilution EY% invariance check
+      const bypassModeBtn = labScreen!.querySelector<HTMLButtonElement>('[data-c1-mode="bypass"]');
+      expect(bypassModeBtn).not.toBeNull();
+      bypassModeBtn!.click();
+      const bypassSvgSlot = labScreen!.querySelector<HTMLElement>('[data-c1-svg]');
+      const bypassWaterInput = labScreen!.querySelector<HTMLInputElement>("#bt-c1-bwater");
+      expect(bypassWaterInput).not.toBeNull();
+      const beforeBypassText = bypassSvgSlot?.textContent ?? "";
+      expect(beforeBypassText).toMatch(/EY.*(?:UNCHANGED|INVARIANT)/i);
+      bypassWaterInput!.value = "120";
+      bypassWaterInput!.dispatchEvent(new Event("input", { bubbles: true }));
+      bypassWaterInput!.dispatchEvent(new Event("change", { bubbles: true }));
+      const afterBypassText = bypassSvgSlot?.textContent ?? "";
+      const extractEyPct = (txt: string): string | null => txt.match(/EY\s+(\d+(?:\.\d+)?)%/i)?.[1] ?? null;
+      const eyBefore = extractEyPct(beforeBypassText);
+      const eyAfter = extractEyPct(afterBypassText);
+      if (eyBefore && eyAfter) {
+        expect(eyAfter).toBe(eyBefore);
+      }
+      assertLabDomClean(labScreen!, "calculators:bypass");
+
+      // 4. Cost-Per-Cup Comparator pre-populates active priced bag ("Worka Sakaro", USD 26 / 250g -> BT-121 "$" normalized)
+      const valueTab = labScreen!.querySelector<HTMLButtonElement>('[data-calc-tab="value"]');
+      expect(valueTab).not.toBeNull();
+      valueTab!.click();
+      const valueReadout = labScreen!.querySelector<HTMLElement>('[data-c4-readout]');
+      const valueSvg = labScreen!.querySelector<HTMLElement>('[data-c4-svg]');
+      const valueCombinedText = `${valueReadout?.textContent ?? ""} ${valueSvg?.textContent ?? ""}`;
+      expect(valueCombinedText).toMatch(/\$\d+\.\d{2}/);
+      expect(valueCombinedText).not.toMatch(/\bUSD\b|USD\d/);
+      assertLabDomClean(labScreen!, "calculators:value");
+
+      // 5. Dual-Dial 29-Grinder Translator: BT-119 Swap A <-> B x2 round-trip (without Omni) & BT-120 burr-floor guard
+      const selectCalcDropdownOption = (triggerId: string, matchText: string): void => {
+        const trigger = labScreen!.querySelector<HTMLButtonElement>(`#${triggerId}[aria-haspopup="listbox"]`);
+        expect(trigger, `Missing dropdown trigger #${triggerId}`).not.toBeNull();
+        trigger!.click();
+        const listId = trigger!.getAttribute("aria-controls");
+        const listbox = listId ? document.getElementById(listId) : document.querySelector('[data-tsel-panel="1"]:not(.kp-hidden) [role="listbox"]');
+        expect(listbox, `Listbox did not open for #${triggerId}`).not.toBeNull();
+        const opt = [...listbox!.querySelectorAll<HTMLElement>('[role="option"]')].find((el) =>
+          (el.textContent ?? "").toLowerCase().includes(matchText.toLowerCase()),
+        );
+        expect(opt, `Option "${matchText}" not found in #${triggerId}`).toBeTruthy();
+        opt!.click();
+      };
+
+      const grinderTab = labScreen!.querySelector<HTMLButtonElement>('[data-calc-tab="grinder"]');
+      expect(grinderTab).not.toBeNull();
+      grinderTab!.click();
+      const grinderMatrix = labScreen!.querySelector<HTMLElement>('[data-c6-matrix]');
+      expect(grinderMatrix?.textContent?.length ?? 0).toBeGreaterThan(20);
+      const settingInput = labScreen!.querySelector<HTMLInputElement>("#bt-c6-setting");
+      const swapBtn = labScreen!.querySelector<HTMLButtonElement>('[data-c6-swap]');
+      expect(settingInput && swapBtn).toBeTruthy();
+
+      selectCalcDropdownOption("bt-c6-src-pick", "Timemore Chestnut S3");
+      selectCalcDropdownOption("bt-c6-tgt-pick", "Fellow Ode Gen 2");
+      settingInput!.value = "65";
+      settingInput!.dispatchEvent(new Event("input", { bubbles: true }));
+      settingInput!.dispatchEvent(new Event("change", { bubbles: true }));
+      settingInput!.dispatchEvent(new Event("blur", { bubbles: true }));
+
+      // BT-119: Swap #1 (Timemore S3 65 -> Fellow Ode Gen 2) then Swap #2 (back to Timemore S3 ~65)
+      swapBtn!.click();
+      const odeSettingAfterSwap1 = Number(settingInput!.value);
+      expect(Number.isFinite(odeSettingAfterSwap1) && odeSettingAfterSwap1 >= 1 && odeSettingAfterSwap1 <= 11).toBe(true);
+      swapBtn!.click();
+      const s3SettingAfterSwap2 = Number(settingInput!.value);
+      expect(
+        Math.abs(s3SettingAfterSwap2 - 65),
+        `BT-119 Swap x2 round-trip (no Omni) drifted from Timemore S3 65 -> ${s3SettingAfterSwap2}`,
+      ).toBeLessThanOrEqual(2);
+
+      // BT-120: Fellow Ode Gen 2 filter-only burr floor warning when targeting Espresso/Turkish (Timemore S3 = 15)
+      settingInput!.value = "15";
+      settingInput!.dispatchEvent(new Event("input", { bubbles: true }));
+      settingInput!.dispatchEvent(new Event("change", { bubbles: true }));
+      settingInput!.dispatchEvent(new Event("blur", { bubbles: true }));
+      const calc6ReadoutText = [
+        labScreen!.querySelector<HTMLElement>('[data-c6-readout]')?.textContent ?? "",
+        labScreen!.querySelector<HTMLElement>('[data-c6-svg]')?.textContent ?? "",
+        grinderMatrix?.textContent ?? "",
+      ].join(" ");
+      expect(
+        calc6ReadoutText,
+        `BT-120 expected explicit Fellow Ode Gen 2 burr-floor warning at Timemore S3 = 15, got: ${calc6ReadoutText}`,
+      ).toMatch(/floor|filter[- ]only|cannot\s*reach|clamped|finer\s*than|minimum|espresso/i);
+      assertLabDomClean(labScreen!, "calculators:grinder");
+
+      // 6. Switch to Barista Tools -> BT-122 inverted [900, 500, 200] blur sort resync -> save DiFluid Omni (D10/D50/D90)
+      toolsBtn!.click();
+      expect(toolsBtn!.getAttribute("aria-selected") === "true" || toolsBtn!.classList.contains("is-active")).toBe(true);
+      const d10El = labScreen!.querySelector<HTMLInputElement>("#bt-t1-d10");
+      const d50El = labScreen!.querySelector<HTMLInputElement>("#bt-t1-d50");
+      const d90El = labScreen!.querySelector<HTMLInputElement>("#bt-t1-d90");
+      const dialEl = labScreen!.querySelector<HTMLInputElement>("#bt-t1-dial");
+      const saveOmniBtn = labScreen!.querySelector<HTMLButtonElement>('[data-t1-save]');
+      expect(d10El && d50El && d90El && dialEl && saveOmniBtn).toBeTruthy();
+
+      // BT-122: Inverted D10=900, D50=500, D90=200 must auto-sort DOM .value to [200, 500, 900] on blur/change!
+      d10El!.value = "900";
+      d10El!.dispatchEvent(new Event("input", { bubbles: true }));
+      d50El!.value = "500";
+      d50El!.dispatchEvent(new Event("input", { bubbles: true }));
+      d90El!.value = "200";
+      d90El!.dispatchEvent(new Event("input", { bubbles: true }));
+      d90El!.dispatchEvent(new Event("change", { bubbles: true }));
+      d90El!.dispatchEvent(new Event("blur", { bubbles: true }));
+      expect([Number(d10El!.value), Number(d50El!.value), Number(d90El!.value)]).toEqual([200, 500, 900]);
+
+      d10El!.value = "260";
+      d10El!.dispatchEvent(new Event("input", { bubbles: true }));
+      d50El!.value = "550";
+      d50El!.dispatchEvent(new Event("input", { bubbles: true }));
+      d90El!.value = "890";
+      d90El!.dispatchEvent(new Event("input", { bubbles: true }));
+      dialEl!.value = "6.2";
+      dialEl!.dispatchEvent(new Event("input", { bubbles: true }));
+      saveOmniBtn!.click();
+
+      const afterOmniVm = runtime1.getUiViewModel();
+      expect(afterOmniVm.omniCalibration?.d50Um).toBe(550);
+      expect(afterOmniVm.omniCalibration?.dial).toBe("6.2");
+      expect(afterOmniVm.activeRecipe?.predictedOpticalD50Um).toBeGreaterThan(200);
+
+      // BT-119 & BT-120 WITH ACTIVE OMNI ANCHOR: unified D50 µm across SVG + KPI readout AND Swap x2 round-trip back to 65!
+      calcBtn!.click();
+      grinderTab!.click();
+      settingInput!.value = "65";
+      settingInput!.dispatchEvent(new Event("input", { bubbles: true }));
+      settingInput!.dispatchEvent(new Event("change", { bubbles: true }));
+      settingInput!.dispatchEvent(new Event("blur", { bubbles: true }));
+
+      const svgUmMatch = (labScreen!.querySelector<HTMLElement>('[data-c6-svg]')?.textContent ?? "").match(/(\d{3,4})\s*(?:µm|um)/i);
+      const readoutUmMatch = (labScreen!.querySelector<HTMLElement>('[data-c6-readout]')?.textContent ?? "").match(/(\d{3,4})\s*(?:µm|um)/i);
+      expect(svgUmMatch && readoutUmMatch, "BT-120 expected unified µm readout in both SVG and KPI strip").toBeTruthy();
+      expect(
+        Math.abs(Number(svgUmMatch![1]) - Number(readoutUmMatch![1])),
+        `BT-120 split-brain µm readout: SVG=${svgUmMatch![1]} µm vs KPI=${readoutUmMatch![1]} µm`,
+      ).toBeLessThanOrEqual(2);
+
+      swapBtn!.click();
+      swapBtn!.click();
+      const s3SettingWithOmni = Number(settingInput!.value);
+      expect(
+        Math.abs(s3SettingWithOmni - 65),
+        `BT-119 Swap x2 round-trip WITH Omni anchor drifted from Timemore S3 65 -> ${s3SettingWithOmni}`,
+      ).toBeLessThanOrEqual(2);
+
+      // Verify Tap Pacer tab clicks cleanly without NaN or errors
+      toolsBtn!.click();
+      const pacerTab = labScreen!.querySelector<HTMLButtonElement>('[data-tool-tab="pacer"]');
+      pacerTab?.click();
+      const tapBtn = labScreen!.querySelector<HTMLButtonElement>('[data-t3-tap]');
+      tapBtn?.click();
+      tapBtn?.click();
+      assertLabDomClean(labScreen!, "tools:pacer");
+
+      // BT-122: Settings Escape close must clear focus out of the hidden settings sheet
+      const openSettingsBtn = root1.querySelector<HTMLButtonElement>('[data-action="open-settings"]');
+      if (openSettingsBtn) {
+        openSettingsBtn.click();
+        const settingsSheet = root1.querySelector<HTMLElement>(".bt-settings-sheet, [data-settings-sheet]");
+        const focusInside = settingsSheet?.querySelector<HTMLElement>("button, input, [tabindex]");
+        focusInside?.focus();
+        window.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
+        if (settingsSheet) {
+          expect(settingsSheet.contains(document.activeElement)).toBe(false);
+        }
+      }
+
+      // 7. BT-103 Hostile Input Torture ("", "-5", "0", "99999") + blur/change across Calculators & Barista Tools
+      const hostileValues = ["", "-5", "0", "99999"] as const;
+      const runHostilePass = (subBtn: HTMLButtonElement, tabSelector: string, labelPrefix: string): void => {
+        subBtn.click();
+        const tabButtons = [...labScreen!.querySelectorAll<HTMLButtonElement>(tabSelector)];
+        for (const tbtn of tabButtons) {
+          tbtn.click();
+          const clampedInputs = [...labScreen!.querySelectorAll<HTMLInputElement>("input[data-clamp-min]")].filter(
+            (inp) => !inp.closest(".kp-hidden, [hidden]"),
+          );
+          for (const inp of clampedInputs.slice(0, 3)) {
+            const minV = Number(inp.dataset.clampMin);
+            const maxV = Number(inp.dataset.clampMax);
+            for (const bad of hostileValues) {
+              inp.value = bad;
+              inp.dispatchEvent(new Event("input", { bubbles: true }));
+              inp.dispatchEvent(new Event("change", { bubbles: true }));
+              inp.dispatchEvent(new Event("blur", { bubbles: true }));
+              const numAfter = Number(inp.value);
+              expect(
+                Number.isFinite(numAfter) && numAfter >= minV && numAfter <= maxV,
+                `Hostile input "${bad}" on #${inp.id} (${labelPrefix}) failed BT-103 clamp resync: got "${inp.value}" (expected [${minV}..${maxV}])`,
+              ).toBe(true);
+            }
+          }
+          assertLabDomClean(labScreen!, `${labelPrefix}:${tbtn.textContent?.trim() ?? "tab"}`);
+        }
+      };
+
+      runHostilePass(calcBtn!, "[data-calc-tab]", "calc-hostile");
+      runHostilePass(toolsBtn!, "[data-tool-tab]", "tools-hostile");
+
+      // Export v6 JSON and verify Omni calibration round-trips losslessly
+      const v6Export = exportSaveV6Json(runtime1.workspace.getWorkspace(), { pretty: false });
+      const reimported = importSaveData(v6Export);
+      expect(reimported.prefs.gear.omniCalibration?.d50Um).toBe(550);
+      expect(reimported.prefs.gear.omniCalibration?.dial).toBe("6.2");
+
+      // Dispose and cold-reload via fresh bootstrapApp() -> Omni calibration MUST survive reload!
+      runtime1.dispose();
+      runtime1 = null;
+
+      const root2 = document.createElement("div");
+      document.body.appendChild(root2);
+      runtime2 = bootstrapApp(root2);
+      expect(runtime2.getUiViewModel().omniCalibration?.d50Um).toBe(550);
+      expect(runtime2.getUiViewModel().omniCalibration?.dial).toBe("6.2");
+
+      expect(errSpy).not.toHaveBeenCalled();
+      expect(warnSpy).not.toHaveBeenCalled();
+    } finally {
+      runtime1?.dispose();
+      runtime2?.dispose();
+      errSpy.mockRestore();
+      warnSpy.mockRestore();
+    }
+  });
 });

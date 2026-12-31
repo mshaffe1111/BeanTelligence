@@ -41,7 +41,10 @@ import {
   renderSensoryRadarSvg,
   renderTasteBalanceScatterSvg,
 } from '../utils/labCharts.ts';
+import { createLabBaristaToolsPanel } from './LabBaristaToolsPanel.ts';
+import { createLabCalculatorsPanel } from './LabCalculatorsPanel.ts';
 
+type LabSubArea = 'charts' | 'calculators' | 'tools';
 type RadarViewMode = 'cva7' | 'bagFit9';
 type ScopeChartMode = 'balance' | 'control';
 type LeaderboardTab = 'origins' | 'processes' | 'brewers';
@@ -91,8 +94,10 @@ export function createCoffeeLabScreen(actions: UiActions): ScreenController {
   const root = document.createElement('section');
   root.className = 'bt-container';
   root.dataset.screen = 'lab';
-  root.setAttribute('aria-label', 'Coffee Lab Taste and Extraction Charts');
+  root.setAttribute('aria-label', 'Coffee Lab Charts, Calculators and Barista Tools');
 
+  let activeSubArea: LabSubArea = 'charts';
+  let latestChartsTally = '0 Tastings · 0 Coffees';
   let localFilter: TasteAnalyticsFilter = {};
   let radarMode: RadarViewMode = 'cva7';
   let scopeMode: ScopeChartMode = 'balance';
@@ -119,6 +124,13 @@ export function createCoffeeLabScreen(actions: UiActions): ScreenController {
       <div class="bt-lab-scope-tally bt-tnum" data-lab-tally="1">0 Tastings &middot; 0 Coffees</div>
     </div>
 
+    <div class="bt-lab-subarea-track" role="tablist" aria-label="Coffee Lab areas">
+      <button type="button" class="bt-lab-subarea-btn" role="tab" data-lab-subarea="charts" aria-selected="true">Charts &amp; Graphs</button>
+      <button type="button" class="bt-lab-subarea-btn" role="tab" data-lab-subarea="calculators" aria-selected="false">Calculators</button>
+      <button type="button" class="bt-lab-subarea-btn" role="tab" data-lab-subarea="tools" aria-selected="false">Barista Tools</button>
+    </div>
+
+    <div class="bt-lab-area" data-lab-area="charts">
     <section class="bt-lab-filter-bar" aria-label="Filter analytics">
       <div class="bt-lab-filter-grid">
         <div class="bt-lab-filter-slot" data-lab-filter-coffee="1"></div>
@@ -269,7 +281,32 @@ export function createCoffeeLabScreen(actions: UiActions): ScreenController {
         <div data-lab-passport-body="1"></div>
       </article>
     </div>
+    </div>
+
+    <div class="bt-lab-area kp-hidden" data-lab-area="calculators" data-lab-calc-host="1"></div>
+    <div class="bt-lab-area kp-hidden" data-lab-area="tools" data-lab-tools-host="1"></div>
   `;
+
+  const calculatorsPanel = createLabCalculatorsPanel();
+  const toolsPanel = createLabBaristaToolsPanel(actions);
+  (root.querySelector('[data-lab-calc-host]') as HTMLElement).appendChild(calculatorsPanel.element);
+  (root.querySelector('[data-lab-tools-host]') as HTMLElement).appendChild(toolsPanel.element);
+
+  const syncSubAreaUi = (): void => {
+    root.querySelectorAll<HTMLElement>('[data-lab-subarea]').forEach((btn) => {
+      btn.setAttribute('aria-selected', btn.dataset.labSubarea === activeSubArea ? 'true' : 'false');
+    });
+    root.querySelectorAll<HTMLElement>('[data-lab-area]').forEach((panel) => {
+      panel.classList.toggle('kp-hidden', panel.dataset.labArea !== activeSubArea);
+    });
+    if (activeSubArea === 'charts') {
+      tallyEl.textContent = latestChartsTally;
+    } else if (activeSubArea === 'calculators') {
+      tallyEl.textContent = '6 Scientific Calculators';
+    } else {
+      tallyEl.textContent = '3 Tactile Barista Tools';
+    }
+  };
 
   const tallyEl = root.querySelector('[data-lab-tally]') as HTMLElement;
   const coffeeSlot = root.querySelector('[data-lab-filter-coffee]') as HTMLElement;
@@ -653,11 +690,16 @@ export function createCoffeeLabScreen(actions: UiActions): ScreenController {
         ? `Balance X ${balPt.extractionX >= 0 ? '+' : ''}${balPt.extractionX.toFixed(2)} · Body Y ${balPt.strengthY >= 0 ? '+' : ''}${balPt.strengthY.toFixed(2)}${balPt.symptom ? ` · ${balPt.symptom}` : ''}`
         : `${ctrlPt.eyPct.toFixed(1)}% EY · ${ctrlPt.tdsPct.toFixed(2)}% TDS · ${formatRatio(ctrlPt.ratio)} · ${ctrlPt.isMeasured ? 'Measured' : 'Modeled'} (${formatZoneLabel(ctrlPt.zoneClass)})`;
 
+      const metaPrefix = [balPt.roaster, methodLabel].filter(Boolean).join(' · ');
+      const metaSubHtml = balPt.cuppingDate
+        ? `${metaPrefix ? `${escapeHtml(metaPrefix)} · ` : ''}<span class="bt-nowrap">${escapeHtml(balPt.cuppingDate)}</span>`
+        : escapeHtml(metaPrefix);
+
       inspectStripEl.innerHTML = `
         <div class="bt-lab-inspect-strip__head">
           <div style="min-width:0;">
             <strong class="bt-lab-inspect-strip__name">${escapeHtml(balPt.coffeeName)}</strong>
-            <span class="bt-lab-inspect-strip__sub">${escapeHtml([balPt.roaster, methodLabel, balPt.cuppingDate].filter(Boolean).join(' · '))}</span>
+            <span class="bt-lab-inspect-strip__sub">${metaSubHtml}</span>
           </div>
           <span class="bt-lab-inspect-score bt-tnum ${balPt.locked ? 'is-gold' : ''}">
             ${balPt.locked ? '&#9733; ' : ''}${Math.round(balPt.enjoyment0to100)} / 100
@@ -853,7 +895,10 @@ export function createCoffeeLabScreen(actions: UiActions): ScreenController {
     const goldCount = analytics.balanceAndControl.balancePoints.filter((p) => p.locked).length;
     const tLabel = analytics.filteredTastingCount === 1 ? 'Tasting' : 'Tastings';
     const cLabel = analytics.filteredBagCount === 1 ? 'Coffee' : 'Coffees';
-    tallyEl.textContent = `${analytics.filteredTastingCount} ${tLabel} · ${analytics.filteredBagCount} ${cLabel}${goldCount > 0 ? ` · ${goldCount} Gold` : ''}`;
+    latestChartsTally = `${analytics.filteredTastingCount} ${tLabel} · ${analytics.filteredBagCount} ${cLabel}${goldCount > 0 ? ` · ${goldCount} Gold` : ''}`;
+    if (activeSubArea === 'charts') {
+      tallyEl.textContent = latestChartsTally;
+    }
 
     // Empty-state banner logic (zero fake data ever!)
     if (analytics.filteredTastingCount === 0) {
@@ -935,6 +980,18 @@ export function createCoffeeLabScreen(actions: UiActions): ScreenController {
   const onClick = (ev: Event): void => {
     const target = ev.target as HTMLElement | null;
     if (!target) return;
+
+    const subAreaBtn = target.closest<HTMLElement>('[data-lab-subarea]');
+    if (
+      subAreaBtn &&
+      (subAreaBtn.dataset.labSubarea === 'charts' ||
+        subAreaBtn.dataset.labSubarea === 'calculators' ||
+        subAreaBtn.dataset.labSubarea === 'tools')
+    ) {
+      activeSubArea = subAreaBtn.dataset.labSubarea;
+      syncSubAreaUi();
+      return;
+    }
 
     if (handleInteractiveSelection(target)) return;
 
@@ -1024,8 +1081,12 @@ export function createCoffeeLabScreen(actions: UiActions): ScreenController {
     element: root,
     update(vm: UiViewModel): void {
       renderAll(vm, false);
+      calculatorsPanel.update(vm);
+      toolsPanel.update(vm);
     },
     dispose(): void {
+      calculatorsPanel.dispose();
+      toolsPanel.dispose();
       coffeeDropdown.dispose();
       originDropdown.dispose();
       processDropdown.dispose();

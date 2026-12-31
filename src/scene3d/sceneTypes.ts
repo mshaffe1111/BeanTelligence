@@ -73,20 +73,43 @@ export interface ExtractionPointSample {
   readonly label?: string;
 }
 
+/** Live xBloom Studio hardware machine state mirrored onto the 3D OLED & dial status rings. */
+export type XBloomMachineState =
+  | 'IDLE'
+  | 'GRINDING'
+  | 'HEATING'
+  | 'POUR'
+  | 'PAUSED'
+  | 'DONE';
+
 /** Optional live xBloom Studio NFC card / BLE machine telemetry mirrored onto the 3D OLED & rotary dials. */
 export interface XBloomReadoutTelemetry {
-  /** Conical burr grind step (`1..80`, or `0` for grinder off / pre-ground). */
+  /** Conical burr grind size (`1..80` on Studio, `null` or `0` for grinder off / pre-ground). */
+  readonly grindSize?: number | null;
+  /** Legacy alias for `grindSize` (`1..80`, or `0` for pre-ground). */
   readonly grindStep?: number;
   /** Conical burr motor speed (`60..120` RPM). */
   readonly rpm?: number;
-  /** Active pour-pattern label (e.g. `'CENTER'`, `'SPIRAL'`, `'CIRCLE'`). */
+  /** Canonical xBloom pour pattern (`'center' | 'circular' | 'spiral' | 'river'`). */
+  readonly pattern?: 'center' | 'circular' | 'spiral' | 'river' | 'CENTER' | 'CIRCULAR' | 'SPIRAL';
+  /** Legacy uppercase pattern label override. */
   readonly patternLabel?: string;
-  /** Water temperature override in degrees Celsius. */
-  readonly tempC?: number;
-  /** Live integrated scale readout in grams. */
+  /** Live machine operating state (`IDLE / GRINDING / HEATING / POUR / PAUSED / DONE`). */
+  readonly machineState?: XBloomMachineState;
+  /** Active pour stage index (`1`-based, e.g. `1` in `POUR 1/4`). */
+  readonly pourNumber?: number;
+  /** Total pour stages in active recipe (e.g. `4` in `POUR 1/4`). */
+  readonly pourTotal?: number;
+  /** Water temperature in °C (`40..95`) or xBloom special markers `'RT'` (room temp) / `'BP'` (boil). */
+  readonly tempC?: number | 'RT' | 'BP';
+  /** Live dispensed water / integrated scale readout in grams. */
   readonly weightG?: number;
+  /** Recipe target total water volume in mL (for `60/240mL` live telemetry display). */
+  readonly totalWaterMl?: number;
   /** Target dry coffee dose in grams. */
   readonly doseG?: number;
+  /** Optional Omni Dripper 2 cradle mechanical shaker agitation mode. */
+  readonly agitation?: 'none' | 'before' | 'after' | 'both';
 }
 
 /** Snapshot of live performance & capability telemetry from `QualityGovernor`. */

@@ -247,6 +247,8 @@ export interface UiActions {
   onDeleteShopDrink?(rowId: string): void;
 
   onSetTasteAnalyticsFilter?(filter: TasteAnalyticsFilter): void;
+  onSaveOmniCalibration?(calibration: OmniParticleCalibration | null): void;
+  onPlayTapPacerTick?(): void;
 }
 
 export interface UiShellController {

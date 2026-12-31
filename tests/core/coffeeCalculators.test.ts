@@ -21,6 +21,10 @@ import {
   evaluatePourTapPacer,
   formatMinutesAsClock12h,
   GRINDER_PROFILES,
+  invertOmniOpticalD50ToGrinderSetting,
+  micronsToGrinderSetting,
+  normalizeCurrencySymbol,
+  parseGrinderSettingLabel,
   planRoastRestingWindow,
   solveBrewRatioAndYield,
   solveCaffeineBedtimeTimeline,
@@ -29,6 +33,8 @@ import {
   solveRefractometerExtraction,
   solveTapRoWaterBlend,
   translateGrinderSettingAcrossCatalog,
+  WATER_IUPAC_MOLAR_MASS_G_PER_MOL,
+  WATER_MINERAL_TARGET_PRESETS,
   WATER_SALT_MG_PER_L_PER_PPM_CACO3,
   type CoffeeBag,
 } from '../../src/core';
@@ -449,5 +455,667 @@ describe('Suite 7 & 8: DiFluid Omni Particle Distribution Bench & Tap-Tempo Flow
     expect(fastBle.liveFlowRateGps).toBe(9.0);
     expect(fastBle.streamRegime).toBe('turbulent_high_agitation');
     expect(fastBle.paceStatus).toBe('fast');
+
+    // Date.now() epoch millisecond timestamps (~1.8e12) work identically to performance.now()
+    const epochBase = 1_798_700_000_000;
+    const epochPaced = evaluatePourTapPacer({
+      startWaterG: 40,
+      targetWaterG: 140,
+      targetDurationS: 22,
+      gramsPerTap: 10,
+      tapTimestampsMs: [epochBase, epochBase + 2200, epochBase + 4400],
+    });
+    expect(epochPaced.elapsedS).toBe(4.4);
+    expect(epochPaced.liveFlowRateGps).toBeCloseTo(20 / 4.4, 2);
+    expect(epochPaced.paceStatus).toBe('on_pace');
+  });
+});
+
+describe('Sprint 10 QA Physics Kill-Criteria (#1-#5) & Hostile Input Torture Matrix', () => {
+  it('Kill-Criterion #1: separates Percolation vs Immersion and Weighed Beverage Yield vs Pour Water (with editable L_ret default 2.0 g/g)', () => {
+    // 1A. Percolation with pourWaterG + default L_ret = 2.0 g/g: m_bev = 250 - 2.0 * 15 = 220g -> EY = 220 * 1.45 / 15 = 21.27%
+    const percFromPour = solveRefractometerExtraction({
+      methodStyle: 'percolation',
+      doseG: 15,
+      pourWaterG: 250,
+      tdsPct: 1.45,
+    });
+    expect(percFromPour.ok).toBe(true);
+    expect(percFromPour.methodStyle).toBe('percolation');
+    expect(percFromPour.liquidRetainedRatio).toBe(2.0);
+    expect(percFromPour.estimatedBeverageG).toBe(220);
+    expect(percFromPour.beverageWeightG).toBe(220);
+    expect(percFromPour.beverageWeightSource).toBe('estimated_from_pour');
+    expect(percFromPour.primaryBasisLabel).toBe('Cup Beverage');
+    expect(percFromPour.primaryEyPct).toBeCloseTo((220 * 1.45) / 15, 2);
+
+    // 1B. Editable L_ret via absorptionMlPerG / liquidRetainedRatio shifts estimatedBeverageG & EY% monotonically
+    const percHigherRetention = solveRefractometerExtraction({
+      methodStyle: 'percolation',
+      doseG: 15,
+      pourWaterG: 250,
+      absorptionMlPerG: 2.4, // m_bev = 250 - 36 = 214g
+      tdsPct: 1.45,
+    });
+    expect(percHigherRetention.liquidRetainedRatio).toBe(2.4);
+    expect(percHigherRetention.estimatedBeverageG).toBe(214);
+    expect(percHigherRetention.primaryEyPct).toBeCloseTo((214 * 1.45) / 15, 2);
+    expect(percHigherRetention.primaryEyPct).toBeLessThan(percFromPour.primaryEyPct);
+
+    // 1C. Explicit weighed beverageWeightG overrides pour-water estimate (EY% = m_bev * TDS% / doseG)
+    const percMeasuredBev = solveRefractometerExtraction({
+      methodStyle: 'percolation',
+      doseG: 15,
+      beverageWeightG: 225,
+      tdsPct: 1.45,
+    });
+    expect(percMeasuredBev.beverageWeightSource).toBe('measured');
+    expect(percMeasuredBev.beverageWeightG).toBe(225);
+    expect(percMeasuredBev.primaryEyPct).toBeCloseTo((225 * 1.45) / 15, 2);
+
+    // 1D. Immersion total-water physics (Liang Eq. 4 vs Standard Total-Water) at same 15g / 250g / 1.45% TDS
+    const immLiang = solveRefractometerExtraction({
+      methodStyle: 'immersion',
+      doseG: 15,
+      pourWaterG: 250,
+      tdsPct: 1.45,
+    });
+    expect(immLiang.methodStyle).toBe('immersion');
+    expect(immLiang.primaryBasisLabel).toBe('Liang Total-Water');
+    expect(immLiang.primaryEyPct).toBeCloseTo(
+      ((0.0145 / (1 - 0.0145)) * (250 / 15)) * 100,
+      2,
+    );
+    expect(immLiang.primaryEyPct).toBeGreaterThan(percFromPour.primaryEyPct);
+
+    const immStd = solveRefractometerExtraction({
+      methodStyle: 'immersion',
+      basis: 'standard_total_water',
+      doseG: 15,
+      pourWaterG: 250,
+      tdsPct: 1.45,
+    });
+    expect(immStd.primaryBasisLabel).toBe('Standard Total-Water');
+    expect(immStd.primaryEyPct).toBeCloseTo((250 * 1.45) / 15, 2);
+  });
+
+  it('Kill-Criterion #2: guarantees initialEyPct === finalEyPct to exact IEEE-754 floating-point equality across 24 bypass dilution combinations', () => {
+    const combos: Array<{
+      concG: number;
+      initTds: number;
+      targetTds?: number;
+      bypassG?: number;
+      doseG?: number;
+    }> = [
+      { concG: 160, initTds: 2.7, targetTds: 1.35, doseG: 20 },
+      { concG: 150, initTds: 2.5, targetTds: 1.25, doseG: 18 },
+      { concG: 180, initTds: 2.2, targetTds: 1.4, doseG: 22 },
+      { concG: 120, initTds: 3.1, targetTds: 1.38, doseG: 18.5 },
+      { concG: 200, initTds: 2.15, targetTds: 1.3, doseG: 21 },
+      { concG: 90, initTds: 4.5, targetTds: 1.5, doseG: 20 },
+      { concG: 36, initTds: 9.8, targetTds: 1.35, doseG: 18 }, // Americano dilution
+      { concG: 42, initTds: 8.6, targetTds: 1.45, doseG: 18 },
+      { concG: 210, initTds: 1.85, targetTds: 1.28, doseG: 19 },
+      { concG: 240, initTds: 1.72, targetTds: 1.32 }, // omitted doseG
+      { concG: 175.5, initTds: 2.43, targetTds: 1.37, doseG: 19.3 },
+      { concG: 133.3, initTds: 2.89, targetTds: 1.41, doseG: 17.7 },
+      { concG: 160, initTds: 2.7, bypassG: 160, doseG: 20 },
+      { concG: 160, initTds: 2.7, bypassG: 85, doseG: 20 },
+      { concG: 145, initTds: 2.35, bypassG: 110, doseG: 18 },
+      { concG: 36, initTds: 10.2, bypassG: 180, doseG: 18 },
+      { concG: 50, initTds: 7.4, bypassG: 150, doseG: 19 },
+      { concG: 195, initTds: 1.92, bypassG: 65, doseG: 20 },
+      { concG: 220, initTds: 1.68, bypassG: 45 }, // omitted doseG
+      { concG: 112.4, initTds: 3.14, bypassG: 127.6, doseG: 17.2 },
+      { concG: 280, initTds: 1.95, bypassG: 95, doseG: 26 },
+      { concG: 75, initTds: 5.2, bypassG: 215, doseG: 20 },
+      { concG: 188, initTds: 2.08, bypassG: 72, doseG: 18.8 },
+      { concG: 310, initTds: 1.82, bypassG: 105, doseG: 28 },
+    ];
+
+    expect(combos.length).toBeGreaterThanOrEqual(20);
+    for (const c of combos) {
+      const res = solveConcentrateBypassDilution({
+        concentrateBeverageG: c.concG,
+        concentrateTdsPct: c.initTds,
+        targetTdsPct: c.targetTds,
+        bypassWaterG: c.bypassG,
+        doseG: c.doseG,
+      });
+      expect(res.ok).toBe(true);
+      expect(res.finalTdsPct).toBeLessThan(res.initialTdsPct);
+      expect(res.initialEyPct).toBeGreaterThan(0);
+      expect(Object.is(res.initialEyPct, res.finalEyPct)).toBe(true);
+      expect(res.initialEyPct === res.finalEyPct).toBe(true);
+      if (c.targetTds !== undefined) {
+        const expectedBypass = c.concG * (c.initTds / c.targetTds - 1);
+        expect(res.bypassWaterG).toBeCloseTo(expectedBypass, 1);
+      }
+    }
+  });
+
+  it('Kill-Criterion #3: verifies exact IUPAC 2021 molar masses and all 6 WATER_MINERAL_TARGET_PRESETS', () => {
+    expect(WATER_IUPAC_MOLAR_MASS_G_PER_MOL.caCo3).toBe(100.0869);
+    expect(WATER_IUPAC_MOLAR_MASS_G_PER_MOL.mgSo4Heptahydrate).toBe(246.4746);
+    expect(WATER_IUPAC_MOLAR_MASS_G_PER_MOL.caCl2Dihydrate).toBe(147.0146);
+    expect(WATER_IUPAC_MOLAR_MASS_G_PER_MOL.naHco3).toBe(84.0066);
+    expect(WATER_IUPAC_MOLAR_MASS_G_PER_MOL.kHco3).toBe(100.1151);
+
+    expect(WATER_SALT_MG_PER_L_PER_PPM_CACO3.epsomHeptahydrate).toBeCloseTo(2.4626, 4);
+    expect(WATER_SALT_MG_PER_L_PER_PPM_CACO3.calciumChlorideDihydrate).toBeCloseTo(1.4689, 4);
+    expect(WATER_SALT_MG_PER_L_PER_PPM_CACO3.sodiumBicarbonate).toBeCloseTo(1.6787, 4);
+    expect(WATER_SALT_MG_PER_L_PER_PPM_CACO3.potassiumBicarbonate).toBeCloseTo(2.0006, 4);
+
+    expect(WATER_MINERAL_TARGET_PRESETS.map((p) => [p.id, p.targetGhPpm, p.targetKhPpm])).toEqual([
+      ['sca_target', 68, 40],
+      ['hendon', 95, 42],
+      ['barista_hustle_4', 80, 40],
+      ['rao_perger', 77, 45],
+      ['light_roast_clarity', 55, 25],
+      ['espresso_boiler_safe', 60, 45],
+    ]);
+
+    for (const preset of WATER_MINERAL_TARGET_PRESETS) {
+      const solved = calculateCustomWaterMinerals({ presetId: preset.id });
+      expect(solved.targetGhPpm).toBe(preset.targetGhPpm);
+      expect(solved.targetKhPpm).toBe(preset.targetKhPpm);
+      if (preset.id === 'espresso_boiler_safe') {
+        expect(solved.chlorideCorrosionWarning).toBeNull();
+        expect(solved.boilerScaleRisk).not.toBe('high');
+      }
+    }
+  });
+
+  it('Kill-Criteria #4 & #5: survives hostile [0, -5, -0.001, 99999, NaN, Infinity, -Infinity] fuzzing across ALL 14 calculator functions with ZERO NaN or Infinity', () => {
+    const HOSTILE = [
+      0,
+      -5,
+      -0.001,
+      99999,
+      Number.NaN,
+      Number.POSITIVE_INFINITY,
+      Number.NEGATIVE_INFINITY,
+    ] as const;
+
+    const assertZeroNaNOrInfinity = (node: unknown, ctx: string): void => {
+      if (node === null || node === undefined || typeof node === 'boolean') {
+        return;
+      }
+      if (typeof node === 'number') {
+        expect(Number.isFinite(node), `${ctx} produced non-finite ${node}`).toBe(true);
+        return;
+      }
+      if (typeof node === 'string') {
+        expect(node, `${ctx} leaked NaN/Infinity/undefined string`).not.toMatch(
+          /\bNaN\b|Infinity|\bundefined\b/,
+        );
+        expect(node, `${ctx} leaked em-dash`).not.toContain('—');
+        return;
+      }
+      if (Array.isArray(node)) {
+        node.forEach((child, idx) =>
+          assertZeroNaNOrInfinity(child, `${ctx}[${idx}]`),
+        );
+        return;
+      }
+      if (typeof node === 'object') {
+        for (const [k, val] of Object.entries(node as Record<string, unknown>)) {
+          assertZeroNaNOrInfinity(val, `${ctx}.${k}`);
+        }
+      }
+    };
+
+    for (const h of HOSTILE) {
+      assertZeroNaNOrInfinity(formatMinutesAsClock12h(h), `clock(${h})`);
+      assertZeroNaNOrInfinity(classifyOpticalMicronBand(h), `micronBand(${h})`);
+
+      for (const methodId of ['v60', 'press', 'aeropress', 'espresso', 'moka', 'turkish'] as const) {
+        for (const mode of ['water_to_cup', 'cup_to_water', 'target_strength_to_ratio'] as const) {
+          assertZeroNaNOrInfinity(
+            solveBrewRatioAndYield({
+              methodId,
+              mode,
+              doseG: h,
+              waterPouredG: h,
+              desiredBeverageG: h,
+              ratio: h,
+              tdsPct: h,
+              targetEyPct: h,
+              customRetentionGPerG: h,
+              mokaDeliveryFraction: h,
+              turkishBoilOffPct: h,
+              turkishSludgeG: h,
+            }),
+            `ratioYield(${methodId},${mode},${h})`,
+          );
+        }
+      }
+
+      assertZeroNaNOrInfinity(
+        solveConcentrateBypassDilution({
+          concentrateBeverageG: h,
+          concentrateTdsPct: h,
+          bypassWaterG: h,
+          doseG: h,
+        }),
+        `bypassFwd(${h})`,
+      );
+      assertZeroNaNOrInfinity(
+        solveConcentrateBypassDilution({
+          concentrateBeverageG: 160,
+          concentrateTdsPct: 2.7,
+          targetTdsPct: h,
+          doseG: h,
+        }),
+        `bypassInv(${h})`,
+      );
+      assertZeroNaNOrInfinity(
+        solveConcentrateBypassDilution({
+          concentrateBeverageG: h,
+          concentrateTdsPct: 2.7,
+          bypassWaterG: 100,
+          doseG: h,
+        }),
+        `bypassHostileConc(${h})`,
+      );
+
+      assertZeroNaNOrInfinity(
+        solveFlashIcedSplit({
+          doseG: h,
+          totalRatio: h,
+          iceSharePct: h,
+          retentionGPerG: h,
+          hotDripTempC: h,
+        }),
+        `flashIced(${h})`,
+      );
+
+      for (const methodStyle of ['percolation', 'immersion', 'hybrid'] as const) {
+        assertZeroNaNOrInfinity(
+          solveRefractometerExtraction({
+            methodStyle,
+            doseG: h,
+            pourWaterG: h,
+            beverageWeightG: h,
+            tdsPct: h,
+            liquidRetainedRatio: h,
+          }),
+          `refracFwd(${methodStyle},${h})`,
+        );
+        assertZeroNaNOrInfinity(
+          solveRefractometerExtraction({
+            methodStyle,
+            doseG: h,
+            pourWaterG: h,
+            targetEyPct: h,
+            liquidRetainedRatio: h,
+          }),
+          `refracInv(${methodStyle},${h})`,
+        );
+      }
+
+      for (const kind of ['home', 'shop', 'pod', 'custom'] as const) {
+        assertZeroNaNOrInfinity(
+          estimateDrinkCaffeineMg({
+            kind,
+            timeMinutes: h,
+            servings: h,
+            methodId: 'v60',
+            doseG: h,
+            cupVolumeMl: h,
+            espressoShots: h,
+            species: 'blend',
+            robustaSharePct: h,
+            customMg: h,
+          }),
+          `caffeineEst(${kind},${h})`,
+        );
+      }
+      assertZeroNaNOrInfinity(
+        estimateDrinkCaffeineMg({
+          kind: 'home',
+          methodId: 'instant',
+          doseG: h,
+          servings: h,
+        }),
+        `caffeineInstant(${h})`,
+      );
+
+      assertZeroNaNOrInfinity(
+        solveCaffeineBedtimeTimeline({
+          wakeMinutes: h,
+          bedMinutes: h,
+          halfLifeHours: h,
+          bedtimeThresholdMg: h,
+          referenceCupMg: h,
+          drinks: [
+            { kind: 'home', doseG: h, timeMinutes: h, servings: h },
+            { kind: 'custom', customMg: h, timeMinutes: h },
+          ],
+        }),
+        `caffeineTimeline(${h})`,
+      );
+
+      // Bag economics (including shippingCost > 0 regression guard against infinite recursion!)
+      assertZeroNaNOrInfinity(
+        evaluateBagEconomics({
+          price: h,
+          shippingCost: 8,
+          bagWeightG: h,
+          size: h,
+          remainingG: h,
+          doseG: h,
+          cupsPerDay: h,
+          cafeCupPrice: h,
+        }),
+        `bagEcon(${h})`,
+      );
+      assertZeroNaNOrInfinity(
+        evaluateBagEconomics({
+          price: 22,
+          shippingCost: 6,
+          kind: 'pods',
+          size: h,
+          remainingG: h,
+          cupsPerDay: h,
+          cafeCupPrice: h,
+        }),
+        `podEcon(${h})`,
+      );
+      assertZeroNaNOrInfinity(
+        evaluateBagEconomics({
+          price: 22,
+          shippingCost: 6,
+          bagWeightG: h,
+          doseG: 18,
+          cupsPerDay: h,
+        }),
+        `bagEconValidPriceInvalidWeight(${h})`,
+      );
+      assertZeroNaNOrInfinity(
+        compareTwoBagsValue(
+          { price: h, bagWeightG: h, doseG: h, cupsPerDay: h },
+          { price: 20, bagWeightG: 340, doseG: h, cupsPerDay: h },
+          { doseG: h, cupsPerDay: h },
+        ),
+        `compareBags(${h})`,
+      );
+
+      assertZeroNaNOrInfinity(
+        calculateCustomWaterMinerals({
+          batchVolumeL: h,
+          targetGhPpm: h,
+          targetKhPpm: h,
+          mgFractionOfGh01: h,
+          dropVolumeMl: h,
+        }),
+        `waterMinerals(${h})`,
+      );
+      assertZeroNaNOrInfinity(
+        solveTapRoWaterBlend({
+          tapGhPpm: h,
+          tapKhPpm: h,
+          targetKhPpm: h,
+          targetGhPpm: h,
+          batchVolumeL: h,
+        }),
+        `tapRoBlend(${h})`,
+      );
+
+      assertZeroNaNOrInfinity(
+        translateGrinderSettingAcrossCatalog({
+          sourceGrinderId: 'comandante-c40',
+          sourceSettingNumber: h,
+          targetMicrons: h,
+        }),
+        `grinderTrans(${h})`,
+      );
+
+      assertZeroNaNOrInfinity(
+        planRoastRestingWindow({
+          roastDate: 'invalid-date',
+          roastLevel: 'light',
+          bagWeightG: h,
+          doseG: h,
+          cupsPerDay: h,
+        }),
+        `roastRest(${h})`,
+      );
+
+      assertZeroNaNOrInfinity(
+        evaluateOmniParticleDistribution({
+          d10Um: h,
+          d50Um: h,
+          d90Um: h,
+          finesUnder100UmPct: h,
+          bouldersOver900UmPct: h,
+          settingValue: h,
+        }),
+        `omniPsd(${h})`,
+      );
+
+      assertZeroNaNOrInfinity(
+        evaluatePourTapPacer({
+          targetWaterG: h,
+          startWaterG: h,
+          targetDurationS: h,
+          gramsPerTap: h,
+          currentScaleWeightG: h,
+          tapTimestampsMs: [0, h, 2500, h],
+          tapWeightReadingsG: [0, h, 25, h],
+        }),
+        `tapPacer(${h})`,
+      );
+    }
+  });
+
+  it('BT-119 & BT-120a: enforces unified Omni-calibrated sourceMicrons, Fellow Ode 1/3-detent parity, 29x29 Swap A<->B bijection, and proper "µm" typography', () => {
+    const s3Omni = {
+      dial: '6.5',
+      dialNumber: 65,
+      d10Um: 198.4,
+      d50Um: 565,
+      d90Um: 862.6,
+      span: 1.18,
+    };
+
+    // 1. Direct inverse check on Timemore S3 Omni anchor & neighbor clicks
+    expect(
+      invertOmniOpticalD50ToGrinderSetting('timemore-s3', 565, s3Omni)?.setting,
+    ).toBe(65);
+
+    // 2. Unified sourceMicrons (565 µm, NEVER split-brain 746 um) + exact Swap A <-> B (Timemore S3 <-> Fellow Ode Gen 2)
+    const s3ToOde = translateGrinderSettingAcrossCatalog({
+      sourceGrinderId: 'timemore-s3',
+      targetGrinderId: 'fellow-ode-gen2',
+      sourceSettingNumber: 65,
+      omniCalibration: s3Omni,
+      calibratedGrinderId: 'timemore-s3',
+    });
+    expect(s3ToOde.resolvedMicrons).toBe(565);
+    expect(s3ToOde.sourceMicrons).toBe(565);
+    expect(s3ToOde.predictedOmniOpticalD50Um).toBe(565);
+    expect(s3ToOde.sourceSummary).toContain('565 µm D50');
+    expect(s3ToOde.sourceSummary).not.toContain('746');
+    expect(s3ToOde.sourceSummary).not.toMatch(/\d\s*um\b/i);
+
+    const odeTarget = s3ToOde.translations.find(
+      (t) => t.grinderId === 'fellow-ode-gen2',
+    )!;
+    const odeBackToS3 = translateGrinderSettingAcrossCatalog({
+      sourceGrinderId: 'fellow-ode-gen2',
+      targetGrinderId: 'timemore-s3',
+      sourceSettingNumber: odeTarget.setting,
+      omniCalibration: s3Omni,
+      calibratedGrinderId: 'timemore-s3',
+    });
+    // Source is now Fellow Ode (NOT calibratedGrinderId), so Timemore's Omni is NOT misapplied to Ode!
+    expect(odeBackToS3.predictedOmniOpticalD50Um).toBeUndefined();
+    const s3RoundTrip = odeBackToS3.translations.find(
+      (t) => t.grinderId === 'timemore-s3',
+    )!;
+    expect(Math.abs(s3RoundTrip.setting - 65)).toBeLessThanOrEqual(1);
+
+    // 3. Fellow Ode 1/3-detent parity: "6.1", "Dial 6.1", and continuous 6.33 all resolve to 6.1 (6 + 1/3), and 6.2 / 6.67 -> 6.2
+    expect(parseGrinderSettingLabel('fellow-ode-gen2', 'Dial 6.1')).toBe(6.1);
+    expect(parseGrinderSettingLabel('fellow-ode-gen2', '6.33')).toBe(6.1);
+    expect(parseGrinderSettingLabel('fellow-ode-gen2', 'Dial 6.2')).toBe(6.2);
+    expect(parseGrinderSettingLabel('fellow-ode-gen2', '6.67')).toBe(6.2);
+    const ode61 = translateGrinderSettingAcrossCatalog({
+      sourceGrinderId: 'fellow-ode-gen2',
+      sourceSettingLabel: 'Dial 6.1',
+    });
+    const ode633 = translateGrinderSettingAcrossCatalog({
+      sourceGrinderId: 'fellow-ode-gen2',
+      sourceSettingNumber: 6.33,
+    });
+    expect(ode61.resolvedMicrons).toBe(ode633.resolvedMicrons);
+
+    // 4. Exhaustive 29 x 29 = 841 Grinder Swap Matrix (BOTH without Omni AND with Timemore S3 Omni)
+    const toPhysicalStepIndex = (grinderId: string, setting: number): number => {
+      const g = GRINDER_PROFILES.find((p) => p.id === grinderId)!;
+      if (g.dialNotation === 'third_detent') {
+        const whole = Math.floor(setting + 1e-6);
+        const sub = Math.round((setting - whole) * 10);
+        return whole * 3 + Math.min(2, Math.max(0, sub));
+      }
+      return Math.round(setting / g.stepSize);
+    };
+
+    for (const withOmni of [false, true] as const) {
+      for (const gA of GRINDER_PROFILES) {
+        // Start from each grinder's 660 µm pour-over anchor (or 65 clicks = 565 µm on Timemore S3 when withOmni)
+        const startA =
+          withOmni && gA.id === 'timemore-s3'
+            ? 65
+            : micronsToGrinderSetting(gA.id, 660).setting;
+
+        const swap1 = translateGrinderSettingAcrossCatalog({
+          sourceGrinderId: gA.id,
+          sourceSettingNumber: startA,
+          omniCalibration: withOmni ? s3Omni : null,
+          calibratedGrinderId: withOmni ? 'timemore-s3' : null,
+        });
+        expect(swap1.sourceSummary).not.toMatch(/\d\s*um\b/i);
+
+        for (const gB of GRINDER_PROFILES) {
+          const b1 = swap1.translations.find((t) => t.grinderId === gB.id)!;
+          const swap2 = translateGrinderSettingAcrossCatalog({
+            sourceGrinderId: gB.id,
+            sourceSettingNumber: b1.setting,
+            omniCalibration: withOmni ? s3Omni : null,
+            calibratedGrinderId: withOmni ? 'timemore-s3' : null,
+          });
+          const a2 = swap2.translations.find((t) => t.grinderId === gA.id)!;
+
+          // Self-swap A -> A -> A must always be <= 1 step (0 drift)
+          if (gA.id === gB.id) {
+            expect(
+              Math.abs(
+                toPhysicalStepIndex(gA.id, a2.setting) -
+                  toPhysicalStepIndex(gA.id, startA),
+              ),
+            ).toBeLessThanOrEqual(1);
+          }
+
+          // When B has comparable or finer resolution than A, 1st round-trip is <= 1 step of A;
+          // when B is a coarse-stepped mill, micron shift is bounded by <= 1 coarse step of B,
+          // AND swapping a 2nd time (a2 -> b3 -> a4) stabilizes within <= 1 step across ALL 841 pairs!
+          if (gB.umPerStep <= gA.umPerStep * 1.35) {
+            expect(
+              Math.abs(
+                toPhysicalStepIndex(gA.id, a2.setting) -
+                  toPhysicalStepIndex(gA.id, startA),
+              ),
+              `pair ${gA.id} -> ${gB.id} (omni=${withOmni})`,
+            ).toBeLessThanOrEqual(1);
+          }
+          const swap3 = translateGrinderSettingAcrossCatalog({
+            sourceGrinderId: gA.id,
+            sourceSettingNumber: a2.setting,
+            omniCalibration: withOmni ? s3Omni : null,
+            calibratedGrinderId: withOmni ? 'timemore-s3' : null,
+          });
+          const b3 = swap3.translations.find((t) => t.grinderId === gB.id)!;
+          expect(
+            Math.abs(
+              toPhysicalStepIndex(gB.id, b3.setting) -
+                toPhysicalStepIndex(gB.id, b1.setting),
+            ),
+            `stabilized B ${gA.id} <-> ${gB.id} (omni=${withOmni})`,
+          ).toBeLessThanOrEqual(1);
+        }
+      }
+    }
+  });
+
+  it('BT-120b, BT-121 & BT-122: emits burrLimitWarning on filter-only grinders at 250/130 µm, normalizes "USD" -> "$", and uses past-window freeze tense on aged bags', () => {
+    // BT-120b: Fellow Ode Gen 2 warns at 250 µm Espresso & 130 µm Turkish and clamps clampedTargetMicrons >= 300 µm
+    for (const fineTargetUm of [250, 130] as const) {
+      const fineRes = translateGrinderSettingAcrossCatalog({
+        targetMicrons: fineTargetUm,
+        targetGrinderId: 'fellow-ode-gen2',
+      });
+      const odeEntry = fineRes.translations.find(
+        (t) => t.grinderId === 'fellow-ode-gen2',
+      )!;
+      expect(odeEntry.clamped).toBe(true);
+      expect(odeEntry.clampedTargetMicrons).toBeGreaterThanOrEqual(300);
+      expect(odeEntry.burrLimitWarning).not.toBeNull();
+      expect(odeEntry.burrLimitWarning).toContain('Burr limit: Fellow Ode Gen 2');
+      expect(odeEntry.burrLimitWarning).toContain(`${fineTargetUm} µm`);
+      expect(fineRes.targetBurrWarning).toBe(odeEntry.burrLimitWarning);
+    }
+
+    // Standard 660 µm filter target has null burrLimitWarning on Fellow Ode Gen 2
+    const filterRes = translateGrinderSettingAcrossCatalog({
+      targetMicrons: 660,
+      targetGrinderId: 'fellow-ode-gen2',
+    });
+    expect(filterRes.targetBurrWarning).toBeNull();
+
+    // BT-121: ISO currency normalization ("USD" -> "$", "EUR" -> "€", "GBP" -> "£", "CAD" -> "CA$")
+    expect(normalizeCurrencySymbol('USD')).toBe('$');
+    expect(normalizeCurrencySymbol('usd')).toBe('$');
+    expect(normalizeCurrencySymbol('CAD')).toBe('CA$');
+    expect(normalizeCurrencySymbol('EUR')).toBe('€');
+    expect(normalizeCurrencySymbol('GBP')).toBe('£');
+    expect(normalizeCurrencySymbol('JPY')).toBe('¥');
+
+    const usdComparison = compareTwoBagsValue(
+      { name: 'Bag Alpha', price: 24, bagWeightG: 250, currency: 'USD' },
+      { name: 'Bag Beta', price: 18, bagWeightG: 340, currency: 'USD' },
+      { doseG: 18, cupsPerDay: 2 },
+    );
+    expect(usdComparison.bagA.currency).toBe('$');
+    expect(usdComparison.bagB.currency).toBe('$');
+    expect(usdComparison.headline).toContain('saves $');
+    expect(usdComparison.headline).not.toContain('USD');
+
+    // BT-122: Day 226 off roast unfrozen bag uses past-window freeze tense (NEVER future "seal ~205g ... around 2026-06-...")
+    const agedPlan = planRoastRestingWindow({
+      roastDate: '2026-05-18',
+      roastLevel: 'light',
+      process: 'washed',
+      brewStyle: 'filter',
+      bagWeightG: 340,
+      doseG: 18,
+      cupsPerDay: 1.5,
+      now: '2026-12-30', // Day 226 off roast!
+    });
+    expect(agedPlan.currentAgeDays).toBe(226);
+    expect(agedPlan.freezerSplitAdvice.message).toContain('has passed');
+    expect(agedPlan.freezerSplitAdvice.message).toContain('Day 226 off roast');
+    expect(agedPlan.freezerSplitAdvice.message).not.toContain('around 2026-');
+
+    // Verify Omni PSD summary also uses proper "µm" (zero ASCII " um")
+    const omniSummary = evaluateOmniParticleDistribution({
+      d10Um: 95,
+      d50Um: 540,
+      d90Um: 910,
+      finesUnder100UmPct: 28,
+    });
+    expect(omniSummary.summary).toContain('µm');
+    expect(omniSummary.summary).not.toMatch(/\d\s*um\b/i);
   });
 });

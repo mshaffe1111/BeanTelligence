@@ -36,12 +36,13 @@ import {
   getGrinderProfile,
   GRINDER_PROFILES,
   grinderSettingToMicrons,
+  invertOmniOpticalD50ToGrinderSetting,
   micronsToGrinderSetting,
   parseGrinderSettingLabel,
   predictOmniOpticalD50Um,
 } from '../gear/grinders';
-import { getBrewMethod } from '../gear/methods';
-import { brixToTds, computeExtractionYield } from '../physics/brewEngine';
+import { getBrewMethod, isSupportedBrewMethodId } from '../gear/methods';
+import { brixToTds } from '../physics/brewEngine';
 import { recommendXBloomGrinderRpm } from '../xbloom/xbloomModel';
 
 // ---------------------------------------------------------------------------
@@ -56,6 +57,22 @@ function clamp(v: number, min: number, max: number): number {
   return Math.min(max, Math.max(min, v));
 }
 
+function safeClamp(
+  v: number | undefined,
+  min: number,
+  max: number,
+  fallback: number,
+): number {
+  if (v === undefined || !Number.isFinite(v)) {
+    return clamp(fallback, min, max);
+  }
+  return clamp(v, min, max);
+}
+
+function isFinitePositive(v: number | undefined): v is number {
+  return v !== undefined && Number.isFinite(v) && v > 0;
+}
+
 function round1(v: number): number {
   return Math.round(v * 10) / 10;
 }
@@ -68,12 +85,22 @@ function round3(v: number): number {
   return Math.round(v * 1000) / 1000;
 }
 
+function sanitizeIsoDate(raw: string | undefined, fallback = '2026-01-01'): string {
+  if (!raw) return fallback;
+  const m = raw.trim().match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (!m) return fallback;
+  const ms = Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3]));
+  return Number.isFinite(ms) ? new Date(ms).toISOString().slice(0, 10) : fallback;
+}
+
 function addDaysIso(baseIso: string, deltaDays: number): string {
-  const m = baseIso.trim().match(/^(\d{4})-(\d{2})-(\d{2})/);
-  if (!m) return baseIso;
+  const safeBase = sanitizeIsoDate(baseIso);
+  const m = safeBase.match(/^(\d{4})-(\d{2})-(\d{2})/);
+  if (!m) return safeBase;
+  const safeDelta = Number.isFinite(deltaDays) ? clamp(Math.round(deltaDays), -36500, 36500) : 0;
   const ms =
     Date.UTC(Number(m[1]), Number(m[2]) - 1, Number(m[3])) +
-    Math.round(deltaDays) * 86_400_000;
+    safeDelta * 86_400_000;
   return new Date(ms).toISOString().slice(0, 10);
 }
 
@@ -83,11 +110,13 @@ function diffDaysIso(earlierIso: string, laterIso: string): number | null {
   if (!m1 || !m2) return null;
   const t1 = Date.UTC(Number(m1[1]), Number(m1[2]) - 1, Number(m1[3]));
   const t2 = Date.UTC(Number(m2[1]), Number(m2[2]) - 1, Number(m2[3]));
+  if (!Number.isFinite(t1) || !Number.isFinite(t2)) return null;
   return Math.round((t2 - t1) / 86_400_000);
 }
 
 export function formatMinutesAsClock12h(totalMinutes: number): string {
-  const norm = ((Math.round(totalMinutes) % 1440) + 1440) % 1440;
+  const safeMin = Number.isFinite(totalMinutes) ? totalMinutes : 0;
+  const norm = ((Math.round(safeMin) % 1440) + 1440) % 1440;
   const hr24 = Math.floor(norm / 60);
   const mn = norm % 60;
   const hr12 = hr24 % 12 || 12;
@@ -110,8 +139,12 @@ export interface BrewRatioAndYieldInput {
   tdsPct?: number;
   /** Target EY% when solving `target_strength_to_ratio` (default 20.0%). */
   targetEyPct?: number;
-  /** Optional user-calibrated liquid retention ratio (g water kept per g dry coffee). */
+  /** Optional user-calibrated liquid retention ratio (`L_ret`, g water kept per g dry coffee). */
   customRetentionGPerG?: number;
+  /** Alias for `customRetentionGPerG` (`L_ret`, g/g). */
+  liquidRetainedRatio?: number;
+  /** Alias for `customRetentionGPerG` (`L_ret`, mL/g). */
+  absorptionMlPerG?: number;
   /** Optional user-calibrated Moka boiler delivery fraction (default 0.75). */
   mokaDeliveryFraction?: number;
   /** Optional Turkish boil-off percentage (default 8%). */
@@ -143,6 +176,8 @@ export interface BrewRatioAndYieldResult {
   tdsPct: number;
   targetEyPct: number;
   retentionGPerG: number;
+  /** Transparent alias of `retentionGPerG` (`L_ret`, g water retained per g dry coffee). */
+  liquidRetainedRatio: number;
   summary: string;
   evidenceTier: EvidenceTier;
 }
@@ -175,48 +210,47 @@ const YIELD_RETENTION_BANDS: Record<
 export function solveBrewRatioAndYield(
   input: BrewRatioAndYieldInput,
 ): BrewRatioAndYieldResult {
-  const spec = getBrewMethod(input.methodId);
-  const band = YIELD_RETENTION_BANDS[input.methodId];
-  const r =
-    input.customRetentionGPerG !== undefined &&
-    Number.isFinite(input.customRetentionGPerG) &&
-    input.customRetentionGPerG >= 0
-      ? input.customRetentionGPerG
-      : band.r;
-  const rLo =
-    input.customRetentionGPerG !== undefined
-      ? Math.max(0, r - 0.19)
-      : band.lo;
-  const rHi =
-    input.customRetentionGPerG !== undefined ? r + 0.19 : band.hi;
+  const safeMethodId: BrewMethodId = isSupportedBrewMethodId(input.methodId)
+    ? input.methodId
+    : 'v60';
+  const spec = getBrewMethod(safeMethodId);
+  const band = YIELD_RETENTION_BANDS[safeMethodId];
+  const rawCustomRetention =
+    input.customRetentionGPerG ??
+    input.liquidRetainedRatio ??
+    input.absorptionMlPerG;
+  const hasCustomRetention =
+    rawCustomRetention !== undefined &&
+    Number.isFinite(rawCustomRetention) &&
+    rawCustomRetention >= 0;
+  const r = hasCustomRetention ? clamp(rawCustomRetention, 0, 6.0) : band.r;
+  const rLo = hasCustomRetention ? Math.max(0, r - 0.19) : band.lo;
+  const rHi = hasCustomRetention ? r + 0.19 : band.hi;
+  const rRounded = round2(r);
 
-  const tdsPct =
-    input.tdsPct !== undefined && Number.isFinite(input.tdsPct) && input.tdsPct > 0
-      ? clamp(input.tdsPct, 0.2, 25)
-      : band.defaultTds;
+  const tdsPct = isFinitePositive(input.tdsPct)
+    ? clamp(input.tdsPct, 0.2, 25)
+    : band.defaultTds;
   const tFrac = tdsPct / 100;
-  const targetEyPct =
-    input.targetEyPct !== undefined &&
-    Number.isFinite(input.targetEyPct) &&
-    input.targetEyPct > 0
-      ? clamp(input.targetEyPct, 8, 32)
-      : 20.0;
+  const targetEyPct = isFinitePositive(input.targetEyPct)
+    ? clamp(input.targetEyPct, 8, 32)
+    : 20.0;
   const eFrac = targetEyPct / 100;
 
   const isFullImmersion =
-    input.methodId === 'press' ||
-    input.methodId === 'clever' ||
-    input.methodId === 'switch' ||
-    input.methodId === 'cold';
+    safeMethodId === 'press' ||
+    safeMethodId === 'clever' ||
+    safeMethodId === 'switch' ||
+    safeMethodId === 'cold';
   const isHybrid =
-    input.methodId === 'aeropress' || input.methodId === 'siphon';
+    safeMethodId === 'aeropress' || safeMethodId === 'siphon';
 
   const basis: BrewRatioAndYieldResult['accountingBasis'] =
-    input.methodId === 'moka'
+    safeMethodId === 'moka'
       ? 'moka_boiler_fraction'
-      : input.methodId === 'turkish'
+      : safeMethodId === 'turkish'
         ? 'turkish_boil_balance'
-        : input.methodId === 'espresso'
+        : safeMethodId === 'espresso'
           ? 'espresso_beverage_ratio'
           : isFullImmersion
             ? 'liang_full_immersion'
@@ -226,21 +260,22 @@ export function solveBrewRatioAndYield(
 
   // Mode 3: Solve ideal water-to-coffee ratio from target TDS% and EY%
   if (input.mode === 'target_strength_to_ratio') {
-    const doseG =
-      input.doseG && input.doseG > 0 ? input.doseG : spec.defaultDoseG;
+    const doseG = isFinitePositive(input.doseG)
+      ? clamp(input.doseG, 0.5, 5000)
+      : spec.defaultDoseG;
     const immRatio = eFrac * ((1 - tFrac) / tFrac); // 0.20 * 0.9865 / 0.0135 = 14.6148
     const percRatio = r + immRatio; // 2.1 + 14.6148 = 16.7148
 
     let solvedWaterRatio: number;
     let hybridRange: [number, number] | undefined;
 
-    if (input.methodId === 'espresso') {
+    if (safeMethodId === 'espresso') {
       const bevRatio = eFrac / tFrac;
       const expectedBevG = doseG * bevRatio;
       const waterChargedG = expectedBevG * (1 - tFrac) + r * doseG;
       return {
         ok: true,
-        methodId: input.methodId,
+        methodId: safeMethodId,
         accountingBasis: basis,
         doseG: round1(doseG),
         waterPouredG: round1(waterChargedG),
@@ -251,7 +286,8 @@ export function solveBrewRatioAndYield(
         beverageToCoffeeRatio: round2(bevRatio),
         tdsPct: round2(tdsPct),
         targetEyPct: round1(targetEyPct),
-        retentionGPerG: round2(r),
+        retentionGPerG: rRounded,
+        liquidRetainedRatio: rRounded,
         summary: `For ${round2(tdsPct)}% TDS at ${round1(targetEyPct)}% EY, pull a 1:${round2(bevRatio)} espresso yield (${round1(doseG)}g in -> ${round1(expectedBevG)}g out).`,
         evidenceTier: 'peer_reviewed',
       };
@@ -274,7 +310,7 @@ export function solveBrewRatioAndYield(
 
     return {
       ok: true,
-      methodId: input.methodId,
+      methodId: safeMethodId,
       accountingBasis: basis,
       doseG: round1(doseG),
       waterPouredG: round1(waterPouredG),
@@ -286,7 +322,8 @@ export function solveBrewRatioAndYield(
       hybridRatioRange: hybridRange,
       tdsPct: round2(tdsPct),
       targetEyPct: round1(targetEyPct),
-      retentionGPerG: round2(r),
+      retentionGPerG: rRounded,
+      liquidRetainedRatio: rRounded,
       summary: hybridRange
         ? `Hybrid range spans 1:${hybridRange[0]} (full steep) to 1:${hybridRange[1]} (percolation), centered near 1:${round1(solvedWaterRatio)}.`
         : isFullImmersion
@@ -298,21 +335,22 @@ export function solveBrewRatioAndYield(
 
   // Mode 1: Forward (Water Poured + Dose/Ratio -> Expected Cup Beverage Yield)
   if (input.mode === 'water_to_cup') {
-    const ratio =
-      input.ratio && input.ratio > 0 ? input.ratio : spec.defaultRatio;
-    const doseG =
-      input.doseG && input.doseG > 0
-        ? input.doseG
-        : input.waterPouredG && input.waterPouredG > 0
-          ? input.waterPouredG / ratio
-          : spec.defaultDoseG;
+    const ratio = isFinitePositive(input.ratio)
+      ? clamp(input.ratio, 0.5, 100)
+      : spec.defaultRatio;
+    const clampedWaterIn = isFinitePositive(input.waterPouredG)
+      ? clamp(input.waterPouredG, 1, 100000)
+      : undefined;
+    const doseG = isFinitePositive(input.doseG)
+      ? clamp(input.doseG, 0.5, 5000)
+      : clampedWaterIn !== undefined
+        ? clamp(clampedWaterIn / ratio, 0.5, 5000)
+        : spec.defaultDoseG;
     const waterPouredG =
-      input.waterPouredG && input.waterPouredG > 0
-        ? input.waterPouredG
-        : doseG * ratio;
+      clampedWaterIn !== undefined ? clampedWaterIn : doseG * ratio;
 
-    if (input.methodId === 'moka') {
-      const f = clamp(input.mokaDeliveryFraction ?? 0.75, 0.3, 0.95);
+    if (safeMethodId === 'moka') {
+      const f = safeClamp(input.mokaDeliveryFraction, 0.3, 0.95, 0.75);
       const bev = f * waterPouredG;
       return {
         ok: bev > 0,
@@ -327,15 +365,21 @@ export function solveBrewRatioAndYield(
         beverageToCoffeeRatio: round2(bev / doseG),
         tdsPct: round2(tdsPct),
         targetEyPct: round1(targetEyPct),
-        retentionGPerG: round2(r),
+        retentionGPerG: rRounded,
+        liquidRetainedRatio: rRounded,
         summary: `Moka boiler delivers ~${Math.round(f * 100)}% of charged water (~${round1(bev)}g cup from ${round1(waterPouredG)}g base fill).`,
         evidenceTier: 'craft_convention',
       };
     }
 
-    if (input.methodId === 'turkish') {
-      const boilFrac = clamp(input.turkishBoilOffPct ?? 8, 0, 40) / 100;
-      const sludgeG = clamp(input.turkishSludgeG ?? 6, 0, waterPouredG * 0.5);
+    if (safeMethodId === 'turkish') {
+      const boilFrac = safeClamp(input.turkishBoilOffPct, 0, 40, 8) / 100;
+      const sludgeG = safeClamp(
+        input.turkishSludgeG,
+        0,
+        waterPouredG * 0.5,
+        Math.min(6, waterPouredG * 0.5),
+      );
       const bev = Math.max(0, waterPouredG * (1 - boilFrac) - sludgeG);
       return {
         ok: bev > 0,
@@ -352,6 +396,7 @@ export function solveBrewRatioAndYield(
         tdsPct: round2(tdsPct),
         targetEyPct: round1(targetEyPct),
         retentionGPerG: 0,
+        liquidRetainedRatio: 0,
         summary: `After ~${Math.round(boilFrac * 100)}% foam boil-off and ~${round1(sludgeG)}g settled grounds, ${round1(waterPouredG)}g water yields ~${round1(bev)}g drinkable coffee.`,
         evidenceTier: 'craft_convention',
       };
@@ -362,7 +407,7 @@ export function solveBrewRatioAndYield(
       return {
         ok: false,
         reason: 'Water poured is smaller than the liquid absorbed by the dry coffee bed.',
-        methodId: input.methodId,
+        methodId: safeMethodId,
         accountingBasis: basis,
         doseG: round1(doseG),
         waterPouredG: round1(waterPouredG),
@@ -373,7 +418,8 @@ export function solveBrewRatioAndYield(
         beverageToCoffeeRatio: 0,
         tdsPct: round2(tdsPct),
         targetEyPct: round1(targetEyPct),
-        retentionGPerG: round2(r),
+        retentionGPerG: rRounded,
+        liquidRetainedRatio: rRounded,
         summary: 'Increase water ratio above coffee bed retention.',
         evidenceTier: 'physics_model',
       };
@@ -383,7 +429,7 @@ export function solveBrewRatioAndYield(
 
     return {
       ok: true,
-      methodId: input.methodId,
+      methodId: safeMethodId,
       accountingBasis: basis,
       doseG: round1(doseG),
       waterPouredG: round1(waterPouredG),
@@ -394,24 +440,25 @@ export function solveBrewRatioAndYield(
       beverageToCoffeeRatio: round2(bev / doseG),
       tdsPct: round2(tdsPct),
       targetEyPct: round1(targetEyPct),
-      retentionGPerG: round2(r),
+      retentionGPerG: rRounded,
+      liquidRetainedRatio: rRounded,
       summary: `${round1(doseG)}g coffee + ${round1(waterPouredG)}g water yields ~${round1(bev)}g in the cup (grounds keep ~${round1(r * doseG)}g water; ~${round1(bev * tFrac)}g dissolved coffee enters the cup).`,
       evidenceTier: 'peer_reviewed',
     };
   }
 
   // Mode 2: Inverse (`cup_to_water` — Desired Cup Size + Ratio -> Required Coffee Dose & Water to Pour)
-  const desiredBev =
-    input.desiredBeverageG && input.desiredBeverageG > 0
-      ? input.desiredBeverageG
-      : input.methodId === 'espresso'
-        ? 36
-        : 250;
-  const ratio =
-    input.ratio && input.ratio > 0 ? input.ratio : spec.defaultRatio;
+  const desiredBev = isFinitePositive(input.desiredBeverageG)
+    ? clamp(input.desiredBeverageG, 5, 100000)
+    : safeMethodId === 'espresso'
+      ? 36
+      : 250;
+  const ratio = isFinitePositive(input.ratio)
+    ? clamp(input.ratio, 0.5, 100)
+    : spec.defaultRatio;
 
-  if (input.methodId === 'moka') {
-    const f = clamp(input.mokaDeliveryFraction ?? 0.75, 0.3, 0.95);
+  if (safeMethodId === 'moka') {
+    const f = safeClamp(input.mokaDeliveryFraction, 0.3, 0.95, 0.75);
     const waterG = desiredBev / f;
     const doseG = waterG / ratio;
     return {
@@ -427,15 +474,16 @@ export function solveBrewRatioAndYield(
       beverageToCoffeeRatio: round2(desiredBev / doseG),
       tdsPct: round2(tdsPct),
       targetEyPct: round1(targetEyPct),
-      retentionGPerG: round2(r),
+      retentionGPerG: rRounded,
+      liquidRetainedRatio: rRounded,
       summary: `For ~${round1(desiredBev)}g Moka coffee out, fill boiler with ${round1(waterG)}g water and dose ${round1(doseG)}g coffee.`,
       evidenceTier: 'craft_convention',
     };
   }
 
-  if (input.methodId === 'turkish') {
-    const boilFrac = clamp(input.turkishBoilOffPct ?? 8, 0, 40) / 100;
-    const sludgeG = clamp(input.turkishSludgeG ?? 6, 0, 40);
+  if (safeMethodId === 'turkish') {
+    const boilFrac = safeClamp(input.turkishBoilOffPct, 0, 40, 8) / 100;
+    const sludgeG = safeClamp(input.turkishSludgeG, 0, 40, 6);
     const waterG = (desiredBev + sludgeG) / (1 - boilFrac);
     const doseG = waterG / ratio;
     return {
@@ -452,12 +500,13 @@ export function solveBrewRatioAndYield(
       tdsPct: round2(tdsPct),
       targetEyPct: round1(targetEyPct),
       retentionGPerG: 0,
+      liquidRetainedRatio: 0,
       summary: `For ~${round1(desiredBev)}g Turkish coffee in the cup, start with ${round1(waterG)}g cold water and ${round1(doseG)}g powder-fine coffee.`,
       evidenceTier: 'craft_convention',
     };
   }
 
-  if (input.methodId === 'espresso') {
+  if (safeMethodId === 'espresso') {
     const doseG = desiredBev / ratio;
     const waterG = desiredBev * (1 - tFrac) + r * doseG;
     return {
@@ -473,7 +522,8 @@ export function solveBrewRatioAndYield(
       beverageToCoffeeRatio: round2(ratio),
       tdsPct: round2(tdsPct),
       targetEyPct: round1(targetEyPct),
-      retentionGPerG: round2(r),
+      retentionGPerG: rRounded,
+      liquidRetainedRatio: rRounded,
       summary: `For a ${round1(desiredBev)}g shot at 1:${round2(ratio)}, dose ${round1(doseG)}g coffee (~${round1(waterG)}g group water delivered).`,
       evidenceTier: 'peer_reviewed',
     };
@@ -482,8 +532,8 @@ export function solveBrewRatioAndYield(
   if (ratio <= r + 0.05) {
     return {
       ok: false,
-      reason: `Ratio 1:${round2(ratio)} is thinner than coffee bed retention (${round2(r)} g/g) and cannot yield liquid in the cup.`,
-      methodId: input.methodId,
+      reason: `Ratio 1:${round2(ratio)} is thinner than coffee bed retention (${rRounded} g/g) and cannot yield liquid in the cup.`,
+      methodId: safeMethodId,
       accountingBasis: basis,
       doseG: 0,
       waterPouredG: 0,
@@ -494,7 +544,8 @@ export function solveBrewRatioAndYield(
       beverageToCoffeeRatio: 0,
       tdsPct: round2(tdsPct),
       targetEyPct: round1(targetEyPct),
-      retentionGPerG: round2(r),
+      retentionGPerG: rRounded,
+      liquidRetainedRatio: rRounded,
       summary: 'Choose a ratio larger than coffee ground retention.',
       evidenceTier: 'physics_model',
     };
@@ -505,7 +556,7 @@ export function solveBrewRatioAndYield(
 
   return {
     ok: true,
-    methodId: input.methodId,
+    methodId: safeMethodId,
     accountingBasis: basis,
     doseG: round1(doseG),
     waterPouredG: round1(waterG),
@@ -519,7 +570,8 @@ export function solveBrewRatioAndYield(
     beverageToCoffeeRatio: round2(desiredBev / doseG),
     tdsPct: round2(tdsPct),
     targetEyPct: round1(targetEyPct),
-    retentionGPerG: round2(r),
+    retentionGPerG: rRounded,
+    liquidRetainedRatio: rRounded,
     summary: `To finish with ${round1(desiredBev)}g in your cup at 1:${round1(ratio)}, weigh ${round1(doseG)}g coffee and pour ${round1(waterG)}g water.`,
     evidenceTier: 'peer_reviewed',
   };
@@ -532,7 +584,7 @@ export interface ConcentrateBypassInput {
   bypassWaterG?: number;
   /** Inverse mode: target final drinking TDS% (e.g. 1.35%). */
   targetTdsPct?: number;
-  /** Optional doseG to report total effective drinking ratio. */
+  /** Optional doseG to report total effective drinking ratio and exact EY% conservation. */
   doseG?: number;
 }
 
@@ -544,6 +596,14 @@ export interface ConcentrateBypassResult {
   finalBeverageG: number;
   initialTdsPct: number;
   finalTdsPct: number;
+  /** Total extracted soluble coffee solids (g), strictly invariant under pure-water bypass dilution. */
+  extractedSolidsG: number;
+  /** Reference coffee dose (g) used for EY% evaluation (`input.doseG` when provided, else 1:8 concentrate default). */
+  doseGUsed: number;
+  /** Initial extraction yield (%) prior to bypass water addition (`initialEyPct === finalEyPct`). */
+  initialEyPct: number;
+  /** Final extraction yield (%) after bypass water addition (`initialEyPct === finalEyPct` to exact float equality). */
+  finalEyPct: number;
   effectiveCupToDoseRatio: number | null;
   summary: string;
 }
@@ -554,23 +614,48 @@ export function solveConcentrateBypassDilution(
   const concG = input.concentrateBeverageG;
   const initTds = input.concentrateTdsPct;
 
-  if (!(concG > 0 && initTds > 0 && initTds < 30)) {
+  if (
+    !(
+      Number.isFinite(concG) &&
+      concG > 0 &&
+      concG <= 100000 &&
+      Number.isFinite(initTds) &&
+      initTds > 0 &&
+      initTds < 30
+    )
+  ) {
+    const safeConc = isFinitePositive(concG) ? round1(clamp(concG, 0, 100000)) : 0;
+    const safeTds = isFinitePositive(initTds) ? round2(clamp(initTds, 0, 30)) : 0;
     return {
       ok: false,
-      reason: 'Enter a positive concentrate weight and TDS% below 30%.',
-      concentrateBeverageG: Math.max(0, concG || 0),
+      reason: 'Enter a positive concentrate weight (<= 100,000g) and TDS% below 30%.',
+      concentrateBeverageG: safeConc,
       bypassWaterG: 0,
-      finalBeverageG: Math.max(0, concG || 0),
-      initialTdsPct: Math.max(0, initTds || 0),
-      finalTdsPct: Math.max(0, initTds || 0),
+      finalBeverageG: safeConc,
+      initialTdsPct: safeTds,
+      finalTdsPct: safeTds,
+      extractedSolidsG: 0,
+      doseGUsed: 0,
+      initialEyPct: 0,
+      finalEyPct: 0,
       effectiveCupToDoseRatio: null,
       summary: 'Invalid concentrate parameters.',
     };
   }
 
+  const hasExplicitDose = isFinitePositive(input.doseG);
+  const rawDoseG = hasExplicitDose
+    ? clamp(input.doseG!, 0.5, 5000)
+    : clamp(concG / 8, 1, 5000);
+  const rawExtractedSolidsG = concG * (initTds / 100);
+  const extractedSolidsG = round2(rawExtractedSolidsG);
+  // Conservation of extracted coffee solids: adding 0% TDS bypass water NEVER changes EY%!
+  const conservedEyPct = round2((rawExtractedSolidsG / rawDoseG) * 100);
+  const doseGUsed = round1(rawDoseG);
+
   if (input.targetTdsPct !== undefined && input.bypassWaterG === undefined) {
     const target = input.targetTdsPct;
-    if (!(target > 0)) {
+    if (!(Number.isFinite(target) && target > 0)) {
       return {
         ok: false,
         reason: 'Target TDS% must be greater than 0%.',
@@ -579,7 +664,11 @@ export function solveConcentrateBypassDilution(
         finalBeverageG: round1(concG),
         initialTdsPct: round2(initTds),
         finalTdsPct: round2(initTds),
-        effectiveCupToDoseRatio: null,
+        extractedSolidsG,
+        doseGUsed,
+        initialEyPct: conservedEyPct,
+        finalEyPct: conservedEyPct,
+        effectiveCupToDoseRatio: hasExplicitDose ? round2(concG / rawDoseG) : null,
         summary: 'Target TDS% must be positive.',
       };
     }
@@ -593,12 +682,15 @@ export function solveConcentrateBypassDilution(
         finalBeverageG: round1(concG),
         initialTdsPct: round2(initTds),
         finalTdsPct: round2(initTds),
-        effectiveCupToDoseRatio:
-          input.doseG && input.doseG > 0 ? round2(concG / input.doseG) : null,
+        extractedSolidsG,
+        doseGUsed,
+        initialEyPct: conservedEyPct,
+        finalEyPct: conservedEyPct,
+        effectiveCupToDoseRatio: hasExplicitDose ? round2(concG / rawDoseG) : null,
         summary: 'No bypass water needed: concentrate is already at or below target strength.',
       };
     }
-    const bypassG = concG * (initTds / target - 1);
+    const bypassG = clamp(concG * (initTds / target - 1), 0, 200000);
     const finalG = concG + bypassG;
     return {
       ok: true,
@@ -607,13 +699,19 @@ export function solveConcentrateBypassDilution(
       finalBeverageG: round1(finalG),
       initialTdsPct: round2(initTds),
       finalTdsPct: round2(target),
-      effectiveCupToDoseRatio:
-        input.doseG && input.doseG > 0 ? round2(finalG / input.doseG) : null,
-      summary: `Add ${round1(bypassG)}g bypass water to ${round1(concG)}g concentrate (${round2(initTds)}% TDS) for ${round1(finalG)}g at ${round2(target)}% TDS.`,
+      extractedSolidsG,
+      doseGUsed,
+      initialEyPct: conservedEyPct,
+      finalEyPct: conservedEyPct,
+      effectiveCupToDoseRatio: hasExplicitDose ? round2(finalG / rawDoseG) : null,
+      summary: `Add ${round1(bypassG)}g bypass water to ${round1(concG)}g concentrate (${round2(initTds)}% TDS) for ${round1(finalG)}g at ${round2(target)}% TDS (${conservedEyPct}% EY unchanged).`,
     };
   }
 
-  const bypassG = Math.max(0, input.bypassWaterG ?? 0);
+  const bypassG =
+    input.bypassWaterG !== undefined && Number.isFinite(input.bypassWaterG)
+      ? clamp(input.bypassWaterG, 0, 200000)
+      : 0;
   const finalG = concG + bypassG;
   const finalTds = (initTds * concG) / finalG;
 
@@ -624,9 +722,12 @@ export function solveConcentrateBypassDilution(
     finalBeverageG: round1(finalG),
     initialTdsPct: round2(initTds),
     finalTdsPct: round2(finalTds),
-    effectiveCupToDoseRatio:
-      input.doseG && input.doseG > 0 ? round2(finalG / input.doseG) : null,
-    summary: `Diluting ${round1(concG)}g (${round2(initTds)}% TDS) with ${round1(bypassG)}g water yields ${round1(finalG)}g at ${round2(finalTds)}% TDS without changing extraction yield.`,
+    extractedSolidsG,
+    doseGUsed,
+    initialEyPct: conservedEyPct,
+    finalEyPct: conservedEyPct,
+    effectiveCupToDoseRatio: hasExplicitDose ? round2(finalG / rawDoseG) : null,
+    summary: `Diluting ${round1(concG)}g (${round2(initTds)}% TDS) with ${round1(bypassG)}g water yields ${round1(finalG)}g at ${round2(finalTds)}% TDS (${conservedEyPct}% EY unchanged).`,
   };
 }
 
@@ -655,11 +756,36 @@ export interface FlashIcedSplitResult {
 export function solveFlashIcedSplit(
   input: FlashIcedSplitInput,
 ): FlashIcedSplitResult {
-  const doseG = clamp(input.doseG > 0 ? input.doseG : 20, 5, 180);
-  const ratio = clamp(input.totalRatio ?? 15.5, 10, 22);
-  const iceSharePct = clamp(input.iceSharePct ?? 38, 15, 55);
-  const lrr = clamp(input.retentionGPerG ?? 2.1, 1.0, 3.0);
-  const dripTempC = clamp(input.hotDripTempC ?? 72, 55, 92);
+  const doseG = safeClamp(
+    isFinitePositive(input.doseG) ? input.doseG : undefined,
+    5,
+    180,
+    20,
+  );
+  const ratio = safeClamp(
+    isFinitePositive(input.totalRatio) ? input.totalRatio : undefined,
+    10,
+    22,
+    15.5,
+  );
+  const iceSharePct = safeClamp(
+    isFinitePositive(input.iceSharePct) ? input.iceSharePct : undefined,
+    15,
+    55,
+    38,
+  );
+  const lrr = safeClamp(
+    isFinitePositive(input.retentionGPerG) ? input.retentionGPerG : undefined,
+    1.0,
+    3.0,
+    2.1,
+  );
+  const dripTempC = safeClamp(
+    isFinitePositive(input.hotDripTempC) ? input.hotDripTempC : undefined,
+    55,
+    92,
+    72,
+  );
 
   const totalWaterG = doseG * ratio;
   const carafeIceG = Math.round(totalWaterG * (iceSharePct / 100));
@@ -701,30 +827,60 @@ export function solveFlashIcedSplit(
 // ---------------------------------------------------------------------------
 
 export interface RefractometerSolverInput {
-  methodId: BrewMethodId;
+  /** Optional brew method ID (defaults from `methodStyle` or `'v60'`). */
+  methodId?: BrewMethodId;
+  /** Optional explicit physics regime override (`'percolation'` | `'immersion'` | `'hybrid'`). */
+  methodStyle?: 'percolation' | 'immersion' | 'hybrid';
+  /** Optional explicit EY accounting basis override (`'beverage'` | `'total_water'` | `'liang'` | `'standard_total_water'`). */
+  basis?: 'beverage' | 'total_water' | 'liang' | 'standard_total_water';
   doseG: number;
-  waterPouredG: number;
+  /** Total brew water poured (`pourWaterG` alias also accepted). Optional when `beverageWeightG` is given. */
+  waterPouredG?: number;
+  /** Alias for `waterPouredG` (g). */
+  pourWaterG?: number;
+  /** Weighed finished beverage in server/cup (`m_bev`, g). When omitted, estimated as `pourWaterG - L_ret * doseG`. */
   beverageWeightG?: number;
   /** Provide `tdsPct` or `brix` for forward `tds_to_ey`; provide `targetEyPct` for inverse `ey_to_tds`. */
   tdsPct?: number;
   brix?: number;
   targetEyPct?: number;
+  /** Liquid retained ratio `L_ret` in g water per g dry coffee (default `2.0 g/g` for percolation). */
   retentionGPerG?: number;
+  /** Alias for `retentionGPerG` (`L_ret`, default `2.0 g/g` for percolation). */
+  liquidRetainedRatio?: number;
+  /** Alias for `retentionGPerG` (`L_ret`, mL/g, default `2.0` for percolation). */
+  absorptionMlPerG?: number;
 }
 
 export interface RefractometerSolverResult {
   ok: boolean;
+  reason?: string;
   direction: 'tds_to_ey' | 'ey_to_tds';
   methodId: BrewMethodId;
+  methodStyle: 'percolation' | 'immersion' | 'hybrid';
   doseG: number;
   waterPouredG: number;
+  pourWaterG: number;
+  /** Liquid retained ratio `L_ret` (g water kept per g dry coffee, default `2.0` on percolation). */
+  liquidRetainedRatio: number;
+  /** Estimated beverage mass from pour water (`max(0, pourWaterG - L_ret * doseG)`). */
+  estimatedBeverageG: number;
+  /** Effective beverage mass (`m_bev`) used in percolation EY% (`beverageWeightG` when weighed, else `estimatedBeverageG`). */
   beverageWeightG: number;
+  beverageWeightSource: 'measured' | 'estimated_from_pour';
   tdsPct: number;
   equivalentBrix: number;
+  /** Percolation beverage-mass EY% = `m_bev * TDS% / doseG`. */
   eyBeveragePct: number;
+  /** Liang et al. (2021, Eq. 4) immersion total-water EY% = `pourWaterG * TDS% / ((1 - TDS/100) * doseG)`. */
   eyLiangTotalWaterPct: number;
+  /** Standard craft total-water immersion EY% = `pourWaterG * TDS% / doseG`. */
+  eyStandardImmersionPct: number;
   primaryEyPct: number;
-  primaryBasisLabel: 'Liang Total-Water' | 'Cup Beverage';
+  primaryBasisLabel:
+    | 'Liang Total-Water'
+    | 'Standard Total-Water'
+    | 'Cup Beverage';
   dissolvedSolidsInCupG: number;
   zoneVerdict: 'under' | 'ideal' | 'over';
   summary: string;
@@ -734,69 +890,171 @@ export interface RefractometerSolverResult {
 export function solveRefractometerExtraction(
   input: RefractometerSolverInput,
 ): RefractometerSolverResult {
-  const spec = getBrewMethod(input.methodId);
-  const doseG = Math.max(0.5, input.doseG);
-  const waterPouredG = Math.max(1, input.waterPouredG);
-  const lrr =
-    input.retentionGPerG !== undefined && input.retentionGPerG >= 0
-      ? input.retentionGPerG
-      : spec.retentionRatio;
+  const defaultMethodForStyle: BrewMethodId =
+    input.methodStyle === 'immersion' ||
+    input.basis === 'total_water' ||
+    input.basis === 'liang' ||
+    input.basis === 'standard_total_water'
+      ? 'press'
+      : input.methodStyle === 'hybrid'
+        ? 'aeropress'
+        : 'v60';
+  const safeMethodId: BrewMethodId =
+    input.methodId && isSupportedBrewMethodId(input.methodId)
+      ? input.methodId
+      : defaultMethodForStyle;
+  const spec = getBrewMethod(safeMethodId);
 
-  const isImmersion = spec.extractionPhysics === 'immersion';
-  const isHybrid = spec.extractionPhysics === 'hybrid';
-  const primaryBasisLabel =
-    isImmersion || isHybrid ? 'Liang Total-Water' : 'Cup Beverage';
+  const methodStyle: 'percolation' | 'immersion' | 'hybrid' =
+    input.methodStyle === 'percolation' ||
+    input.methodStyle === 'immersion' ||
+    input.methodStyle === 'hybrid'
+      ? input.methodStyle
+      : spec.extractionPhysics === 'immersion'
+        ? 'immersion'
+        : spec.extractionPhysics === 'hybrid'
+          ? 'hybrid'
+          : 'percolation';
+
+  const doseG = safeClamp(
+    isFinitePositive(input.doseG) ? input.doseG : undefined,
+    0.5,
+    5000,
+    spec.defaultDoseG,
+  );
+
+  const rawRetentionInput =
+    input.liquidRetainedRatio ?? input.absorptionMlPerG ?? input.retentionGPerG;
+  const defaultLrr =
+    methodStyle === 'percolation' && safeMethodId !== 'espresso'
+      ? 2.0
+      : spec.retentionRatio;
+  const lrr =
+    rawRetentionInput !== undefined &&
+    Number.isFinite(rawRetentionInput) &&
+    rawRetentionInput >= 0
+      ? clamp(rawRetentionInput, 0, 5.0)
+      : defaultLrr;
+
+  const hasExplicitBeverage = isFinitePositive(input.beverageWeightG);
+  const explicitBevG = hasExplicitBeverage
+    ? clamp(input.beverageWeightG!, 0.5, 100000)
+    : undefined;
+
+  const rawPourInput = input.waterPouredG ?? input.pourWaterG;
+  const waterPouredG = isFinitePositive(rawPourInput)
+    ? clamp(rawPourInput, 1, 100000)
+    : explicitBevG !== undefined
+      ? clamp(explicitBevG + lrr * doseG, 1, 100000)
+      : spec.defaultWaterG;
+
+  const rawEstBevG = waterPouredG - lrr * doseG;
+  const estimatedBeverageG = round1(Math.max(0, rawEstBevG));
+  const beverageWeightSource: RefractometerSolverResult['beverageWeightSource'] =
+    explicitBevG !== undefined ? 'measured' : 'estimated_from_pour';
+
+  const isImmersion = methodStyle === 'immersion';
+  const isHybrid = methodStyle === 'hybrid';
+
+  const primaryBasisLabel: RefractometerSolverResult['primaryBasisLabel'] =
+    input.basis === 'beverage'
+      ? 'Cup Beverage'
+      : input.basis === 'standard_total_water'
+        ? 'Standard Total-Water'
+        : input.basis === 'total_water' || input.basis === 'liang'
+          ? 'Liang Total-Water'
+          : isImmersion || isHybrid
+            ? 'Liang Total-Water'
+            : 'Cup Beverage';
+
+  const computeAllEyMetrics = (tdsValPct: number, bevMassG: number) => {
+    const tFrac = clamp(tdsValPct / 100, 0, 0.45);
+    const eyBev = bevMassG > 0 ? round2((bevMassG * tdsValPct) / doseG) : 0;
+    const eyLiang = round2(
+      ((tFrac / Math.max(0.5, 1 - tFrac)) * (waterPouredG / doseG)) * 100,
+    );
+    const eyStdImm = round2((waterPouredG * tdsValPct) / doseG);
+    const primary =
+      primaryBasisLabel === 'Cup Beverage'
+        ? eyBev
+        : primaryBasisLabel === 'Standard Total-Water'
+          ? eyStdImm
+          : isHybrid && input.basis === undefined
+            ? round2(0.55 * eyBev + 0.45 * eyLiang)
+            : eyLiang;
+    return { eyBev, eyLiang, eyStdImm, primary };
+  };
 
   // Inverse mode: Target EY% -> Required TDS%
+  const hasForwardTdsOrBrix =
+    (input.tdsPct !== undefined && Number.isFinite(input.tdsPct)) ||
+    (input.brix !== undefined && Number.isFinite(input.brix));
+
   if (
     input.targetEyPct !== undefined &&
-    input.tdsPct === undefined &&
-    input.brix === undefined
+    Number.isFinite(input.targetEyPct) &&
+    !hasForwardTdsOrBrix
   ) {
-    const targetEy = clamp(input.targetEyPct, 5, 34);
+    const targetEy = safeClamp(input.targetEyPct, 5, 34, 20);
     const eFrac = targetEy / 100;
     const ratio = waterPouredG / doseG;
 
+    const bevG =
+      explicitBevG !== undefined
+        ? explicitBevG
+        : safeMethodId === 'espresso' && rawPourInput === undefined
+          ? doseG * 2
+          : Math.max(0, rawEstBevG);
+
+    if (primaryBasisLabel === 'Cup Beverage' && bevG <= 0) {
+      return {
+        ok: false,
+        reason:
+          'Pour water is smaller than liquid retained by the coffee bed (L_ret * dose); increase pour water or enter weighed beverage yield.',
+        direction: 'ey_to_tds',
+        methodId: safeMethodId,
+        methodStyle,
+        doseG: round1(doseG),
+        waterPouredG: round1(waterPouredG),
+        pourWaterG: round1(waterPouredG),
+        liquidRetainedRatio: round2(lrr),
+        estimatedBeverageG,
+        beverageWeightG: 0,
+        beverageWeightSource,
+        tdsPct: 0,
+        equivalentBrix: 0,
+        eyBeveragePct: 0,
+        eyLiangTotalWaterPct: 0,
+        eyStandardImmersionPct: 0,
+        primaryEyPct: 0,
+        primaryBasisLabel,
+        dissolvedSolidsInCupG: 0,
+        zoneVerdict: 'under',
+        summary: 'Increase pour water above coffee bed liquid retention.',
+        evidenceTier: 'physics_model',
+      };
+    }
+
     let solvedTdsFrac: number;
-    if (input.methodId === 'espresso') {
-      const bevG =
-        input.beverageWeightG && input.beverageWeightG > 0
-          ? input.beverageWeightG
-          : doseG * 2;
-      solvedTdsFrac = (eFrac * doseG) / bevG;
-    } else if (isImmersion) {
+    if (primaryBasisLabel === 'Standard Total-Water') {
+      solvedTdsFrac = (eFrac * doseG) / waterPouredG;
+    } else if (
+      primaryBasisLabel === 'Liang Total-Water' &&
+      !(isHybrid && input.basis === undefined)
+    ) {
       // Liang Eq. 4: e = (t / (1 - t)) * R  =>  t = e / (R + e)
-      solvedTdsFrac = eFrac / Math.max(1, ratio + eFrac);
-    } else if (isHybrid) {
-      // Fixed-point 2-step solve for 0.55 Liang + 0.45 percolation beverage EY
-      const bevEst =
-        input.beverageWeightG && input.beverageWeightG > 0
-          ? input.beverageWeightG
-          : Math.max(doseG, waterPouredG - lrr * doseG);
-      const tImm = eFrac / Math.max(1, ratio + eFrac);
+      solvedTdsFrac = eFrac / Math.max(0.5, ratio + eFrac);
+    } else if (isHybrid && input.basis === undefined) {
+      const bevEst = bevG > 0 ? bevG : Math.max(doseG * 0.5, waterPouredG - lrr * doseG);
+      const tImm = eFrac / Math.max(0.5, ratio + eFrac);
       const tBev = (eFrac * doseG) / bevEst;
-      solvedTdsFrac = 0.55 * tImm + 0.45 * tBev;
+      solvedTdsFrac = 0.45 * tImm + 0.55 * tBev;
     } else {
-      const bevG =
-        input.beverageWeightG && input.beverageWeightG > 0
-          ? input.beverageWeightG
-          : Math.max(doseG, (waterPouredG - lrr * doseG) / (1 - 0.0135));
       solvedTdsFrac = (eFrac * doseG) / bevG;
     }
 
-    const tdsPct = round2(clamp(solvedTdsFrac * 100, 0.2, 24));
-    const bevG =
-      input.beverageWeightG && input.beverageWeightG > 0
-        ? input.beverageWeightG
-        : Math.max(doseG * 0.5, (waterPouredG - lrr * doseG) / (1 - tdsPct / 100));
-
-    const forward = computeExtractionYield({
-      methodId: input.methodId,
-      doseG,
-      waterG: waterPouredG,
-      beverageOutG: bevG,
-      tdsPct,
-    });
+    const tdsPct = round2(clamp(solvedTdsFrac * 100, 0.05, 25));
+    const metrics = computeAllEyMetrics(tdsPct, bevG);
 
     const zoneVerdict =
       targetEy < spec.targetEyRangePct[0]
@@ -808,14 +1066,20 @@ export function solveRefractometerExtraction(
     return {
       ok: true,
       direction: 'ey_to_tds',
-      methodId: input.methodId,
+      methodId: safeMethodId,
+      methodStyle,
       doseG: round1(doseG),
       waterPouredG: round1(waterPouredG),
+      pourWaterG: round1(waterPouredG),
+      liquidRetainedRatio: round2(lrr),
+      estimatedBeverageG,
       beverageWeightG: round1(bevG),
+      beverageWeightSource,
       tdsPct,
       equivalentBrix: round2(tdsPct / 0.85),
-      eyBeveragePct: forward.eyBeveragePct,
-      eyLiangTotalWaterPct: forward.eyTotalWaterPct,
+      eyBeveragePct: metrics.eyBev,
+      eyLiangTotalWaterPct: metrics.eyLiang,
+      eyStandardImmersionPct: metrics.eyStdImm,
       primaryEyPct: round1(targetEy),
       primaryBasisLabel,
       dissolvedSolidsInCupG: round2((tdsPct / 100) * bevG),
@@ -830,48 +1094,73 @@ export function solveRefractometerExtraction(
     input.tdsPct !== undefined && Number.isFinite(input.tdsPct)
       ? clamp(input.tdsPct, 0.05, 25)
       : input.brix !== undefined && Number.isFinite(input.brix)
-        ? clamp(brixToTds(input.brix), 0.05, 25)
+        ? clamp(brixToTds(Math.max(0.06, input.brix)), 0.05, 25)
         : 1.35;
 
   const bevG =
-    input.beverageWeightG && input.beverageWeightG > 0
-      ? input.beverageWeightG
-      : Math.max(
-          doseG * 0.5,
-          (waterPouredG - lrr * doseG) / (1 - resolvedTdsPct / 100),
-        );
+    explicitBevG !== undefined ? explicitBevG : Math.max(0, rawEstBevG);
 
-  const ey = computeExtractionYield({
-    methodId: input.methodId,
-    doseG,
-    waterG: waterPouredG,
-    beverageOutG: bevG,
-    tdsPct: resolvedTdsPct,
-  });
+  if (primaryBasisLabel === 'Cup Beverage' && bevG <= 0) {
+    const metricsZero = computeAllEyMetrics(resolvedTdsPct, 0);
+    return {
+      ok: false,
+      reason:
+        'Pour water is smaller than liquid retained by the coffee bed (L_ret * dose); increase pour water or enter weighed beverage yield.',
+      direction: 'tds_to_ey',
+      methodId: safeMethodId,
+      methodStyle,
+      doseG: round1(doseG),
+      waterPouredG: round1(waterPouredG),
+      pourWaterG: round1(waterPouredG),
+      liquidRetainedRatio: round2(lrr),
+      estimatedBeverageG: 0,
+      beverageWeightG: 0,
+      beverageWeightSource,
+      tdsPct: round2(resolvedTdsPct),
+      equivalentBrix: round2(resolvedTdsPct / 0.85),
+      eyBeveragePct: 0,
+      eyLiangTotalWaterPct: metricsZero.eyLiang,
+      eyStandardImmersionPct: metricsZero.eyStdImm,
+      primaryEyPct: 0,
+      primaryBasisLabel,
+      dissolvedSolidsInCupG: 0,
+      zoneVerdict: 'under',
+      summary: 'Increase pour water above coffee bed liquid retention.',
+      evidenceTier: 'physics_model',
+    };
+  }
+
+  const metrics = computeAllEyMetrics(resolvedTdsPct, bevG);
 
   const zoneVerdict =
-    ey.eyPct < spec.targetEyRangePct[0]
+    metrics.primary < spec.targetEyRangePct[0]
       ? 'under'
-      : ey.eyPct > spec.targetEyRangePct[1]
+      : metrics.primary > spec.targetEyRangePct[1]
         ? 'over'
         : 'ideal';
 
   return {
     ok: true,
     direction: 'tds_to_ey',
-    methodId: input.methodId,
+    methodId: safeMethodId,
+    methodStyle,
     doseG: round1(doseG),
     waterPouredG: round1(waterPouredG),
+    pourWaterG: round1(waterPouredG),
+    liquidRetainedRatio: round2(lrr),
+    estimatedBeverageG,
     beverageWeightG: round1(bevG),
+    beverageWeightSource,
     tdsPct: round2(resolvedTdsPct),
     equivalentBrix: round2(resolvedTdsPct / 0.85),
-    eyBeveragePct: ey.eyBeveragePct,
-    eyLiangTotalWaterPct: ey.eyTotalWaterPct,
-    primaryEyPct: ey.eyPct,
+    eyBeveragePct: metrics.eyBev,
+    eyLiangTotalWaterPct: metrics.eyLiang,
+    eyStandardImmersionPct: metrics.eyStdImm,
+    primaryEyPct: metrics.primary,
     primaryBasisLabel,
     dissolvedSolidsInCupG: round2((resolvedTdsPct / 100) * bevG),
     zoneVerdict,
-    summary: `${round2(resolvedTdsPct)}% TDS gives ${ey.eyPct}% EY (${primaryBasisLabel}; cup-beverage EY ${ey.eyBeveragePct}%).`,
+    summary: `${round2(resolvedTdsPct)}% TDS gives ${metrics.primary}% EY (${primaryBasisLabel}; cup-beverage EY ${metrics.eyBev}%).`,
     evidenceTier: 'peer_reviewed',
   };
 }
@@ -1021,11 +1310,26 @@ function decafResidualFraction(process?: DecafProcess): CaffeineRangeMg {
 export function estimateDrinkCaffeineMg(
   input: CaffeineDrinkEstimateInput,
 ): CaffeineDrinkEstimateResult {
-  const kind: CaffeineDrinkKind = input.kind ?? 'home';
-  const servings = clamp(input.servings ?? 1, 0.25, 10);
+  const kind: CaffeineDrinkKind =
+    input.kind === 'home' ||
+    input.kind === 'shop' ||
+    input.kind === 'pod' ||
+    input.kind === 'custom'
+      ? input.kind
+      : 'home';
+  const servings = safeClamp(
+    isFinitePositive(input.servings) ? input.servings : undefined,
+    0.25,
+    10,
+    1,
+  );
 
   if (kind === 'custom') {
-    const mg = clamp(input.customMg ?? 100, 0, 1200) * servings;
+    const rawCustom =
+      input.customMg !== undefined && Number.isFinite(input.customMg)
+        ? Math.max(0, input.customMg)
+        : 100;
+    const mg = clamp(rawCustom, 0, 1200) * servings;
     return {
       kind,
       label: input.label ?? 'Custom Caffeine Entry',
@@ -1036,7 +1340,11 @@ export function estimateDrinkCaffeineMg(
   }
 
   if (kind === 'pod') {
-    const pod = POD_CAFFEINE_TABLE[input.podId ?? 'nespresso_espresso'];
+    const podKey: CaffeinePodSystemId =
+      input.podId && Object.prototype.hasOwnProperty.call(POD_CAFFEINE_TABLE, input.podId)
+        ? input.podId
+        : 'nespresso_espresso';
+    const pod = POD_CAFFEINE_TABLE[podKey];
     const base = input.decaf ? pod.decaf : pod.regular;
     const eff = input.halfCaf
       ? {
@@ -1055,8 +1363,24 @@ export function estimateDrinkCaffeineMg(
   }
 
   if (kind === 'shop') {
-    const drink = input.shopDrink ?? 'latte';
-    const sizeOz = input.sizeOz ?? 12;
+    const drink: CaffeineShopDrinkId =
+      input.shopDrink === 'latte' ||
+      input.shopDrink === 'cappuccino' ||
+      input.shopDrink === 'americano' ||
+      input.shopDrink === 'flat_white' ||
+      input.shopDrink === 'mocha' ||
+      input.shopDrink === 'brewed' ||
+      input.shopDrink === 'cold_brew' ||
+      input.shopDrink === 'espresso'
+        ? input.shopDrink
+        : 'latte';
+    const sizeOz: 8 | 12 | 16 | 20 =
+      input.sizeOz === 8 ||
+      input.sizeOz === 12 ||
+      input.sizeOz === 16 ||
+      input.sizeOz === 20
+        ? input.sizeOz
+        : 12;
     const shotProfile: CaffeineRangeMg =
       input.venue === 'independent_cafe'
         ? { lo: 51, mid: 140, hi: 322 } // Crozier et al. 2012 Glasgow specialty cafes
@@ -1096,7 +1420,9 @@ export function estimateDrinkCaffeineMg(
             : drink === 'espresso'
               ? { 8: 2, 12: 2, 16: 2, 20: 2 }
               : { 8: 1, 12: 1, 16: 2, 20: 2 };
-      const shots = input.espressoShots ?? defaultShots[sizeOz];
+      const shots = isFinitePositive(input.espressoShots)
+        ? clamp(input.espressoShots, 0.5, 12)
+        : defaultShots[sizeOz];
       const baseShot = input.decaf ? { lo: 3, mid: 9, hi: 16 } : shotProfile;
       const mochaCocoaMg =
         drink === 'mocha'
@@ -1133,9 +1459,14 @@ export function estimateDrinkCaffeineMg(
   }
 
   // Home brew
-  const method = input.methodId ?? 'v60';
-  if (method === 'instant') {
-    const grams = clamp(input.doseG ?? 2, 0.5, 50);
+  const rawMethod = input.methodId ?? 'v60';
+  if (rawMethod === 'instant') {
+    const grams = safeClamp(
+      isFinitePositive(input.doseG) ? input.doseG : undefined,
+      0.5,
+      50,
+      2,
+    );
     // Ludwig et al. 2014: 24-44 mg per gram dry instant crystals (midpoint 34 mg/g)
     const reg: CaffeineRangeMg = {
       lo: grams * 24,
@@ -1156,29 +1487,40 @@ export function estimateDrinkCaffeineMg(
     };
   }
 
+  const method: BrewMethodId = isSupportedBrewMethodId(rawMethod)
+    ? rawMethod
+    : 'v60';
+
   let dryGrams: number;
-  if (input.doseG !== undefined && input.doseG > 0) {
+  if (isFinitePositive(input.doseG)) {
     dryGrams = clamp(input.doseG, 0.5, 250);
-  } else if (method === 'espresso' && input.espressoShots !== undefined) {
+  } else if (method === 'espresso' && isFinitePositive(input.espressoShots)) {
     dryGrams = clamp(input.espressoShots, 0.5, 8) * 9;
-  } else if (input.cupVolumeMl !== undefined && input.cupVolumeMl > 0) {
+  } else if (isFinitePositive(input.cupVolumeMl)) {
+    const clampedVol = clamp(input.cupVolumeMl, 15, 3000);
     // Build-145 fix: work out dry coffee grams from Cup Yield's conservation sum, not cup / ratio!
     const yieldSolved = solveBrewRatioAndYield({
       methodId: method,
       mode: 'cup_to_water',
-      desiredBeverageG: input.cupVolumeMl,
+      desiredBeverageG: clampedVol,
     });
-    dryGrams = yieldSolved.ok && yieldSolved.doseG > 0
-      ? yieldSolved.doseG
-      : input.cupVolumeMl / getBrewMethod(method).defaultRatio;
+    dryGrams =
+      yieldSolved.ok && yieldSolved.doseG > 0
+        ? clamp(yieldSolved.doseG, 0.5, 250)
+        : clamp(clampedVol / getBrewMethod(method).defaultRatio, 0.5, 250);
   } else {
     dryGrams = getBrewMethod(method).defaultDoseG;
   }
 
-  const sp = input.species ?? 'arabica';
+  const sp: CaffeineSpeciesOrCultivar =
+    input.species === 'blend' ||
+    (input.species &&
+      Object.prototype.hasOwnProperty.call(BEAN_CAFFEINE_MG_PER_G, input.species))
+      ? input.species
+      : 'arabica';
   let beanMgPerG: CaffeineRangeMg;
   if (sp === 'blend') {
-    const robFrac = clamp((input.robustaSharePct ?? 30) / 100, 0, 1);
+    const robFrac = safeClamp(input.robustaSharePct, 0, 100, 30) / 100;
     const ara = BEAN_CAFFEINE_MG_PER_G.arabica;
     const rob = BEAN_CAFFEINE_MG_PER_G.robusta;
     beanMgPerG = {
@@ -1338,12 +1680,30 @@ export interface CaffeineTimelineResult {
 export function solveCaffeineBedtimeTimeline(
   input: CaffeineTimelineInput,
 ): CaffeineTimelineResult {
-  const wakeMinutes = clamp(Math.round(input.wakeMinutes ?? 420), 0, 1439);
-  const bedMinutes = clamp(Math.round(input.bedMinutes ?? 1380), 0, 1439);
-  const halfLifeHours = clamp(input.halfLifeHours ?? 5.0, 2.5, 14.0);
-  const bedtimeThresholdMg = clamp(input.bedtimeThresholdMg ?? 35, 10, 120);
-  const pkModel = input.pkModel ?? 'bateman';
-  const refCupMg = clamp(input.referenceCupMg ?? 150, 30, 400);
+  const wakeMinutes = Math.round(safeClamp(input.wakeMinutes, 0, 1439, 420));
+  const bedMinutes = Math.round(safeClamp(input.bedMinutes, 0, 1439, 1380));
+  const halfLifeHours = safeClamp(
+    isFinitePositive(input.halfLifeHours) ? input.halfLifeHours : undefined,
+    2.5,
+    14.0,
+    5.0,
+  );
+  const bedtimeThresholdMg = safeClamp(
+    isFinitePositive(input.bedtimeThresholdMg)
+      ? input.bedtimeThresholdMg
+      : undefined,
+    10,
+    120,
+    35,
+  );
+  const pkModel: 'bateman' | 'exponential' =
+    input.pkModel === 'exponential' ? 'exponential' : 'bateman';
+  const refCupMg = safeClamp(
+    isFinitePositive(input.referenceCupMg) ? input.referenceCupMg : undefined,
+    30,
+    400,
+    150,
+  );
 
   const wakeH = wakeMinutes / 60;
   // Build-145 rule: bedtime at or before wake time lies after midnight on the current wake day
@@ -1352,10 +1712,11 @@ export function solveCaffeineBedtimeTimeline(
 
   // Build-145 after-midnight drink rule: any drink timed before wake-up (`t < wakeH`)
   // occurred after midnight at the end of this wake day and counts cleanly toward bedtime!
-  const scheduledDrinks: ScheduledCaffeineDrink[] = input.drinks
+  const safeDrinks = Array.isArray(input.drinks) ? input.drinks : [];
+  const scheduledDrinks: ScheduledCaffeineDrink[] = safeDrinks
     .map((d, idx) => {
       const est = estimateDrinkCaffeineMg(d);
-      const clockMin = clamp(Math.round(d.timeMinutes ?? 480), 0, 1439);
+      const clockMin = Math.round(safeClamp(d.timeMinutes, 0, 1439, 480));
       const rawH = clockMin / 60;
       const countedAfterMidnight = rawH < wakeH;
       const effectiveTimelineHour = countedAfterMidnight ? rawH + 24 : rawH;
@@ -1663,6 +2024,36 @@ function resolveInputGrams(input: BagEconomicsInput): number | null {
   return null;
 }
 
+export function normalizeCurrencySymbol(raw: string | undefined): string {
+  const trimmed = (raw ?? '').trim();
+  if (!trimmed) return '$';
+  switch (trimmed.toUpperCase()) {
+    case 'USD':
+    case 'US$':
+    case '$':
+      return '$';
+    case 'CAD':
+    case 'CA$':
+    case 'C$':
+      return 'CA$';
+    case 'AUD':
+    case 'A$':
+    case 'AU$':
+      return 'A$';
+    case 'EUR':
+    case '€':
+      return '€';
+    case 'GBP':
+    case '£':
+      return '£';
+    case 'JPY':
+    case '¥':
+      return '¥';
+    default:
+      return trimmed;
+  }
+}
+
 export function bagEconomicsInputFromSavedRecord(
   record: CoffeeBag | PriceBagRecord,
   defaults: { doseG?: number; cupsPerDay?: number; cafeCupPrice?: number } = {},
@@ -1673,7 +2064,7 @@ export function bagEconomicsInputFromSavedRecord(
       roaster: record.roaster,
       kind: 'bag',
       price: record.price ?? 0,
-      currency: record.currency ?? '$',
+      currency: normalizeCurrencySymbol(record.currency),
       bagWeightG: record.bagWeightG ?? 340,
       remainingG: record.remainingG,
       doseG: defaults.doseG ?? 18,
@@ -1689,7 +2080,7 @@ export function bagEconomicsInputFromSavedRecord(
     roaster: record.roaster,
     kind: record.kind === 'pods' || record.sizeUnit === 'pods' ? 'pods' : 'bag',
     price: record.bagPrice ?? 0,
-    currency: record.currency || '$',
+    currency: normalizeCurrencySymbol(record.currency),
     size: record.bagSize,
     sizeUnit: record.sizeUnit || 'g',
     remainingG: record.remainingG,
@@ -1700,54 +2091,74 @@ export function bagEconomicsInputFromSavedRecord(
   };
 }
 
+function makeInvalidBagEconomicsResult(
+  meta: {
+    name: string;
+    roaster: string;
+    kind: 'bag' | 'pods';
+    currency: string;
+  },
+  reason: string,
+): BagEconomicsResult {
+  return {
+    ok: false,
+    reason,
+    name: meta.name,
+    roaster: meta.roaster,
+    kind: meta.kind,
+    currency: meta.currency,
+    effectiveTotalPrice: 0,
+    bagWeightG: null,
+    remainingG: null,
+    doseG: null,
+    cupsInBag: 0,
+    cupsLeft: 0,
+    daysInBag: 0,
+    daysRemaining: 0,
+    costPerGram: null,
+    costPer100g: null,
+    costPer12Oz: null,
+    costPerCup: 0,
+    dailyCost: 0,
+    weeklyCost: 0,
+    monthlyCost: 0,
+    yearlyCost: 0,
+    monthlyCafeSavings: null,
+    yearlyCafeSavings: null,
+    freshWindowDays: 35,
+    staleCupsAtRisk: 0,
+    effectiveCostPerFreshCup: 0,
+    isBulkTrap: false,
+  };
+}
+
 export function evaluateBagEconomics(
   input: BagEconomicsInput,
 ): BagEconomicsResult {
   const name = (input.name ?? 'Coffee Bag').trim() || 'Coffee Bag';
   const roaster = (input.roaster ?? '').trim();
-  const currency = (input.currency ?? '$').trim() || '$';
+  const currency = normalizeCurrencySymbol(input.currency);
   const kind: 'bag' | 'pods' =
     input.kind === 'pods' || input.sizeUnit === 'pods' ? 'pods' : 'bag';
-  const shipping =
-    input.shippingCost !== undefined &&
-    Number.isFinite(input.shippingCost) &&
-    input.shippingCost > 0
-      ? input.shippingCost
-      : 0;
-  const totalPrice = (input.price ?? 0) + shipping;
-  const cupsPerDay = clamp(input.cupsPerDay ?? 1.5, 0.1, 50);
+  const meta = { name, roaster, kind, currency };
 
-  if (!(totalPrice > 0 && totalPrice <= 20000)) {
-    return {
-      ok: false,
-      reason: 'Price must be greater than 0.',
-      name,
-      roaster,
-      kind,
-      currency,
-      effectiveTotalPrice: 0,
-      bagWeightG: null,
-      remainingG: null,
-      doseG: null,
-      cupsInBag: 0,
-      cupsLeft: 0,
-      daysInBag: 0,
-      daysRemaining: 0,
-      costPerGram: null,
-      costPer100g: null,
-      costPer12Oz: null,
-      costPerCup: 0,
-      dailyCost: 0,
-      weeklyCost: 0,
-      monthlyCost: 0,
-      yearlyCost: 0,
-      monthlyCafeSavings: null,
-      yearlyCafeSavings: null,
-      freshWindowDays: 35,
-      staleCupsAtRisk: 0,
-      effectiveCostPerFreshCup: 0,
-      isBulkTrap: false,
-    };
+  const basePrice = Number.isFinite(input.price) ? input.price : 0;
+  const shipping = isFinitePositive(input.shippingCost)
+    ? clamp(input.shippingCost, 0, 5000)
+    : 0;
+  const totalPrice = basePrice > 0 ? basePrice + shipping : 0;
+  const cupsPerDay = safeClamp(
+    isFinitePositive(input.cupsPerDay) ? input.cupsPerDay : undefined,
+    0.1,
+    50,
+    1.5,
+  );
+
+  if (!(basePrice > 0 && totalPrice > 0 && totalPrice <= 20000)) {
+    return makeInvalidBagEconomicsResult(
+      meta,
+      'Price must be greater than 0 and at most 20,000.',
+    );
   }
 
   let bagWeightG: number | null = null;
@@ -1758,12 +2169,13 @@ export function evaluateBagEconomics(
   let costPerGram: number | null = null;
 
   if (kind === 'pods') {
-    const podCount = Math.round(input.size ?? input.bagWeightG ?? 0);
+    const rawPodCount = input.size ?? input.bagWeightG ?? 0;
+    const podCount = Number.isFinite(rawPodCount) ? Math.round(rawPodCount) : 0;
     if (!(podCount >= 1 && podCount <= 1000)) {
-      return {
-        ...evaluateBagEconomics({ ...input, price: 0 }),
-        reason: 'Pod count must be between 1 and 1,000.',
-      };
+      return makeInvalidBagEconomicsResult(
+        meta,
+        'Pod count must be between 1 and 1,000.',
+      );
     }
     cupsInBag = podCount;
     cupsLeft =
@@ -1772,12 +2184,17 @@ export function evaluateBagEconomics(
         : podCount;
   } else {
     bagWeightG = resolveInputGrams(input);
-    doseG = clamp(input.doseG ?? 18, 1, 200);
-    if (!bagWeightG || bagWeightG < doseG) {
-      return {
-        ...evaluateBagEconomics({ ...input, price: 0 }),
-        reason: 'Bag weight must be valid and at least one dose.',
-      };
+    doseG = safeClamp(
+      isFinitePositive(input.doseG) ? input.doseG : undefined,
+      1,
+      200,
+      18,
+    );
+    if (!bagWeightG || bagWeightG < doseG || bagWeightG > 100000) {
+      return makeInvalidBagEconomicsResult(
+        meta,
+        'Bag weight must be valid (<= 100,000g) and at least one dose.',
+      );
     }
     remainingG =
       input.remainingG !== undefined && Number.isFinite(input.remainingG)
@@ -1798,11 +2215,7 @@ export function evaluateBagEconomics(
 
   let monthlyCafeSavings: number | null = null;
   let yearlyCafeSavings: number | null = null;
-  if (
-    input.cafeCupPrice !== undefined &&
-    Number.isFinite(input.cafeCupPrice) &&
-    input.cafeCupPrice > 0
-  ) {
+  if (isFinitePositive(input.cafeCupPrice) && input.cafeCupPrice <= 500) {
     const dailyCafeDelta = (input.cafeCupPrice - costPerCup) * cupsPerDay;
     monthlyCafeSavings = round2(dailyCafeDelta * DAYS_PER_MONTH);
     yearlyCafeSavings = round2(12 * monthlyCafeSavings);
@@ -2003,27 +2416,138 @@ export function compareTwoBagsValue(
 // SUITE 5: Custom Water Chemistry Mineral Dosing & Tap/RO Blend Calculator
 // ---------------------------------------------------------------------------
 
-// IUPAC Stoichiometric Constants (mg/L salt per 1.0 ppm as CaCO3, M_CaCO3 = 100.0869 g/mol)
-export const WATER_SALT_MG_PER_L_PER_PPM_CACO3 = {
-  /** MgSO4 * 7H2O (246.4746 g/mol, divalent -> 1 mol = 1 mol CaCO3 hardness). */
-  epsomHeptahydrate: 246.4746 / 100.0869, // 2.46261 mg/L
-  /** CaCl2 * 2H2O (147.0146 g/mol, divalent -> 1 mol = 1 mol CaCO3 hardness). */
-  calciumChlorideDihydrate: 147.0146 / 100.0869, // 1.46887 mg/L
-  /** Anhydrous CaCl2 (110.9840 g/mol, divalent). */
-  calciumChlorideAnhydrous: 110.984 / 100.0869, // 1.10888 mg/L
-  /** NaHCO3 (84.0066 g/mol; 2 mol HCO3- = 1 mol CaCO3 alkalinity -> 2 * 84.0066 / 100.0869). */
-  sodiumBicarbonate: (2 * 84.0066) / 100.0869, // 1.67867 mg/L
-  /** KHCO3 (100.1150 g/mol; 2 mol HCO3- = 1 mol CaCO3 alkalinity -> 2 * 100.115 / 100.0869). */
-  potassiumBicarbonate: (2 * 100.115) / 100.0869, // 2.00056 mg/L
+// IUPAC 2021 Standard Molar Masses (g/mol) for Coffee Water Remineralization
+export const WATER_IUPAC_MOLAR_MASS_G_PER_MOL = {
+  caCo3: 100.0869,
+  mgSo4Heptahydrate: 246.4746,
+  caCl2Dihydrate: 147.0146,
+  caCl2Anhydrous: 110.984,
+  naHco3: 84.0066,
+  kHco3: 100.1151,
 } as const;
 
+// IUPAC Stoichiometric Constants (mg/L salt per 1.0 ppm as CaCO3, M_CaCO3 = 100.0869 g/mol)
+export const WATER_SALT_MG_PER_L_PER_PPM_CACO3 = {
+  /** MgSO4 * 7H2O (246.4746 g/mol, divalent -> 1 mol = 1 mol CaCO3 hardness -> 2.4626 mg/L). */
+  epsomHeptahydrate:
+    WATER_IUPAC_MOLAR_MASS_G_PER_MOL.mgSo4Heptahydrate /
+    WATER_IUPAC_MOLAR_MASS_G_PER_MOL.caCo3,
+  /** CaCl2 * 2H2O (147.0146 g/mol, divalent -> 1 mol = 1 mol CaCO3 hardness -> 1.4689 mg/L). */
+  calciumChlorideDihydrate:
+    WATER_IUPAC_MOLAR_MASS_G_PER_MOL.caCl2Dihydrate /
+    WATER_IUPAC_MOLAR_MASS_G_PER_MOL.caCo3,
+  /** Anhydrous CaCl2 (110.9840 g/mol, divalent -> 1.1089 mg/L). */
+  calciumChlorideAnhydrous:
+    WATER_IUPAC_MOLAR_MASS_G_PER_MOL.caCl2Anhydrous /
+    WATER_IUPAC_MOLAR_MASS_G_PER_MOL.caCo3,
+  /** NaHCO3 (84.0066 g/mol; 2 mol HCO3- = 1 mol CaCO3 alkalinity -> 2 * 84.0066 / 100.0869 = 1.6787 mg/L). */
+  sodiumBicarbonate:
+    (2 * WATER_IUPAC_MOLAR_MASS_G_PER_MOL.naHco3) /
+    WATER_IUPAC_MOLAR_MASS_G_PER_MOL.caCo3,
+  /** KHCO3 (100.1151 g/mol; 2 mol HCO3- = 1 mol CaCO3 alkalinity -> 2 * 100.1151 / 100.0869 = 2.0006 mg/L). */
+  potassiumBicarbonate:
+    (2 * WATER_IUPAC_MOLAR_MASS_G_PER_MOL.kHco3) /
+    WATER_IUPAC_MOLAR_MASS_G_PER_MOL.caCo3,
+} as const;
+
+export type WaterMineralTargetPresetId =
+  | 'sca_target'
+  | 'hendon'
+  | 'barista_hustle_4'
+  | 'rao_perger'
+  | 'light_roast_clarity'
+  | 'espresso_boiler_safe';
+
+export interface WaterMineralTargetPreset {
+  id: WaterMineralTargetPresetId;
+  label: string;
+  shortLabel: string;
+  targetGhPpm: number;
+  targetKhPpm: number;
+  mgFractionOfGh01: number;
+  bufferSalt: 'nahco3' | 'khco3';
+  recommendedUse: string;
+  evidenceTier: EvidenceTier;
+}
+
+export const WATER_MINERAL_TARGET_PRESETS: readonly WaterMineralTargetPreset[] = [
+  {
+    id: 'sca_target',
+    label: 'SCA Target (68 GH / 40 KH)',
+    shortLabel: 'SCA Target',
+    targetGhPpm: 68,
+    targetKhPpm: 40,
+    mgFractionOfGh01: 0.65,
+    bufferSalt: 'nahco3',
+    recommendedUse: 'Balanced all-around filter & cupping benchmark (SCA Water Standard).',
+    evidenceTier: 'peer_reviewed',
+  },
+  {
+    id: 'hendon',
+    label: 'Hendon Zone (95 GH / 42 KH)',
+    shortLabel: 'Hendon',
+    targetGhPpm: 95,
+    targetKhPpm: 42,
+    mgFractionOfGh01: 0.7,
+    bufferSalt: 'nahco3',
+    recommendedUse: 'Colonna-Dashwood & Hendon high-extraction sweet-spot hardness.',
+    evidenceTier: 'peer_reviewed',
+  },
+  {
+    id: 'barista_hustle_4',
+    label: 'Barista Hustle #4 (80 GH / 40 KH)',
+    shortLabel: 'BH #4',
+    targetGhPpm: 80,
+    targetKhPpm: 40,
+    mgFractionOfGh01: 1.0,
+    bufferSalt: 'nahco3',
+    recommendedUse: 'Classic 2-bottle Epsom + Baking Soda DIY filter water.',
+    evidenceTier: 'craft_convention',
+  },
+  {
+    id: 'rao_perger',
+    label: 'Rao-Perger (77 GH / 45 KH)',
+    shortLabel: 'Rao-Perger',
+    targetGhPpm: 77,
+    targetKhPpm: 45,
+    mgFractionOfGh01: 0.7,
+    bufferSalt: 'khco3',
+    recommendedUse: 'Round sweetness & structured fruit clarity with potassium bicarbonate.',
+    evidenceTier: 'craft_convention',
+  },
+  {
+    id: 'light_roast_clarity',
+    label: 'Light Roast Clarity (55 GH / 25 KH)',
+    shortLabel: 'Light Clarity',
+    targetGhPpm: 55,
+    targetKhPpm: 25,
+    mgFractionOfGh01: 0.8,
+    bufferSalt: 'nahco3',
+    recommendedUse: 'Low-alkalinity Mg-forward profile so delicate florals & citrus acids sparkle.',
+    evidenceTier: 'peer_reviewed',
+  },
+  {
+    id: 'espresso_boiler_safe',
+    label: 'Espresso Boiler-Safe (60 GH / 45 KH)',
+    shortLabel: 'Boiler-Safe',
+    targetGhPpm: 60,
+    targetKhPpm: 45,
+    mgFractionOfGh01: 0.85,
+    bufferSalt: 'khco3',
+    recommendedUse: 'Low-Ca2+ / low-Cl- stainless boiler protection (<10 mg/L Cl-) with plush body.',
+    evidenceTier: 'physics_model',
+  },
+] as const;
+
 export interface CustomWaterMineralInput {
+  /** Optional preset ID; explicit `targetGhPpm` / `targetKhPpm` / `mgFractionOfGh01` / `bufferSalt` override preset defaults. */
+  presetId?: WaterMineralTargetPresetId;
   /** Batch volume of RO/distilled brew water to remineralize in liters (default 1.0 L). */
   batchVolumeL?: number;
   /** Target General Hardness (GH) in ppm as CaCO3 (default 68 ppm SCA Ideal). */
-  targetGhPpm: number;
+  targetGhPpm?: number;
   /** Target Carbonate Hardness / Alkalinity (KH) in ppm as CaCO3 (default 40 ppm SCA Ideal). */
-  targetKhPpm: number;
+  targetKhPpm?: number;
   /** Fraction of GH supplied by Magnesium (Epsom) vs Calcium (0..1; default 0.70 Hendon Mg-forward; 1.0 = Epsom-only). */
   mgFractionOfGh01?: number;
   calciumForm?: 'cacl2_dihydrate' | 'cacl2_anhydrous';
@@ -2090,13 +2614,48 @@ export interface CustomWaterMineralResult {
 export function calculateCustomWaterMinerals(
   input: CustomWaterMineralInput,
 ): CustomWaterMineralResult {
-  const batchVolumeL = clamp(input.batchVolumeL ?? 1.0, 0.1, 100);
-  const targetGhPpm = clamp(input.targetGhPpm, 0, 500);
-  const targetKhPpm = clamp(input.targetKhPpm, 0, 400);
-  const mgFrac = clamp(input.mgFractionOfGh01 ?? 0.7, 0, 1);
-  const calciumForm = input.calciumForm ?? 'cacl2_dihydrate';
-  const bufferSalt = input.bufferSalt ?? 'nahco3';
-  const dropMl = clamp(input.dropVolumeMl ?? 0.05, 0.02, 0.1);
+  const preset = input.presetId
+    ? WATER_MINERAL_TARGET_PRESETS.find((p) => p.id === input.presetId)
+    : undefined;
+  const batchVolumeL = safeClamp(
+    isFinitePositive(input.batchVolumeL) ? input.batchVolumeL : undefined,
+    0.1,
+    100,
+    1.0,
+  );
+  const targetGhPpm = safeClamp(
+    input.targetGhPpm,
+    0,
+    500,
+    preset?.targetGhPpm ?? 68,
+  );
+  const targetKhPpm = safeClamp(
+    input.targetKhPpm,
+    0,
+    400,
+    preset?.targetKhPpm ?? 40,
+  );
+  const mgFrac = safeClamp(
+    input.mgFractionOfGh01,
+    0,
+    1,
+    preset?.mgFractionOfGh01 ?? 0.7,
+  );
+  const calciumForm: 'cacl2_dihydrate' | 'cacl2_anhydrous' =
+    input.calciumForm === 'cacl2_anhydrous'
+      ? 'cacl2_anhydrous'
+      : 'cacl2_dihydrate';
+  const bufferSalt: 'nahco3' | 'khco3' =
+    input.bufferSalt === 'khco3' ||
+    (input.bufferSalt === undefined && preset?.bufferSalt === 'khco3')
+      ? 'khco3'
+      : 'nahco3';
+  const dropMl = safeClamp(
+    isFinitePositive(input.dropVolumeMl) ? input.dropVolumeMl : undefined,
+    0.02,
+    0.1,
+    0.05,
+  );
 
   const mgGhPpm = targetGhPpm * mgFrac;
   const caGhPpm = targetGhPpm * (1 - mgFrac);
@@ -2252,12 +2811,20 @@ export interface TapRoBlendResult {
 }
 
 export function solveTapRoWaterBlend(input: TapRoBlendInput): TapRoBlendResult {
-  const batchMl = Math.round(clamp(input.batchVolumeL ?? 1.0, 0.1, 50) * 1000);
-  const tapGh = Math.max(0, input.tapGhPpm);
-  const tapKh = Math.max(0, input.tapKhPpm);
-  const targetKh = Math.max(0, input.targetKhPpm ?? 40);
-  const targetGh = Math.max(0, input.targetGhPpm ?? 68);
-  const prio = input.prioritize ?? 'kh_alkalinity';
+  const batchMl = Math.round(
+    safeClamp(
+      isFinitePositive(input.batchVolumeL) ? input.batchVolumeL : undefined,
+      0.1,
+      50,
+      1.0,
+    ) * 1000,
+  );
+  const tapGh = safeClamp(input.tapGhPpm, 0, 5000, 0);
+  const tapKh = safeClamp(input.tapKhPpm, 0, 5000, 0);
+  const targetKh = safeClamp(input.targetKhPpm, 0, 2000, 40);
+  const targetGh = safeClamp(input.targetGhPpm, 0, 2000, 68);
+  const prio: 'kh_alkalinity' | 'gh_hardness' =
+    input.prioritize === 'gh_hardness' ? 'gh_hardness' : 'kh_alkalinity';
 
   if (tapGh <= 0 && tapKh <= 0) {
     return {
@@ -2321,7 +2888,7 @@ export interface OpticalMicronBand {
 }
 
 export function classifyOpticalMicronBand(microns: number): OpticalMicronBand {
-  const um = Math.max(40, microns);
+  const um = safeClamp(microns, 40, 2500, 660);
   if (um < 210) {
     return {
       id: 'turkish_powder',
@@ -2394,12 +2961,15 @@ export function classifyOpticalMicronBand(microns: number): OpticalMicronBand {
 
 export interface GrinderTranslationInput {
   sourceGrinderId?: string;
+  targetGrinderId?: string;
   sourceSettingLabel?: string;
   sourceSettingNumber?: number;
   /** Direct target burr-gap/particle microns when translating from a raw micron target. */
   targetMicrons?: number;
   calibrationsByGrinder?: Record<string, UserGrinderCalibration>;
-  omniCalibration?: OmniParticleCalibration;
+  omniCalibration?: OmniParticleCalibration | null;
+  /** ID of the specific grinder on which `omniCalibration` was recorded (e.g. `'timemore-s3'`). */
+  calibratedGrinderId?: string | null;
   coffeeForRpm?: Partial<
     Pick<CoffeeBag, 'roastLevel' | 'process' | 'decaf' | 'varietal'>
   >;
@@ -2412,16 +2982,25 @@ export interface TranslatedGrinderEntry {
   setting: number;
   settingLabel: string;
   clamped: boolean;
+  /** Physical micron target achieved by this grinder after clamping to its burr floor/ceiling. */
+  clampedTargetMicrons: number;
+  /** Populated whenever `sourceMicrons` falls finer than the grinder's burr floor or coarser than its ceiling (`BT-120b`). */
+  burrLimitWarning: string | null;
   filterOnly: boolean;
   finesFactor: number;
   recommendedXBloomRpm?: XBloomGrinderRpm;
 }
 
 export interface GrinderTranslationResult {
+  /** Unified optical/effective particle size target (µm) driving band, summary, and all 29 translations. */
   resolvedMicrons: number;
+  /** Alias of `resolvedMicrons` (µm). */
+  sourceMicrons: number;
   predictedOmniOpticalD50Um?: number;
   band: OpticalMicronBand;
   sourceSummary: string;
+  /** Convenience burr-limit warning for `input.targetGrinderId` when specified, else `null`. */
+  targetBurrWarning: string | null;
   translations: TranslatedGrinderEntry[];
 }
 
@@ -2429,8 +3008,23 @@ export function translateGrinderSettingAcrossCatalog(
   input: GrinderTranslationInput,
 ): GrinderTranslationResult {
   let resolvedMicrons = 660;
-  let sourceSummary = '660 um reference pour-over target';
+  let sourceSummary = '660 µm reference pour-over target';
   let predictedOmniOpticalD50Um: number | undefined;
+
+  const activeOmni = input.omniCalibration ?? undefined;
+  let resolvedCalGrinderId: string | undefined;
+  if (
+    typeof input.calibratedGrinderId === 'string' &&
+    input.calibratedGrinderId.trim() !== ''
+  ) {
+    resolvedCalGrinderId = getGrinderProfile(input.calibratedGrinderId).id;
+  } else if (
+    input.calibratedGrinderId === undefined &&
+    activeOmni &&
+    input.sourceGrinderId
+  ) {
+    resolvedCalGrinderId = getGrinderProfile(input.sourceGrinderId).id;
+  }
 
   if (
     input.targetMicrons !== undefined &&
@@ -2438,7 +3032,7 @@ export function translateGrinderSettingAcrossCatalog(
     input.targetMicrons > 0
   ) {
     resolvedMicrons = Math.round(clamp(input.targetMicrons, 90, 1350));
-    sourceSummary = `${resolvedMicrons} um direct micron target`;
+    sourceSummary = `${resolvedMicrons} µm direct micron target`;
   } else if (input.sourceGrinderId) {
     const srcGrinder = getGrinderProfile(input.sourceGrinderId);
     const srcCal = input.calibrationsByGrinder?.[srcGrinder.id];
@@ -2450,27 +3044,72 @@ export function translateGrinderSettingAcrossCatalog(
     const safeSetting =
       parsedNum ??
       micronsToGrinderSetting(srcGrinder.id, 660, srcCal).setting;
-    resolvedMicrons = grinderSettingToMicrons(
-      srcGrinder.id,
-      safeSetting,
-      srcCal,
-    );
-    predictedOmniOpticalD50Um = predictOmniOpticalD50Um(
-      srcGrinder.id,
-      safeSetting,
-      input.omniCalibration,
-    );
-    sourceSummary = `${srcGrinder.name} at ${formatGrinderSetting(srcGrinder, safeSetting)} (~${resolvedMicrons} um)`;
+
+    const isSrcOmniCalibrated =
+      Boolean(activeOmni) && resolvedCalGrinderId === srcGrinder.id;
+    const omniD50 = isSrcOmniCalibrated
+      ? predictOmniOpticalD50Um(srcGrinder.id, safeSetting, activeOmni)
+      : undefined;
+
+    if (omniD50 !== undefined) {
+      resolvedMicrons = omniD50;
+      predictedOmniOpticalD50Um = omniD50;
+      sourceSummary = `${srcGrinder.name} at ${formatGrinderSetting(srcGrinder, safeSetting)} (~${resolvedMicrons} µm D50)`;
+    } else {
+      resolvedMicrons = grinderSettingToMicrons(
+        srcGrinder.id,
+        safeSetting,
+        srcCal,
+      );
+      sourceSummary = `${srcGrinder.name} at ${formatGrinderSetting(srcGrinder, safeSetting)} (~${resolvedMicrons} µm)`;
+    }
   }
 
-  const band = classifyOpticalMicronBand(
-    predictedOmniOpticalD50Um ?? resolvedMicrons,
-  );
+  const band = classifyOpticalMicronBand(resolvedMicrons);
   const xbloomRpm = recommendXBloomGrinderRpm(input.coffeeForRpm ?? {}).rpm;
 
   const translations: TranslatedGrinderEntry[] = GRINDER_PROFILES.map((g) => {
     const cal = input.calibrationsByGrinder?.[g.id];
-    const mapped = micronsToGrinderSetting(g.id, resolvedMicrons, cal);
+    const isTargetOmniCalibrated =
+      Boolean(activeOmni) && resolvedCalGrinderId === g.id;
+    const invOmni = isTargetOmniCalibrated
+      ? invertOmniOpticalD50ToGrinderSetting(g.id, resolvedMicrons, activeOmni)
+      : undefined;
+    const mapped =
+      invOmni ?? micronsToGrinderSetting(g.id, resolvedMicrons, cal);
+
+    const fineFloorUm = isTargetOmniCalibrated
+      ? (predictOmniOpticalD50Um(g.id, g.minSetting, activeOmni) ?? g.minUm)
+      : g.filterOnly
+        ? Math.max(g.minUm, g.anchors[0]?.microns ?? g.minUm, 320)
+        : g.minUm;
+    const coarseCeilUm = isTargetOmniCalibrated
+      ? (predictOmniOpticalD50Um(g.id, g.maxSetting, activeOmni) ?? g.maxUm)
+      : g.maxUm;
+    const clampedTargetMicrons = Math.round(
+      clamp(resolvedMicrons, fineFloorUm, coarseCeilUm),
+    );
+
+    let burrLimitWarning: string | null = null;
+    if (
+      resolvedMicrons < fineFloorUm - 12 ||
+      (g.filterOnly && resolvedMicrons < 340)
+    ) {
+      const burrDesc = g.filterOnly
+        ? g.burrType === 'flat_electric'
+          ? 'uses filter-only flat burrs'
+          : g.burrType === 'blade'
+            ? 'uses a non-uniform blade mill'
+            : 'uses filter-only burrs'
+        : 'reaches its physical fine burr stop';
+      const displayFloor = Math.round(
+        g.filterOnly ? Math.max(fineFloorUm, 320) : fineFloorUm,
+      );
+      burrLimitWarning = `Burr limit: ${g.name} ${burrDesc} (floor ~${displayFloor} µm) and cannot grind fine enough for ${resolvedMicrons} µm ${band.label}.`;
+    } else if (resolvedMicrons > coarseCeilUm + 40) {
+      burrLimitWarning = `Burr limit: ${g.name} tops out near ~${Math.round(coarseCeilUm)} µm and cannot grind coarse enough for ${resolvedMicrons} µm ${band.label}.`;
+    }
+
     return {
       grinderId: g.id,
       grinderName: g.name,
@@ -2480,18 +3119,30 @@ export function translateGrinderSettingAcrossCatalog(
         g.id === 'xbloom-omni'
           ? `${mapped.label} (${xbloomRpm} RPM)`
           : mapped.label,
-      clamped: mapped.clamped,
+      clamped: mapped.clamped || burrLimitWarning !== null,
+      clampedTargetMicrons,
+      burrLimitWarning,
       filterOnly: Boolean(g.filterOnly),
       finesFactor: g.finesFactor,
       recommendedXBloomRpm: g.id === 'xbloom-omni' ? xbloomRpm : undefined,
     };
   });
 
+  const resolvedTargetId = input.targetGrinderId
+    ? getGrinderProfile(input.targetGrinderId).id
+    : undefined;
+  const targetBurrWarning = resolvedTargetId
+    ? (translations.find((t) => t.grinderId === resolvedTargetId)
+        ?.burrLimitWarning ?? null)
+    : null;
+
   return {
     resolvedMicrons,
+    sourceMicrons: resolvedMicrons,
     predictedOmniOpticalD50Um,
     band,
     sourceSummary,
+    targetBurrWarning,
     translations,
   };
 }
@@ -2541,8 +3192,10 @@ export interface RoastRestingPlanResult {
 export function planRoastRestingWindow(
   input: RoastRestingPlanInput,
 ): RoastRestingPlanResult {
-  const brewStyle = input.brewStyle ?? 'filter';
+  const brewStyle: 'filter' | 'espresso' =
+    input.brewStyle === 'espresso' ? 'espresso' : 'filter';
   const isEsp = brewStyle === 'espresso';
+  const safeRoastDate = sanitizeIsoDate(input.roastDate);
 
   // Smrke et al. (2018, 2024) degassing kinetics: dense light roasts & espresso need longer rest;
   // porous decaf and dark roasts degas & oxidize 2-3x faster!
@@ -2598,8 +3251,14 @@ export function planRoastRestingWindow(
   }
 
   const freezeByDay = Math.round(readyDay + (peakEndDay - readyDay) * 0.45);
-  const nowIso = input.now ?? addDaysIso(input.roastDate, readyDay);
-  const currentAgeDays = Math.max(0, diffDaysIso(input.roastDate, nowIso) ?? 0);
+  const nowIso = input.now
+    ? sanitizeIsoDate(input.now, addDaysIso(safeRoastDate, readyDay))
+    : addDaysIso(safeRoastDate, readyDay);
+  const currentAgeDays = clamp(
+    Math.max(0, diffDaysIso(safeRoastDate, nowIso) ?? 0),
+    0,
+    36500,
+  );
 
   const currentState: RoastRestingPlanResult['currentState'] =
     currentAgeDays < readyDay
@@ -2610,9 +3269,24 @@ export function planRoastRestingWindow(
           ? 'mellow_good'
           : 'fading';
 
-  const bagG = clamp(input.bagWeightG ?? 340, 20, 5000);
-  const doseG = clamp(input.doseG ?? 18, 5, 100);
-  const cupsPerDay = clamp(input.cupsPerDay ?? 1.5, 0.2, 20);
+  const bagG = safeClamp(
+    isFinitePositive(input.bagWeightG) ? input.bagWeightG : undefined,
+    20,
+    5000,
+    340,
+  );
+  const doseG = safeClamp(
+    isFinitePositive(input.doseG) ? input.doseG : undefined,
+    5,
+    100,
+    18,
+  );
+  const cupsPerDay = safeClamp(
+    isFinitePositive(input.cupsPerDay) ? input.cupsPerDay : undefined,
+    0.2,
+    20,
+    1.5,
+  );
   const dailyConsumptionG = doseG * cupsPerDay;
   const usableAmbientDays = Math.max(5, fadeDay - Math.max(readyDay, currentAgeDays));
   const counterCapacityG = Math.round(usableAmbientDays * dailyConsumptionG);
@@ -2652,10 +3326,10 @@ export function planRoastRestingWindow(
     });
   }
 
-  const readyDate = addDaysIso(input.roastDate, readyDay);
-  const peakEndDate = addDaysIso(input.roastDate, peakEndDay);
-  const fadeDate = addDaysIso(input.roastDate, fadeDay);
-  const freezeByDate = addDaysIso(input.roastDate, freezeByDay);
+  const readyDate = addDaysIso(safeRoastDate, readyDay);
+  const peakEndDate = addDaysIso(safeRoastDate, peakEndDay);
+  const fadeDate = addDaysIso(safeRoastDate, fadeDay);
+  const freezeByDate = addDaysIso(safeRoastDate, freezeByDay);
 
   const summary =
     currentState === 'too_gassy'
@@ -2667,7 +3341,7 @@ export function planRoastRestingWindow(
           : `Day ${currentAgeDays} off roast: aromatics are fading; grind slightly finer or use higher ratio immersion.`;
 
   return {
-    roastDate: input.roastDate,
+    roastDate: safeRoastDate,
     currentAgeDays,
     currentState,
     milestones: {
@@ -2686,8 +3360,12 @@ export function planRoastRestingWindow(
       freezeNowG,
       cryoSlowdownFactor,
       message: shouldFreezePortion
-        ? `Keep ~${Math.round(keepOnCounterG)}g on your counter and seal ~${freezeNowG}g in airtight freezer tubes around ${freezeByDate} (0°F slows aging ~12.3x).`
-        : `At ${round1(dailyConsumptionG)}g/day, you will finish all ${Math.round(bagG)}g fresh before ${fadeDate} with no freezing needed.`,
+        ? currentAgeDays > freezeByDay
+          ? `Optimal freeze date (${freezeByDate}) has passed (Day ${currentAgeDays} off roast); freeze remaining ~${freezeNowG}g at 0°F today to slow further flavor fade.`
+          : `Keep ~${Math.round(keepOnCounterG)}g on your counter and seal ~${freezeNowG}g in airtight freezer tubes around ${freezeByDate} (0°F slows aging ~12.3x).`
+        : currentAgeDays > fadeDay
+          ? `Optimal freeze date (${freezeByDate}) has passed (Day ${currentAgeDays} off roast); freeze any remaining beans at 0°F today to slow further flavor fade.`
+          : `At ${round1(dailyConsumptionG)}g/day, you will finish all ${Math.round(bagG)}g fresh before ${fadeDate} with no freezing needed.`,
     },
     vitalityCurve,
     summary,
@@ -2855,21 +3533,27 @@ export function evaluateOmniParticleDistribution(
 
   let dial: string | undefined;
   let dialNumber: number | undefined;
-  if (input.settingValue !== undefined && String(input.settingValue).trim() !== '') {
+  const hasUsableSettingValue =
+    input.settingValue !== undefined &&
+    (typeof input.settingValue !== 'number' ||
+      Number.isFinite(input.settingValue));
+  if (hasUsableSettingValue && String(input.settingValue).trim() !== '') {
     const rawStr = String(input.settingValue).trim();
-    if (input.grinderId) {
-      const g = getGrinderProfile(input.grinderId);
-      const parsed = parseGrinderSettingLabel(g.id, rawStr);
-      if (parsed !== null) {
-        dialNumber = parsed;
-        dial = rawStr;
+    if (!/^(?:nan|[+-]?infinity|undefined|null)$/i.test(rawStr)) {
+      if (input.grinderId) {
+        const g = getGrinderProfile(input.grinderId);
+        const parsed = parseGrinderSettingLabel(g.id, rawStr);
+        if (parsed !== null && Number.isFinite(parsed)) {
+          dialNumber = parsed;
+          dial = rawStr;
+        } else {
+          dial = rawStr;
+        }
       } else {
         dial = rawStr;
+        const num = Number(rawStr);
+        if (Number.isFinite(num)) dialNumber = num;
       }
-    } else {
-      dial = rawStr;
-      const num = Number(rawStr);
-      if (Number.isFinite(num)) dialNumber = num;
     }
   }
 
@@ -2890,7 +3574,7 @@ export function evaluateOmniParticleDistribution(
         ? 'Balanced specialty particle spread combining sweet body with clean filtration'
         : uniformityGrade === 'broad_bimodal'
           ? 'Broad bimodal spread; use gentler laminar pours to avoid fines migration'
-          : 'High <100 um micro-fines load; expect slower drawdown and reduce swirl agitation';
+          : 'High <100 µm micro-fines load; expect slower drawdown and reduce swirl agitation';
 
   return {
     d10Um,
@@ -2907,7 +3591,7 @@ export function evaluateOmniParticleDistribution(
     band,
     calibration,
     wasReordered,
-    summary: `D50 ${d50Um} um (span ${span.toFixed(2)}, ~${finesUnder100UmPct}% fines <100 um): ${gradeSummary}.`,
+    summary: `D50 ${d50Um} µm (span ${span.toFixed(2)}, ~${finesUnder100UmPct}% fines <100 µm): ${gradeSummary}.`,
     evidenceTier: 'physics_model',
   };
 }
@@ -2978,41 +3662,49 @@ function classifyPourStreamRegime(flowGps: number): PourStreamRegime {
 export function evaluatePourTapPacer(
   input: PourTapPacerInput,
 ): PourTapPacerResult {
-  const startG =
-    input.startWaterG !== undefined && Number.isFinite(input.startWaterG)
-      ? Math.max(0, input.startWaterG)
-      : 0;
+  const startG = safeClamp(input.startWaterG, 0, 10000, 0);
   const rawTargetG =
     Number.isFinite(input.targetWaterG) && input.targetWaterG > startG
-      ? input.targetWaterG
+      ? clamp(input.targetWaterG, startG + 1, startG + 20000)
       : startG + 100;
   const stageWaterToPourG = round1(Math.max(1, rawTargetG - startG));
-  const targetDurationS = clamp(
-    Number.isFinite(input.targetDurationS) && input.targetDurationS > 0
-      ? input.targetDurationS
-      : 25,
+  const targetDurationS = safeClamp(
+    isFinitePositive(input.targetDurationS) ? input.targetDurationS : undefined,
     1,
     600,
+    25,
   );
-  const gramsPerTap = clamp(
-    input.gramsPerTap !== undefined && Number.isFinite(input.gramsPerTap) && input.gramsPerTap > 0
-      ? input.gramsPerTap
-      : 10,
+  const gramsPerTap = safeClamp(
+    isFinitePositive(input.gramsPerTap) ? input.gramsPerTap : undefined,
     1,
     100,
+    10,
   );
 
   const targetFlowRateGps = round2(stageWaterToPourG / targetDurationS);
 
   const validPairs: Array<{ tMs: number; wG?: number }> = [];
-  const weights = input.tapWeightReadingsG;
-  for (let i = 0; i < input.tapTimestampsMs.length; i++) {
-    const tMs = input.tapTimestampsMs[i]!;
+  const rawTaps = Array.isArray(input.tapTimestampsMs)
+    ? input.tapTimestampsMs
+    : [];
+  const weights = Array.isArray(input.tapWeightReadingsG)
+    ? input.tapWeightReadingsG
+    : undefined;
+  for (let i = 0; i < rawTaps.length; i++) {
+    const tMs = rawTaps[i]!;
     if (!Number.isFinite(tMs)) continue;
+    const clampedMs = clamp(
+      tMs,
+      -Number.MAX_SAFE_INTEGER,
+      Number.MAX_SAFE_INTEGER,
+    );
     const wVal = weights && i < weights.length ? weights[i] : undefined;
     validPairs.push({
-      tMs,
-      wG: wVal !== undefined && Number.isFinite(wVal) ? wVal : undefined,
+      tMs: clampedMs,
+      wG:
+        wVal !== undefined && Number.isFinite(wVal)
+          ? clamp(wVal, 0, 50000)
+          : undefined,
     });
   }
   validPairs.sort((a, b) => a.tMs - b.tMs);

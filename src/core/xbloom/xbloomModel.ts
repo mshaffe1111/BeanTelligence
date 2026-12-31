@@ -18,12 +18,15 @@
  */
 
 import type {
+  AgitationLevel,
   BrewMethodId,
   BrewRecipe,
   CoffeeBag,
   DialInSymptomId,
   EvidenceTier,
   PourStep,
+  RecipeReason,
+  TempUnit,
   XBloomAgitationMode,
   XBloomCupType,
   XBloomGrinderRpm,
@@ -2197,6 +2200,569 @@ function parseXBloomStringInput(rawInput: string): XBloomRecipeCard {
   return decodeXBloomNfcPayload(hexToBytes(strippedHexDump));
 }
 
+function inferCoffeeFromXBloomCard(
+  card: XBloomRecipeCard,
+  bag: Partial<CoffeeBag> = {},
+): CoffeeBag {
+  const safeTitle = (card.title || '').trim();
+  const titleParts = safeTitle
+    .replace(/\s*\(xBloom\)\s*$/i, '')
+    .split(/\s*(?:\||-)\s*/);
+  const inferredRoaster =
+    titleParts.length >= 2 ? titleParts[0]!.trim() : 'xBloom';
+  const inferredName =
+    titleParts.length >= 2
+      ? titleParts.slice(1).join(' - ').trim()
+      : safeTitle || 'xBloom Pod Lot';
+
+  const firstHotStage =
+    card.pours.find((p) => p.tempC !== 'RT') ?? card.pours[0];
+  const inferredRoast: CoffeeBag['roastLevel'] =
+    firstHotStage && firstHotStage.effectiveTempC <= 88
+      ? 'medium_dark'
+      : firstHotStage && firstHotStage.effectiveTempC >= 93
+        ? 'light'
+        : 'medium_light';
+
+  const subtitleNotes = card.subtitle
+    ? card.subtitle
+        .split(/[,;/|]+/)
+        .map((s) => s.trim())
+        .filter(Boolean)
+    : [];
+  const mergedNotes =
+    bag.bagNotes && bag.bagNotes.length > 0 ? [...bag.bagNotes] : subtitleNotes;
+
+  const id = (bag.id || `coffee-${card.id || 'xbloom'}`).trim();
+  return {
+    id,
+    coffeeId: (bag.coffeeId || id).trim(),
+    roaster: (bag.roaster ?? '').trim() || inferredRoaster,
+    name: (bag.name ?? '').trim() || inferredName,
+    origin: (bag.origin ?? '').trim(),
+    ...(bag.region ? { region: bag.region } : {}),
+    ...(bag.varietal ? { varietal: bag.varietal } : {}),
+    species: bag.species ?? 'arabica',
+    blend: bag.blend ?? false,
+    roastLevel: bag.roastLevel ?? inferredRoast,
+    process: bag.process ?? 'washed',
+    decaf: bag.decaf ?? card.rpm <= 60,
+    ...(bag.decafProcess ? { decafProcess: bag.decafProcess } : {}),
+    elevationClass: bag.elevationClass ?? 'high',
+    ...(bag.elevationM !== undefined && Number.isFinite(bag.elevationM)
+      ? { elevationM: bag.elevationM }
+      : {}),
+    ...(bag.roastDate ? { roastDate: bag.roastDate } : {}),
+    bagNotes: mergedNotes,
+    bagNotesRaw: bag.bagNotesRaw ?? card.subtitle,
+    ...(bag.isFrozen !== undefined ? { isFrozen: bag.isFrozen } : {}),
+    ...(bag.freezeDaysOffset !== undefined &&
+    Number.isFinite(bag.freezeDaysOffset)
+      ? { freezeDaysOffset: bag.freezeDaysOffset }
+      : {}),
+  };
+}
+
+function formatXBloomPatternLabel(pattern: XBloomPourPattern): string {
+  switch (pattern) {
+    case 'center':
+      return 'Center';
+    case 'circular':
+      return 'Circular';
+    case 'river':
+      return 'Circular (River)';
+    default:
+      return 'Spiral';
+  }
+}
+
+function formatXBloomStageTempText(
+  tempC: number | XBloomSpecialTemp,
+  effectiveTempC: number,
+  unit: TempUnit,
+): string {
+  if (tempC === 'RT') {
+    return unit === 'F'
+      ? 'Room-Temp (~72°F / 22°C Samo bloom)'
+      : 'Room-Temp (~22°C Samo bloom)';
+  }
+  if (tempC === 'BP') {
+    return unit === 'F'
+      ? 'Boiling (~212°F / 100°C)'
+      : 'Boiling (~100°C)';
+  }
+  return unit === 'F'
+    ? `${Math.round(cToF(effectiveTempC))}°F (${effectiveTempC}°C)`
+    : `${effectiveTempC}°C`;
+}
+
+function formatXBloomShakerPhrase(
+  agitation: XBloomAgitationMode,
+  cupType: XBloomCupType,
+): { phrase: string; cue?: string } {
+  if (cupType === 'other') {
+    return {
+      phrase: 'shaker agitation locked off for third-party dripper',
+    };
+  }
+  switch (agitation) {
+    case 'before':
+      return {
+        phrase: 'cradle shaker agitation before pour',
+        cue: 'Cradle shaker agitation (before pour)',
+      };
+    case 'after':
+      return {
+        phrase: 'cradle shaker agitation after pour',
+        cue: 'Cradle shaker agitation (after pour)',
+      };
+    case 'both':
+      return {
+        phrase: 'cradle shaker agitation before and after pour',
+        cue: 'Cradle shaker agitation (before & after pour)',
+      };
+    default:
+      return {
+        phrase: 'no shaker agitation',
+      };
+  }
+}
+
+/**
+ * Convert any scanned/imported `XBloomRecipeCard` (including `'RT'` Samo room-temp bloom stages,
+ * thermal step-down profiles, `carafeIceG` flash-iced cards, and `xbloom-omni` `Step 1-80` + `60-120 RPM`)
+ * into a complete, `NaN`-free BeanTelligence `BrewRecipe` ready to drive `#/brew`, `#/cupping`, and `#/dial-in`.
+ *
+ * Keeps `BREW_METHOD_LIST` strictly at 14 classic methods (`omni_dripper_2` & `xpod` map to `'kalita'`
+ * flat-bottom percolation physics; `'other'` third-party cradle maps to `'v60'`).
+ */
+export function buildBrewRecipeFromXBloomCard(
+  card: XBloomRecipeCard,
+  bag: Partial<CoffeeBag> = {},
+  tempUnit: TempUnit = 'C',
+  options: { methodOverride?: BrewMethodId; brewDate?: string } = {},
+): BrewRecipe {
+  const unit: TempUnit = tempUnit === 'F' ? 'F' : 'C';
+  const model: XBloomModelId = card.model === 'original' ? 'original' : 'studio';
+  const cupType: XBloomCupType =
+    card.cupType === 'xpod' ||
+    card.cupType === 'other' ||
+    card.cupType === 'omni_dripper_2'
+      ? card.cupType
+      : 'omni_dripper_2';
+  const doseG =
+    Number.isFinite(card.doseG) && card.doseG > 0
+      ? clamp(round1(card.doseG), 5, 60)
+      : 15;
+  const carafeIceG =
+    Number.isFinite(card.carafeIceG) && card.carafeIceG > 0
+      ? Math.round(clamp(card.carafeIceG, 0, 1000))
+      : 0;
+  const bypassWaterMl =
+    Number.isFinite(card.bypassWaterMl) && card.bypassWaterMl > 0
+      ? Math.round(clamp(card.bypassWaterMl, 0, 1000))
+      : 0;
+  const rpm = snapXBloomRpm(Number.isFinite(card.rpm) ? card.rpm : 90);
+
+  const rawStages = Array.isArray(card.pours) ? card.pours : [];
+  const sanitizedPours: XBloomPourStage[] =
+    rawStages.length > 0
+      ? rawStages.map((p, idx) => {
+          const volumeMl =
+            Number.isFinite(p.volumeMl) && p.volumeMl > 0
+              ? Math.max(1, Math.round(clamp(p.volumeMl, 1, 500)))
+              : 50;
+          const tempC: number | XBloomSpecialTemp =
+            p.tempC === 'RT' || p.tempC === 'BP'
+              ? p.tempC
+              : Number.isFinite(p.tempC)
+                ? clamp(Math.round(p.tempC), 40, 95)
+                : 93;
+          const effectiveTempC = resolveEffectiveTempC(tempC);
+          const flowRateMlPerS =
+            Number.isFinite(p.flowRateMlPerS) && p.flowRateMlPerS > 0
+              ? round1(clamp(p.flowRateMlPerS, 3.0, 3.5))
+              : 3.2;
+          const pauseS =
+            Number.isFinite(p.pauseS) && p.pauseS >= 0
+              ? Math.round(clamp(p.pauseS, 0, 360))
+              : 15;
+          const pattern: XBloomPourPattern =
+            p.pattern === 'center' ||
+            p.pattern === 'circular' ||
+            p.pattern === 'spiral' ||
+            p.pattern === 'river'
+              ? p.pattern
+              : 'spiral';
+          const agitation: XBloomAgitationMode =
+            cupType === 'other'
+              ? 'none'
+              : p.agitation === 'before' ||
+                  p.agitation === 'after' ||
+                  p.agitation === 'both'
+                ? p.agitation
+                : 'none';
+          return {
+            pourNumber: idx + 1,
+            label: (p.label || '').trim() || (idx === 0 ? 'Bloom' : `Pour ${idx + 1}`),
+            volumeMl,
+            tempC,
+            effectiveTempC,
+            flowRateMlPerS,
+            pattern,
+            hardwarePatternCode: patternToHardwareCode(pattern),
+            pauseS,
+            agitation,
+            hardwareAgitationMask: agitationToHardwareMask(agitation),
+            firmwareSubPacketsMl: splitVolumeIntoFirmwareSubPackets(volumeMl),
+          };
+        })
+      : apportionIntegerPourVolumes(
+          [45, 100, 95],
+          Number.isFinite(card.totalWaterMl) && card.totalWaterMl > 0
+            ? Math.round(clamp(card.totalWaterMl, 30, 600))
+            : Math.round(doseG * 16),
+        ).map((vol, idx) =>
+          makeStage({
+            pourNumber: idx + 1,
+            label: idx === 0 ? 'Bloom' : `Pour ${idx + 1}`,
+            volumeMl: vol,
+            tempC: 93 - idx,
+            flowRateMlPerS: idx === 0 ? 3.0 : 3.2,
+            pattern: idx === 2 ? 'center' : 'spiral',
+            pauseS: idx === 0 ? 32 : 16,
+            agitation: idx === 0 && cupType !== 'other' ? 'after' : 'none',
+          }),
+        );
+
+  const pourWaterTotalMl = sanitizedPours.reduce((s, p) => s + p.volumeMl, 0);
+  const hotWaterG = pourWaterTotalMl + bypassWaterMl;
+  const totalWaterG = hotWaterG + carafeIceG;
+  const ratio = round1(totalWaterG / doseG);
+
+  const coffee = inferCoffeeFromXBloomCard(
+    { ...card, doseG, pours: sanitizedPours, rpm, cupType, model },
+    bag,
+  );
+
+  const methodId: BrewMethodId =
+    options.methodOverride ?? (cupType === 'other' ? 'v60' : 'kalita');
+  const techniqueId =
+    carafeIceG > 0 ? 'flash' : sanitizedPours.length >= 2 ? 'pulse' : 'standard';
+
+  const baseRecipe = synthesizeBrewRecipe({
+    coffee,
+    methodId,
+    techniqueId,
+    grinderId: 'xbloom-omni',
+    targetDoseG: doseG,
+    targetWaterG: totalWaterG,
+    brewDate: options.brewDate ?? '2026-12-30',
+  });
+
+  // Resolve grind microns, step, and "Omni Step 48 · 90 RPM" label
+  const useBuiltInGrinder =
+    card.useBuiltInGrinder !== false &&
+    card.grindSize !== null &&
+    card.grindSize !== undefined &&
+    Number.isFinite(card.grindSize);
+  let grindStep: number;
+  let grindUm: number;
+  let grinderSettingLabel: string;
+
+  if (useBuiltInGrinder) {
+    if (model === 'original') {
+      grindStep = clamp(Math.round(card.grindSize!), 1, 30);
+      grindUm =
+        card.predictedMicrons !== null &&
+        card.predictedMicrons !== undefined &&
+        Number.isFinite(card.predictedMicrons) &&
+        card.predictedMicrons > 0
+          ? Math.round(clamp(card.predictedMicrons, 180, 1300))
+          : originalStepToMicrons(grindStep);
+      grinderSettingLabel = `Original Step ${grindStep} · ${rpm} RPM`;
+    } else {
+      grindStep = clamp(Math.round(card.grindSize!), 1, 80);
+      grindUm =
+        card.predictedMicrons !== null &&
+        card.predictedMicrons !== undefined &&
+        Number.isFinite(card.predictedMicrons) &&
+        card.predictedMicrons > 0
+          ? Math.round(clamp(card.predictedMicrons, 180, 1300))
+          : grinderSettingToMicrons('xbloom-omni', grindStep);
+      grinderSettingLabel = `Omni Step ${grindStep} · ${rpm} RPM`;
+    }
+  } else {
+    grindUm =
+      card.predictedMicrons !== null &&
+      card.predictedMicrons !== undefined &&
+      Number.isFinite(card.predictedMicrons) &&
+      card.predictedMicrons > 0
+        ? Math.round(clamp(card.predictedMicrons, 180, 1300))
+        : baseRecipe.grindUm;
+    grindStep = micronsToGrinderSetting('xbloom-omni', grindUm).setting;
+    grinderSettingLabel = `Pre-Ground (~${grindUm} um)`;
+  }
+
+  // Volume-weighted nozzle & slurry temperatures (handling 'RT' ~22°C Samo blooms & thermal step-downs)
+  const hotStages = sanitizedPours.filter((p) => p.tempC !== 'RT');
+  const hotVolSum = hotStages.reduce((s, p) => s + p.volumeMl, 0);
+  const primaryTempC =
+    hotStages.length > 0 && hotVolSum > 0
+      ? round1(
+          hotStages.reduce((s, p) => s + p.effectiveTempC * p.volumeMl, 0) /
+            hotVolSum,
+        )
+      : sanitizedPours[0]!.effectiveTempC;
+  const primaryTempF = round1(cToF(primaryTempC));
+
+  const allWeightedTempC =
+    sanitizedPours.reduce((s, p) => s + p.effectiveTempC * p.volumeMl, 0) /
+    Math.max(1, pourWaterTotalMl);
+  const thermalDropC = cupType === 'other' ? 4.5 : 3.5;
+  const predictedSlurryTempC = round1(
+    clamp(allWeightedTempC - thermalDropC, 22, 96),
+  );
+  const predictedSlurryTempF = round1(cToF(predictedSlurryTempC));
+  const wasBoilCapped = primaryTempC > baseRecipe.altitudeBoilCapC;
+  const cappedTempC = wasBoilCapped ? baseRecipe.altitudeBoilCapC : primaryTempC;
+  const cappedTempF = wasBoilCapped
+    ? baseRecipe.altitudeBoilCapF
+    : Math.round(primaryTempF);
+
+  // Build exact timed PourStep[] sequence (`durationS = round(volumeMl / flowRateMlPerS) + pauseS`)
+  const dripperLabel =
+    cupType === 'xpod'
+      ? 'xPod capsule'
+      : cupType === 'other'
+        ? 'third-party cone dripper'
+        : 'Omni Dripper 2';
+
+  let cursorS = 0;
+  let cumWater = 0;
+  const steps: PourStep[] = [];
+
+  if (carafeIceG > 0) {
+    cumWater += carafeIceG;
+    steps.push({
+      index: 1,
+      kind: 'ice',
+      label: 'Carafe Ice',
+      instruction: `Load ${carafeIceG}g ice into the carafe beneath the ${dripperLabel} before starting the xBloom pour sequence.`,
+      startTimeS: 0,
+      endTimeS: 0,
+      pourWaterG: carafeIceG,
+      cumulativeWaterG: cumWater,
+      isIceStep: true,
+    });
+  }
+
+  let shakerCount = 0;
+  sanitizedPours.forEach((p, idx) => {
+    const dispenseS = Math.max(1, Math.round(p.volumeMl / p.flowRateMlPerS));
+    const stageDurationS = dispenseS + p.pauseS;
+    const endS = cursorS + stageDurationS;
+    cumWater += p.volumeMl;
+
+    const patternLabel = formatXBloomPatternLabel(p.pattern);
+    const tempText = formatXBloomStageTempText(p.tempC, p.effectiveTempC, unit);
+    const shaker = formatXBloomShakerPhrase(p.agitation, cupType);
+    if (p.agitation !== 'none') shakerCount++;
+
+    const grindPrefix =
+      idx === 0
+        ? useBuiltInGrinder
+          ? `Grind ${doseG}g at ${model === 'original' ? 'Original' : 'Omni'} Step ${grindStep} (${rpm} RPM); `
+          : `Dose ${doseG}g pre-ground (~${grindUm} um, ${rpm} RPM card profile); `
+        : '';
+
+    steps.push({
+      index: steps.length + 1,
+      kind: idx === 0 ? 'bloom' : 'pour',
+      label: p.label,
+      instruction: `${grindPrefix}${patternLabel} pour ${p.volumeMl} mL at ${tempText} (${p.flowRateMlPerS.toFixed(1)} mL/s) to ${cumWater}g total, ${shaker.phrase}, pause ${p.pauseS}s.`,
+      startTimeS: cursorS,
+      endTimeS: endS,
+      pourWaterG: p.volumeMl,
+      cumulativeWaterG: cumWater,
+      flowRateGps: p.flowRateMlPerS,
+      ...(shaker.cue ? { agitationCue: shaker.cue } : {}),
+    });
+    cursorS = endS;
+  });
+
+  if (bypassWaterMl > 0) {
+    const bypassDurS = Math.max(3, Math.round(bypassWaterMl / 10));
+    cumWater += bypassWaterMl;
+    steps.push({
+      index: steps.length + 1,
+      kind: 'pour',
+      label: 'Bypass Water',
+      instruction: `Add ${bypassWaterMl} mL pure bypass water directly into the finished carafe to reach ${cumWater}g total without altering extraction yield.`,
+      startTimeS: cursorS,
+      endTimeS: cursorS + bypassDurS,
+      pourWaterG: bypassWaterMl,
+      cumulativeWaterG: cumWater,
+    });
+    cursorS += bypassDurS;
+  }
+
+  // Physics-coupled beverage yield, EY%, and TDS% reflecting card grind, RPM, thermal profile & ice/bypass
+  const lrr = cupType === 'xpod' ? 2.05 : 2.0;
+  const drainedHotG = Math.max(doseG * 0.8, pourWaterTotalMl - lrr * doseG);
+  const expectedYieldG = round1(drainedHotG + carafeIceG + bypassWaterMl);
+
+  const grindShiftEy = (baseRecipe.grindUm - grindUm) * 0.014;
+  const rpmShiftEy = useBuiltInGrinder ? (rpm - 85) * 0.015 : 0;
+  const thermalShiftEy = (allWeightedTempC - baseRecipe.tempC) * 0.09;
+  const stageAgitationShiftEy =
+    shakerCount * 0.22 + clamp((sanitizedPours.length - 3) * 0.18, -0.35, 0.55);
+  const hotContactRatioShiftEy = (pourWaterTotalMl / doseG - 15.5) * 0.2;
+
+  const rawEyPct =
+    baseRecipe.predictedEyBeveragePct +
+    grindShiftEy +
+    rpmShiftEy +
+    thermalShiftEy +
+    stageAgitationShiftEy +
+    hotContactRatioShiftEy;
+  const predictedEyBeveragePct = Number(clamp(rawEyPct, 13.5, 25.5).toFixed(2));
+  const predictedTdsPct = Number(
+    clamp(
+      (predictedEyBeveragePct * doseG) / Math.max(15, expectedYieldG),
+      0.4,
+      4.5,
+    ).toFixed(2),
+  );
+
+  const extractionZone: BrewRecipe['extractionZone'] =
+    predictedEyBeveragePct < 18.0
+      ? 'under'
+      : predictedEyBeveragePct > 22.0
+        ? 'over'
+        : 'balanced';
+  const strengthZone: BrewRecipe['strengthZone'] =
+    predictedTdsPct < 1.18
+      ? 'light'
+      : predictedTdsPct <= 1.5
+        ? 'balanced'
+        : predictedTdsPct <= 2.2
+          ? 'strong'
+          : 'concentrated';
+
+  const meanFlow =
+    sanitizedPours.reduce((s, p) => s + p.flowRateMlPerS, 0) /
+    sanitizedPours.length;
+  const agitationLevel: AgitationLevel =
+    shakerCount >= 2 || meanFlow >= 3.45
+      ? 'active'
+      : shakerCount === 0 && meanFlow <= 3.1
+        ? 'gentle'
+        : 'moderate';
+
+  const hasSamoRt = sanitizedPours.some((p) => p.tempC === 'RT');
+  const stageTempsC = sanitizedPours.map((p) => p.effectiveTempC);
+  const hasThermalStepDown =
+    hotStages.length >= 2 &&
+    hotStages[hotStages.length - 1]!.effectiveTempC <=
+      hotStages[0]!.effectiveTempC - 2;
+
+  const reasons: RecipeReason[] = [
+    {
+      factor: 'xBloom Card Kinematics',
+      summary: `${sanitizedPours.length}-stage ${dripperLabel} program (${pourWaterTotalMl} mL hot${carafeIceG > 0 ? ` + ${carafeIceG}g ice` : ''}${bypassWaterMl > 0 ? ` + ${bypassWaterMl} mL bypass` : ''})`,
+      detail: `Executes xBloom card ${sanitizeXid(card.xid, 'XBCARD')} across ${sanitizedPours.map((p) => `${formatXBloomPatternLabel(p.pattern)} ${p.volumeMl} mL`).join(' -> ')}.`,
+      deltaSummary: `1:${ratio}`,
+      evidenceTier: card.evidenceTier ?? 'physics_model',
+    },
+    {
+      factor: '48mm Conical Step & Burr RPM',
+      summary: grinderSettingLabel,
+      detail: useBuiltInGrinder
+        ? (card.rpmReason || `${rpm} RPM rotational speed paired with Step ${grindStep} (~${grindUm} um).`).replace(/—/g, '-')
+        : `Built-in grinder disabled on card; dose ${doseG}g pre-ground near ${grindUm} um.`,
+      deltaSummary: `~${grindUm} um`,
+      evidenceTier: 'craft_convention',
+    },
+    {
+      factor: hasSamoRt
+        ? 'Samo Room-Temp Bloom'
+        : hasThermalStepDown
+          ? 'Staged Thermal Step-Down'
+          : 'Instant-Heater Nozzle Temp',
+      summary: hasSamoRt
+        ? `RT (~22°C) bloom -> ${formatXBloomStageTempText(hotStages[0]?.tempC ?? 93, primaryTempC, unit)} extraction`
+        : hasThermalStepDown
+          ? `Steps down ${Math.max(...stageTempsC)}°C -> ${Math.min(...stageTempsC)}°C across pours`
+          : `Regulated ${formatXBloomStageTempText(sanitizedPours[0]!.tempC, cappedTempC, unit)} nozzle stream`,
+      detail: hasSamoRt
+        ? 'Unheated first-stage wetting traps volatile monoterpenes and fruity esters before hot extraction stages begin (Smrke & Yeretzian, ZHAW).'
+        : hasThermalStepDown
+          ? 'Cooler late-stage pours curb bitter phenolic and astringent tail extraction once desirable acids and sugars have dissolved.'
+          : 'Proportional inline heater maintains target brew water temperature directly above the coffee bed.',
+      evidenceTier: hasSamoRt ? 'peer_reviewed' : 'physics_model',
+    },
+  ];
+
+  const minReservoirMl = Math.max(250, Math.ceil((pourWaterTotalMl + 45) / 10) * 10);
+  const prepTip = `${carafeIceG > 0 ? `Place ${carafeIceG}g ice in carafe, check` : 'Check'} xBloom water tank (>= ${minReservoirMl} mL), seat ${dripperLabel}${cupType === 'xpod' ? '' : ' with rinsed filter'}, and load ${doseG}g ${useBuiltInGrinder ? 'whole beans into hopper' : 'pre-ground coffee'}.`;
+
+  const mergedWarnings = [
+    ...baseRecipe.warnings,
+    ...(Array.isArray(card.warnings) ? card.warnings : []),
+  ]
+    .map((w) => w.replace(/—/g, '-'))
+    .filter((w, i, arr) => Boolean(w) && arr.indexOf(w) === i);
+
+  const firstStage = sanitizedPours[0]!;
+  const bloomDurationS =
+    Math.max(1, Math.round(firstStage.volumeMl / firstStage.flowRateMlPerS)) +
+    firstStage.pauseS;
+
+  return {
+    ...baseRecipe,
+    methodId,
+    techniqueId,
+    doseG,
+    waterG: totalWaterG,
+    hotWaterG,
+    iceG: carafeIceG,
+    ratio,
+    expectedYieldG,
+    kettleFill: null,
+    tempC: cappedTempC,
+    tempF: cappedTempF,
+    predictedSlurryTempC,
+    predictedSlurryTempF,
+    wasBoilCapped,
+    grindUm,
+    grinderId: 'xbloom-omni',
+    grinderName:
+      model === 'original'
+        ? 'xBloom Original Grinder (1-30)'
+        : 'xBloom Studio / Omni Grinder (1-80)',
+    grinderSetting: grindStep,
+    grinderSettingLabel,
+    bloomWaterG: firstStage.volumeMl,
+    bloomTimeS: bloomDurationS,
+    totalTimeS: cursorS,
+    prepTip,
+    steps,
+    predictedTdsPct,
+    predictedEyPct: predictedEyBeveragePct,
+    predictedEyBeveragePct,
+    predictedEyTotalWaterPct: predictedEyBeveragePct,
+    eyBasis: 'beverage',
+    eyBasisLabel: 'Cup Beverage',
+    extractionZone,
+    strengthZone,
+    effectiveFilterMedium: cupType === 'other' ? 'paper_cone' : 'paper_flat',
+    agitationLevel,
+    reasons,
+    warnings: mergedWarnings,
+  };
+}
+
 /**
  * Parse an xBloom card (JSON string/object, Cloud `recipeVo` / `data.recipeVo`,
  * `https://share-h5.xbloom.com/?id=...` share link, app summary text,
@@ -2205,7 +2771,11 @@ function parseXBloomStringInput(rawInput: string): XBloomRecipeCard {
  */
 export function parseXBloomCardToCoffeeAndRecipe(
   input: string | Record<string, unknown> | Uint8Array | readonly number[],
-  options: { methodOverride?: BrewMethodId; brewDate?: string } = {},
+  options: {
+    methodOverride?: BrewMethodId;
+    brewDate?: string;
+    tempUnit?: TempUnit;
+  } = {},
 ): ParsedXBloomImport {
   let card: XBloomRecipeCard;
 
@@ -2217,138 +2787,15 @@ export function parseXBloomCardToCoffeeAndRecipe(
     card = normalizeImportedCardObject(input as Record<string, unknown>);
   }
 
-  const titleParts = card.title
-    .replace(/\s*\(xBloom\)\s*$/i, '')
-    .split(/\s*(?:\||-)\s*/);
-  const roaster = titleParts.length >= 2 ? titleParts[0]!.trim() : 'xBloom';
-  const name =
-    titleParts.length >= 2
-      ? titleParts.slice(1).join(' - ').trim()
-      : card.title.trim() || 'xBloom Pod Lot';
-
-  const coffee: CoffeeBag = {
-    id: `coffee-${card.id}`,
-    coffeeId: `coffee-${card.id}`,
-    roaster,
-    name,
-    origin: '',
-    species: 'arabica',
-    blend: false,
-    roastLevel:
-      card.pours[0] && card.pours[0].effectiveTempC <= 88
-        ? 'medium_dark'
-        : card.pours[0] && card.pours[0].effectiveTempC >= 93
-          ? 'light'
-          : 'medium_light',
-    process: 'washed',
-    decaf: card.rpm <= 60,
-    elevationClass: 'high',
-    bagNotes: card.subtitle
-      ? card.subtitle
-          .split(/[,;/|]+/)
-          .map((s) => s.trim())
-          .filter(Boolean)
-      : [],
-    bagNotesRaw: card.subtitle,
-  };
-
-  // Omni Dripper 2 and xPods are flat-bottom percolators ('kalita' geometry); 'other' defaults to 'v60'
-  const methodId: BrewMethodId =
-    options.methodOverride ?? (card.cupType === 'other' ? 'v60' : 'kalita');
-  const techniqueId = card.carafeIceG > 0 ? 'flash' : 'pulse';
-
-  const baseRecipe = synthesizeBrewRecipe({
+  const coffee = inferCoffeeFromXBloomCard(card);
+  const recipe = buildBrewRecipeFromXBloomCard(
+    card,
     coffee,
-    methodId,
-    techniqueId,
-    grinderId: 'xbloom-omni',
-    targetDoseG: card.doseG,
-    targetWaterG: card.totalWaterMl + card.carafeIceG,
-    brewDate: options.brewDate ?? '2026-12-30',
-  });
+    options.tempUnit,
+    options,
+  );
 
-  // Override steps, grind, and temperature to reflect the exact xBloom card stages!
-  const primaryTempC =
-    card.pours.find((p) => p.tempC !== 'RT')?.effectiveTempC ??
-    card.pours[0]?.effectiveTempC ??
-    93;
-  const primaryTempF = Math.round(cToF(primaryTempC));
-
-  let cursorS = 0;
-  let cumWater = 0;
-  const steps: PourStep[] = [];
-  if (card.carafeIceG > 0) {
-    cumWater += card.carafeIceG;
-    steps.push({
-      index: 1,
-      kind: 'ice',
-      label: 'Carafe Ice',
-      instruction: `Add ${card.carafeIceG}g ice to the carafe beneath the dripper.`,
-      startTimeS: 0,
-      endTimeS: 0,
-      pourWaterG: card.carafeIceG,
-      cumulativeWaterG: cumWater,
-      isIceStep: true,
-    });
-  }
-
-  card.pours.forEach((p, idx) => {
-    const pourDur = Math.max(3, Math.round(p.volumeMl / p.flowRateMlPerS));
-    const endS = cursorS + pourDur + p.pauseS;
-    cumWater += p.volumeMl;
-    const tempText =
-      p.tempC === 'RT'
-        ? 'Room-Temp (~22°C)'
-        : p.tempC === 'BP'
-          ? 'Boiling (~100°C)'
-          : `${p.effectiveTempC}°C`;
-    steps.push({
-      index: steps.length + 1,
-      kind: idx === 0 ? 'bloom' : 'pour',
-      label: p.label,
-      instruction: `${p.pattern.charAt(0).toUpperCase() + p.pattern.slice(1)} pour ${p.volumeMl} mL at ${tempText} (${p.flowRateMlPerS} mL/s), pause ${p.pauseS}s.`,
-      startTimeS: cursorS,
-      endTimeS: endS,
-      pourWaterG: p.volumeMl,
-      cumulativeWaterG: cumWater,
-      flowRateGps: p.flowRateMlPerS,
-      agitationCue:
-        p.agitation !== 'none' ? `Cradle shake (${p.agitation})` : undefined,
-    });
-    cursorS = endS;
-  });
-
-  const grindUm = card.predictedMicrons ?? baseRecipe.grindUm;
-  const grindStep = card.grindSize ?? baseRecipe.grinderSetting;
-
-  const recipe: BrewRecipe = {
-    ...baseRecipe,
-    doseG: card.doseG,
-    waterG: card.totalWaterMl + card.carafeIceG,
-    hotWaterG: card.totalWaterMl,
-    iceG: card.carafeIceG,
-    ratio: card.ratio,
-    tempC: primaryTempC,
-    tempF: primaryTempF,
-    grindUm,
-    grinderId: 'xbloom-omni',
-    grinderName: 'xBloom Studio / Omni Grinder (1-80)',
-    grinderSetting: grindStep,
-    grinderSettingLabel: card.useBuiltInGrinder
-      ? `Step ${grindStep} (${card.rpm} RPM)`
-      : `Pre-Ground (~${grindUm} um)`,
-    bloomWaterG: card.pours[0]?.volumeMl ?? baseRecipe.bloomWaterG,
-    bloomTimeS:
-      card.pours[0] !== undefined
-        ? Math.round(
-            card.pours[0].volumeMl / card.pours[0].flowRateMlPerS +
-              card.pours[0].pauseS,
-          )
-        : baseRecipe.bloomTimeS,
-    totalTimeS: Math.max(cursorS, card.estimatedTotalTimeS),
-    steps,
-  };
-
+  // Keep unused fToC reference clean if needed? No — remove unused fToC import!
   return { card, coffee, recipe };
 }
 

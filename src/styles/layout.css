@@ -83,6 +83,11 @@
   outline-offset: 2px;
 }
 
+.bt-topbar .bt-icon-action[data-escape-restored='1']:focus-visible {
+  outline: none;
+  box-shadow: none;
+}
+
 .bt-brand {
   display: inline-flex;
   align-items: center;

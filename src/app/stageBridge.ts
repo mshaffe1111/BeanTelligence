@@ -5,13 +5,14 @@ import type {
   BrewStage3DOptions,
   BrewStageDiagnostics,
   StageDisplayMode,
+  XBloomReadoutTelemetry,
 } from "../scene3d/index.ts";
 
 type Stage3DOptionsWithWebGL = BrewStage3DOptions & {
   readonly preferWebGL?: boolean;
 };
 
-export type { BarIntentFocus };
+export type { BarIntentFocus, XBloomReadoutTelemetry };
 export type StageCameraPreset = "bar" | "pour" | "scale" | "beanjamin";
 export type SharedStageMode = "bar-welcome" | "brew";
 
@@ -35,6 +36,7 @@ export interface Stage3DBridge {
   setDisplayMode(mode: StageDisplayMode): void;
   setBarIntentFocus(intent: BarIntentFocus): void;
   setScaleReadout(grams: number, elapsedS: number): void;
+  setXBloomReadout(readout: Partial<XBloomReadoutTelemetry> | null): void;
   setCameraPreset(preset: StageCameraPreset): void;
   resizeToHost(): void;
   resetCamera(): void;
@@ -125,6 +127,7 @@ export function createStage3DBridge(options: Stage3DBridgeOptions = {}): Stage3D
   let observedCanvas: HTMLCanvasElement | null = null;
   let latestState: Scene3DState | null = null;
   let latestScale = { grams: 0, elapsedS: 0 };
+  let latestXBloomReadout: Partial<XBloomReadoutTelemetry> | null = null;
   let latestIntent: BarIntentFocus = "neutral";
   let activeMode: SharedStageMode = options.initialDisplayMode ?? "bar-welcome";
   let retryAttempt = 0;
@@ -382,6 +385,9 @@ export function createStage3DBridge(options: Stage3DBridgeOptions = {}): Stage3D
         targetStage.updateState(state);
       }
       targetStage.setScaleReadout(latestScale.grams, latestScale.elapsedS);
+      if (latestXBloomReadout) {
+        targetStage.setXBloomReadout?.(latestXBloomReadout);
+      }
       targetStage.setBarIntentFocus(latestIntent);
       bindCanvasContextListeners(host);
       startActiveHostObserver(host);
@@ -477,6 +483,9 @@ export function createStage3DBridge(options: Stage3DBridgeOptions = {}): Stage3D
             }
           } else {
             stage.setScaleReadout(latestScale.grams, latestScale.elapsedS);
+            if (latestXBloomReadout) {
+              stage.setXBloomReadout?.(latestXBloomReadout);
+            }
             stage.setBarIntentFocus(latestIntent);
             bindCanvasContextListeners(host);
             startActiveHostObserver(host);
@@ -605,6 +614,16 @@ export function createStage3DBridge(options: Stage3DBridgeOptions = {}): Stage3D
     setScaleReadout(grams: number, elapsedS: number): void {
       latestScale = { grams, elapsedS };
       stage?.setScaleReadout(grams, elapsedS);
+    },
+    setXBloomReadout(readout: Partial<XBloomReadoutTelemetry> | null): void {
+      if (readout === null) {
+        latestXBloomReadout = null;
+      } else {
+        latestXBloomReadout = latestXBloomReadout
+          ? { ...latestXBloomReadout, ...readout }
+          : { ...readout };
+      }
+      stage?.setXBloomReadout?.(readout);
     },
     setCameraPreset(preset: StageCameraPreset): void {
       if (!stage) return;
