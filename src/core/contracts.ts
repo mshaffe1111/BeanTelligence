@@ -1142,6 +1142,8 @@ export interface Scene3DState {
   pourTrajectoryLabel?: string;
   /** Plain-English fluid-dynamics explanation for the active pour trajectory (`BT-186`). */
   pourTrajectoryWhy?: string;
+  /** Optional `#/` living coffee-bar time-of-day lighting mood (`v2.2.0` Sprint 15). */
+  timeOfDayMood?: BaristaTimeOfDayMood;
 }
 
 // ---------------------------------------------------------------------------
@@ -1850,4 +1852,252 @@ export interface CoffeeSpendSummary {
   readonly cafeVisitCount: number;
   readonly avgHomeCostPerCup: number | null;
   readonly avgCafeDrinkCost: number | null;
+}
+
+// ---------------------------------------------------------------------------
+// 15. Sprint 15 (`v2.2.0`) Signature Breakthrough Contracts
+//     (TRPM5 Cooling Clock, Blind Palate & Salami Lesson, Morning Concierge,
+//      Joy-per-Dollar Hall of Fame, BTGOLD1 Cross-Grinder Share Codec,
+//      Tasting Passport Postmarks & Coin-Calibrated 1:1 Grind Comparator)
+// ---------------------------------------------------------------------------
+
+export const ALL_COOLING_VESSEL_IDS = [
+  'ceramic_mug',
+  'glass_server',
+  'double_wall_tumbler',
+] as const;
+
+export type CoolingVesselId = (typeof ALL_COOLING_VESSEL_IDS)[number];
+export type CupVesselType = CoolingVesselId;
+
+export type CoolingSensoryZone =
+  | 'too_hot'
+  | 'aroma_open'
+  | 'trpm5_sweet_spot'
+  | 'juicy_cool';
+export type CupThermalZone = CoolingSensoryZone;
+
+export interface CoolingVesselSpec {
+  readonly id: CoolingVesselId;
+  readonly label: string;
+  readonly shortLabel: string;
+  /** Immediate slurry-to-vessel wall thermal drop (°F) on pour-out / decant. */
+  readonly initialDropF: number;
+  /** Newtonian cooling rate constant k (s^-1) in open room air. */
+  readonly decayPerSecondK: number;
+  readonly description: string;
+}
+
+export interface CupCoolingCurveInput {
+  readonly initialBrewTempF: number;
+  readonly vesselType: CoolingVesselId;
+  readonly elapsedPostPourS: number;
+  readonly ambientF?: number;
+}
+
+export interface CupCoolingTimelinePoint {
+  readonly elapsedS: number;
+  readonly tempF: number;
+  readonly tempC: number;
+  readonly zone: CoolingSensoryZone;
+}
+
+export interface CupCoolingCurveResult {
+  readonly vesselType: CoolingVesselId;
+  readonly initialPourCupTempF: number;
+  readonly estimatedCupTempF: number;
+  readonly estimatedCupTempC: number;
+  readonly zone: CoolingSensoryZone;
+  readonly zoneHeadline: string;
+  readonly sensoryWhatToNotice: string;
+  readonly secondsToSweetSpot: number;
+  readonly progressToSweetSpot01: number;
+  readonly inPeakSweetSpot: boolean;
+  readonly sweetSpotRangeF: readonly [number, number];
+  readonly sweetSpotRangeC: readonly [number, number];
+  readonly evidenceTier: EvidenceTier;
+}
+
+export interface BlindPalateFamilyMatch {
+  readonly pickedNote: string;
+  readonly matchedRoasterNote: string;
+  readonly familyId: string;
+  readonly familyLabel: string;
+  readonly colorHex: string;
+}
+
+export interface BlindPalateMatchResult {
+  readonly matchScore0to100: number;
+  readonly exactMatches: readonly string[];
+  readonly familyMatches: readonly BlindPalateFamilyMatch[];
+  readonly missedRoasterNotes: readonly string[];
+  readonly bonusNotesTasted: readonly string[];
+  readonly headline: string;
+  readonly celebrationCopy: string;
+}
+
+export interface SalamiSplitPourCupStage {
+  readonly cupNumber: 1 | 2 | 3;
+  readonly phaseId: 'early_acids' | 'mid_sugars' | 'late_tannins';
+  readonly title: string;
+  readonly extractionWindowLabel: string;
+  readonly timeShareLabel: string;
+  readonly dominantCompounds: string;
+  readonly whatYouTaste: string;
+  readonly dialInTakeaway: string;
+}
+
+export interface SalamiSplitPourLesson {
+  readonly title: string;
+  readonly subtitle: string;
+  readonly howToRunIt: string;
+  readonly cups: readonly [
+    SalamiSplitPourCupStage,
+    SalamiSplitPourCupStage,
+    SalamiSplitPourCupStage,
+  ];
+  readonly combineAllThreeTip: string;
+  readonly evidenceTier: EvidenceTier;
+}
+
+export const ALL_CONCIERGE_MOOD_IDS = [
+  'bright_juicy',
+  'sweet_chocolatey',
+  'fast_espresso',
+  'surprise_me',
+] as const;
+
+export type ConciergeMoodId = (typeof ALL_CONCIERGE_MOOD_IDS)[number];
+
+export type BaristaTimeOfDayMood =
+  | 'morning_sunrise'
+  | 'midday_cafe'
+  | 'evening_edison';
+
+export interface MorningConciergePick {
+  readonly coffee: CoffeeBag;
+  readonly coffeeId: string;
+  readonly rank: number;
+  readonly score0to100: number;
+  readonly badge: string;
+  readonly headline: string;
+  readonly whyPicked: string;
+  readonly suggestedMethodId: BrewMethodId;
+  readonly suggestedMethodName: string;
+  readonly roastAgeDays: number | null;
+  readonly storageStatus: ShelfStorageStatus;
+  readonly isSleepSafeChoice: boolean;
+  readonly isFinishTheBagAlert: boolean;
+  readonly halfCafTip?: string;
+}
+
+export interface MorningConciergeReport {
+  readonly timeOfDayMood: BaristaTimeOfDayMood;
+  readonly isLateDayCaffeineWindow: boolean;
+  readonly mood: ConciergeMoodId;
+  readonly greetingHeadline: string;
+  readonly picks: readonly MorningConciergePick[];
+  readonly topPick: MorningConciergePick | null;
+}
+
+export interface JoyPerDollarEntry {
+  readonly coffeeId: string;
+  readonly coffeeName: string;
+  readonly roaster: string;
+  readonly origin: string;
+  readonly enjoyment0to100: number;
+  readonly bagPrice: number;
+  readonly purchasedWeightG: number;
+  readonly trueCostPerCup: number;
+  readonly joyPerDollarScore: number;
+  readonly brewCount: number;
+  readonly hasGoldLock: boolean;
+  readonly roasterUrl: string | null;
+  readonly verdictBadge: string;
+  readonly summaryLine: string;
+}
+
+export type PassportStampShape = 'circular' | 'hexagonal' | 'diamond' | 'oval';
+
+export interface TastingPassportStamp {
+  readonly id: string;
+  readonly kind: 'origin_country' | 'independent_cafe';
+  readonly title: string;
+  readonly subtitle: string;
+  readonly postmarkCityOrRegion: string;
+  readonly country: string;
+  readonly shape: PassportStampShape;
+  readonly accentHex: string;
+  readonly firstDateIso: string;
+  readonly latestDateIso: string;
+  readonly count: number;
+  readonly highlightNote: string;
+}
+
+export interface PhysicalCalibrationReference {
+  readonly id: 'us_quarter' | 'euro_1_coin' | 'id1_credit_card';
+  readonly label: string;
+  readonly widthMm: number;
+  readonly heightMm: number;
+  readonly shape: 'circle' | 'rounded_rect';
+  readonly standardCitation: string;
+}
+
+export interface PhysicalGrindClusterBand {
+  readonly id:
+    | 'espresso_200'
+    | 'aeropress_450'
+    | 'pourover_650'
+    | 'french_press_950';
+  readonly label: string;
+  readonly targetD50Um: number;
+  readonly particleDiameterMm: number;
+  readonly particleRangeMm: readonly [number, number];
+  readonly kitchenAnalogy: string;
+  readonly typicalBrewers: string;
+}
+
+export interface GoldRecipeSharePulse {
+  readonly label: string;
+  readonly pourWaterG: number;
+  readonly startTimeS: number;
+  readonly durationS: number;
+  readonly tempC?: number;
+}
+
+export interface GoldRecipeSharePayload {
+  readonly coffeeName: string;
+  readonly roaster: string;
+  readonly origin?: string;
+  readonly roastLevel?: RoastLevel;
+  readonly process?: ProcessMethod;
+  readonly decaf?: boolean;
+  readonly notes?: readonly string[];
+  readonly methodId: BrewMethodId;
+  readonly techniqueId?: BrewTechniqueId;
+  readonly kalitaVariant?: KalitaVariantId;
+  readonly doseG: number;
+  readonly waterG: number;
+  readonly tempF: number;
+  readonly totalTimeS: number;
+  /** Canonical cross-grinder particle-size target (`D50 µm`). */
+  readonly targetGrindUm: number;
+  readonly sourceGrinderId?: string;
+  readonly sourceGrinderName?: string;
+  readonly sourceSettingLabel?: string;
+  readonly pulses?: readonly GoldRecipeSharePulse[];
+}
+
+export interface DecodedGoldRecipeShare {
+  readonly valid: boolean;
+  readonly error?: string;
+  readonly codeVersion: 'BTGOLD1';
+  readonly payload: GoldRecipeSharePayload | null;
+  readonly targetGrinderId: string | null;
+  readonly targetGrinderName: string | null;
+  readonly translatedSettingLabel: string | null;
+  readonly translatedSettingNumber: number | null;
+  readonly translatedMicrons: number | null;
+  readonly clampedToGrinderRange: boolean;
+  readonly translationNote: string;
 }

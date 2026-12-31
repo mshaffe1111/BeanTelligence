@@ -69,7 +69,7 @@ export interface BuildShelfBagCardsParams {
 }
 
 const DEFAULT_BAG_WEIGHT_G = 340;
-const TYPICAL_CUP_DOSE_G = 16;
+const TYPICAL_CUP_DOSE_G = 18;
 const SHORT_MONTHS = [
   "Jan",
   "Feb",

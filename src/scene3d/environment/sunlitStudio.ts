@@ -486,6 +486,26 @@ function createContactShadowTexture(): Texture | null {
   return Texture.from(canvas);
 }
 
+/** Soft warm amber Gaussian radial glow texture for `#/` `evening_edison` pendant bulbs (`Sprint 15`). */
+function createRadialGlowTexture(): Texture | null {
+  if (typeof document === 'undefined') return null;
+  const size = 96;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return null;
+  const half = size * 0.5;
+  const grad = ctx.createRadialGradient(half, half, 2, half, half, half);
+  grad.addColorStop(0, 'rgba(255, 224, 152, 0.85)');
+  grad.addColorStop(0.32, 'rgba(255, 174, 68, 0.44)');
+  grad.addColorStop(0.68, 'rgba(235, 126, 28, 0.12)');
+  grad.addColorStop(1, 'rgba(220, 100, 16, 0)');
+  ctx.fillStyle = grad;
+  ctx.fillRect(0, 0, size, size);
+  return Texture.from(canvas);
+}
+
 /**
  * Generates procedural 512x512 Honed Dark Forest-Charcoal Slate albedo + normal maps
  * with subtle linear mineral veining, `-32°` warm morning window sunbeam gobo rays,
@@ -925,11 +945,15 @@ export class SunlitBarDiorama {
   private _cafeArchGroup: Container3D | null = null;
   private _cafeLedgeGroup: Container3D | null = null;
   private _cafeLedgePropsGroup: Container3D | null = null;
+  private _eveningEdisonPendantGroup: Container3D | null = null;
   private _ledgeGlowMat: Material3D | null = null;
   private _backWallMat: FlatMaterial | null = null;
   private _welcomeCupGroup: Container3D | null = null;
   private _welcomeBagGroup: Container3D | null = null;
+  private _welcomeKettleCoasterGroup: Container3D | null = null;
   private _welcomeV60Group: Container3D | null = null;
+  private _welcomeV60GlassGroup: Container3D | null = null;
+  private _welcomeMachineShadowMesh: Mesh3D | null = null;
   private _welcomeV60LiquidMesh: Mesh3D | null = null;
   private _welcomeV60BedMesh: Mesh3D | null = null;
   private _welcomeV60DrainMesh: Mesh3D | null = null;
@@ -1154,6 +1178,27 @@ export class SunlitBarDiorama {
     return this._welcomeV60Group;
   }
 
+  /**
+   * Configures `#/` Front Door bar staging to harmoniously display the user's actual active brewer (`Sprint 15`):
+   * - `'default-v60'`: Full miniature crystal V60 + mini brass scale + kettle coaster.
+   * - `'custom-pourover'`: Keeps mini brass scale + kettle coaster while hiding mini V60 glass so the real active dripper (`Chemex`, `Kalita`, `Switch`, `Origami`, `Ceado Hoop`, etc.) mounts cleanly atop the scale!
+   * - `'custom-machine'`: Hides mini V60, mini scale & kettle coaster and shows a wide walnut contact shadow for flagship countertop machines (`Philips 5500`, `xBloom`, `Fellow Aiden`, `Flair 58`, `Espresso`, `Moka`, `Siphon`, etc.)!
+   */
+  setWelcomeBrewerStaging(mode: 'default-v60' | 'custom-pourover' | 'custom-machine'): void {
+    if (this._welcomeV60Group) {
+      this._welcomeV60Group.visible = mode !== 'custom-machine';
+    }
+    if (this._welcomeV60GlassGroup) {
+      this._welcomeV60GlassGroup.visible = mode === 'default-v60';
+    }
+    if (this._welcomeKettleCoasterGroup) {
+      this._welcomeKettleCoasterGroup.visible = mode !== 'custom-machine';
+    }
+    if (this._welcomeMachineShadowMesh) {
+      this._welcomeMachineShadowMesh.visible = mode === 'custom-machine';
+    }
+  }
+
   /** Animates Beanjamin's live `#/` crystal V60 pour-over server coffee fill, drip stream, & bloom crust (`BT-177`). */
   updateWelcomePourOver(
     fill01: number,
@@ -1179,8 +1224,11 @@ export class SunlitBarDiorama {
     }
   }
 
-  /** Applies Time-of-Day atmospheric specialty café warmth to the `#/` back wall & cove glow (`BT-177`). */
+  /** Applies Time-of-Day atmospheric specialty café warmth to the `#/` back wall, cove glow & evening Edison pendant (`BT-177` / `Sprint 15`). */
   applyTimeOfDayMood(mood: TimeOfDayMood, isBrewMode: boolean): void {
+    if (this._eveningEdisonPendantGroup) {
+      this._eveningEdisonPendantGroup.visible = !isBrewMode && mood === 'evening_edison';
+    }
     if (isBrewMode) {
       // Pure neutral dark-espresso high-contrast macro studio on `#/brew`
       if (this._backWallMat) this._backWallMat.baseColor = 0xd8d2cb;
@@ -1188,30 +1236,30 @@ export class SunlitBarDiorama {
       return;
     }
     if (mood === 'morning_sunrise') {
-      if (this._backWallMat) this._backWallMat.baseColor = 0xfff0dc;
+      if (this._backWallMat) this._backWallMat.baseColor = 0xffe4b8;
       if (this._ledgeGlowMat) {
-        this._ledgeGlowMat.baseColor = 0xffcf7d;
+        this._ledgeGlowMat.baseColor = 0xffc668;
         if (this._ledgeGlowMat.emissive) {
-          this._ledgeGlowMat.emissive.color = 0xffb852;
-          this._ledgeGlowMat.emissive.strength = 1.25;
+          this._ledgeGlowMat.emissive.color = 0xffaa38;
+          this._ledgeGlowMat.emissive.strength = 1.65;
         }
       }
     } else if (mood === 'evening_edison') {
-      if (this._backWallMat) this._backWallMat.baseColor = 0xcfb296;
+      if (this._backWallMat) this._backWallMat.baseColor = 0x8f6b4e;
       if (this._ledgeGlowMat) {
-        this._ledgeGlowMat.baseColor = 0xffb44d;
+        this._ledgeGlowMat.baseColor = 0xff9f30;
         if (this._ledgeGlowMat.emissive) {
-          this._ledgeGlowMat.emissive.color = 0xff982e;
-          this._ledgeGlowMat.emissive.strength = 1.85;
+          this._ledgeGlowMat.emissive.color = 0xff8218;
+          this._ledgeGlowMat.emissive.strength = 2.35;
         }
       }
     } else {
       // midday_cafe
       if (this._backWallMat) this._backWallMat.baseColor = 0xffffff;
       if (this._ledgeGlowMat) {
-        this._ledgeGlowMat.baseColor = 0xffc675;
+        this._ledgeGlowMat.baseColor = 0xffcf88;
         if (this._ledgeGlowMat.emissive) {
-          this._ledgeGlowMat.emissive.color = 0xffb85c;
+          this._ledgeGlowMat.emissive.color = 0xffc470;
           this._ledgeGlowMat.emissive.strength = 1.05;
         }
       }
@@ -1640,6 +1688,28 @@ export class SunlitBarDiorama {
       scale: { x: 0.48, y: 0.48, z: 0.48 },
       parent: this.welcomePropsGroup,
     });
+    this._welcomeKettleCoasterGroup = kettleDock;
+
+    if (shadowTex) {
+      const mShadowGeo = new PlaneGeometry({ width: 1.08, height: 0.92 });
+      const mShadowMat = new FlatMaterial({
+        baseColorTexture: shadowTex,
+        alphaMode: 'blend',
+        alpha: 0.90,
+        fog: false,
+      });
+      this._disposableGeos.push(mShadowGeo);
+      this._disposableMats.push(mShadowMat);
+      this._welcomeMachineShadowMesh = new Mesh3D({
+        label: 'welcomeActiveMachineContactShadow',
+        geometry: mShadowGeo,
+        material: mShadowMat,
+        rotation: { x: -Math.PI / 2, y: 0, z: 0 },
+        position: { x: 0.02, y: 0.003, z: 0.08 },
+        visible: false,
+        parent: this.welcomePropsGroup,
+      });
+    }
 
     if (shadowTex) {
       const kShadowGeo = new PlaneGeometry({ width: 1.38, height: 1.12 });
@@ -1911,12 +1981,18 @@ export class SunlitBarDiorama {
       wRimAccentGeo,
     );
 
+    const v60GlassGroup = new Container3D({
+      label: 'welcomeBeanjaminV60GlassAssembly',
+      parent: v60Group,
+    });
+    this._welcomeV60GlassGroup = v60GlassGroup;
+
     const wLiquidMesh = new Mesh3D({
       label: 'welcomeV60ServerLiquid',
       geometry: wLiquidGeo,
       material: welcomeCoffeeLiquidMat,
       scale: { x: 1, y: 0.62, z: 1 },
-      parent: v60Group,
+      parent: v60GlassGroup,
     });
     wLiquidMesh.renderOrder = 4;
     this._welcomeV60LiquidMesh = wLiquidMesh;
@@ -1925,7 +2001,7 @@ export class SunlitBarDiorama {
       label: 'welcomeV60DrainStream',
       geometry: wDrainGeo,
       material: welcomeDrainMat,
-      parent: v60Group,
+      parent: v60GlassGroup,
     });
     wDrainMesh.renderOrder = 4;
     this._welcomeV60DrainMesh = wDrainMesh;
@@ -1936,7 +2012,7 @@ export class SunlitBarDiorama {
       material: welcomeGlassMat,
       castShadow: false,
       receiveShadow: false,
-      parent: v60Group,
+      parent: v60GlassGroup,
     });
     wServerMesh.renderOrder = 6;
 
@@ -1944,7 +2020,7 @@ export class SunlitBarDiorama {
       label: 'welcomeV60ServerHandle',
       geometry: wServerHandleGeo,
       material: welcomeGlassMat,
-      parent: v60Group,
+      parent: v60GlassGroup,
     }).renderOrder = 6;
 
     new Mesh3D({
@@ -1953,27 +2029,27 @@ export class SunlitBarDiorama {
       material: jadeGlaze,
       castShadow: true,
       receiveShadow: true,
-      parent: v60Group,
+      parent: v60GlassGroup,
     });
     new Mesh3D({
       label: 'welcomeV60BrassJoin',
       geometry: wBrassJoinGeo,
       material: brassMat,
       position: { x: 0, y: 0.375, z: 0 },
-      parent: v60Group,
+      parent: v60GlassGroup,
     });
     new Mesh3D({
       label: 'welcomeV60PaperFilter',
       geometry: wFilterGeo,
       material: welcomePaperMat,
-      parent: v60Group,
+      parent: v60GlassGroup,
     });
     const wBedMesh = new Mesh3D({
       label: 'welcomeV60CoffeeBed',
       geometry: wBedGeo,
       material: welcomeBedMat,
       position: { x: 0, y: 0.56, z: 0 },
-      parent: v60Group,
+      parent: v60GlassGroup,
     });
     this._welcomeV60BedMesh = wBedMesh;
 
@@ -1983,7 +2059,7 @@ export class SunlitBarDiorama {
       material: welcomeGlassMat,
       castShadow: false,
       receiveShadow: false,
-      parent: v60Group,
+      parent: v60GlassGroup,
     });
     wConeMesh.renderOrder = 6;
     new Mesh3D({
@@ -1991,7 +2067,7 @@ export class SunlitBarDiorama {
       geometry: wRimAccentGeo,
       material: brassMat,
       position: { x: 0, y: 0.686, z: 0 },
-      parent: v60Group,
+      parent: v60GlassGroup,
     });
 
     // 5. Left-Rear Sculpted Matte-Cardstock 3D Specialty Roastery Coffee Bag (`S14`, dynamic flavor band!)
@@ -2757,6 +2833,90 @@ export class SunlitBarDiorama {
       receiveShadow: true,
       parent: archGroup,
     });
+
+    // Warm vintage brass-socket Edison pendant lamps flanking the upper arch strictly in `evening_edison` mode (`Sprint 15`)!
+    const edisonGroup = new Container3D({
+      label: 'eveningEdisonPendantGroup',
+      visible: false,
+      parent: archGroup,
+    });
+    this._eveningEdisonPendantGroup = edisonGroup;
+    const cordGeo = createLatheGeometry({
+      points: [
+        { r: 0.008, y: 0.0 },
+        { r: 0.008, y: 0.92 },
+      ],
+      radialSegments: 8,
+    });
+    const socketGeo = createLatheGeometry({
+      points: [
+        { r: 0.028, y: -0.06 },
+        { r: 0.036, y: 0.0 },
+        { r: 0.022, y: 0.05 },
+        { r: 0.012, y: 0.06 },
+      ],
+      radialSegments: 16,
+    });
+    const bulbGeo = createLatheGeometry({
+      points: [
+        { r: 0.0, y: -0.19 },
+        { r: 0.048, y: -0.17 },
+        { r: 0.058, y: -0.12 },
+        { r: 0.034, y: -0.06 },
+      ],
+      radialSegments: 20,
+    });
+    const haloGeo = new PlaneGeometry({ width: 0.66, height: 0.66 });
+    const cordMat = new Material3D({ baseColor: 0x1c1714, roughness: 0.85, metallic: 0.1 });
+    const bulbMat = new Material3D({
+      baseColor: 0xffc864,
+      roughness: 0.16,
+      alphaMode: 'blend',
+      alpha: 0.94,
+      emissive: { color: 0xff9b28, strength: 1.95 },
+    });
+    const haloTex = createRadialGlowTexture();
+    this._disposableGeos.push(cordGeo, socketGeo, bulbGeo, haloGeo);
+    this._disposableMats.push(cordMat, bulbMat);
+    if (haloTex) this._disposableTextures.push(haloTex);
+    const haloMat = haloTex
+      ? new FlatMaterial({
+          baseColor: 0xffaa38,
+          baseColorTexture: haloTex,
+          alphaMode: 'blend',
+          alpha: 0.42,
+          fog: false,
+        })
+      : null;
+    if (haloMat) this._disposableMats.push(haloMat);
+
+    const pendants = [
+      { x: -1.16, y: 1.72, z: -1.82 },
+      { x: 1.12, y: 1.80, z: -1.82 },
+    ];
+    for (let i = 0; i < pendants.length; i++) {
+      const p = pendants[i];
+      const lamp = new Container3D({
+        label: `eveningEdisonLamp_${i}`,
+        position: { x: p.x, y: p.y, z: p.z },
+        parent: edisonGroup,
+      });
+      new Mesh3D({ label: `edisonCord_${i}`, geometry: cordGeo, material: cordMat, parent: lamp });
+      new Mesh3D({ label: `edisonSocket_${i}`, geometry: socketGeo, material: brassArchMat, parent: lamp });
+      new Mesh3D({ label: `edisonBulb_${i}`, geometry: bulbGeo, material: bulbMat, parent: lamp });
+      if (haloMat) {
+        const hMesh = new Mesh3D({
+          label: `edisonHalo_${i}`,
+          geometry: haloGeo,
+          material: haloMat,
+          position: { x: 0, y: -0.12, z: -0.02 },
+          castShadow: false,
+          receiveShadow: false,
+          parent: lamp,
+        });
+        hMesh.renderOrder = 2;
+      }
+    }
 
     // Sculpted Brushed-Brass BeanTelligence Roastery Crest Medallion proudly crowning the `#/` café arch (`BT-177`)!
     const crestTex = createRoasteryCrestMedallionTexture();

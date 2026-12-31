@@ -8,6 +8,7 @@ import { createWorkspaceController } from "../../src/app/workspaceController.ts"
 import { BUILTIN_XBLOOM_REFERENCE_CARDS } from "../../src/core/index.ts";
 import type { XBloomReadoutTelemetry } from "../../src/scene3d/index.ts";
 import {
+  ANDROID_APK_DOWNLOAD_URL,
   XBLOOM_CMD,
   XBLOOM_OPTIONAL_SERVICES,
   XBLOOM_REFUSAL_MASKS,
@@ -27,12 +28,15 @@ import {
   floatToUint32BitsLE,
   gateConsistentXBloomVolumes,
   hexToBytes,
+  isAndroidWebBrowser,
+  isNativeAndroidApk,
   splitFrameIntoMtuChunks,
 } from "../../src/app/hardware/xbloomBle.ts";
 import type {
   XBloomBleTransport,
   XBloomGattLink,
   XBloomGattServiceInfo,
+  XBloomNativePluginLike,
   XBloomRecipeProfile,
 } from "../../src/app/hardware/xbloomBle.ts";
 import {
@@ -47,11 +51,13 @@ import {
   encodeXBloomCardBytes,
   fetchXBloomCloudRecipe,
   isWebNfcSupported,
+  normalizeNfcUidHex,
   parseXBloomSharePayload,
   resolveXBloomRoasterFromXid,
   scanXBloomNfcCard,
   xbloomCardToProfile,
 } from "../../src/app/hardware/xbloomNfc.ts";
+import { checkForAppUpdate } from "../../src/app/updateCheck.ts";
 import type {
   WebNfcReaderLike,
   WebNfcReadingEventLike,
@@ -829,7 +835,7 @@ describe("xBloom Web NFC (NDEFReader) & Universal Share-Payload Decoder", () => 
     });
     expect(rawIsoRes.ok).toBe(false);
     expect(rawIsoRes.format).toBe("iso15693-raw-non-ndef");
-    expect(rawIsoRes.uid).toBe("e0:04:01:50:ab:cd:ef:12");
+    expect(rawIsoRes.uid).toBe("E0:04:01:50:AB:CD:EF:12");
     expect(rawIsoRes.ndefDebugSummary).toContain("records=0");
     expect(rawIsoRes.fallbackHint).toContain("connected xBloom");
 
@@ -1478,5 +1484,312 @@ describe("xBloom App Orchestrator (Sprint 11 Hardware Seam)", () => {
     nfcCtrl.dispose();
     bleClient.dispose();
     workspace.dispose();
+  });
+
+  it("BT-197: hardens WebBLE resetConnection (zero stopNotifications when wedged + suppressed disconnect), wires Native Capacitor XBloomNative BLE & NFC (NDEF + ISO-15693 NfcV), pads 1-digit UID bytes, and fetches remote APK updates", async () => {
+    const capHost = globalThis as { Capacitor?: unknown };
+    const prevCap = capHost.Capacitor;
+    const navDesc = Object.getOwnPropertyDescriptor(globalThis.navigator, "bluetooth");
+    const uaDesc = Object.getOwnPropertyDescriptor(globalThis.navigator, "userAgent");
+
+    try {
+      // 1. UID 1-digit byte normalization (Chrome Pixel `5:0B:...` -> `05:0B:...`) + dual-variant vault lookup
+      expect(normalizeNfcUidHex("5:0b:aa:dc:02:3c:77:e0")).toBe("05:0B:AA:DC:02:3C:77:E0");
+      expect(normalizeNfcUidHex("050baadc023c77e0")).toBe("05:0B:AA:DC:02:3C:77:E0");
+
+      const lookupSeenUids: string[] = [];
+      const legacyUnpaddedBound = upsertXBloomBoundCard(
+        {},
+        {
+          uid: "05:0B:AA:DC:02:3C:77:E0",
+          card: BUILTIN_XBLOOM_REFERENCE_CARDS[0]!.card,
+          bag: { roaster: "Verve", name: "Sermon" },
+        },
+      );
+      const paddedHit = decodeNdefReadingEvent(
+        { serialNumber: "5:0B:AA:DC:02:3C:77:E0", message: { records: [] } },
+        {
+          vaultLookup: (q) => {
+            if (q.uid) lookupSeenUids.push(q.uid);
+            return lookupXBloomCardByUidOrXid(legacyUnpaddedBound, q);
+          },
+        },
+      );
+      expect(paddedHit.ok).toBe(true);
+      expect(paddedHit.uid).toBe("05:0B:AA:DC:02:3C:77:E0");
+      expect(lookupSeenUids).toContain("05:0B:AA:DC:02:3C:77:E0");
+
+      // 2. WebBLE resetConnection NEVER calls stopNotifications when wedged & suppresses spurious disconnect callback
+      let stopNotifyCalls = 0;
+      let disconnectEventsToClient = 0;
+      const devListeners = new Map<string, Set<() => void>>();
+      let isServerConnected = true;
+
+      const fakeNotifyChar = {
+        uuid: XBLOOM_UUID.VENDOR_NOTIFY_FFE2,
+        properties: { notify: true },
+        startNotifications: async () => {
+          throw new Error("GATT operation timed out after 6000ms");
+        },
+        stopNotifications: async () => {
+          stopNotifyCalls += 1;
+          return fakeNotifyChar;
+        },
+        addEventListener: () => undefined,
+        removeEventListener: () => undefined,
+      };
+      const fakeWriteChar = {
+        uuid: XBLOOM_UUID.VENDOR_WRITE_FFE1,
+        properties: { writeWithoutResponse: true },
+        writeValueWithoutResponse: async () => {
+          throw new Error("GATT operation timed out after 5500ms");
+        },
+        addEventListener: () => undefined,
+        removeEventListener: () => undefined,
+      };
+      const fakeService = {
+        uuid: XBLOOM_UUID.PRIMARY_SVC,
+        getCharacteristics: async () => [fakeWriteChar, fakeNotifyChar],
+        getCharacteristic: async (u: string) =>
+          u.includes("ffe2") ? fakeNotifyChar : fakeWriteChar,
+      };
+      const fakeGattServer = {
+        get connected() {
+          return isServerConnected;
+        },
+        connect: async () => {
+          isServerConnected = true;
+          return fakeGattServer;
+        },
+        disconnect: () => {
+          isServerConnected = false;
+          for (const fn of Array.from(devListeners.get("gattserverdisconnected") ?? [])) {
+            fn();
+          }
+        },
+        getPrimaryService: async () => fakeService,
+      };
+      const fakeDevice = {
+        id: "pixel-xbloom-67v093",
+        name: "XBLOOM 67V093",
+        gatt: fakeGattServer,
+        addEventListener: (type: string, fn: () => void) => {
+          if (!devListeners.has(type)) devListeners.set(type, new Set());
+          devListeners.get(type)!.add(fn);
+        },
+        removeEventListener: (type: string, fn: () => void) => {
+          devListeners.get(type)?.delete(fn);
+        },
+      };
+
+      Object.defineProperty(globalThis.navigator, "userAgent", {
+        value: "Mozilla/5.0 (Linux; Android 16; Pixel 11 Pro XL) AppleWebKit/537.36 Chrome/135.0.0.0 Mobile Safari/537.36",
+        configurable: true,
+      });
+      Object.defineProperty(globalThis.navigator, "bluetooth", {
+        value: {
+          requestDevice: async () => fakeDevice,
+        },
+        configurable: true,
+      });
+      expect(isAndroidWebBrowser()).toBe(true);
+      expect(isNativeAndroidApk()).toBe(false);
+
+      const webTransport = createWebBluetoothXBloomTransport();
+      const link = await webTransport.connectGatt(
+        { deviceId: fakeDevice.id, name: fakeDevice.name, raw: fakeDevice },
+        () => {
+          disconnectEventsToClient += 1;
+        },
+      );
+      await link.discoverServices([XBLOOM_UUID.PRIMARY_SVC]);
+      await expect(
+        link.startNotifications(XBLOOM_UUID.PRIMARY_SVC, XBLOOM_UUID.VENDOR_NOTIFY_FFE2, () => undefined, {
+          timeoutMs: 100,
+        }),
+      ).rejects.toThrow();
+      expect(link.isWedged?.()).toBe(true);
+      await link.resetConnection({ settleMs: 10 });
+      expect(stopNotifyCalls).toBe(0);
+      expect(disconnectEventsToClient).toBe(0);
+      await link.disconnect();
+
+      // Android WebBLE 4b/4 handshake timeout surfaces actionable gatt_att_blocked + APK install message
+      const androidClient = createXBloomBleClient({
+        transport: webTransport,
+        timings: {
+          ...FAST_TIMINGS,
+          resetSettleMs: 10,
+          postDiscoverySettleMs: 10,
+        },
+      });
+      await expect(androidClient.connect()).rejects.toThrow(/BeanTelligence Android App \(\.APK\)/i);
+      expect(androidClient.getState().lastErrorCode).toBe("gatt_att_blocked");
+      expect(androidClient.getState().lastError).toContain("TRANSPORT_LE + MTU 185");
+      androidClient.dispose();
+
+      // 3. Native Capacitor Android XBloomNative BLE + NFC + Update Check
+      const nativeListeners = new Map<string, Set<(payload: Record<string, unknown>) => void>>();
+      const nativeWrites: Array<{ hex: string; waitAck?: boolean }> = [];
+      let nfcStartCount = 0;
+      let nfcStopCount = 0;
+
+      const emitNative = (eventName: string, payload: Record<string, unknown>): void => {
+        for (const fn of Array.from(nativeListeners.get(eventName) ?? [])) {
+          fn(payload);
+        }
+      };
+
+      const otaCalls: Array<{ bundleUrl: string; buildId: string }> = [];
+      let otaShouldSucceed = true;
+
+      const nativePlugin: XBloomNativePluginLike = {
+        async connect() {
+          return {
+            ok: true,
+            connected: true,
+            deviceId: "AA:BB:CC:DD:EE:FF",
+            deviceName: "XBLOOM 67V093",
+            mtu: 185,
+            diagLog: [
+              "OS GATT connected devices: none",
+              "Connecting GATT via TRANSPORT_LE to XBLOOM 67V093",
+              "Negotiated ATT MTU=185",
+            ],
+          };
+        },
+        async writeFrame(opts) {
+          nativeWrites.push({ hex: opts.hex, waitAck: opts.waitAck });
+          const raw = hexToBytes(opts.hex);
+          if (raw.length >= 5 && raw[0] === 0x58) {
+            const cmdCode = (raw[3]! | (raw[4]! << 8)) >>> 0;
+            queueMicrotask(() => {
+              emitNative("xbloomNotify", {
+                hex: bytesToHex(buildDeviceNotifyFrame(cmdCode, new Uint8Array([0]), 0x00)),
+              });
+            });
+          }
+          return { ok: true };
+        },
+        async disconnect() {
+          return { ok: true };
+        },
+        async startNfcScan() {
+          nfcStartCount += 1;
+          return { ok: true };
+        },
+        async stopNfcScan() {
+          nfcStopCount += 1;
+          return { ok: true };
+        },
+        async applyOtaUpdate(opts) {
+          otaCalls.push({ bundleUrl: opts.bundleUrl, buildId: opts.buildId });
+          return otaShouldSucceed
+            ? { ok: true, buildId: opts.buildId }
+            : { ok: false, error: "Simulated OTA network drop" };
+        },
+        addListener(eventName, listener) {
+          if (!nativeListeners.has(eventName)) nativeListeners.set(eventName, new Set());
+          nativeListeners.get(eventName)!.add(listener);
+          return {
+            remove: () => {
+              nativeListeners.get(eventName)?.delete(listener);
+            },
+          };
+        },
+      };
+
+      capHost.Capacitor = {
+        isNativePlatform: () => true,
+        getPlatform: () => "android",
+        Plugins: { XBloomNative: nativePlugin },
+      };
+
+      expect(isNativeAndroidApk()).toBe(true);
+      expect(isAndroidWebBrowser()).toBe(false);
+      expect(isWebNfcSupported()).toBe(true);
+
+      const nativeBleClient = createXBloomBleClient({ timings: FAST_TIMINGS });
+      const connectedSt = await nativeBleClient.connect();
+      expect(connectedSt.connected).toBe(true);
+      expect(connectedSt.deviceName).toBe("XBLOOM 67V093");
+      expect(connectedSt.activeGattLabel).toContain("TRANSPORT_LE");
+      expect(
+        nativeBleClient
+          .getBleDiagnosticLog()
+          .some((e) => e.message.includes("Negotiated ATT MTU=185")),
+      ).toBe(true);
+
+      // Native transport sends whole >20B frames un-sliced to Kotlin XBloomBleManager
+      const pushRes = await nativeBleClient.pushRecipe(SAMPLE_STUDIO_PROFILE);
+      expect(pushRes.ok).toBe(true);
+      expect(nativeWrites.some((w) => w.hex.length > 40)).toBe(true);
+
+      // Inbound native xbloomNotify frames (40501 pod XID + live scale weight) flow through handleRxBytes
+      const podPayload = new Uint8Array(10);
+      podPayload.set(new TextEncoder().encode("VER001"), 0);
+      emitNative("xbloomNotify", {
+        hex: bytesToHex(buildDeviceNotifyFrame(40501, podPayload, 0xc1)),
+      });
+      expect(nativeBleClient.getState().lastScannedPodId).toBe("VER001");
+
+      await nativeBleClient.disconnect();
+      nativeBleClient.dispose();
+
+      // Native NfcAdapter ISO-15693 rawBlocksHex decoding without window.NDEFReader
+      const rawCardHex = bytesToHex(encodeXBloomCardBytes(SAMPLE_STUDIO_PROFILE, { xid: "NFCV9" }));
+      const scanPromise = scanXBloomNfcCard();
+      await Promise.resolve();
+      emitNative("xbloomNfcTag", {
+        uid: "5:0B:AA:DC:02:3C:77:E0",
+        records: [],
+        rawBlocksHex: rawCardHex,
+      });
+      const nfcvDecoded = await scanPromise;
+      expect(nfcStartCount).toBe(1);
+      expect(nfcStopCount).toBeGreaterThanOrEqual(1);
+      expect(nfcvDecoded.ok).toBe(true);
+      expect(nfcvDecoded.uid).toBe("05:0B:AA:DC:02:3C:77:E0");
+      expect(nfcvDecoded.xid).toBe("NFCV9");
+      expect(nfcvDecoded.ndefDebugSummary).toContain("native-nfcv:");
+
+      // Native APK updateCheck fetches GitHub Pages version.json & applies 1-tap OTA bundle via bridge.setServerBasePath
+      let fetchedUrl = "";
+      const upd = await checkForAppUpdate(async (input) => {
+        fetchedUrl = String(input);
+        return new Response(
+          JSON.stringify({ version: "2.3.0", buildId: "20261231999999-newsha", builtAt: "2026-12-31T20:00:00Z" }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        );
+      });
+      expect(fetchedUrl.startsWith("https://mshaffe1111.github.io/BeanTelligence/version.json")).toBe(true);
+      expect(upd.status).toBe("update-available");
+      expect(upd.otaApplied).toBe(true);
+      expect(otaCalls).toHaveLength(1);
+      expect(otaCalls[0]!.bundleUrl).toContain("beantelligence-ota-bundle.zip");
+      expect(otaCalls[0]!.buildId).toBe("20261231999999-newsha");
+
+      // If OTA extraction fails, falls back cleanly to direct ANDROID_APK_DOWNLOAD_URL
+      otaShouldSucceed = false;
+      const updFallback = await checkForAppUpdate(async () =>
+        new Response(
+          JSON.stringify({ version: "2.3.0", buildId: "20261231999999-newsha", builtAt: "2026-12-31T20:00:00Z" }),
+          { status: 200, headers: { "content-type": "application/json" } },
+        ),
+      );
+      expect(updFallback.status).toBe("update-available");
+      expect(updFallback.otaApplied).toBe(false);
+      expect(updFallback.apkDownloadUrl).toBe(ANDROID_APK_DOWNLOAD_URL);
+    } finally {
+      capHost.Capacitor = prevCap;
+      if (navDesc) {
+        Object.defineProperty(globalThis.navigator, "bluetooth", navDesc);
+      } else {
+        delete (globalThis.navigator as { bluetooth?: unknown }).bluetooth;
+      }
+      if (uaDesc) {
+        Object.defineProperty(globalThis.navigator, "userAgent", uaDesc);
+      }
+    }
   });
 });

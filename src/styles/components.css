@@ -637,9 +637,11 @@
   background-color: var(--semantic-alert-wash);
 }
 
-.bt-action-sheet__btn--confirm {
-  background-color: var(--semantic-alert);
-  color: var(--ink-white);
+.bt-action-sheet__btn--confirm,
+.bt-action-sheet__btn--confirm:hover,
+.bt-action-sheet__btn--confirm:focus-visible {
+  background-color: #9e2d14;
+  color: #ffffff;
 }
 
 @media (max-width: 640px) {

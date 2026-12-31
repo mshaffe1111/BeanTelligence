@@ -37,9 +37,15 @@ import {
   renderCafeDrinkCutawaySvg,
   renderPassportEmblemSvg,
 } from '../utils/tactileInstruments.ts';
+import {
+  buildPassportStamps,
+  renderPostmarkStampSvg,
+  resolveKnownCoffeeOrigin,
+} from '../utils/sprint15Instruments.ts';
 
 type ShopMode = 'log' | 'ledger';
-type LedgerTab = 'drinks' | 'shops' | 'favorites';
+type LedgerTab = 'drinks' | 'shops' | 'favorites' | 'stamps';
+type StampBookFilter = 'all' | 'origin' | 'cafe';
 type DrinkCategory = 'espresso' | 'filter' | 'cold';
 
 const SPECIALTY_DRINK_GROUPS: ReadonlyArray<{
@@ -419,6 +425,8 @@ export function createCoffeeShopScreen(actions: UiActions): ScreenController {
 
   let mode: ShopMode = 'log';
   let ledgerTab: LedgerTab = 'drinks';
+  let stampFilter: StampBookFilter = 'all';
+  let selectedStampId: string | null = null;
   let ledgerQuery = '';
   let activeDrinkCat: DrinkCategory = 'espresso';
   let drinkFilterQuery = '';
@@ -878,10 +886,11 @@ export function createCoffeeShopScreen(actions: UiActions): ScreenController {
         <input id="bt-shop-search" class="kp-input" type="search" placeholder="Search shops, drinks, notes..." autocomplete="off" />
       </div>
 
-      <div class="bt-underline-index" role="group" aria-label="Ledger sections">
+      <div class="bt-underline-index bt-shop-ledger-tabs" role="group" aria-label="Ledger sections">
         <button type="button" class="bt-underline-index__tab" data-ledger-tab="drinks" aria-pressed="true" data-ltab-drinks="1">Drinks</button>
         <button type="button" class="bt-underline-index__tab" data-ledger-tab="shops" aria-pressed="false" data-ltab-shops="1">Shops</button>
-        <button type="button" class="bt-underline-index__tab" data-ledger-tab="favorites" aria-pressed="false" data-ltab-favs="1">Favorites</button>
+        <button type="button" class="bt-underline-index__tab" data-ledger-tab="favorites" aria-pressed="false" data-ltab-favs="1">Saved</button>
+        <button type="button" class="bt-underline-index__tab" data-ledger-tab="stamps" aria-pressed="false" data-ltab-stamps="1">Stamps</button>
       </div>
 
       <div class="bt-shop-ledger-list" data-shop-ledger-list="1"></div>
@@ -1316,7 +1325,7 @@ export function createCoffeeShopScreen(actions: UiActions): ScreenController {
       realDrinks.length > 0 ? `Café Ledger (${realDrinks.length})` : 'Café Ledger';
     ltabDrinksEl.textContent = `Drinks (${realDrinks.length})`;
     ltabShopsEl.textContent = `Shops (${shops.length})`;
-    ltabFavsEl.textContent = `Favorites (${favCount})`;
+    ltabFavsEl.textContent = `Saved (${favCount})`;
 
     passportRibbonEl.innerHTML = `
       <div class="bt-passport-ribbon__meta bt-tnum">
@@ -1329,6 +1338,115 @@ export function createCoffeeShopScreen(actions: UiActions): ScreenController {
     datalistEl.innerHTML = shops
       .map((s) => `<option value="${escapeHtml(s.shop)}"></option>`)
       .join('');
+
+    if (ledgerTab === 'stamps') {
+      const allStamps = buildPassportStamps(latestVm?.coffees ?? [], realDrinks);
+      const originCount = allStamps.filter((s) => s.kind === 'origin').length;
+      const cafeCount = allStamps.filter((s) => s.kind === 'cafe').length;
+      const q = ledgerQuery.trim().toLowerCase();
+      const visibleStamps = allStamps.filter((s) => {
+        if (stampFilter !== 'all' && s.kind !== stampFilter) return false;
+        if (q && !`${s.title} ${s.subtitle}`.toLowerCase().includes(q)) return false;
+        return true;
+      });
+
+      const selectedStamp = visibleStamps.find((s) => s.id === selectedStampId) ?? null;
+      let detailHtml = '';
+      if (selectedStamp) {
+        if (selectedStamp.kind === 'origin') {
+          const matchingBags = (latestVm?.coffees ?? []).filter(
+            (b) => resolveKnownCoffeeOrigin(b).toLowerCase() === selectedStamp.title.toLowerCase(),
+          );
+          detailHtml = `
+            <div id="bt-shop-stamp-detail" class="bt-stamp-detail" role="region" aria-live="polite">
+              <div class="bt-stamp-detail__head">
+                <strong>${escapeHtml(selectedStamp.title)} Origin Coffees (${matchingBags.length})</strong>
+                <button type="button" class="bt-quiet-link" data-stamp-detail-close="1">Close</button>
+              </div>
+              <div class="bt-stamp-detail__list">
+                ${matchingBags
+                  .map(
+                    (b) => `
+                      <div class="bt-stamp-detail__row">
+                        <div class="bt-stamp-detail__copy">
+                          <strong>${escapeHtml(b.name || 'Coffee')}</strong>
+                          <span class="bt-tnum">${escapeHtml([b.roaster, b.region, b.process && b.process !== 'unknown' ? b.process : ''].filter(Boolean).join(' · '))}</span>
+                        </div>
+                        <button type="button" class="bt-btn bt-btn--compact bt-btn--terracotta" data-stamp-brew-bag="${escapeHtml(b.id)}">Brew &rarr;</button>
+                      </div>
+                    `,
+                  )
+                  .join('')}
+              </div>
+            </div>
+          `;
+        } else {
+          const matchingDrinks = realDrinks.filter(
+            (d) => (d.shop ?? '').trim().toLowerCase() === selectedStamp.title.toLowerCase(),
+          );
+          detailHtml = `
+            <div id="bt-shop-stamp-detail" class="bt-stamp-detail" role="region" aria-live="polite">
+              <div class="bt-stamp-detail__head">
+                <strong>${escapeHtml(selectedStamp.title)} Visits (${matchingDrinks.length})</strong>
+                <button type="button" class="bt-quiet-link" data-stamp-detail-close="1">Close</button>
+              </div>
+              <div class="bt-stamp-detail__list">
+                ${matchingDrinks
+                  .slice(0, 8)
+                  .map(
+                    (d) => `
+                      <div class="bt-stamp-detail__row">
+                        <div class="bt-stamp-detail__copy">
+                          <strong>${escapeHtml(d.drink || 'Drink')}${d.hotOrIced ? ` · ${escapeHtml(d.hotOrIced)}` : ''}</strong>
+                          <span class="bt-tnum">${escapeHtml([d.date, typeof d.price === 'number' ? `$${d.price.toFixed(2)}` : '', d.overall].filter(Boolean).join(' · '))}</span>
+                        </div>
+                        <button type="button" class="bt-btn bt-btn--compact bt-btn--mist" data-log-again-shop="${escapeHtml(d.shop)}" data-log-again-city="${escapeHtml(d.city)}" data-log-again-region="${escapeHtml(d.region)}" data-log-again-country="${escapeHtml(d.country)}">Log Again</button>
+                      </div>
+                    `,
+                  )
+                  .join('')}
+              </div>
+            </div>
+          `;
+        }
+      }
+
+      ledgerListEl.innerHTML = `
+        <section id="bt-shop-stamp-book" class="bt-stamp-book" aria-label="Visual Origin and Café Postmark Stamp Book">
+          <div class="bt-stamp-book__head">
+            <strong class="bt-tnum">${originCount} ${originCount === 1 ? 'Origin' : 'Origins'} &middot; ${cafeCount} ${cafeCount === 1 ? 'Café' : 'Cafés'} Stamped</strong>
+            <div class="bt-sliding-track" role="group" aria-label="Filter stamps">
+              <button type="button" class="bt-sliding-track__opt" data-stamp-filter="all" aria-pressed="${stampFilter === 'all' ? 'true' : 'false'}">All</button>
+              <button type="button" class="bt-sliding-track__opt" data-stamp-filter="origin" aria-pressed="${stampFilter === 'origin' ? 'true' : 'false'}">Origins</button>
+              <button type="button" class="bt-sliding-track__opt" data-stamp-filter="cafe" aria-pressed="${stampFilter === 'cafe' ? 'true' : 'false'}">Cafés</button>
+            </div>
+          </div>
+          ${
+            visibleStamps.length === 0
+              ? `<div class="bt-passport-empty">
+                   ${renderPassportEmblemSvg()}
+                   <strong>Collect Vintage Coffee Postmarks</strong>
+                   <p class="kp-hint">Every origin country you brew and every independent café you visit automatically stamps your passport book here.</p>
+                 </div>`
+              : `<div class="bt-stamp-book__grid">
+                   ${visibleStamps
+                     .map((stamp, idx) => {
+                       const tiltDeg = (((idx * 7) % 5) - 2) * 1.05;
+                       const isSel = stamp.id === selectedStampId;
+                       return `
+                         <button type="button" class="bt-stamp-cell bt-stamp-cell--${stamp.kind}" data-stamp-select="${escapeHtml(stamp.id)}" data-stamp-kind="${stamp.kind}" aria-pressed="${isSel ? 'true' : 'false'}" style="--stamp-tilt:${tiltDeg.toFixed(2)}deg;">
+                           ${renderPostmarkStampSvg(stamp, idx)}
+                         </button>
+                       `;
+                     })
+                     .join('')}
+                 </div>
+                 ${detailHtml || '<p class="kp-hint" style="font-size:0.8rem;text-align:center;">Tap any Origin or Café postmark stamp to inspect its coffees and visits.</p>'}`
+          }
+        </section>
+      `;
+      return;
+    }
 
     if (ledgerTab === 'shops') {
       const q = ledgerQuery.trim().toLowerCase();
@@ -1953,6 +2071,7 @@ export function createCoffeeShopScreen(actions: UiActions): ScreenController {
       );
     } else if (actions.onSaveShopDrink) {
       actions.onSaveShopDrink(payload);
+      actions.onPlayPassportStampThud?.();
     } else {
       localDrinksFallback = [
         ...localDrinksFallback,
@@ -2353,14 +2472,51 @@ export function createCoffeeShopScreen(actions: UiActions): ScreenController {
       return;
     }
 
+    const stampSelectBtn = target.closest<HTMLElement>('[data-stamp-select]');
+    if (stampSelectBtn?.dataset.stampSelect) {
+      const sid = stampSelectBtn.dataset.stampSelect;
+      selectedStampId = selectedStampId === sid ? null : sid;
+      actions.onPlayPassportStampThud?.();
+      renderLedger();
+      return;
+    }
+
+    if (target.closest('[data-stamp-detail-close]')) {
+      selectedStampId = null;
+      renderLedger();
+      return;
+    }
+
+    const stampBrewBagBtn = target.closest<HTMLElement>('[data-stamp-brew-bag]');
+    if (stampBrewBagBtn?.dataset.stampBrewBag) {
+      actions.onSelectCoffee(stampBrewBagBtn.dataset.stampBrewBag, 'gear');
+      return;
+    }
+
+    const stampFilterBtn = target.closest<HTMLElement>('[data-stamp-filter]');
+    if (
+      stampFilterBtn &&
+      (stampFilterBtn.dataset.stampFilter === 'all' ||
+        stampFilterBtn.dataset.stampFilter === 'origin' ||
+        stampFilterBtn.dataset.stampFilter === 'cafe')
+    ) {
+      stampFilter = stampFilterBtn.dataset.stampFilter;
+      renderLedger();
+      return;
+    }
+
     const ltabBtn = target.closest<HTMLElement>('[data-ledger-tab]');
     if (
       ltabBtn &&
       (ltabBtn.dataset.ledgerTab === 'drinks' ||
         ltabBtn.dataset.ledgerTab === 'shops' ||
-        ltabBtn.dataset.ledgerTab === 'favorites')
+        ltabBtn.dataset.ledgerTab === 'favorites' ||
+        ltabBtn.dataset.ledgerTab === 'stamps')
     ) {
       ledgerTab = ltabBtn.dataset.ledgerTab;
+      if (ledgerTab === 'stamps') {
+        actions.onPlayPassportStampThud?.();
+      }
       root.querySelectorAll<HTMLElement>('[data-ledger-tab]').forEach((b) => {
         b.setAttribute('aria-pressed', b.dataset.ledgerTab === ledgerTab ? 'true' : 'false');
       });

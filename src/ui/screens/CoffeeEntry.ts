@@ -2631,6 +2631,7 @@ export function createCoffeeEntryScreen(actions: UiActions): CoffeeEntryControll
     }
 
     if (target.closest('[data-lab-drawer-btn]')) {
+      actions.onPlayCardstockFlipRustle?.();
       setLabDrawer(!labDrawerOpen);
       return;
     }
@@ -2747,10 +2748,25 @@ export function createCoffeeEntryScreen(actions: UiActions): CoffeeEntryControll
 
     if (target.closest('[data-entry-optimize-xbloom]')) {
       const rawName = nameEl.value.trim();
+      // BT-193: Honor "Just Brew 1 Cup (Don't Save)" so xBloom optimization never pollutes #/shelf!
+      if (beanSaveMode === 'quick1') {
+        actions.onToggleQuickBrewMode?.(true);
+        actions.onUpdateQuickBrew?.({
+          label: rawName || 'Quick 1-Cup xBloom',
+          roastLevel: selectedRoast,
+          process: selectedProcess,
+          decaf: selectedDecaf !== 'none',
+          elevationClass: selectedElevClass,
+        });
+        actions.onSelectMethod('xbloom');
+        actions.onResetXBloomCardToScienceRecipe?.();
+        actions.onNavigate('gear');
+        return;
+      }
       if (!rawName) {
         nameEl.classList.add('kp-input--invalid');
         nameEl.setAttribute('aria-invalid', 'true');
-        errorEl.textContent = 'Enter your coffee name above to optimize an xBloom cardless recipe.';
+        errorEl.textContent = 'Enter your coffee name above to save & optimize an xBloom recipe (or switch to Just Brew 1 Cup).';
         errorEl.classList.remove('kp-hidden');
         nameEl.focus();
         return;

@@ -521,7 +521,7 @@ export function createPhilips5500Cockpit(actions: UiActions): Philips5500Cockpit
         <div data-ph-hopper-dial="1">${renderCeramicHopperDialSvg(4)}</div>
         <div class="bt-philips-hopper-card__copy">
           <span class="bt-xbloom-sublabel">12-Step Internal Ceramic Hopper</span>
-          <strong class="bt-philips-hopper-val bt-tnum" data-ph-hopper-val="1">Hopper Step 4 &middot; ~340 &micro;m (Medium-Fine)</strong>
+          <strong class="bt-philips-hopper-val bt-tnum" data-ph-hopper-val="1">Hopper Step 4 &middot; ~340 &micro;m &middot; Medium-Fine, Balanced</strong>
           <div class="bt-row" style="gap:6px;margin-top:4px;">
             <button type="button" id="bt-philips-hopper-finer" class="bt-xbloom-ghost-btn" data-ph-hopper-delta="-1">&minus;1 Finer</button>
             <button type="button" id="bt-philips-hopper-coarser" class="bt-xbloom-ghost-btn" data-ph-hopper-delta="1">+1 Coarser</button>
@@ -574,6 +574,7 @@ export function createPhilips5500Cockpit(actions: UiActions): Philips5500Cockpit
   const hopperDialEl = root.querySelector('[data-ph-hopper-dial]') as HTMLElement;
   const hopperValEl = root.querySelector('[data-ph-hopper-val]') as HTMLElement;
   const sasTextEl = root.querySelector('[data-ph-sas-text]') as HTMLElement;
+  const sasLogBtn = root.querySelector('[data-ph-sas-log]') as HTMLButtonElement;
   const aquaTextEl = root.querySelector('[data-ph-aqua-text]') as HTMLElement;
 
   const commitPatch = (patch: Partial<Philips5500MachineState>): void => {
@@ -746,19 +747,21 @@ export function createPhilips5500Cockpit(actions: UiActions): Philips5500Cockpit
 
     const finenessTag =
       s.hopperStep <= 3
-        ? 'Fine (Light Roasts)'
+        ? 'Fine, Light Roasts'
         : s.hopperStep <= 6
-          ? 'Medium-Fine (Balanced)'
+          ? 'Medium-Fine, Balanced'
           : s.hopperStep <= 9
-            ? 'Medium (Dark / Oily)'
-            : 'Coarse (Long Coffee)';
+            ? 'Medium, Dark / Oily'
+            : 'Coarse, Long Coffee';
     hopperDialEl.innerHTML = renderCeramicHopperDialSvg(s.hopperStep);
-    hopperValEl.textContent = `Hopper Step ${s.hopperStep} · ~${um} µm (${finenessTag})`;
+    hopperValEl.textContent = `Hopper Step ${s.hopperStep} · ~${um} µm · ${finenessTag}`;
 
-    sasTextEl.textContent =
-      s.sasShotsRemaining > 0
-        ? `${s.sasShotsRemaining} ${s.sasShotsRemaining === 1 ? 'shot' : 'shots'} left to settle`
-        : 'Settled (SAS dialed)';
+    const sasSettled = s.sasShotsRemaining <= 0;
+    sasTextEl.textContent = sasSettled
+      ? 'Settled (SAS dialed)'
+      : `${s.sasShotsRemaining} ${s.sasShotsRemaining === 1 ? 'shot' : 'shots'} left to settle`;
+    sasLogBtn.disabled = sasSettled;
+    sasLogBtn.textContent = sasSettled ? 'SAS Settled' : 'Log 1 Settling Shot';
     const aquaPct = Math.max(0, Math.min(100, Math.round(((625 - s.aquaCleanCupsUsed) / 625) * 100)));
     aquaTextEl.textContent = `${s.aquaCleanCupsUsed} / 625 cups (${aquaPct}% left)`;
   };
@@ -887,6 +890,7 @@ export function createPhilips5500Cockpit(actions: UiActions): Philips5500Cockpit
     }
 
     if (target.closest('[data-ph-sas-log]')) {
+      if (localState.sasShotsRemaining <= 0) return;
       commitPatch({ sasShotsRemaining: Math.max(0, localState.sasShotsRemaining - 1) });
       return;
     }

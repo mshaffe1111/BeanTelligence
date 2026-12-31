@@ -36,6 +36,14 @@ import {
   renderScaScoreArcGaugeSvg,
   renderSensoryTargetReticleSvg,
 } from '../utils/tactileInstruments.ts';
+import {
+  buildGoldRecipeSharePayload,
+  computeBlindPalateMatch,
+  decodeGoldRecipeShareCode,
+  encodeGoldRecipeShareCode,
+  renderGoldRecipeTradingCardPng,
+  renderRoasteryFoilSealSvg,
+} from '../utils/sprint15Instruments.ts';
 import { mapTastePadToDialIn } from '../utils/uiCraftHelpers.ts';
 
 type CupMode = 'quick' | 'cva';
@@ -272,11 +280,61 @@ export function createCuppingReviewScreen(
               <span>Save Only</span>
             </button>
           </div>
+          <div class="bt-gold-share-trigger-row">
+            <button type="button" id="bt-taste-gold-share-toggle" class="bt-quiet-link" data-taste-gold-share-toggle="1" aria-expanded="false">Share Gold Recipe Card / Import Recipe Code &#9662;</button>
+          </div>
+          <div id="bt-taste-gold-share-panel" class="bt-gold-share-panel kp-hidden" data-taste-gold-share-panel="1">
+            <div class="bt-gold-share-panel__preview" data-taste-card-preview="1"></div>
+            <div class="bt-gold-share-panel__actions">
+              <button type="button" id="bt-taste-download-card" class="bt-btn bt-btn--compact bt-btn--forest" data-taste-download-card="1">
+                ${renderUiIcon('downloadSave', { size: 16 })}
+                <span>Download Gold Card PNG</span>
+              </button>
+              <button type="button" id="bt-taste-copy-btgold" class="bt-btn bt-btn--compact bt-btn--clay" data-taste-copy-btgold="1">
+                ${renderUiIcon('copy', { size: 16 })}
+                <span>Copy Recipe Code</span>
+              </button>
+            </div>
+            <div class="bt-gold-share-panel__import">
+              <label class="kp-sr-only" for="bt-taste-btgold-input">Paste a friend's recipe code</label>
+              <input id="bt-taste-btgold-input" class="kp-input bt-tnum" type="text" placeholder="Paste friend's BTGOLD1:... code to translate to your grinder" />
+              <button type="button" class="bt-btn bt-btn--compact bt-btn--terracotta" data-taste-import-btgold="1">
+                <span>Translate &rarr;</span>
+              </button>
+            </div>
+            <p class="kp-hint bt-tnum kp-hidden" data-taste-share-status="1" role="status"></p>
+          </div>
         </div>
 
         <div class="kp-field bt-taste-section-sep">
-          <span class="kp-label">3. Flavors You Tasted (1-Tap)</span>
+          <div class="bt-row bt-row--between" style="gap:8px;align-items:center;">
+            <span class="kp-label">3. Flavors You Tasted (1-Tap)</span>
+            <button type="button" id="bt-taste-blind-toggle" class="bt-blind-toggle-btn" data-taste-blind-toggle="1" aria-pressed="false">
+              <span>Blind Taste Challenge</span>
+            </button>
+          </div>
+          <div id="bt-taste-foil-box" class="bt-blind-foil-box kp-hidden" data-taste-foil-box="1">
+            <div class="bt-blind-foil-box__seal" data-taste-foil-seal="1"></div>
+            <div class="bt-blind-foil-box__actions">
+              <button type="button" id="bt-taste-peel-foil" class="bt-btn bt-btn--compact bt-btn--terracotta" data-taste-peel-foil="1">
+                <span>Peel Foil &amp; Check Palate Match</span>
+              </button>
+            </div>
+            <div class="bt-blind-match-result kp-hidden" data-taste-foil-result="1" role="status" aria-live="polite"></div>
+          </div>
           <div class="bt-row bt-quick-flavors-row" data-quick-flavors="1"></div>
+        </div>
+
+        <div class="bt-salami-lesson">
+          <button type="button" id="bt-taste-salami-toggle" class="bt-quiet-link" data-taste-salami-toggle="1" aria-expanded="false">3-Cup Salami Split-Pour Mini-Lesson (Train Your Palate) &#9662;</button>
+          <div class="bt-salami-lesson__body kp-hidden" data-taste-salami-body="1">
+            <p class="kp-hint">Swap your mug twice mid-brew to taste extraction stages side by side:</p>
+            <div class="bt-salami-steps">
+              <div class="bt-salami-step"><strong>Cup 1 (First 30%):</strong> Intense bright acidity, salty edge, syrupy aroma.</div>
+              <div class="bt-salami-step"><strong>Cup 2 (Middle 40%):</strong> Peak natural sweetness, ripe fruit, silky body.</div>
+              <div class="bt-salami-step"><strong>Cup 3 (Final 30%):</strong> Light tea-like finish, then dry/bitter tannins if over-extracted.</div>
+            </div>
+          </div>
         </div>
 
         <div class="kp-field">
@@ -459,6 +517,47 @@ export function createCuppingReviewScreen(
   const inlineFixBtnEl = root.querySelector('#bt-taste-save-and-fix') as HTMLButtonElement;
   const inlineFixCtaEl = root.querySelector('[data-inline-fix-cta]') as HTMLElement;
   const quickFlavorsEl = root.querySelector('[data-quick-flavors]') as HTMLElement;
+  const blindToggleBtn = root.querySelector('[data-taste-blind-toggle]') as HTMLButtonElement;
+  const foilBoxEl = root.querySelector('[data-taste-foil-box]') as HTMLElement;
+  const foilSealEl = root.querySelector('[data-taste-foil-seal]') as HTMLElement;
+  const peelFoilBtn = root.querySelector('[data-taste-peel-foil]') as HTMLButtonElement;
+  const foilResultEl = root.querySelector('[data-taste-foil-result]') as HTMLElement;
+  const salamiToggleBtn = root.querySelector('[data-taste-salami-toggle]') as HTMLButtonElement;
+  const salamiBodyEl = root.querySelector('[data-taste-salami-body]') as HTMLElement;
+  const goldShareToggleBtn = root.querySelector('[data-taste-gold-share-toggle]') as HTMLButtonElement;
+  const goldSharePanelEl = root.querySelector('[data-taste-gold-share-panel]') as HTMLElement;
+  const cardPreviewEl = root.querySelector('[data-taste-card-preview]') as HTMLElement;
+  const btGoldInputEl = root.querySelector('#bt-taste-btgold-input') as HTMLInputElement;
+  const shareStatusEl = root.querySelector('[data-taste-share-status]') as HTMLElement;
+
+  let blindMode = false;
+  let foilPeeled = false;
+  let salamiOpen = false;
+  let goldShareOpen = false;
+
+  const getActiveRoasterNotes = (): string[] => {
+    const activeBag = latestCupVm?.coffees.find(
+      (c) => c.id === activeCoffeeId || c.coffeeId === activeCoffeeId,
+    );
+    return activeBag ? normalizeBagNotes(activeBag.bagNotes, activeBag.bagNotesRaw, 6) : [];
+  };
+
+  const syncBlindFoilUi = (): void => {
+    blindToggleBtn.setAttribute('aria-pressed', blindMode ? 'true' : 'false');
+    foilBoxEl.classList.toggle('kp-hidden', !blindMode);
+    if (!blindMode) return;
+    const roasterNotes = getActiveRoasterNotes();
+    foilSealEl.innerHTML = renderRoasteryFoilSealSvg(foilPeeled, roasterNotes);
+    peelFoilBtn.textContent = foilPeeled ? 'Reseal Gold Foil' : 'Peel Foil & Check Palate Match';
+    if (foilPeeled) {
+      const match = computeBlindPalateMatch(selectedFlavors, roasterNotes);
+      foilResultEl.classList.remove('kp-hidden');
+      foilResultEl.innerHTML = `<strong>${escapeHtml(match.headline)}</strong><span>${escapeHtml(match.detail)}</span>`;
+    } else {
+      foilResultEl.classList.add('kp-hidden');
+      foilResultEl.innerHTML = '';
+    }
+  };
   const cvaTotalEl = root.querySelector('[data-cva-total]') as HTMLElement;
   const cvaArcGaugeEl = root.querySelector('[data-cva-arc-gauge]') as HTMLElement;
   const cvaBeanjaminEl = root.querySelector('[data-cva-beanjamin]') as HTMLImageElement;
@@ -598,12 +697,17 @@ export function createCuppingReviewScreen(
   };
 
   const syncQuickFlavorTickets = (): void => {
-    quickFlavorsEl.innerHTML = availableQuickFlavors
+    const list =
+      blindMode && !foilPeeled
+        ? [...FALLBACK_QUICK_FLAVORS, 'Tropical', 'Spiced']
+        : availableQuickFlavors;
+    quickFlavorsEl.innerHTML = list
       .map((note) => {
         const picked = selectedFlavors.includes(note);
         return `<button type="button" class="kp-ticket kp-ticket--btn bt-flavor-chip ${picked ? 'kp-ticket--selected' : ''}" data-quick-flavor="${escapeHtml(note)}" aria-pressed="${picked ? 'true' : 'false'}">${escapeHtml(note)}</button>`;
       })
       .join('');
+    syncBlindFoilUi();
   };
 
   const refreshCvaTotal = (): void => {
@@ -753,6 +857,9 @@ export function createCuppingReviewScreen(
   };
 
   const submitWithFixMode = (applyMode: SaveTastingApplyMode): void => {
+    if (applyMode === 'save_and_lock_gold') {
+      actions.onPlayPassportStampThud?.();
+    }
     const sub = buildSubmission(applyMode === 'save_and_dial');
     if (actions.onSaveTastingAndApplyDialIn) {
       actions.onSaveTastingAndApplyDialIn(sub, applyMode);
@@ -869,6 +976,107 @@ export function createCuppingReviewScreen(
   const onClick = (ev: Event): void => {
     const target = ev.target as HTMLElement | null;
     if (!target) return;
+
+    if (target.closest('[data-taste-blind-toggle]')) {
+      blindMode = !blindMode;
+      foilPeeled = false;
+      actions.onPlayCardstockFlipRustle?.();
+      syncQuickFlavorTickets();
+      return;
+    }
+
+    if (target.closest('[data-taste-peel-foil]')) {
+      foilPeeled = !foilPeeled;
+      actions.onPlayCardstockFlipRustle?.();
+      syncQuickFlavorTickets();
+      return;
+    }
+
+    if (target.closest('[data-taste-salami-toggle]')) {
+      salamiOpen = !salamiOpen;
+      salamiToggleBtn.setAttribute('aria-expanded', salamiOpen ? 'true' : 'false');
+      salamiBodyEl.classList.toggle('kp-hidden', !salamiOpen);
+      return;
+    }
+
+    if (target.closest('[data-taste-gold-share-toggle]')) {
+      goldShareOpen = !goldShareOpen;
+      goldShareToggleBtn.setAttribute('aria-expanded', goldShareOpen ? 'true' : 'false');
+      goldSharePanelEl.classList.toggle('kp-hidden', !goldShareOpen);
+      if (goldShareOpen && latestCupVm) {
+        const bag = latestCupVm.coffees.find((c) => c.id === activeCoffeeId || c.coffeeId === activeCoffeeId) ?? null;
+        const methodObj = latestCupVm.brewMethods.find((m) => m.id === latestCupVm?.activeMethodId);
+        const payload = buildGoldRecipeSharePayload(
+          bag,
+          latestCupVm.activeRecipe,
+          methodObj?.name ?? latestCupVm.activeMethodId,
+          `${ratingStars.toFixed(ratingStars % 1 === 0 ? 0 : 1)} / 5 Gold`,
+        );
+        const { dataUrl } = renderGoldRecipeTradingCardPng(payload, bag, latestCupVm.tempUnit);
+        if (dataUrl) {
+          cardPreviewEl.classList.remove('kp-hidden');
+          cardPreviewEl.innerHTML = `<img src="${dataUrl}" class="bt-gold-card-thumb" alt="Live Gold Recipe Trading Card preview" width="270" height="338" />`;
+        }
+      }
+      return;
+    }
+
+    if (target.closest('[data-taste-download-card]') && latestCupVm) {
+      const bag = latestCupVm.coffees.find((c) => c.id === activeCoffeeId || c.coffeeId === activeCoffeeId) ?? null;
+      const methodObj = latestCupVm.brewMethods.find((m) => m.id === latestCupVm?.activeMethodId);
+      const payload = buildGoldRecipeSharePayload(
+        bag,
+        latestCupVm.activeRecipe,
+        methodObj?.name ?? latestCupVm.activeMethodId,
+        `${ratingStars.toFixed(ratingStars % 1 === 0 ? 0 : 1)} / 5 Gold`,
+      );
+      const { dataUrl, filename } = renderGoldRecipeTradingCardPng(payload, bag, latestCupVm.tempUnit);
+      if (dataUrl) {
+        cardPreviewEl.classList.remove('kp-hidden');
+        cardPreviewEl.innerHTML = `<img src="${dataUrl}" class="bt-gold-card-thumb" alt="Gold Recipe Trading Card preview" width="216" height="270" />`;
+        const a = document.createElement('a');
+        a.href = dataUrl;
+        a.download = filename;
+        a.click();
+        actions.onPlayPassportStampThud?.();
+        shareStatusEl.textContent = `Downloaded ${filename} (1080×1350 High-DPI PNG)`;
+        shareStatusEl.classList.remove('kp-hidden');
+      }
+      return;
+    }
+
+    if (target.closest('[data-taste-copy-btgold]') && latestCupVm) {
+      const bag = latestCupVm.coffees.find((c) => c.id === activeCoffeeId || c.coffeeId === activeCoffeeId) ?? null;
+      const methodObj = latestCupVm.brewMethods.find((m) => m.id === latestCupVm?.activeMethodId);
+      const payload = buildGoldRecipeSharePayload(
+        bag,
+        latestCupVm.activeRecipe,
+        methodObj?.name ?? latestCupVm.activeMethodId,
+        `${ratingStars.toFixed(ratingStars % 1 === 0 ? 0 : 1)} / 5 Gold`,
+      );
+      const code = encodeGoldRecipeShareCode(payload);
+      void navigator.clipboard?.writeText?.(code).catch(() => undefined);
+      btGoldInputEl.value = code;
+      shareStatusEl.textContent = `Copied BTGOLD1 code (${payload.targetGrindUm} µm D50 · universal across all 30 grinders)!`;
+      shareStatusEl.classList.remove('kp-hidden');
+      return;
+    }
+
+    if (target.closest('[data-taste-import-btgold]') && latestCupVm) {
+      const raw = btGoldInputEl.value.trim();
+      const decoded = decodeGoldRecipeShareCode(raw, latestCupVm.activeGrinderId);
+      if (!decoded) {
+        shareStatusEl.textContent = 'Paste a valid BTGOLD1:... share code first.';
+        shareStatusEl.classList.remove('kp-hidden');
+        return;
+      }
+      actions.onImportGoldRecipeCode?.(raw);
+      actions.onSelectMethod(decoded.payload.methodId);
+      actions.onSetTargetWater(decoded.payload.waterG);
+      shareStatusEl.textContent = `Loaded "${decoded.payload.coffeeName}" (${decoded.payload.targetGrindUm} µm) → ${decoded.translatedGrinderName}: ${decoded.translatedSettingLabel}!`;
+      shareStatusEl.classList.remove('kp-hidden');
+      return;
+    }
 
     if (target.closest('[data-taste-setup-toggle]')) {
       setupEditOpen = !setupEditOpen;

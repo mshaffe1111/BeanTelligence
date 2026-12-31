@@ -26,9 +26,14 @@ import {
   renderOmniPsdCurveSvg,
   renderRoastRestTimelineSvg,
 } from '../utils/labCalculatorInstruments.ts';
+import {
+  COIN_REFERENCES,
+  renderCoinCalibratedGrindSvg,
+  type CoinReferenceId,
+} from '../utils/sprint15Instruments.ts';
 import type { LabSubPanelController } from './LabCalculatorsPanel.ts';
 
-export type LabToolId = 'omni' | 'rest' | 'pacer';
+export type LabToolId = 'omni' | 'rest' | 'pacer' | 'comparator';
 
 function clampNum(raw: string, min: number, max: number, fb: number): number {
   const n = Number(raw);
@@ -78,11 +83,16 @@ export function createLabBaristaToolsPanel(actions: UiActions): LabSubPanelContr
   let t3GramsPerTap = 10;
   let t3TapsMs: number[] = [];
 
+  // ---- Tool 4: Coin-Calibrated 1:1 Physical Grind Cluster Comparator ----
+  let t4Reference: CoinReferenceId = 'us_quarter';
+  let t4PxPerMm = 3.78; // 96 CSS px / 25.4 mm default baseline
+
   root.innerHTML = `
-    <div class="bt-lab-rack bt-lab-rack--3" role="tablist" aria-label="Barista calibration and pouring tools">
+    <div class="bt-lab-rack bt-lab-rack--4" role="tablist" aria-label="Barista calibration and pouring tools">
       <button type="button" class="bt-lab-rack__key" role="tab" data-tool-tab="omni" aria-selected="true">Omni PSD Bench</button>
       <button type="button" class="bt-lab-rack__key" role="tab" data-tool-tab="rest" aria-selected="false"><span>CO<sub>2</sub> &amp; Freezer</span></button>
       <button type="button" class="bt-lab-rack__key" role="tab" data-tool-tab="pacer" aria-selected="false">Pour Flow Pacer</button>
+      <button type="button" class="bt-lab-rack__key" role="tab" data-tool-tab="comparator" aria-selected="false">1:1 Grind Ruler</button>
     </div>
 
     <!-- TOOL 1: DiFluid Omni Particle Size Distribution Calibration Bench -->
@@ -261,6 +271,37 @@ export function createLabBaristaToolsPanel(actions: UiActions): LabSubPanelContr
             <input id="bt-t3-dur" class="kp-input kp-tnum" type="number" step="5" min="5" max="300" value="35" data-clamp-min="5" data-clamp-max="300" data-clamp-fb="35" data-clamp-dec="0" />
           </div>
         </div>
+      </div>
+    </section>
+
+    <!-- TOOL 4: Coin-Calibrated 1:1 On-Screen Physical Grind Cluster Comparator -->
+    <section id="bt-tool-grind-comparator" class="bt-lab-tool-grid kp-hidden" data-tool-pane="comparator" aria-label="Coin-calibrated 1 to 1 physical coffee grind comparator">
+      <div class="bt-lab-bezel">
+        <div class="bt-lab-bezel__head">
+          <div class="bt-lab-bezel__titles">
+            <span class="bt-lab-kicker">TRUE 1:1 MILLIMETER GRIND COMPARATOR</span>
+            <h2 class="bt-lab-bezel__title">Match Your Real Coffee Grounds</h2>
+          </div>
+          <span class="bt-lab-peak-readout bt-tnum" data-t4-scale-badge="1">3.78 px/mm</span>
+        </div>
+        <div class="bt-coin-ref-row" role="group" aria-label="Physical reference object">
+          ${COIN_REFERENCES.map(
+            (ref) =>
+              `<button type="button" class="bt-lab-mode-btn" data-t4-ref="${ref.id}" aria-pressed="${ref.id === 'us_quarter' ? 'true' : 'false'}">${escapeHtml(ref.label)}</button>`,
+          ).join('')}
+        </div>
+        <div data-t4-cal-host="1"></div>
+        <div class="bt-coin-slider-row">
+          <button type="button" class="bt-gram-step-btn" data-t4-step="-0.08" aria-label="Shrink calibration ring">&minus;</button>
+          <label class="kp-sr-only" for="bt-t4-pxmm">Screen calibration scale in pixels per millimeter</label>
+          <input id="bt-t4-pxmm" class="kp-vernier__range" type="range" min="2.4" max="7.5" step="0.04" value="3.78" />
+          <button type="button" class="bt-gram-step-btn" data-t4-step="0.08" aria-label="Grow calibration ring">+</button>
+        </div>
+        <p class="bt-lab-bezel-foot">Place a real US Quarter, 1 Euro coin, or Credit Card edge directly on screen and slide until it matches 1:1. Then set a pinch of your grounds on white paper next to the clusters below.</p>
+      </div>
+
+      <div class="bt-lab-card">
+        <div class="bt-grind-cluster-grid" data-t4-clusters="1"></div>
       </div>
     </section>
   `;
@@ -506,8 +547,37 @@ export function createLabBaristaToolsPanel(actions: UiActions): LabSubPanelContr
     }
   };
 
+  const renderTool4 = (): void => {
+    const targetUm = Math.round(
+      latestVm?.activeRecipe?.predictedOpticalD50Um ?? latestVm?.activeRecipe?.grindUm ?? 650,
+    );
+    const { calibrationHtml, clustersHtml } = renderCoinCalibratedGrindSvg({
+      pxPerMm: t4PxPerMm,
+      referenceId: t4Reference,
+      activeTargetUm: targetUm,
+    });
+    const badge = root.querySelector('[data-t4-scale-badge]') as HTMLElement | null;
+    if (badge) badge.textContent = `${t4PxPerMm.toFixed(2)} px/mm`;
+    const calHost = root.querySelector('[data-t4-cal-host]') as HTMLElement | null;
+    if (calHost) calHost.innerHTML = calibrationHtml;
+    const clustersHost = root.querySelector('[data-t4-clusters]') as HTMLElement | null;
+    if (clustersHost) clustersHost.innerHTML = clustersHtml;
+    root.querySelectorAll<HTMLElement>('[data-t4-ref]').forEach((b) => {
+      b.setAttribute('aria-pressed', b.dataset.t4Ref === t4Reference ? 'true' : 'false');
+    });
+    const range = root.querySelector<HTMLInputElement>('#bt-t4-pxmm');
+    if (range && document.activeElement !== range) range.value = t4PxPerMm.toFixed(2);
+  };
+
   const onInput = (ev: Event): void => {
-    if (ev.target instanceof HTMLInputElement) syncInput(ev.target, false);
+    if (ev.target instanceof HTMLInputElement) {
+      if (ev.target.id === 'bt-t4-pxmm') {
+        t4PxPerMm = Math.max(2.4, Math.min(7.5, Number(ev.target.value) || 3.78));
+        renderTool4();
+        return;
+      }
+      syncInput(ev.target, false);
+    }
   };
   const onCommit = (ev: Event): void => {
     if (ev.target instanceof HTMLInputElement) syncInput(ev.target, true);
@@ -581,6 +651,21 @@ export function createLabBaristaToolsPanel(actions: UiActions): LabSubPanelContr
       renderTool3();
       return;
     }
+    const t4RefBtn = target.closest<HTMLElement>('[data-t4-ref]');
+    if (t4RefBtn?.dataset.t4Ref) {
+      t4Reference = t4RefBtn.dataset.t4Ref as CoinReferenceId;
+      actions.onPlayDialDetentTick?.();
+      renderTool4();
+      return;
+    }
+    const t4StepBtn = target.closest<HTMLElement>('[data-t4-step]');
+    if (t4StepBtn?.dataset.t4Step) {
+      t4PxPerMm = Math.max(2.4, Math.min(7.5, +(t4PxPerMm + Number(t4StepBtn.dataset.t4Step)).toFixed(2)));
+      actions.onPlayDialDetentTick?.();
+      renderTool4();
+      return;
+    }
+
     const gptBtn = target.closest<HTMLElement>('[data-t3-gpt]');
     if (gptBtn?.dataset.t3Gpt) {
       t3GramsPerTap = Number(gptBtn.dataset.t3Gpt);
@@ -597,6 +682,7 @@ export function createLabBaristaToolsPanel(actions: UiActions): LabSubPanelContr
   renderTool1();
   renderTool2();
   renderTool3();
+  renderTool4();
 
   return {
     element: root,
@@ -640,6 +726,7 @@ export function createLabBaristaToolsPanel(actions: UiActions): LabSubPanelContr
         renderTool2();
       }
       if (activeTool === 'omni') renderTool1();
+      if (activeTool === 'comparator') renderTool4();
     },
     dispose(): void {
       t1GrinderDropdown.dispose();

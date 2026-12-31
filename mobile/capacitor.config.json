@@ -1,0 +1,10 @@
+{
+  "appId": "app.beantelligence.studio",
+  "appName": "BeanTelligence",
+  "webDir": "www",
+  "backgroundColor": "#140D09",
+  "server": {
+    "androidScheme": "https",
+    "iosScheme": "capacitor"
+  }
+}

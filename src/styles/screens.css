@@ -5292,6 +5292,12 @@
   box-shadow: none;
 }
 
+.bt-xbloom-ghost-btn:disabled {
+  opacity: 0.56;
+  cursor: default;
+  pointer-events: none;
+}
+
 .bt-xbloom-pour-list {
   display: flex;
   flex-direction: column;
@@ -9641,4 +9647,926 @@
 .bt-bag-flip-btn--quiet {
   font-size: 0.74rem;
   opacity: 0.82;
+}
+
+/* ============================================================================
+   SPRINT 15 (v2.2.0) — TRPM5 Cooling Clock, Blind Foil Reveal, Concierge,
+   Gold Trading Card, 1:1 Coin Grind Comparator & Postmark Stamp Book
+   ============================================================================ */
+
+/* 1. #/brew Post-Pour TRPM5 Cooling-Cup Sweet-Spot Clock */
+.bt-cooling-clock {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  margin-top: 10px;
+  padding: 12px 14px;
+  border-radius: var(--radius-md);
+  background-color: #163024;
+  color: #fffdf8;
+  box-shadow: inset 0 0 0 1px rgba(245, 190, 79, 0.42);
+}
+
+.bt-cooling-clock__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px 10px;
+}
+
+.bt-cooling-clock__titles {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.bt-cooling-clock__kicker {
+  font-size: 0.72rem;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  color: #f5be4f;
+}
+
+.bt-cooling-clock__headline {
+  font-family: var(--font-display);
+  font-size: 1rem;
+  line-height: 1.25;
+  color: #fffdf8;
+}
+
+.bt-cooling-clock__badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 4px 8px;
+  border-radius: 5px;
+  background-color: rgba(255, 248, 231, 0.14);
+  color: #f7d994;
+  font-size: 0.75rem;
+  font-weight: 700;
+}
+
+.bt-cooling-clock__badge.is-peak {
+  background-color: #f5be4f;
+  color: #16100c;
+}
+
+.bt-cooling-clock__vessels,
+.bt-cooling-clock__sips {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+}
+
+.bt-cooling-vessel-btn,
+.bt-cooling-sip-btn {
+  min-height: 44px;
+  padding: 6px 6px;
+  border: 0;
+  border-radius: 6px;
+  background-color: rgba(255, 253, 248, 0.1);
+  color: #f6f3ec;
+  font-size: 0.76rem;
+  font-weight: 700;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.bt-cooling-vessel-btn[aria-pressed='true'] {
+  background-color: #f5be4f;
+  color: #16100c;
+}
+
+.bt-cooling-sip-btn--peak[aria-pressed='true'],
+.bt-cooling-sip-btn[aria-pressed='true'] {
+  background-color: #c84620;
+  color: #ffffff;
+}
+
+.bt-cooling-clock__arc {
+  display: flex;
+  justify-content: center;
+}
+
+.bt-cooling-arc-svg {
+  width: 100%;
+  max-width: 280px;
+  height: auto;
+}
+
+.bt-cooling-clock__note {
+  margin: 0;
+  font-size: 0.8125rem;
+  line-height: 1.4;
+  color: rgba(255, 253, 248, 0.9);
+}
+
+/* 2. Taste — Blind Foil Reveal, 3-Cup Salami Lesson & Gold Card Share */
+.bt-blind-toggle-btn {
+  min-height: 44px;
+  padding: 6px 12px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background-color: var(--surface-ticket);
+  color: var(--ink-primary);
+  box-shadow: inset 0 0 0 1px rgba(200, 138, 27, 0.45);
+  font-size: 0.8rem;
+  font-weight: 700;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.bt-blind-toggle-btn[aria-pressed='true'] {
+  background-color: var(--surface-forest-bar);
+  color: #f5be4f;
+}
+
+.bt-blind-foil-box {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
+  margin-bottom: 8px;
+  border-radius: var(--radius-md);
+  background-color: var(--surface-ticket);
+  box-shadow: inset 0 0 0 1px rgba(200, 138, 27, 0.35);
+}
+
+.bt-blind-foil-box__seal {
+  display: flex;
+  justify-content: center;
+}
+
+.bt-foil-seal-svg {
+  width: 100%;
+  max-width: 320px;
+  height: auto;
+}
+
+.bt-blind-foil-box__actions {
+  display: flex;
+  justify-content: flex-start;
+}
+
+.bt-blind-match-result {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  background-color: var(--surface-forest-bar);
+  color: #fffdf8;
+  font-size: 0.8125rem;
+}
+
+.bt-blind-match-result strong {
+  color: #f5be4f;
+}
+
+.bt-salami-lesson {
+  margin-top: 8px;
+  padding-top: 8px;
+  box-shadow: inset 0 1px 0 0 var(--hairline);
+}
+
+.bt-salami-lesson__body {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  margin-top: 6px;
+}
+
+.bt-salami-steps {
+  display: grid;
+  grid-template-columns: 1fr;
+  gap: 6px;
+}
+
+.bt-salami-step {
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  background-color: var(--surface-well);
+  font-size: 0.8125rem;
+  line-height: 1.38;
+  color: var(--ink-primary);
+}
+
+.bt-gold-share-trigger-row {
+  margin-top: 4px;
+}
+
+.bt-gold-share-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 8px;
+  padding: 10px;
+  border-radius: var(--radius-md);
+  background-color: var(--surface-card);
+  box-shadow: inset 0 0 0 1px rgba(24, 54, 40, 0.16);
+}
+
+.bt-gold-share-panel__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.bt-gold-share-panel__import {
+  display: flex;
+  gap: 6px;
+  align-items: center;
+}
+
+.bt-gold-share-panel__import .kp-input {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.bt-gold-share-panel__import .bt-btn {
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.bt-gold-share-panel__preview {
+  display: flex;
+  justify-content: center;
+  padding: 4px 0;
+}
+
+.bt-gold-card-thumb {
+  display: block;
+  width: 100%;
+  max-width: 270px;
+  aspect-ratio: 4 / 5;
+  height: auto;
+  border-radius: 10px;
+  box-shadow: 0 10px 24px rgba(24, 20, 16, 0.22), inset 0 0 0 1px rgba(200, 138, 27, 0.45);
+}
+
+/* 3. Morning Barista Concierge (#/ Sheet & #/shelf Panel) + Joy-per-Dollar Hall of Fame */
+.bt-concierge-host {
+  position: fixed;
+  inset: 0;
+  z-index: 65;
+  display: flex;
+  align-items: flex-end;
+  justify-content: center;
+}
+
+.bt-concierge-backdrop {
+  position: absolute;
+  inset: 0;
+  background-color: rgba(18, 13, 10, 0.62);
+}
+
+.bt-concierge-sheet {
+  position: relative;
+  z-index: 1;
+  width: 100%;
+  max-width: 520px;
+  max-height: 82dvh;
+  overflow-y: auto;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 16px 16px calc(20px + env(safe-area-inset-bottom, 0px));
+  border-radius: 14px 14px 0 0;
+  background-color: var(--surface-canvas);
+  color: var(--ink-primary);
+  box-shadow: 0 -14px 36px rgba(18, 13, 10, 0.34);
+}
+
+.bt-concierge-sheet__head,
+.bt-discovery-head,
+.bt-lab-hof__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.bt-concierge-sheet__head h3 {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 1.2rem;
+  color: var(--ink-primary);
+}
+
+.bt-concierge-sheet__kicker {
+  font-size: 0.72rem;
+  font-weight: 800;
+  letter-spacing: 0.06em;
+  color: var(--accent-terracotta-ink);
+}
+
+.bt-concierge-moods {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+
+@media (min-width: 640px) {
+  .bt-concierge-moods {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+
+.bt-concierge-mood-btn,
+.bt-concierge-decaf-btn {
+  min-height: 44px;
+  padding: 6px 8px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background-color: var(--surface-well);
+  color: var(--ink-primary);
+  font-size: 0.8rem;
+  font-weight: 700;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.bt-concierge-mood-btn[aria-pressed='true'],
+.bt-concierge-decaf-btn[aria-pressed='true'] {
+  background-color: var(--surface-forest-bar);
+  color: #fffdf8;
+}
+
+.bt-concierge-picks {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.bt-concierge-pick {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  background-color: var(--surface-card);
+  box-shadow: inset 0 0 0 1px rgba(24, 54, 40, 0.14);
+}
+
+.bt-concierge-pick.is-top {
+  background-color: var(--surface-ticket);
+  box-shadow: inset 0 0 0 1.5px rgba(200, 70, 32, 0.42);
+}
+
+.bt-concierge-pick__top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.bt-concierge-pick__top > div {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.bt-concierge-pick__top .bt-btn {
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.bt-concierge-pick__rank {
+  display: block;
+  font-size: 0.7rem;
+  font-weight: 800;
+  letter-spacing: 0.05em;
+  color: var(--accent-terracotta-ink);
+}
+
+.bt-concierge-pick__roaster {
+  display: block;
+  font-size: 0.78rem;
+  color: var(--ink-secondary);
+}
+
+.bt-concierge-pick__reason {
+  margin: 0;
+  font-size: 0.82rem;
+  color: var(--ink-secondary);
+}
+
+.bt-concierge-pick__badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.bt-concierge-pick__badges span {
+  font-size: 0.74rem;
+  font-weight: 700;
+  color: var(--surface-forest-bar);
+}
+
+.bt-shelf-discovery-bar {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+  margin-bottom: 10px;
+}
+
+.bt-shelf-discovery-bar > .bt-btn {
+  width: 100%;
+  justify-content: center;
+  white-space: nowrap;
+}
+
+.bt-shelf-discovery-bar__wide {
+  grid-column: 1 / -1;
+}
+
+@media (min-width: 560px) {
+  .bt-shelf-discovery-bar {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+
+  .bt-shelf-discovery-bar__wide {
+    grid-column: auto;
+  }
+}
+
+.bt-shelf-tab-strip .bt-sliding-track__opt {
+  white-space: nowrap;
+  padding: 6px 5px;
+  font-size: 0.78rem;
+}
+
+.bt-gear-method-head {
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.bt-gear-method-tabs {
+  display: flex;
+  flex-wrap: nowrap;
+  width: 100%;
+  gap: 2px;
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.bt-gear-method-tabs .bt-underline-index__tab {
+  flex: 1 1 auto;
+  min-width: 0;
+  white-space: nowrap;
+  padding: 8px 6px;
+  font-size: 0.79rem;
+  text-align: center;
+}
+
+@media (min-width: 720px) {
+  .bt-gear-method-tabs {
+    width: auto;
+  }
+
+  .bt-gear-method-tabs .bt-underline-index__tab {
+    flex: 0 0 auto;
+    padding: 8px 10px;
+  }
+}
+
+.bt-shop-ledger-tabs {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  width: 100%;
+  gap: 2px;
+}
+
+.bt-shop-ledger-tabs .bt-underline-index__tab {
+  min-width: 0;
+  min-height: 44px;
+  padding: 8px 2px;
+  font-size: 0.78rem;
+  white-space: nowrap;
+  text-align: center;
+}
+
+.bt-shelf-discovery-panel,
+.bt-lab-hof {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  margin-bottom: 12px;
+  border-radius: var(--radius-md);
+  background-color: var(--surface-card);
+  box-shadow: inset 0 0 0 1px rgba(24, 54, 40, 0.14);
+}
+
+.bt-lab-hof h2 {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 1.15rem;
+}
+
+.bt-hof-list {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.bt-hof-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  background-color: var(--surface-well);
+}
+
+.bt-hof-row .bt-btn {
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.bt-hof-row__rank {
+  font-family: var(--font-display);
+  font-size: 1.05rem;
+  font-weight: 700;
+  color: var(--accent-terracotta-ink);
+  min-width: 28px;
+}
+
+.bt-hof-row__copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: 0.8125rem;
+}
+
+.bt-hof-row__copy strong {
+  color: var(--ink-primary);
+}
+
+.bt-hof-row__copy span {
+  color: var(--ink-secondary);
+}
+
+.bt-hof-score {
+  font-size: 0.8125rem;
+  font-weight: 800;
+  color: var(--surface-forest-bar);
+  white-space: nowrap;
+}
+
+/* 4. #/lab Tool 4 — Coin-Calibrated 1:1 Physical Grind Comparator + #/gear link */
+.bt-lab-rack--4 {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+@media (min-width: 640px) {
+  .bt-lab-rack--4 {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+
+.bt-hardware-deck__link {
+  display: inline-flex;
+  align-items: center;
+  min-height: 44px;
+  margin-top: 2px;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: #f5be4f;
+  font-size: 0.8125rem;
+  font-weight: 700;
+  text-decoration: underline;
+  text-underline-offset: 3px;
+  cursor: pointer;
+  touch-action: manipulation;
+  text-align: left;
+}
+
+.bt-coin-ref-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 10px;
+}
+
+.bt-coin-cal-stage {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 120px;
+  padding: 10px;
+  border-radius: var(--radius-md);
+  background-color: rgba(255, 253, 248, 0.08);
+  overflow-x: auto;
+}
+
+.bt-coin-cal-ring {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  border-radius: 50%;
+  background-color: rgba(245, 190, 79, 0.16);
+  box-shadow: inset 0 0 0 2px #f5be4f;
+  color: #fffdf8;
+  text-align: center;
+  flex-shrink: 0;
+}
+
+.bt-coin-cal-ring__label {
+  font-size: 0.72rem;
+  font-weight: 800;
+  line-height: 1.15;
+}
+
+.bt-coin-cal-ring__mm {
+  font-size: 0.7rem;
+  color: #f5be4f;
+}
+
+.bt-coin-cal-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  height: 44px;
+  padding: 0 8px;
+  border-radius: 6px;
+  background-color: rgba(245, 190, 79, 0.18);
+  box-shadow: inset 0 0 0 2px #f5be4f;
+  color: #fffdf8;
+  font-size: 0.78rem;
+  font-weight: 700;
+  flex-shrink: 0;
+}
+
+.bt-coin-cal-bar__tick {
+  width: 2px;
+  height: 22px;
+  background-color: #f5be4f;
+}
+
+.bt-coin-slider-row {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 10px;
+}
+
+.bt-coin-slider-row .bt-gram-step-btn {
+  min-width: 44px;
+  width: 44px;
+  min-height: 44px;
+  height: 44px;
+  padding: 0;
+  flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.bt-coin-slider-row .kp-vernier__range {
+  flex: 1 1 auto;
+  min-width: 0;
+}
+
+.bt-grind-cluster-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+.bt-grind-cluster-card {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px;
+  border-radius: var(--radius-md);
+  background-color: var(--surface-well);
+}
+
+.bt-grind-cluster-card.is-target {
+  background-color: var(--surface-ticket);
+  box-shadow: inset 0 0 0 1.5px var(--accent-terracotta);
+}
+
+.bt-grind-cluster-card__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  font-size: 0.78rem;
+}
+
+.bt-grind-cluster-badge {
+  padding: 2px 6px;
+  border-radius: 4px;
+  background-color: var(--accent-terracotta);
+  color: #ffffff;
+  font-size: 0.68rem;
+  font-weight: 800;
+}
+
+.bt-grind-cluster-paper {
+  display: flex;
+  justify-content: center;
+  padding: 4px;
+  border-radius: 6px;
+  background-color: #fffefa;
+  box-shadow: inset 0 0 0 1px rgba(24, 54, 40, 0.14);
+}
+
+.bt-grind-cluster-card__sub {
+  font-size: 0.76rem;
+  color: var(--ink-secondary);
+}
+
+/* 5. #/shop Vintage Origin & Independent Café Postmark Stamp Book */
+.bt-stamp-book {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.bt-stamp-book__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.bt-stamp-book__grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 10px;
+}
+
+@media (min-width: 640px) {
+  .bt-stamp-book__grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+.bt-stamp-cell {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  min-height: 148px;
+  padding: 10px;
+  border: 0;
+  border-radius: var(--radius-md);
+  background-color: var(--surface-ticket);
+  box-shadow: inset 0 0 0 1px rgba(158, 104, 16, 0.24);
+  cursor: pointer;
+  touch-action: manipulation;
+  transform: rotate(var(--stamp-tilt, 0deg));
+  transition: transform var(--dur-ui) var(--ease-tactile), box-shadow var(--dur-ui) var(--ease-tactile);
+}
+
+.bt-stamp-cell--origin {
+  background-color: #fff6ec;
+  box-shadow: inset 0 0 0 1px rgba(185, 58, 24, 0.28);
+}
+
+.bt-stamp-cell--cafe {
+  background-color: #f4f7f2;
+  box-shadow: inset 0 0 0 1px rgba(24, 54, 40, 0.26);
+}
+
+.bt-stamp-cell[aria-pressed='true'] {
+  transform: rotate(0deg) scale(1.02);
+  box-shadow: inset 0 0 0 2px var(--accent-terracotta), 0 8px 18px rgba(24, 20, 16, 0.14);
+}
+
+.bt-stamp-detail {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border-radius: var(--radius-md);
+  background-color: var(--surface-card);
+  box-shadow: inset 0 0 0 1px rgba(24, 54, 40, 0.18);
+}
+
+.bt-stamp-detail__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.bt-stamp-detail__list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.bt-stamp-detail__row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 8px 10px;
+  border-radius: var(--radius-sm);
+  background-color: var(--surface-well);
+}
+
+.bt-stamp-detail__copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  flex: 1 1 auto;
+  min-width: 0;
+  font-size: 0.8125rem;
+}
+
+.bt-stamp-detail__copy span {
+  color: var(--ink-secondary);
+}
+
+.bt-stamp-detail__row .bt-btn {
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.bt-postmark-svg {
+  width: 100%;
+  max-width: 126px;
+  height: auto;
+}
+
+/* BT-197: Native Android Capacitor APK BLE/NFC Status & 1-Tap Download CTA */
+.bt-xbloom-native-badge {
+  display: flex;
+  align-items: center;
+  padding: 8px 10px;
+  margin-top: 6px;
+  border-radius: var(--radius-sm);
+  background-color: rgba(245, 190, 79, 0.16);
+  box-shadow: inset 0 0 0 1px rgba(245, 190, 79, 0.55);
+  color: #f7d994;
+  font-size: 0.78rem;
+  font-weight: 700;
+}
+
+.bt-xbloom-apk-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 8px;
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  background-color: rgba(255, 253, 248, 0.08);
+  box-shadow: inset 0 0 0 1px rgba(245, 190, 79, 0.34);
+  color: #fffdf8;
+}
+
+.bt-xbloom-apk-bar.is-prominent {
+  background-color: rgba(200, 70, 32, 0.22);
+  box-shadow: inset 0 0 0 1.5px rgba(245, 190, 79, 0.78);
+}
+
+.bt-xbloom-apk-bar__copy {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.bt-xbloom-apk-bar__title {
+  font-size: 0.85rem;
+  font-weight: 800;
+  color: #f5be4f;
+}
+
+.bt-xbloom-apk-bar__desc {
+  margin: 0;
+  font-size: 0.78rem;
+  line-height: 1.42;
+  color: rgba(255, 253, 248, 0.92);
+}
+
+.bt-xbloom-apk-bar:not(.is-prominent) .bt-xbloom-apk-bar__desc {
+  color: rgba(255, 253, 248, 0.78);
+}
+
+.bt-xbloom-apk-btn,
+.bt-drawer-apk-link {
+  min-height: 44px;
+  text-decoration: none;
+  justify-content: center;
+  width: 100%;
+}
+
+.bt-drawer-native-apk {
+  margin: 4px 0 0;
+  padding: 6px 8px;
+  border-radius: var(--radius-sm);
+  background-color: var(--surface-forest-bar);
+  color: #f7d994;
+  font-size: 0.76rem;
+  font-weight: 700;
 }

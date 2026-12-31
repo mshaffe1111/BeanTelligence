@@ -37,6 +37,9 @@ import { renderUiIcon } from '../icons/customIcons.ts';
 import type { UiActions, UiViewModel } from '../types.ts';
 import { escapeHtml } from '../utils/formatters.ts';
 
+const DEFAULT_ANDROID_APK_URL =
+  'https://github.com/mshaffe1111/BeanTelligence/releases/latest/download/BeanTelligence-Android.apk';
+
 export interface XBloomCockpitController {
   readonly element: HTMLElement;
   update(vm: UiViewModel): void;
@@ -285,6 +288,19 @@ export function createXBloomCockpit(actions: UiActions): XBloomCockpitController
         </button>
       </div>
       <p class="bt-xbloom-notice kp-hidden" data-xb-notice="1" role="status"></p>
+      <div id="bt-xbloom-native-apk-badge" class="bt-xbloom-native-badge kp-hidden bt-tnum" data-xb-native-apk-badge="1">
+        Native Android BLE &amp; NFC Engine Active (TRANSPORT_LE &middot; MTU 185)
+      </div>
+      <div id="bt-xbloom-android-apk-bar" class="bt-xbloom-apk-bar" data-xb-android-apk-bar="1">
+        <div class="bt-xbloom-apk-bar__copy">
+          <strong class="bt-xbloom-apk-bar__title" data-xb-apk-title="1">Optional: Native Android App (.APK) for Direct xBloom BLE</strong>
+          <p class="bt-xbloom-apk-bar__desc" data-xb-apk-desc="1">BeanTelligence web works 100% without any APK for all 26 brewers, xBloom cardless recipes, and NFC. This optional Android App (.APK) is only needed for direct Android phone Bluetooth control of a physical xBloom (TRANSPORT_LE + MTU 185), and supports 1-tap in-app Check for Updates without reinstalling APKs.</p>
+        </div>
+        <a id="bt-xbloom-download-apk" class="bt-btn bt-btn--terracotta bt-xbloom-apk-btn" href="${DEFAULT_ANDROID_APK_URL}" target="_blank" rel="noopener noreferrer" data-xb-download-apk="1">
+          ${renderUiIcon('downloadSave', { size: 16 })}
+          <span>Download Android App (.APK)</span>
+        </a>
+      </div>
     </div>
 
     <div class="bt-xbloom-inspector-wrap">
@@ -349,6 +365,10 @@ export function createXBloomCockpit(actions: UiActions): XBloomCockpitController
   const startLabelEl = root.querySelector('[data-xb-start-label]') as HTMLElement;
   const dryRunBtn = root.querySelector('#bt-xbloom-dry-run') as HTMLButtonElement;
   const noticeEl = root.querySelector('[data-xb-notice]') as HTMLElement;
+  const nativeApkBadgeEl = root.querySelector('[data-xb-native-apk-badge]') as HTMLElement;
+  const androidApkBarEl = root.querySelector('[data-xb-android-apk-bar]') as HTMLElement;
+  const apkTitleEl = root.querySelector('[data-xb-apk-title]') as HTMLElement;
+  const apkDownloadLinkEl = root.querySelector('[data-xb-download-apk]') as HTMLAnchorElement;
   const inspectorToggleBtn = root.querySelector('#bt-xbloom-inspector-toggle') as HTMLButtonElement;
   const inspectorLabelEl = root.querySelector('[data-xb-inspector-label]') as HTMLElement;
   const inspectorBodyEl = root.querySelector('[data-xb-inspector-body]') as HTMLElement;
@@ -579,6 +599,24 @@ export function createXBloomCockpit(actions: UiActions): XBloomCockpitController
       noticeEl.classList.remove('kp-hidden');
     } else {
       noticeEl.classList.add('kp-hidden');
+    }
+
+    // BT-197: Native Android Capacitor APK status badge or 1-tap APK download CTA
+    const isNativeApk = Boolean(hw?.isNativeAndroidApk);
+    const apkUrl = (hw?.androidApkDownloadUrl ?? '').trim() || DEFAULT_ANDROID_APK_URL;
+    apkDownloadLinkEl.href = apkUrl;
+    nativeApkBadgeEl.classList.toggle('kp-hidden', !isNativeApk);
+    androidApkBarEl.classList.toggle('kp-hidden', isNativeApk);
+    if (!isNativeApk) {
+      const prominentApk = Boolean(
+        hw?.isAndroidBrowser ||
+          connState === 'error' ||
+          (hw?.lastHardwareNotice && /Android|timed out|blocked/i.test(hw.lastHardwareNotice)),
+      );
+      androidApkBarEl.classList.toggle('is-prominent', prominentApk);
+      apkTitleEl.textContent = prominentApk
+        ? 'Direct Android Bluetooth for Physical xBloom (Optional .APK)'
+        : 'Optional: Native Android App (.APK) for Direct xBloom BLE';
     }
 
     // Inspector & Vault

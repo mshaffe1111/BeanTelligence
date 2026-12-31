@@ -2,6 +2,7 @@ import {
   ALL_BREW_METHOD_IDS,
   ALL_BREW_TECHNIQUE_IDS,
   ALL_DIAL_IN_SYMPTOM_IDS,
+  computeCupCoolingCurve,
 } from "../core/index.ts";
 import { mountBeanTelligenceUI } from "../ui/index.ts";
 import type { UiShellController } from "../ui/types.ts";
@@ -335,7 +336,14 @@ export function bootstrapApp(rootEl: HTMLElement): AppRuntime {
     initialDisplayMode: router.current() === "brew" ? "brew" : "bar-welcome",
     onBackendReady: (label) => {
       if (!disposed) {
-        store.setState({ stage3dBackend: label });
+        store.setState((prev) => ({
+          ...prev,
+          stage3dBackend: label,
+          hardwareUi:
+            label === "2d-fallback" && !prev.hardwareUi.gpu3dSummary
+              ? { ...prev.hardwareUi, gpu3dSummary: "2D Studio Fallback" }
+              : prev.hardwareUi,
+        }));
       }
     },
     onDiagnosticsReady: (diag) => {
@@ -346,6 +354,28 @@ export function bootstrapApp(rootEl: HTMLElement): AppRuntime {
         readonly depthBits?: number;
         readonly pixelProbePassed?: boolean | null;
       };
+      const backendLabel =
+        diag.backend === "webgpu"
+          ? "WebGPU"
+          : diag.backend === "webgl2"
+            ? "WebGL2"
+            : "2D Studio";
+      const shaderLabel =
+        ext.materialMode === "mobile-studio-lit"
+          ? "Mobile Studio Shader (PowerVR-Safe)"
+          : "Desktop PBR Studio";
+      const gpu3dSummary = `${backendLabel} · ${shaderLabel}`;
+      store.setState((prev) =>
+        prev.hardwareUi.gpu3dSummary === gpu3dSummary
+          ? prev
+          : {
+              ...prev,
+              hardwareUi: {
+                ...prev.hardwareUi,
+                gpu3dSummary,
+              },
+            },
+      );
       const line = [
         `backend=${diag.backend}`,
         `tier=${diag.quality.tier}`,
@@ -377,9 +407,12 @@ export function bootstrapApp(rootEl: HTMLElement): AppRuntime {
 
   const enrichScene3d = (base: BrewScene3DState, st: Readonly<AppState>): BrewScene3DState => ({
     ...base,
+    methodId: st.activeMethodId,
     activeBagAccentHex: st.scene3d.activeBagAccentHex ?? null,
     stallRescueActive: st.stallRescueActive,
     kalitaVariant: st.kalitaVariant,
+    timeOfDayMood: st.timeOfDayMood,
+    postPourCoolingTempF: st.postPourCoolingTempF,
     ...(st.stallRescueActive && base.pourHeightCm
       ? {
           pourHeightCm: 3,
@@ -388,6 +421,54 @@ export function bootstrapApp(rootEl: HTMLElement): AppRuntime {
         }
       : {}),
   });
+
+  let coolingInterval: ReturnType<typeof setInterval> | null = null;
+
+  const stopCoolingTicker = (): void => {
+    if (coolingInterval !== null) {
+      clearInterval(coolingInterval);
+      coolingInterval = null;
+    }
+  };
+
+  const tickCoolingClock = (): void => {
+    if (disposed) {
+      stopCoolingTicker();
+      return;
+    }
+    const st = store.getState();
+    if (st.coolingStartedAtMs === null || st.timer.status !== "complete") {
+      stopCoolingTicker();
+      return;
+    }
+    const elapsedS = Math.max(0, Math.floor((Date.now() - st.coolingStartedAtMs) / 1000));
+    const brewTempF = st.activeRecipe?.tempF ?? Math.round((st.timer.scene3d.tempC * 9) / 5 + 32);
+    const curve = computeCupCoolingCurve(brewTempF, st.coolingVessel, elapsedS);
+    const enteredSweetSpot =
+      !st.coolingSweetSpotChimed &&
+      (curve.inPeakSweetSpot || curve.estimatedCupTempF <= 145);
+    if (enteredSweetSpot) {
+      audio.playSweetSpotBellChime();
+    }
+    const nextScene = enrichScene3d(st.scene3d, {
+      ...st,
+      postPourCoolingTempF: curve.estimatedCupTempF,
+    });
+    store.setState({
+      coolingElapsedS: elapsedS,
+      postPourCoolingTempF: curve.estimatedCupTempF,
+      coolingSweetSpotChimed: st.coolingSweetSpotChimed || enteredSweetSpot,
+      scene3d: nextScene,
+    });
+    if (st.route === "brew") {
+      stage3d.updateState(nextScene);
+    }
+  };
+
+  const startCoolingTicker = (): void => {
+    stopCoolingTicker();
+    coolingInterval = setInterval(tickCoolingClock, 1000);
+  };
 
   const syncSharedStageToRoute = (route = store.getState().route): void => {
     if (!uiShell || disposed) return;
@@ -492,6 +573,15 @@ export function bootstrapApp(rootEl: HTMLElement): AppRuntime {
 
   // BT-087: Track real-phone virtual keyboard via visualViewport so inputs are never hidden
   const detachKeyboardGuard = attachMobileKeyboardViewportGuard(rootEl, reducedMotion);
+
+  // BT-198: Tactile Passport Ink-Stamp Thud foley on #/shop stamp cells & data-foley="stamp"
+  const onStampFoleyClick = (ev: Event): void => {
+    const target = ev.target as HTMLElement | null;
+    if (target?.closest?.('[data-foley="stamp"], [data-stamp-id], .bt-stamp-cell')) {
+      audio.playPassportStampThud();
+    }
+  };
+  rootEl.addEventListener("click", onStampFoleyClick);
 
   const unsubStore = store.subscribe((next, prev) => {
     if (disposed) return;
@@ -649,8 +739,35 @@ export function bootstrapApp(rootEl: HTMLElement): AppRuntime {
 
   const unsubTimer = timer.subscribe((timerSnap) => {
     const curState = store.getState();
-    const enrichedScene = enrichScene3d(timerSnap.scene3d, curState);
+    let coolingPatch: Partial<AppState> = {};
+    if (timerSnap.status === "complete" && curState.coolingStartedAtMs === null) {
+      const brewTempF =
+        curState.activeRecipe?.tempF ?? Math.round((timerSnap.scene3d.tempC * 9) / 5 + 32);
+      const initialCurve = computeCupCoolingCurve(brewTempF, curState.coolingVessel, 0);
+      const immediateSweet = initialCurve.inPeakSweetSpot || initialCurve.estimatedCupTempF <= 145;
+      if (immediateSweet) {
+        audio.playSweetSpotBellChime();
+      }
+      coolingPatch = {
+        coolingStartedAtMs: Date.now(),
+        coolingElapsedS: 0,
+        coolingSweetSpotChimed: immediateSweet,
+        postPourCoolingTempF: initialCurve.estimatedCupTempF,
+      };
+      startCoolingTicker();
+    } else if (timerSnap.status !== "complete" && curState.coolingStartedAtMs !== null) {
+      stopCoolingTicker();
+      coolingPatch = {
+        coolingStartedAtMs: null,
+        coolingElapsedS: 0,
+        coolingSweetSpotChimed: false,
+        postPourCoolingTempF: null,
+      };
+    }
+    const mergedForScene: AppState = { ...curState, ...coolingPatch };
+    const enrichedScene = enrichScene3d(timerSnap.scene3d, mergedForScene);
     store.setState({
+      ...coolingPatch,
       timer: timerSnap,
       scene3d: enrichedScene,
     });
@@ -699,7 +816,7 @@ export function bootstrapApp(rootEl: HTMLElement): AppRuntime {
 
   if (globalThis.window) {
     globalThis.window.__BEANTELLIGENCE_READY__ = {
-      version: "2.1.0",
+      version: "2.2.0",
       buildId: getCurrentBuildId(),
       mountedAt: new Date().toISOString(),
       qaSandbox: persistence.isSandboxed(),
@@ -728,6 +845,7 @@ export function bootstrapApp(rootEl: HTMLElement): AppRuntime {
     dispose(): void {
       if (disposed) return;
       disposed = true;
+      stopCoolingTicker();
       unsubStore();
       unsubRoute();
       unsubHardware();
@@ -736,6 +854,7 @@ export function bootstrapApp(rootEl: HTMLElement): AppRuntime {
       unsubXBloomMachinePod();
       unsubTimer();
       unsubWorkspace();
+      rootEl.removeEventListener("click", onStampFoleyClick);
       detachKeyboardGuard();
       actionsBundle.dispose();
       uiShell?.dispose();

@@ -83,6 +83,14 @@ export interface UiHardwareSnapshot {
   readonly refractometerConnected: boolean;
   readonly lastMeasuredTdsPct: number | null;
   readonly lastRefractometerTempC: number | null;
+  /** BT-194: Human-readable active 3D renderer & shader summary for Settings & Vault. */
+  readonly gpu3dSummary?: string | null;
+  /** BT-197: True when running inside the Native Android Capacitor APK (TRANSPORT_LE + Native NFC). */
+  readonly isNativeAndroidApk?: boolean;
+  /** BT-197: True when running on an Android web browser / Chrome PWA where Realtek TRANSPORT_AUTO limits xBloom BLE. */
+  readonly isAndroidBrowser?: boolean;
+  /** BT-197: Direct GitHub Release URL for BeanTelligence-Android.apk. */
+  readonly androidApkDownloadUrl?: string;
 }
 
 export type UiRoute =
@@ -138,6 +146,10 @@ export interface ShelfBagTryDiffEntry {
 }
 
 export type KettleHeatingMode = 'pid' | 'stovetop';
+
+export type CoolingVesselType = 'ceramic_mug' | 'glass_server' | 'double_wall_tumbler';
+export type PostPourSipObservation = 'hot' | 'warm' | 'cool';
+export type ConciergeMood = 'bright_juicy' | 'sweet_chocolate' | 'fast_espresso' | 'surprise';
 
 export type KalitaVariantId =
   | 'wave_185_steel'
@@ -459,6 +471,10 @@ export interface UiViewModel {
   coffeeSpend?: CoffeeSpendViewModel;
   buildId?: string;
   updateStatusText?: string;
+  /** Sprint 15: Optional local-hour override (0–23) for Evening Decaf / Time-of-Day QA. */
+  localHourOverride?: number | null;
+  /** Sprint 15: Optional 1-tap Hot / Warm / Cool post-pour sip notes carried from #/brew -> Taste. */
+  postPourSipNotes?: readonly PostPourSipObservation[];
 }
 
 export interface UiActions {
@@ -573,6 +589,16 @@ export interface UiActions {
   onUpdateQuickBrew?(patch: Partial<Omit<QuickBrewViewModel, 'active'>>): void;
   onStartNewCoffeeFlow?(): void;
   onClearEntryDraft?(): void;
+
+  // Sprint 15 (v2.2.0) — Tactile Foley Audio/Haptics, TRPM5 Cooling, Gold Recipe Share & Concierge
+  onPlayDialDetentTick?(): void;
+  onPlayCardstockFlipRustle?(): void;
+  onPlayPassportStampThud?(): void;
+  onCoolingSweetSpotChime?(): void;
+  onRecordPostPourSip?(obs: PostPourSipObservation, tempF: number): void;
+  onImportGoldRecipeCode?(
+    code: string,
+  ): { ok: boolean; message: string; grindLabel?: string } | void;
 }
 
 export interface UiShellController {

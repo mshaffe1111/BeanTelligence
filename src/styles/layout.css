@@ -7,6 +7,13 @@
    - Balanced 2-col desktop Cupping & crisp 844x390 landscape fit
    ========================================================================== */
 
+:root {
+  --bt-safe-top: max(env(safe-area-inset-top, 0px), var(--bt-native-top, 0px));
+  --bt-safe-bottom: max(env(safe-area-inset-bottom, 0px), var(--bt-native-bottom, 0px));
+  --bt-safe-left: max(env(safe-area-inset-left, 0px), var(--bt-native-left, 0px));
+  --bt-safe-right: max(env(safe-area-inset-right, 0px), var(--bt-native-right, 0px));
+}
+
 .bt-app {
   display: flex;
   flex-direction: column;
@@ -21,11 +28,11 @@
   flex: 1 1 auto;
   min-width: 0;
   width: 100%;
-  padding-bottom: calc(var(--nav-mobile-h) + env(safe-area-inset-bottom, 0px) + var(--space-4));
+  padding-bottom: calc(var(--nav-mobile-h) + var(--bt-safe-bottom) + var(--space-4));
 }
 
 .bt-main--studio {
-  padding-bottom: calc(var(--nav-mobile-h) + env(safe-area-inset-bottom, 0px));
+  padding-bottom: calc(var(--nav-mobile-h) + var(--bt-safe-bottom));
 }
 
 .bt-app--home {
@@ -60,9 +67,9 @@
   align-items: center;
   justify-content: space-between;
   gap: var(--space-2);
-  height: var(--topbar-h);
-  min-height: var(--topbar-h);
-  padding: 0 12px 0 16px;
+  height: calc(var(--topbar-h) + var(--bt-safe-top));
+  min-height: calc(var(--topbar-h) + var(--bt-safe-top));
+  padding: var(--bt-safe-top) calc(12px + var(--bt-safe-right)) 0 calc(16px + var(--bt-safe-left));
   background-color: var(--surface-forest-bar);
   border-bottom: 0;
   box-shadow: 0 2px 12px rgba(22, 40, 31, 0.22);
@@ -158,7 +165,7 @@
   grid-template-columns: repeat(5, minmax(0, 1fr));
   align-items: stretch;
   min-height: var(--nav-mobile-h);
-  padding: 5px 6px calc(5px + env(safe-area-inset-bottom, 0px));
+  padding: 5px calc(6px + var(--bt-safe-right)) calc(5px + var(--bt-safe-bottom)) calc(6px + var(--bt-safe-left));
   gap: 4px;
   background-color: var(--surface-forest-nav);
   border-top: 0;
@@ -304,7 +311,7 @@
 
   .bt-home-choices {
     gap: 8px;
-    padding: 0 16px calc(10px + env(safe-area-inset-bottom, 0px));
+    padding: 0 16px calc(10px + var(--bt-safe-bottom));
   }
 
   .bt-intent-stack {
@@ -338,7 +345,7 @@
   width: 100%;
   max-width: 440px;
   margin: 0 auto;
-  padding: 4px 20px calc(18px + env(safe-area-inset-bottom, 0px));
+  padding: 4px 20px calc(18px + var(--bt-safe-bottom));
 }
 
 .bt-home-greeting {

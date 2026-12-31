@@ -43,6 +43,7 @@ import {
 } from '../utils/labCharts.ts';
 import { createLabBaristaToolsPanel } from './LabBaristaToolsPanel.ts';
 import { createLabCalculatorsPanel } from './LabCalculatorsPanel.ts';
+import { computeJoyPerDollarHallOfFame } from '../utils/sprint15Instruments.ts';
 
 type LabSubArea = 'charts' | 'calculators' | 'tools';
 type RadarViewMode = 'cva7' | 'bagFit9';
@@ -133,6 +134,7 @@ export function createCoffeeLabScreen(actions: UiActions): ScreenController {
     <div class="bt-lab-area" data-lab-area="charts">
     <section id="bt-lab-dna-hero" class="bt-lab-dna-hero" data-lab-dna-hero="1" aria-label="Your Coffee DNA and Sweet Spot"></section>
     <section id="bt-lab-spend-strip" class="bt-spend-ledger-strip bt-tnum" data-lab-spend-strip="1" aria-label="Coffee spend summary"></section>
+    <section id="bt-lab-hall-of-fame" class="bt-lab-hof kp-hidden" data-lab-hof="1" aria-label="Worth Re-Buying Joy-per-Dollar Hall of Fame"></section>
 
     <section class="bt-lab-filter-bar" aria-label="Filter analytics">
       <div class="bt-lab-filter-grid">
@@ -307,7 +309,7 @@ export function createCoffeeLabScreen(actions: UiActions): ScreenController {
     } else if (activeSubArea === 'calculators') {
       tallyEl.textContent = '6 Scientific Calculators';
     } else {
-      tallyEl.textContent = '3 Tactile Barista Tools';
+      tallyEl.textContent = '4 Tactile Barista Tools';
     }
   };
 
@@ -1077,6 +1079,59 @@ export function createCoffeeLabScreen(actions: UiActions): ScreenController {
           <span class="bt-spend-cell__sub">Price &times; 18g &divide; bag size</span>
         </div>
       `;
+    }
+
+    const labHofEl = root.querySelector('[data-lab-hof]') as HTMLElement | null;
+    if (labHofEl) {
+      const hof = computeJoyPerDollarHallOfFame(vm.coffees, vm.tastings);
+      if (hof.length > 0) {
+        labHofEl.classList.remove('kp-hidden');
+        labHofEl.innerHTML = `
+          <div class="bt-lab-hof__head">
+            <div>
+              <span class="bt-lab-kicker bt-lab-kicker--ink">WORTH RE-BUYING?</span>
+              <h2>Joy-per-Dollar Hall of Fame</h2>
+            </div>
+            <span class="kp-hint bt-tnum">Enjoyment &divide; $/Cup</span>
+          </div>
+          <div class="bt-hof-list">
+            ${hof
+              .slice(0, 4)
+              .map(
+                (row, idx) => `
+                  <div class="bt-hof-row">
+                    <span class="bt-hof-row__rank bt-tnum">#${idx + 1}</span>
+                    <div class="bt-hof-row__copy">
+                      <strong>${escapeHtml(row.bag.name || 'Coffee')}</strong>
+                      <span class="bt-tnum">${escapeHtml(row.bag.roaster || 'Specialty')} &middot; $${row.costPerCup.toFixed(2)}/cup &middot; ${escapeHtml(row.ratingLabel)} &middot; <em>${escapeHtml(row.verdictLabel)}</em></span>
+                    </div>
+                    ${
+                      row.safeRoasterUrl
+                        ? `<a href="${escapeHtml(row.safeRoasterUrl)}" target="_blank" rel="noopener noreferrer" class="bt-btn bt-btn--compact bt-btn--mist">Roaster &rarr;</a>`
+                        : `<span class="bt-hof-score bt-tnum">${Math.round(row.joyPerDollar)} pts/$</span>`
+                    }
+                  </div>
+                `,
+              )
+              .join('')}
+          </div>
+        `;
+      } else {
+        labHofEl.classList.add('kp-hidden');
+        labHofEl.innerHTML = '';
+      }
+    }
+
+    // Jump straight into Barista Tools -> 1:1 Grind Comparator when triggered from #/gear
+    try {
+      if (sessionStorage.getItem('bt_lab_target_tool') === 'comparator') {
+        sessionStorage.removeItem('bt_lab_target_tool');
+        activeSubArea = 'tools';
+        syncSubAreaUi();
+        toolsPanel.element.querySelector<HTMLElement>('[data-tool-tab="comparator"]')?.click();
+      }
+    } catch {
+      // ignore storage restrictions
     }
 
     // Empty-state banner logic (zero fake data ever!)

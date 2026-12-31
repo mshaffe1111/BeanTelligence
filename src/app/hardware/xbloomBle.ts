@@ -14,6 +14,87 @@
  *   - Ring-buffered diagnostic log + injectable transport seam for deterministic testing
  */
 
+export const ANDROID_APK_DOWNLOAD_URL =
+  "https://github.com/mshaffe1111/BeanTelligence/releases/latest/download/BeanTelligence-Android.apk";
+
+export interface XBloomNativePluginListenerHandle {
+  remove(): Promise<void> | void;
+}
+
+export interface XBloomNativePluginLike {
+  connect(opts?: { timeoutMs?: number }): Promise<{
+    readonly ok?: boolean;
+    readonly connected?: boolean;
+    readonly deviceId?: string;
+    readonly deviceName?: string;
+    readonly mtu?: number;
+    readonly diagLog?: readonly string[];
+    readonly error?: string;
+  }>;
+  writeFrame(opts: {
+    readonly hex: string;
+    readonly waitAck?: boolean;
+    readonly timeoutMs?: number;
+  }): Promise<{ readonly ok?: boolean; readonly error?: string }>;
+  disconnect(): Promise<{ readonly ok?: boolean }>;
+  getStatus?(): Promise<{
+    readonly connected?: boolean;
+    readonly deviceId?: string;
+    readonly deviceName?: string;
+    readonly diagLog?: readonly string[];
+  }>;
+  startNfcScan?(): Promise<{ readonly ok?: boolean; readonly error?: string }>;
+  stopNfcScan?(): Promise<{ readonly ok?: boolean }>;
+  applyOtaUpdate?(opts: {
+    readonly bundleUrl: string;
+    readonly buildId: string;
+  }): Promise<{ readonly ok?: boolean; readonly buildId?: string; readonly error?: string }>;
+  resetOtaUpdate?(): Promise<{ readonly ok?: boolean }>;
+  addListener(
+    eventName: string,
+    listener: (payload: Record<string, unknown>) => void,
+  ): Promise<XBloomNativePluginListenerHandle> | XBloomNativePluginListenerHandle;
+}
+
+interface CapacitorGlobalLike {
+  readonly isNativePlatform?: () => boolean;
+  readonly getPlatform?: () => string;
+  readonly Plugins?: {
+    readonly XBloomNative?: XBloomNativePluginLike;
+  };
+}
+
+function getCapacitorGlobal(): CapacitorGlobalLike | null {
+  const g = globalThis as { Capacitor?: CapacitorGlobalLike };
+  return g.Capacitor ?? null;
+}
+
+export function getNativeXBloomPlugin(): XBloomNativePluginLike | null {
+  const cap = getCapacitorGlobal();
+  if (!cap || typeof cap.isNativePlatform !== "function" || !cap.isNativePlatform()) {
+    return null;
+  }
+  return cap.Plugins?.XBloomNative ?? null;
+}
+
+export function isNativeAndroidApk(): boolean {
+  const cap = getCapacitorGlobal();
+  if (!cap || typeof cap.isNativePlatform !== "function" || !cap.isNativePlatform()) {
+    return false;
+  }
+  if (typeof cap.getPlatform === "function") {
+    const plat = cap.getPlatform();
+    if (plat && plat.toLowerCase() !== "android") return false;
+  }
+  return true;
+}
+
+export function isAndroidWebBrowser(): boolean {
+  if (isNativeAndroidApk()) return false;
+  const ua = globalThis.navigator?.userAgent ?? "";
+  return /android/i.test(ua);
+}
+
 export const XBLOOM_UUID = {
   PRIMARY_SVC: "0000e0ff-3c17-d293-8e48-14fe2e4da212",
   SIG_E0FF_SVC: "0000e0ff-0000-1000-8000-00805f9b34fb",
@@ -322,7 +403,7 @@ export interface XBloomTransportDevice {
 }
 
 export interface XBloomBleTransport {
-  readonly kind: "web-bluetooth" | "mock";
+  readonly kind: "web-bluetooth" | "capacitor-native" | "mock";
   isSupported(): boolean;
   isAndroid?(): boolean;
   requestDevice(opts?: { acceptAllDevices?: boolean }): Promise<XBloomTransportDevice>;
@@ -1598,7 +1679,12 @@ export function createWebBluetoothXBloomTransport(): XBloomBleTransport {
             filters: [
               { namePrefix: "XBLOOM" },
               { namePrefix: "xBloom" },
+              { namePrefix: "XBloom" },
+              { namePrefix: "TBDx" },
+              { namePrefix: "J15" },
+              { namePrefix: "J20" },
               { services: [XBLOOM_UUID.PRIMARY_SVC] },
+              { services: [XBLOOM_UUID.SIG_E0FF_SVC] },
               { services: [XBLOOM_UUID.SHORT_FFE0_SVC] },
             ],
             optionalServices,
@@ -1615,17 +1701,20 @@ export function createWebBluetoothXBloomTransport(): XBloomBleTransport {
         throw new Error("Selected Bluetooth device does not expose a GATT server.");
       }
 
+      const isAndroid = /android/i.test(globalThis.navigator?.userAgent ?? "");
       const queue = createGattOpQueue(40, 10_000);
       const charCache = new Map<string, WebBleCharLike>();
-      const activeNotifyCleanups: Array<() => void> = [];
+      const activeNotifyCleanups: Array<(stopRemote: boolean) => void> = [];
       let wedged = false;
+      let suppressDisconnect = false;
       let server = await rawDev.gatt.connect();
-      // BT-184: Universal 350ms post-connect LL/MTU settle on ALL platforms (Windows WinRT, Android, macOS)
-      await waitMs(350);
+      // BT-184 & BT-197: Universal post-connect LL/MTU settle (450ms Android, 350ms desktop)
+      await waitMs(isAndroid ? 450 : 350);
 
       const handleDisconnect = (): void => {
         charCache.clear();
         queue.clear();
+        if (suppressDisconnect) return;
         onDisconnect();
       };
       rawDev.addEventListener("gattserverdisconnected", handleDisconnect);
@@ -1633,24 +1722,24 @@ export function createWebBluetoothXBloomTransport(): XBloomBleTransport {
       const resolveChar = async (
         serviceUuid: string,
         charUuid: string,
-      ): Promise<WebBleCharLike> => {
+      ): Promise<{ readonly char: WebBleCharLike; readonly wasCached: boolean }> => {
         const key = `${normalizeUuid(serviceUuid)}|${normalizeUuid(charUuid)}`;
         const cached = charCache.get(key);
-        if (cached) return cached;
+        if (cached) return { char: cached, wasCached: true };
         const svc = await server.getPrimaryService(normalizeUuid(serviceUuid));
         if (typeof svc.getCharacteristic !== "function") {
           throw new Error(`GATT service ${shortUuid(serviceUuid)} cannot resolve characteristic.`);
         }
         const ch = await svc.getCharacteristic(normalizeUuid(charUuid));
         charCache.set(key, ch);
-        return ch;
+        return { char: ch, wasCached: false };
       };
 
-      const clearListeners = (): void => {
+      const clearListeners = (stopRemote: boolean): void => {
         while (activeNotifyCleanups.length > 0) {
           const fn = activeNotifyCleanups.pop();
           try {
-            fn?.();
+            fn?.(stopRemote);
           } catch {
             // Ignore cleanup failure on disconnected characteristic
           }
@@ -1770,7 +1859,10 @@ export function createWebBluetoothXBloomTransport(): XBloomBleTransport {
         async startNotifications(serviceUuid, charUuid, onBytes, opts): Promise<void> {
           const tmo = opts?.timeoutMs ?? 10_000;
           await queue.enqueue(async () => {
-            const ch = await resolveChar(serviceUuid, charUuid);
+            const { char: ch, wasCached } = await resolveChar(serviceUuid, charUuid);
+            if (!wasCached && isAndroid) {
+              await waitMs(220);
+            }
             const listener = (ev: Event): void => {
               const target = ev.target as WebBleCharLike | null;
               const dv = target?.value;
@@ -1778,9 +1870,11 @@ export function createWebBluetoothXBloomTransport(): XBloomBleTransport {
               onBytes(toStandaloneU8(dv));
             };
             ch.addEventListener("characteristicvaluechanged", listener);
-            activeNotifyCleanups.push(() => {
+            activeNotifyCleanups.push((stopRemote: boolean) => {
               ch.removeEventListener("characteristicvaluechanged", listener);
-              void ch.stopNotifications?.().catch(() => undefined);
+              if (stopRemote && !wedged) {
+                void ch.stopNotifications?.().catch(() => undefined);
+              }
             });
             try {
               if (typeof ch.startNotifications !== "function") {
@@ -1796,7 +1890,7 @@ export function createWebBluetoothXBloomTransport(): XBloomBleTransport {
         async read(serviceUuid, charUuid, opts): Promise<Uint8Array> {
           const tmo = opts?.timeoutMs ?? 4500;
           return queue.enqueue(async () => {
-            const ch = await resolveChar(serviceUuid, charUuid);
+            const { char: ch } = await resolveChar(serviceUuid, charUuid);
             if (typeof ch.readValue !== "function") {
               throw new Error(`Characteristic ${shortUuid(charUuid)} is not readable.`);
             }
@@ -1809,7 +1903,7 @@ export function createWebBluetoothXBloomTransport(): XBloomBleTransport {
           const payload = clean.buffer as ArrayBuffer;
           const tmo = opts.timeoutMs ?? 5500;
           return queue.enqueue(async () => {
-            const ch = await resolveChar(serviceUuid, charUuid);
+            const { char: ch } = await resolveChar(serviceUuid, charUuid);
             try {
               if (opts.withoutResponse) {
                 if (typeof ch.writeValueWithoutResponse === "function") {
@@ -1840,23 +1934,56 @@ export function createWebBluetoothXBloomTransport(): XBloomBleTransport {
           }, tmo);
         },
         async resetConnection(opts): Promise<void> {
-          clearListeners();
-          charCache.clear();
-          queue.clear();
+          suppressDisconnect = true;
           try {
-            server.disconnect();
-          } catch {
-            // Ignore already-closed server
+            // BT-197: NEVER call stopNotifications() when resetting or wedged!
+            clearListeners(false);
+            charCache.clear();
+            queue.clear();
+
+            const waitDisconnected = new Promise<void>((resolve) => {
+              if (!server?.connected) {
+                resolve();
+                return;
+              }
+              let done = false;
+              const finish = (): void => {
+                if (done) return;
+                done = true;
+                clearTimeout(tid);
+                rawDev.removeEventListener("gattserverdisconnected", finish);
+                resolve();
+              };
+              const tid = setTimeout(finish, 1200);
+              rawDev.addEventListener("gattserverdisconnected", finish);
+            });
+
+            try {
+              server.disconnect();
+            } catch {
+              // Ignore already-closed server
+            }
+            await waitDisconnected;
+
+            const settleMs = opts?.settleMs ?? (isAndroid ? 1800 : 700);
+            await waitMs(settleMs);
+            server = await rawDev.gatt!.connect();
+            // BT-184 & BT-197: Post-reconnect LL/MTU settle (450ms Android, 350ms desktop; scaled down for fast tests)
+            const postReconnectMs =
+              opts?.settleMs !== undefined && opts.settleMs < 200
+                ? Math.min(opts.settleMs, 25)
+                : isAndroid
+                  ? 450
+                  : 350;
+            await waitMs(postReconnectMs);
+            wedged = false;
+          } finally {
+            suppressDisconnect = false;
           }
-          await waitMs(opts?.settleMs ?? 700);
-          server = await rawDev.gatt!.connect();
-          // BT-184: Universal 350ms post-reconnect LL/MTU settle on ALL platforms
-          await waitMs(350);
-          wedged = false;
         },
         async disconnect(): Promise<void> {
           rawDev.removeEventListener("gattserverdisconnected", handleDisconnect);
-          clearListeners();
+          clearListeners(!wedged);
           charCache.clear();
           queue.clear();
           try {
@@ -1865,6 +1992,144 @@ export function createWebBluetoothXBloomTransport(): XBloomBleTransport {
             // Ignore already-closed server
           }
           wedged = false;
+        },
+      };
+    },
+  };
+}
+
+// ---------------------------------------------------------------------------
+// 5b. Native Capacitor Android Kotlin Transport (`XBloomNative`, TRANSPORT_LE + MTU 185)
+// ---------------------------------------------------------------------------
+
+function createCapacitorNativeXBloomTransport(
+  plugin: XBloomNativePluginLike,
+): XBloomBleTransport {
+  return {
+    kind: "capacitor-native",
+    isSupported(): boolean {
+      return typeof plugin.connect === "function" && typeof plugin.writeFrame === "function";
+    },
+    isAndroid(): boolean {
+      return true;
+    },
+    async requestDevice(): Promise<XBloomTransportDevice> {
+      return {
+        deviceId: "xbloom-native",
+        name: "XBLOOM",
+        raw: plugin,
+      };
+    },
+    async connectGatt(device, onDisconnect): Promise<XBloomGattLink> {
+      let connected = false;
+      let notifyCallback: ((chunk: Uint8Array) => void) | null = null;
+      const listenerHandles: XBloomNativePluginListenerHandle[] = [];
+
+      const removeListeners = async (): Promise<void> => {
+        while (listenerHandles.length > 0) {
+          const h = listenerHandles.pop();
+          try {
+            await h?.remove();
+          } catch {
+            // Ignore already-removed native listener
+          }
+        }
+      };
+
+      const notifyHandle = await Promise.resolve(
+        plugin.addListener("xbloomNotify", (payload) => {
+          const hex = typeof payload?.hex === "string" ? payload.hex : "";
+          if (!hex || !notifyCallback) return;
+          const bytes = hexToBytes(hex);
+          if (bytes.length > 0) notifyCallback(bytes);
+        }),
+      );
+      listenerHandles.push(notifyHandle);
+
+      const stateHandle = await Promise.resolve(
+        plugin.addListener("xbloomState", (payload) => {
+          const st = String(payload?.state ?? "").toUpperCase();
+          if (connected && (st === "DISCONNECTED" || st === "ERROR")) {
+            connected = false;
+            onDisconnect();
+          }
+        }),
+      );
+      listenerHandles.push(stateHandle);
+
+      const res = await plugin.connect({ timeoutMs: 12_000 });
+      if (!res || res.ok === false || res.connected === false) {
+        await removeListeners();
+        throw new Error(res?.error || "Native Android BLE connection to xBloom failed.");
+      }
+      connected = true;
+
+      return {
+        deviceId: res.deviceId || device.deviceId,
+        name: res.deviceName || device.name,
+        isConnected(): boolean {
+          return connected;
+        },
+        isWedged(): boolean {
+          return false;
+        },
+        async discoverServices(): Promise<readonly XBloomGattServiceInfo[]> {
+          return [
+            {
+              uuid: XBLOOM_UUID.PRIMARY_SVC,
+              characteristics: [
+                {
+                  uuid: XBLOOM_UUID.VENDOR_WRITE_FFE1,
+                  properties: { writeWithoutResponse: true },
+                },
+                {
+                  uuid: XBLOOM_UUID.VENDOR_NOTIFY_FFE2,
+                  properties: { notify: true },
+                },
+              ],
+            },
+          ];
+        },
+        async startNotifications(_svc, _ch, onBytes): Promise<void> {
+          notifyCallback = onBytes;
+        },
+        async read(): Promise<Uint8Array> {
+          return new Uint8Array(0);
+        },
+        async write(_svc, _ch, bytes, opts): Promise<boolean> {
+          const clean = toStandaloneU8(bytes);
+          const wRes = await plugin.writeFrame({
+            hex: bytesToHex(clean),
+            waitAck: !opts.withoutResponse,
+            timeoutMs: opts.timeoutMs ?? 3500,
+          });
+          if (wRes && wRes.ok === false) {
+            throw new Error(wRes.error || "Native xBloom BLE frame write failed.");
+          }
+          return true;
+        },
+        async resetConnection(): Promise<void> {
+          connected = false;
+          try {
+            await plugin.disconnect();
+          } catch {
+            // Ignore reset disconnect failure
+          }
+          const reconnectRes = await plugin.connect({ timeoutMs: 12_000 });
+          if (!reconnectRes || reconnectRes.ok === false || reconnectRes.connected === false) {
+            throw new Error(reconnectRes?.error || "Native Android BLE reconnect failed.");
+          }
+          connected = true;
+        },
+        async disconnect(): Promise<void> {
+          connected = false;
+          notifyCallback = null;
+          await removeListeners();
+          try {
+            await plugin.disconnect();
+          } catch {
+            // Ignore disconnect cleanup error
+          }
         },
       };
     },
@@ -1918,13 +2183,30 @@ function buildQuitModuleFrame(module: XBloomModule): Uint8Array {
 }
 
 export function createXBloomBleClient(options?: XBloomBleClientOptions): XBloomBleClient {
-  const transport = options?.transport ?? createWebBluetoothXBloomTransport();
-  const timings: XBloomBleTimings = { ...DEFAULT_TIMINGS, ...options?.timings };
+  const autoNativePlugin = !options?.transport ? getNativeXBloomPlugin() : null;
+  const transport =
+    options?.transport ??
+    (autoNativePlugin && typeof autoNativePlugin.connect === "function"
+      ? createCapacitorNativeXBloomTransport(autoNativePlugin)
+      : createWebBluetoothXBloomTransport());
+  const isAndroidHost = transport.isAndroid?.() ?? false;
+  const timings: XBloomBleTimings = {
+    ...DEFAULT_TIMINGS,
+    ...(isAndroidHost && transport.kind === "web-bluetooth"
+      ? {
+          postDiscoverySettleMs: 600,
+          resetSettleMs: 1800,
+          postConnectSettleMs: 450,
+        }
+      : {}),
+    ...options?.timings,
+  };
   const maxDiagEntries = Math.max(16, options?.maxDiagEntries ?? 120);
 
   const stateListeners = new Set<(state: XBloomClientState) => void>();
   const telemetryListeners = new Set<(frame: XBloomTelemetryFrame) => void>();
   const diagLog: XBloomBleDiagnosticEntry[] = [];
+  const seenNativeDiagLines = new Set<string>();
   let diagSeq = 0;
 
   interface ActiveSession {
@@ -1933,6 +2215,8 @@ export function createXBloomBleClient(options?: XBloomBleClientOptions): XBloomB
     services: readonly XBloomGattServiceInfo[];
     notifyActive: boolean;
     writeMode: XBloomWriteMode;
+    nativeDirect: boolean;
+    nativeCleanup?: () => Promise<void>;
     aborted: boolean;
     statusQueriedAtMs: number;
     assembler: XBloomStreamAssembler;
@@ -1984,6 +2268,19 @@ export function createXBloomBleClient(options?: XBloomBleClientOptions): XBloomB
     diagLog.push({ seq: diagSeq, timestampMs: Date.now(), level, message });
     if (diagLog.length > maxDiagEntries) {
       diagLog.splice(0, diagLog.length - maxDiagEntries);
+    }
+  };
+
+  const syncNativeDiagLines = (lines: unknown): void => {
+    if (!Array.isArray(lines)) return;
+    for (const item of lines) {
+      const text = String(item ?? "").trim();
+      if (!text || seenNativeDiagLines.has(text)) continue;
+      seenNativeDiagLines.add(text);
+      const level: "info" | "warn" | "error" = /error|fail|status=133/i.test(text)
+        ? "warn"
+        : "info";
+      logDiag(level, `[NativeBLE] ${text}`);
     }
   };
 
@@ -2077,10 +2374,23 @@ export function createXBloomBleClient(options?: XBloomBleClientOptions): XBloomB
     writeTimeoutMs: number,
   ): Promise<boolean> => {
     if (sess.aborted) throw new Error("xBloom Bluetooth session aborted.");
-    const chunks = splitFrameIntoMtuChunks(frameBytes, 20);
+    const clean = toStandaloneU8(frameBytes);
+    if (clean.length === 0) return true;
+
+    // BT-197: Native Kotlin XBloomBleManager chunks at min(100, negotiatedMtu - 3) under gattOpMutex!
+    if (sess.nativeDirect) {
+      return sess.gatt.write(
+        sess.profile.writeServiceUuid,
+        sess.profile.writeUuid,
+        clean,
+        { withoutResponse: true, timeoutMs: Math.min(3500, writeTimeoutMs) },
+      );
+    }
+
+    const chunks = splitFrameIntoMtuChunks(clean, 20);
     if (chunks.length === 0) return true;
 
-    // BT-184: FFE1 ONLY supports ATT Write Command 0x52 (writeValueWithoutResponse) — NEVER 0x12!
+    // BT-184: FFE1 ONLY supports ATT Write Command 0x52 (writeValueWithoutResponse) - NEVER 0x12!
     for (let i = 0; i < chunks.length; i++) {
       const chunk = chunks[i]!;
       const ok = await sess.gatt.write(
@@ -2190,6 +2500,11 @@ export function createXBloomBleClient(options?: XBloomBleClientOptions): XBloomB
       active.aborted = true;
       active.echoWaiters.clear();
       try {
+        await active.nativeCleanup?.();
+      } catch {
+        // Ignore native listener cleanup error
+      }
+      try {
         await active.gatt.disconnect();
       } catch {
         // Ignore disconnect cleanup error
@@ -2242,13 +2557,185 @@ export function createXBloomBleClient(options?: XBloomBleClientOptions): XBloomB
 
       await disconnectInternal(true);
       intentionalDisconnect = false;
+      seenNativeDiagLines.clear();
       updateState({
         connecting: true,
-        connectPhase: "Step 1/4: Selecting xBloom brewer...",
+        connectPhase:
+          transport.kind === "capacitor-native"
+            ? "Connecting via Native Android BLE (TRANSPORT_LE + MTU 185)..."
+            : "Step 1/4: Selecting xBloom brewer...",
         lastErrorCode: "",
         lastError: "",
         attProbeSummary: "",
       });
+
+      // BT-197: Native Capacitor Android Kotlin XBloomNative fast path (TRANSPORT_LE + MTU 185 + 8100/8022 in Kotlin)
+      if (transport.kind === "capacitor-native") {
+        const nativeDevice = await transport.requestDevice(opts);
+        const plugin = nativeDevice.raw as XBloomNativePluginLike | undefined;
+        if (!plugin || typeof plugin.connect !== "function") {
+          const msg = "Native Android xBloom BLE plugin is unavailable.";
+          updateState({ connecting: false, connectPhase: "", lastErrorCode: "ble_unsupported", lastError: msg });
+          throw new Error(msg);
+        }
+
+        const nativeProfile: XBloomDiscoveredProfile = {
+          writeServiceUuid: XBLOOM_UUID.PRIMARY_SVC,
+          writeUuid: XBLOOM_UUID.VENDOR_WRITE_FFE1,
+          notifyServiceUuid: XBLOOM_UUID.PRIMARY_SVC,
+          notifyUuid: XBLOOM_UUID.VENDOR_NOTIFY_FFE2,
+          readProbeServiceUuid: null,
+          readProbeUuid: null,
+          altWriteServiceUuid: null,
+          altWriteUuid: null,
+        };
+
+        const nativeHandles: XBloomNativePluginListenerHandle[] = [];
+        const cleanupNative = async (): Promise<void> => {
+          while (nativeHandles.length > 0) {
+            const h = nativeHandles.pop();
+            try {
+              await h?.remove();
+            } catch {
+              // Ignore listener cleanup errors
+            }
+          }
+        };
+
+        let activeNativeSess: ActiveSession | null = null;
+        try {
+          const notifyHandle = await Promise.resolve(
+            plugin.addListener("xbloomNotify", (payload) => {
+              const hex = typeof payload?.hex === "string" ? payload.hex : "";
+              if (!hex || !activeNativeSess) return;
+              const bytes = hexToBytes(hex);
+              if (bytes.length > 0) handleRxBytes(activeNativeSess, bytes);
+            }),
+          );
+          nativeHandles.push(notifyHandle);
+
+          const stateHandle = await Promise.resolve(
+            plugin.addListener("xbloomState", (payload) => {
+              syncNativeDiagLines(payload?.diagLog);
+              const st = String(payload?.state ?? "").toUpperCase();
+              if (
+                activeNativeSess &&
+                session === activeNativeSess &&
+                !intentionalDisconnect &&
+                (st === "DISCONNECTED" || st === "ERROR")
+              ) {
+                session = null;
+                logDiag("warn", `Native BLE state changed to ${st}`);
+                updateState({
+                  connected: false,
+                  connecting: false,
+                  connectPhase: "",
+                  handshakeOk: false,
+                  writeReady: false,
+                  notifyMode: "none",
+                  recipeArmed: false,
+                  ...(st === "ERROR" && typeof payload?.error === "string"
+                    ? { lastErrorCode: "gatt_connect_failed", lastError: payload.error }
+                    : {}),
+                });
+              }
+            }),
+          );
+          nativeHandles.push(stateHandle);
+
+          logDiag("info", "1/2 Scanning & connecting xBloom via Native Kotlin TRANSPORT_LE");
+          const res = await plugin.connect({ timeoutMs: 12_000 });
+          syncNativeDiagLines(res?.diagLog);
+          if (!res || res.ok === false || res.connected === false) {
+            throw new Error(res?.error || "Native Android BLE connection to xBloom failed.");
+          }
+
+          const resolvedDeviceId = res.deviceId || "xbloom-native";
+          const resolvedDeviceName = res.deviceName || "XBLOOM";
+          const nativeGatt: XBloomGattLink = {
+            deviceId: resolvedDeviceId,
+            name: resolvedDeviceName,
+            isConnected: () => Boolean(session && !session.aborted),
+            isWedged: () => false,
+            discoverServices: async () => [],
+            startNotifications: async () => undefined,
+            read: async () => new Uint8Array(0),
+            write: async (_svc, _ch, bytes, writeOpts) => {
+              const clean = toStandaloneU8(bytes);
+              const wRes = await plugin.writeFrame({
+                hex: bytesToHex(clean),
+                waitAck: !writeOpts.withoutResponse,
+                timeoutMs: writeOpts.timeoutMs ?? 3500,
+              });
+              if (wRes && wRes.ok === false) {
+                throw new Error(wRes.error || "Native xBloom BLE writeFrame failed.");
+              }
+              return true;
+            },
+            resetConnection: async () => {
+              await plugin.disconnect();
+              const reconn = await plugin.connect({ timeoutMs: 12_000 });
+              syncNativeDiagLines(reconn?.diagLog);
+              if (!reconn || reconn.ok === false || reconn.connected === false) {
+                throw new Error(reconn?.error || "Native Android BLE reconnect failed.");
+              }
+            },
+            disconnect: async () => {
+              await plugin.disconnect();
+            },
+          };
+
+          const sess: ActiveSession = {
+            gatt: nativeGatt,
+            profile: nativeProfile,
+            services: [],
+            notifyActive: true,
+            writeMode: "without-response",
+            nativeDirect: true,
+            nativeCleanup: cleanupNative,
+            aborted: false,
+            statusQueriedAtMs: Date.now(),
+            assembler: createXBloomStreamAssembler(1024),
+            echoWaiters: new Map(),
+            opChain: Promise.resolve(),
+          };
+          activeNativeSess = sess;
+          session = sess;
+
+          const mtuLabel = typeof res.mtu === "number" && res.mtu > 0 ? res.mtu : 185;
+          updateState({
+            connected: true,
+            connecting: false,
+            connectPhase: "",
+            deviceId: resolvedDeviceId,
+            deviceName: resolvedDeviceName,
+            activeGattLabel: `native/TRANSPORT_LE(MTU ${mtuLabel})`,
+            writeMode: "without-response",
+            notifyMode: "notify",
+            handshakeOk: true,
+            writeReady: true,
+            lastErrorCode: "",
+            lastError: "",
+          });
+          logDiag(
+            "info",
+            `2/2 Native BLE ready: ${resolvedDeviceName} (TRANSPORT_LE, MTU=${mtuLabel}, FFE2 notify active)`,
+          );
+          return state;
+        } catch (nativeErr) {
+          await cleanupNative();
+          const msg = nativeErr instanceof Error ? nativeErr.message : String(nativeErr);
+          logDiag("error", `Native BLE connect failed: ${msg}`);
+          updateState({
+            connected: false,
+            connecting: false,
+            connectPhase: "",
+            lastErrorCode: "gatt_connect_failed",
+            lastError: msg,
+          });
+          throw nativeErr;
+        }
+      }
 
       let device: XBloomTransportDevice;
       try {
@@ -2361,6 +2848,7 @@ export function createXBloomBleClient(options?: XBloomBleClientOptions): XBloomB
         services,
         notifyActive: false,
         writeMode: initialWriteMode,
+        nativeDirect: false,
         aborted: false,
         statusQueriedAtMs: 0,
         assembler: createXBloomStreamAssembler(1024),
@@ -2480,8 +2968,15 @@ export function createXBloomBleClient(options?: XBloomBleClientOptions): XBloomB
         const hsMsg = hsErr instanceof Error ? hsErr.message : String(hsErr);
         logDiag("error", `4b/4 Handshake failed: ${hsMsg}`);
         await disconnectInternal(true);
-        updateState({ lastErrorCode: "gatt_wedged", lastError: hsMsg });
-        throw hsErr;
+        const isAndroidWeb = isAndroidWebBrowser() || (transport.kind === "web-bluetooth" && isAndroidHost);
+        const friendlyMsg = isAndroidWeb
+          ? "Android Chrome blocked GATT writes to xBloom (Realtek TRANSPORT_AUTO limit or another app holding xBloom's single BLE slot). 1) Force-close the official xBloom app and any older BeanTelligence app, and Forget XBLOOM in Android Bluetooth Settings if paired there. 2) For guaranteed Pixel + xBloom BLE, install the BeanTelligence Android App (.APK) below (uses native TRANSPORT_LE + MTU 185)."
+          : hsMsg;
+        updateState({
+          lastErrorCode: isAndroidWeb ? "gatt_att_blocked" : "gatt_wedged",
+          lastError: friendlyMsg,
+        });
+        throw isAndroidWeb ? new Error(friendlyMsg) : hsErr;
       }
 
       updateState({

@@ -102,6 +102,17 @@ export interface BrewEffectsUpdateParams {
   readonly steamOriginWorld: { readonly x: number; readonly y: number; readonly z: number };
   /** False for Espresso/Siphon/Moka/Cold Brew where gooseneck kettle stays resting on counter. */
   readonly usesGooseneckPour: boolean;
+  /** Optional post-pour cooling cup temperature in °F (`Sprint 15 TRPM5`: `130-145°F` relaxes steam & lights golden sweet-spot rim shimmer). */
+  readonly postPourCoolingTempF?: number | null;
+  /** Optional `#/` Front Door scaled pour target when staging a non-V60 open-top dripper (`Chemex`, `Kalita`, `Switch`, `Origami`, etc.) (`Sprint 15`). */
+  readonly welcomeCustomPourTarget?: {
+    readonly x: number;
+    readonly y: number;
+    readonly z: number;
+    readonly rimY: number;
+  } | null;
+  /** True on `#/` when a self-contained countertop machine (`Philips 5500`, `xBloom`, `Flair 58`, etc.) is staged so the gooseneck kettle hides cleanly (`Sprint 15`). */
+  readonly welcomeHideKettle?: boolean;
 }
 
 export interface PourImpactPoint {
@@ -438,6 +449,12 @@ export class BrewEffects {
   private readonly _bodyShakeGroup: Container3D;
   private readonly _bodyShakeMat: Material3D;
 
+  /** `Sprint 15` Post-Pour `TRPM5` (`130°F–145°F`) Peak Sweetness warm golden cup-rim shimmer halo. */
+  private readonly _trpm5SweetSpotGroup: Container3D;
+  private readonly _trpm5OuterRingMesh: Mesh3D;
+  private readonly _trpm5InnerRingMesh: Mesh3D;
+  private readonly _trpm5HaloMat: Material3D;
+
   /** Rotating twin directional swirl/steep/drawdown arc cue (`Milestone 4`). */
   private readonly _swirlArcGroup: Container3D;
   private readonly _swirlArcMat: Material3D;
@@ -686,6 +703,54 @@ export class BrewEffects {
       parent: this.root,
     });
     this._rippleMeshOuter.renderOrder = 8;
+
+    // 3b-ii. `Sprint 15` Post-Pour `TRPM5` (`130°F–145°F`) Peak Sweetness warm honey-gold rim shimmer!
+    this._trpm5SweetSpotGroup = new Container3D({
+      label: 'trpm5SweetSpotShimmerGroup',
+      visible: false,
+      parent: this.root,
+    });
+    const trpm5OuterGeo = new TorusGeometry({
+      radius: 0.68,
+      tube: 0.018,
+      radialSegments: 12,
+      tubularSegments: 56,
+    });
+    const trpm5InnerGeo = new TorusGeometry({
+      radius: 0.56,
+      tube: 0.013,
+      radialSegments: 10,
+      tubularSegments: 48,
+    });
+    this._trpm5HaloMat = new Material3D({
+      baseColor: 0xffc94c,
+      roughness: 0.14,
+      metallic: 0.06,
+      alphaMode: 'blend',
+      alpha: 0.78,
+      emissive: { color: 0xffb832, strength: 1.15 },
+    });
+    this._disposableGeos.push(trpm5OuterGeo, trpm5InnerGeo);
+    this._disposableMats.push(this._trpm5HaloMat);
+    this._trpm5OuterRingMesh = new Mesh3D({
+      label: 'trpm5SweetSpotOuterShimmer',
+      geometry: trpm5OuterGeo,
+      material: this._trpm5HaloMat,
+      castShadow: false,
+      receiveShadow: false,
+      parent: this._trpm5SweetSpotGroup,
+    });
+    this._trpm5OuterRingMesh.renderOrder = 11;
+    this._trpm5InnerRingMesh = new Mesh3D({
+      label: 'trpm5SweetSpotInnerShimmer',
+      geometry: trpm5InnerGeo,
+      material: this._trpm5HaloMat,
+      position: { x: 0, y: 0.018, z: 0 },
+      castShadow: false,
+      receiveShadow: false,
+      parent: this._trpm5SweetSpotGroup,
+    });
+    this._trpm5InnerRingMesh.renderOrder = 11;
 
     // 3c. Live 3D Barista Pour-Target Coaching Ring & Glowing Lead Bead (`BT-093`)
     this._guideGroup = new Container3D({
@@ -2094,9 +2159,9 @@ export class BrewEffects {
     let welcomeServerFill01 = 0.56;
 
     if (!params.isBrewMode) {
-      // Front Door (`bar-welcome`, `BT-177`): 3D Beanjamin actively brewing a live pour-over!
-      // Cycles smoothly: `5.5s` gleaming golden spiral pour into center V60 -> `2.5s` proud bloom-admire pause!
-      this._kettleGroup.visible = true;
+      // Front Door (`bar-welcome`, `BT-177` / `Sprint 15`): 3D Beanjamin actively brewing a live pour-over
+      // into V60 OR the user's actual open-top dripper, OR stepping cleanly back when a flagship machine is staged!
+      this._trpm5SweetSpotGroup.visible = false;
       this._guideGroup.visible = false;
       this._swirlArcGroup.visible = false;
       this._bloomBubbleGroup.visible = false;
@@ -2107,103 +2172,119 @@ export class BrewEffects {
       this._bodySwirlGroup.visible = false;
       this._bodyShakeGroup.visible = false;
 
-      const focusGoal = params.barIntentFocus === 'home-brew' ? 1 : 0;
-      const fk = params.reducedMotion ? 1 : 1 - Math.exp(-6.5 * dt);
-      this._welcomeFocus01 += (focusGoal - this._welcomeFocus01) * fk;
+      if (params.welcomeHideKettle) {
+        this._kettleGroup.visible = false;
+        this._streamMesh.visible = false;
+        this._welcomeStreamMesh.visible = false;
+        this._rippleMesh.visible = false;
+        this._rippleMeshOuter.visible = false;
+        welcomePour01 = 0;
+        welcomeServerFill01 = 0.62;
+      } else {
+        this._kettleGroup.visible = true;
 
-      const cycleLen = 8.0;
-      const cycleT = params.reducedMotion ? 2.4 : params.timeSec % cycleLen;
-      const isWelcomePourPhase = params.reducedMotion ? true : cycleT < 6.0;
-      const targetWelcomePose = isWelcomePourPhase ? 1 : 0;
-      const wk = params.reducedMotion ? 1 : 1 - Math.exp(-6.5 * dt);
-      if (params.timeSec < 0.25 && isWelcomePourPhase && this._pourPose01 < 0.85) {
-        this._pourPose01 = 0.92;
-      }
-      this._pourPose01 += (targetWelcomePose - this._pourPose01) * wk;
-      welcomePour01 = this._pourPose01;
-      welcomeServerFill01 = params.reducedMotion
-        ? 0.62
-        : 0.34 + 0.44 * (0.5 - 0.5 * Math.cos((params.timeSec / cycleLen) * Math.PI * 2));
+        const focusGoal = params.barIntentFocus === 'home-brew' ? 1 : 0;
+        const fk = params.reducedMotion ? 1 : 1 - Math.exp(-6.5 * dt);
+        this._welcomeFocus01 += (focusGoal - this._welcomeFocus01) * fk;
 
-      const s = WELCOME_KETTLE_SCALE;
-      const restBaseY = 0.022 + (KETTLE_TARGET_HEIGHT * s) * 0.5;
-      const restX = WELCOME_KETTLE_ANCHOR.x;
-      const restZ = WELCOME_KETTLE_ANCHOR.z;
-
-      // Smooth concentric spiral inside `#/` V60 mouth (`WELCOME_V60_ANCHOR`, `scale: 0.92`, `r = 0.085`)
-      const spAngle = params.reducedMotion ? 0.6 : params.timeSec * 2.6;
-      const spRad = params.reducedMotion
-        ? 0.045
-        : 0.024 + 0.056 * (0.5 + 0.5 * Math.sin(params.timeSec * 1.35));
-      const hitX = WELCOME_V60_ANCHOR.x + Math.cos(spAngle) * spRad;
-      const hitY = WELCOME_V60_ANCHOR.y + 0.53;
-      const hitZ = WELCOME_V60_ANCHOR.z + Math.sin(spAngle) * spRad;
-
-      // Sleek proportional kettle (`0.48` scale, spout reach `0.394`) lifted cleanly to `y = 0.90` so the
-      // thick gleaming golden-amber parabolic stream arcs unmistakably ABOVE the V60 glass rim (`y = 0.63`)
-      // while Beanjamin's face, eyes, & `"BT"` apron emblem stay 100% unobstructed (`BT-190 #4`)!
-      const pourX = hitX + 0.394;
-      const pourY = 0.90 + this._welcomeFocus01 * 0.015;
-      const pourZ = hitZ + 0.02;
-
-      const t = this._pourPose01;
-      const smoothT = t * t * (3 - 2 * t);
-      const liftArch = Math.sin(smoothT * Math.PI) * 0.09;
-
-      const subtlePop = 1 + this._welcomeFocus01 * 0.025;
-      this._kettlePivot.scale.set(s * subtlePop, s * subtlePop, s * subtlePop);
-      this._kettlePivot.position.set(
-        restX + (pourX - restX) * smoothT,
-        restBaseY + (pourY - restBaseY) * smoothT + liftArch,
-        restZ + (pourZ - restZ) * smoothT,
-      );
-      const tiltRad = smoothT * 0.34;
-      const yawRad = -0.14 * (1 - smoothT) + smoothT * (Math.sin(spAngle) * 0.14);
-      this._kettlePivot.rotation.set(0, yawRad, tiltRad);
-
-      const showWelcomeStream = isWelcomePourPhase && this._pourPose01 > 0.58;
-      this._streamMesh.visible = false;
-      this._welcomeStreamMesh.visible = showWelcomeStream;
-      this._rippleMesh.visible = showWelcomeStream;
-      this._rippleMeshOuter.visible = false;
-
-      if (showWelcomeStream) {
-        this._kettlePivot.toGlobal(this._spoutTipLocal, this._spoutTipWorld);
-        const startX = this._spoutTipWorld.x;
-        const startY = this._spoutTipWorld.y;
-        const startZ = this._spoutTipWorld.z;
-        const dx = hitX - startX;
-        const dy = hitY - startY;
-        const dz = hitZ - startZ;
-
-        for (let i = 0; i < STREAM_POINT_COUNT; i++) {
-          const u = i / (STREAM_POINT_COUNT - 1);
-          const hCurve = 1 - Math.pow(1 - u, 1.48);
-          const vCurve = Math.pow(u, 1.72);
-          const shimmer = params.reducedMotion
-            ? 0
-            : Math.sin(u * 14 - params.timeSec * 20) * 0.0026 * u;
-          this._welcomeStreamPoints[i * 3] = startX + dx * hCurve + shimmer;
-          this._welcomeStreamPoints[i * 3 + 1] = startY + dy * vCurve;
-          this._welcomeStreamPoints[i * 3 + 2] = startZ + dz * hCurve;
+        const cycleLen = 8.0;
+        const cycleT = params.reducedMotion ? 2.4 : params.timeSec % cycleLen;
+        const isWelcomePourPhase = params.reducedMotion ? true : cycleT < 6.0;
+        const targetWelcomePose = isWelcomePourPhase ? 1 : 0;
+        const wk = params.reducedMotion ? 1 : 1 - Math.exp(-6.5 * dt);
+        if (params.timeSec < 0.25 && isWelcomePourPhase && this._pourPose01 < 0.85) {
+          this._pourPose01 = 0.92;
         }
-        this._welcomeStreamRibbon.setPoints(this._welcomeStreamPoints);
-        const sheenPulse = params.reducedMotion ? 0.5 : 0.5 + 0.5 * Math.sin(params.timeSec * 8.5);
-        this._welcomeStreamMat.alpha = 0.92 + sheenPulse * 0.06;
-        if (this._welcomeStreamMat.emissive) {
-          this._welcomeStreamMat.emissive.strength = 0.86 + sheenPulse * 0.24;
-        }
+        this._pourPose01 += (targetWelcomePose - this._pourPose01) * wk;
+        welcomePour01 = this._pourPose01;
+        welcomeServerFill01 = params.reducedMotion
+          ? 0.62
+          : 0.34 + 0.44 * (0.5 - 0.5 * Math.cos((params.timeSec / cycleLen) * Math.PI * 2));
 
-        const p1 = params.reducedMotion ? 0.38 : (params.timeSec * 2.0) % 1;
-        const s1 = 0.18 + p1 * 0.52;
-        this._rippleMesh.position.set(hitX, hitY + 0.010, hitZ);
-        this._rippleMesh.scale.set(s1, 0.52, s1);
-        this._rippleMat.baseColor = 0xffcf78;
-        if (this._rippleMat.emissive) {
-          this._rippleMat.emissive.color = 0xffbe4d;
-          this._rippleMat.emissive.strength = 0.68;
+        const s = WELCOME_KETTLE_SCALE;
+        const restBaseY = 0.022 + (KETTLE_TARGET_HEIGHT * s) * 0.5;
+        const restX = WELCOME_KETTLE_ANCHOR.x;
+        const restZ = WELCOME_KETTLE_ANCHOR.z;
+
+        const customTarget = params.welcomeCustomPourTarget;
+        const anchorX = customTarget ? customTarget.x : WELCOME_V60_ANCHOR.x;
+        const anchorY = customTarget ? customTarget.y : WELCOME_V60_ANCHOR.y + 0.53;
+        const anchorZ = customTarget ? customTarget.z : WELCOME_V60_ANCHOR.z;
+        const rimWorldY = customTarget ? customTarget.rimY : WELCOME_V60_ANCHOR.y + 0.63;
+
+        // Smooth concentric spiral inside `#/` active open-top dripper mouth (`r = 0.085`)
+        const spAngle = params.reducedMotion ? 0.6 : params.timeSec * 2.6;
+        const spRad = params.reducedMotion
+          ? 0.045
+          : 0.024 + 0.056 * (0.5 + 0.5 * Math.sin(params.timeSec * 1.35));
+        const hitX = anchorX + Math.cos(spAngle) * spRad;
+        const hitY = anchorY;
+        const hitZ = anchorZ + Math.sin(spAngle) * spRad;
+
+        // Sleek proportional kettle (`0.48` scale, spout reach `0.394`) lifted cleanly above the active dripper rim!
+        const pourX = hitX + 0.394;
+        const pourY = Math.max(0.90, rimWorldY + 0.27) + this._welcomeFocus01 * 0.015;
+        const pourZ = hitZ + 0.02;
+
+        const t = this._pourPose01;
+        const smoothT = t * t * (3 - 2 * t);
+        const liftArch = Math.sin(smoothT * Math.PI) * 0.09;
+
+        const subtlePop = 1 + this._welcomeFocus01 * 0.025;
+        this._kettlePivot.scale.set(s * subtlePop, s * subtlePop, s * subtlePop);
+        this._kettlePivot.position.set(
+          restX + (pourX - restX) * smoothT,
+          restBaseY + (pourY - restBaseY) * smoothT + liftArch,
+          restZ + (pourZ - restZ) * smoothT,
+        );
+        const tiltRad = smoothT * 0.34;
+        const yawRad = -0.14 * (1 - smoothT) + smoothT * (Math.sin(spAngle) * 0.14);
+        this._kettlePivot.rotation.set(0, yawRad, tiltRad);
+
+        const showWelcomeStream = isWelcomePourPhase && this._pourPose01 > 0.58;
+        this._streamMesh.visible = false;
+        this._welcomeStreamMesh.visible = showWelcomeStream;
+        this._rippleMesh.visible = showWelcomeStream;
+        this._rippleMeshOuter.visible = false;
+
+        if (showWelcomeStream) {
+          this._kettlePivot.toGlobal(this._spoutTipLocal, this._spoutTipWorld);
+          const startX = this._spoutTipWorld.x;
+          const startY = this._spoutTipWorld.y;
+          const startZ = this._spoutTipWorld.z;
+          const dx = hitX - startX;
+          const dy = hitY - startY;
+          const dz = hitZ - startZ;
+
+          for (let i = 0; i < STREAM_POINT_COUNT; i++) {
+            const u = i / (STREAM_POINT_COUNT - 1);
+            const hCurve = 1 - Math.pow(1 - u, 1.48);
+            const vCurve = Math.pow(u, 1.72);
+            const shimmer = params.reducedMotion
+              ? 0
+              : Math.sin(u * 14 - params.timeSec * 20) * 0.0026 * u;
+            this._welcomeStreamPoints[i * 3] = startX + dx * hCurve + shimmer;
+            this._welcomeStreamPoints[i * 3 + 1] = startY + dy * vCurve;
+            this._welcomeStreamPoints[i * 3 + 2] = startZ + dz * hCurve;
+          }
+          this._welcomeStreamRibbon.setPoints(this._welcomeStreamPoints);
+          const sheenPulse = params.reducedMotion ? 0.5 : 0.5 + 0.5 * Math.sin(params.timeSec * 8.5);
+          this._welcomeStreamMat.alpha = 0.92 + sheenPulse * 0.06;
+          if (this._welcomeStreamMat.emissive) {
+            this._welcomeStreamMat.emissive.strength = 0.86 + sheenPulse * 0.24;
+          }
+
+          const p1 = params.reducedMotion ? 0.38 : (params.timeSec * 2.0) % 1;
+          const s1 = 0.18 + p1 * 0.52;
+          this._rippleMesh.position.set(hitX, hitY + 0.010, hitZ);
+          this._rippleMesh.scale.set(s1, 0.52, s1);
+          this._rippleMat.baseColor = 0xffcf78;
+          if (this._rippleMat.emissive) {
+            this._rippleMat.emissive.color = 0xffbe4d;
+            this._rippleMat.emissive.strength = 0.68;
+          }
+          this._rippleMat.alpha = Math.max(0, (1 - p1) * 0.86);
         }
-        this._rippleMat.alpha = Math.max(0, (1 - p1) * 0.86);
       }
     } else {
       // Brew Studio (`brew`): Pure `65–80%` Macro 3D Instrument Coach (`BT-176`)!
@@ -2608,8 +2689,22 @@ export class BrewEffects {
             params.phase !== 'complete' &&
             params.phase !== 'cupping'));
 
+      const hasExplicitTrajectory = Boolean(
+        params.pourTrajectory && params.pourTrajectory !== 'none',
+      );
+      const showTrajectoryGuide =
+        !showStirSpoon &&
+        (isPouring ||
+          (hasExplicitTrajectory &&
+            (params.phase === 'bloom' ||
+              params.phase === 'pour' ||
+              params.activeStepKind === 'pour_spiral' ||
+              params.activeStepKind === 'pour_center' ||
+              params.activeStepKind === 'bloom')));
+
       this._guideGroup.visible = isCoachActive;
-      const isBloomDegasWait = isCoachActive && !showStirSpoon && params.phase === 'bloom' && !isPouring;
+      const isBloomDegasWait =
+        isCoachActive && !showStirSpoon && params.phase === 'bloom' && !isPouring && !showTrajectoryGuide;
       const isBloomPourBubbling = isCoachActive && !showStirSpoon && params.phase === 'bloom' && isPouring;
       const showBloomBubbles = isBloomDegasWait || isBloomPourBubbling;
       this._bloomBubbleGroup.visible = showBloomBubbles;
@@ -2679,7 +2774,7 @@ export class BrewEffects {
         this._guideBeadMesh.visible = false;
         this._swirlArcGroup.visible = false;
 
-        if (isPouring && trajectory === 'full_spiral') {
+        if (showTrajectoryGuide && trajectory === 'full_spiral') {
           // 1. `full_spiral` (`0.08R -> 0.88R`, 3.75 full turns + 6 `➤` arrowheads + `0.95R` 4mm No-Bypass Rim Ring!)
           const spiralScale = bedR * (fullMaxR01 / 0.88);
           this._guideSpiralContainer.visible = true;
@@ -2700,12 +2795,14 @@ export class BrewEffects {
           const startS = Math.max(0.75, bedR * 2.05) * (0.96 + breath * 0.12);
           this._guideStartDotGroup.scale.set(startS, 1.0, startS);
 
-          // Orbiting lead target bead gliding right ahead of the water impact along the 3.75-turn spiral!
-          this._guideBeadMesh.visible = true;
-          this._guideBeadMesh.position.set(leadLocalX, 0.026, leadLocalZ);
-          const beadScale = Math.max(0.85, bedR * 2.15) * (1.02 + breath * 0.18);
-          this._guideBeadMesh.scale.set(beadScale, beadScale, beadScale);
-        } else if (isPouring && trajectory === 'modified_spiral') {
+          // Orbiting lead target bead glides ahead of impact while pouring; hides cleanly when paused!
+          if (isPouring) {
+            this._guideBeadMesh.visible = true;
+            this._guideBeadMesh.position.set(leadLocalX, 0.026, leadLocalZ);
+            const beadScale = Math.max(0.85, bedR * 2.15) * (1.02 + breath * 0.18);
+            this._guideBeadMesh.scale.set(beadScale, beadScale, beadScale);
+          }
+        } else if (showTrajectoryGuide && trajectory === 'modified_spiral') {
           // 2. `modified_spiral` (`0.10R -> 0.58R`, 2.25 tighter inner turns + 4 `➤` arrowheads + faint `0.88R` quiet outer wall ring!)
           this._trajModSpiralGroup.visible = true;
           this._trajModSpiralGroup.scale.set(bedR, 1.0, bedR);
@@ -2718,11 +2815,13 @@ export class BrewEffects {
           const startS = Math.max(0.75, bedR * 2.0) * (0.96 + breath * 0.12);
           this._guideStartDotGroup.scale.set(startS, 1.0, startS);
 
-          this._guideBeadMesh.visible = true;
-          this._guideBeadMesh.position.set(leadLocalX, 0.026, leadLocalZ);
-          const beadScale = Math.max(0.85, bedR * 2.1) * (1.02 + breath * 0.18);
-          this._guideBeadMesh.scale.set(beadScale, beadScale, beadScale);
-        } else if (isPouring && trajectory === 'circle_to_center') {
+          if (isPouring) {
+            this._guideBeadMesh.visible = true;
+            this._guideBeadMesh.position.set(leadLocalX, 0.026, leadLocalZ);
+            const beadScale = Math.max(0.85, bedR * 2.1) * (1.02 + breath * 0.18);
+            this._guideBeadMesh.scale.set(beadScale, beadScale, beadScale);
+          }
+        } else if (showTrajectoryGuide && trajectory === 'circle_to_center') {
           // 3. `circle_to_center` (Patrik Rolf / April Hybrid: bold `0.78R` outer circle -> S-hook -> `● CENTER`!)
           this._trajCircleToCenterGroup.visible = true;
           this._trajCircleToCenterGroup.scale.set(bedR, 1.0, bedR);
@@ -2733,11 +2832,13 @@ export class BrewEffects {
           const startS = Math.max(0.72, bedR * 1.95) * (0.96 + breath * 0.12);
           this._guideStartDotGroup.scale.set(startS, 1.0, startS);
 
-          this._guideBeadMesh.visible = true;
-          this._guideBeadMesh.position.set(leadLocalX, 0.028, leadLocalZ);
-          const beadScale = Math.max(0.85, bedR * 2.15) * (1.02 + breath * 0.18);
-          this._guideBeadMesh.scale.set(beadScale, beadScale, beadScale);
-        } else if (isPouring && trajectory === 'outer_moat') {
+          if (isPouring) {
+            this._guideBeadMesh.visible = true;
+            this._guideBeadMesh.position.set(leadLocalX, 0.028, leadLocalZ);
+            const beadScale = Math.max(0.85, bedR * 2.15) * (1.02 + breath * 0.18);
+            this._guideBeadMesh.scale.set(beadScale, beadScale, beadScale);
+          }
+        } else if (showTrajectoryGuide && trajectory === 'outer_moat') {
           // 4. `outer_moat` (`Ceado Hoop` `1.15R` outer annular terracotta moat + 4 orbital `➤` arrowheads, dry center tower!)
           this._trajOuterMoatGroup.visible = true;
           this._trajOuterMoatGroup.scale.set(bedR, 1.0, bedR);
@@ -2749,21 +2850,25 @@ export class BrewEffects {
           const startS = 0.96 + breath * 0.12;
           this._guideStartDotGroup.scale.set(startS, 1.0, startS);
 
-          this._guideBeadMesh.visible = true;
-          this._guideBeadMesh.position.set(leadLocalX, 0.028, leadLocalZ);
-          const beadScale = 1.02 + breath * 0.18;
-          this._guideBeadMesh.scale.set(beadScale, beadScale, beadScale);
-        } else if (isPouring && trajectory === 'dispersion_screen') {
+          if (isPouring) {
+            this._guideBeadMesh.visible = true;
+            this._guideBeadMesh.position.set(leadLocalX, 0.028, leadLocalZ);
+            const beadScale = 1.02 + breath * 0.18;
+            this._guideBeadMesh.scale.set(beadScale, beadScale, beadScale);
+          }
+        } else if (showTrajectoryGuide && trajectory === 'dispersion_screen') {
           // 5. `dispersion_screen` (`NextLevel Pulsar` `0.42R` gentle dispersion cap ring + low `2.5 cm` datum!)
           this._trajDispersionGroup.visible = true;
           this._trajDispersionGroup.scale.set(bedR, 1.0, bedR);
           this._trajDispersionMat.alpha = 0.82 + breath * 0.14;
 
-          this._guideBeadMesh.visible = true;
-          this._guideBeadMesh.position.set(leadLocalX, 0.024, leadLocalZ);
-          const beadScale = Math.max(0.76, bedR * 1.9) * (0.98 + breath * 0.16);
-          this._guideBeadMesh.scale.set(beadScale, beadScale, beadScale);
-        } else if (isPouring || isStallCenterRescue) {
+          if (isPouring) {
+            this._guideBeadMesh.visible = true;
+            this._guideBeadMesh.position.set(leadLocalX, 0.024, leadLocalZ);
+            const beadScale = Math.max(0.76, bedR * 1.9) * (0.98 + breath * 0.16);
+            this._guideBeadMesh.scale.set(beadScale, beadScale, beadScale);
+          }
+        } else if (showTrajectoryGuide || isStallCenterRescue) {
           // 6. `center_column` (`0.15R` stationary center bullseye + 4 inward radial hydraulic arrows N/E/S/W!)
           this._trajCenterColumnGroup.visible = true;
           this._trajCenterColumnGroup.scale.set(bedR, 1.0, bedR);
@@ -2812,9 +2917,59 @@ export class BrewEffects {
           this._swirlHeadMat.alpha = 0.88 + breath * 0.12;
         }
       }
+      // `Sprint 15` Post-Pour `TRPM5` (`130°F–145°F`) Peak Sweetness warm golden cup-rim shimmer!
+      const coolingF = params.postPourCoolingTempF;
+      const hasCoolingF = typeof coolingF === 'number' && Number.isFinite(coolingF);
+      const inSweetWindow = hasCoolingF && coolingF >= 126 && coolingF <= 150;
+      this._trpm5SweetSpotGroup.visible = inSweetWindow;
+      if (inSweetWindow) {
+        // Peak envelope `1.0` inside `130°F–145°F`, tapering smoothly at edges `126..130` & `145..150`
+        const sweetEnv =
+          coolingF >= 130 && coolingF <= 145
+            ? 1.0
+            : coolingF < 130
+              ? (coolingF - 126) / 4
+              : (150 - coolingF) / 5;
+        const shimmerPulse = params.reducedMotion
+          ? 0.6
+          : 0.5 + 0.5 * Math.sin(params.timeSec * 2.6);
+        const baseY = params.vesselBaseY ?? 0;
+        const rimTopY = params.pourClearanceWorld.topRimWorldY;
+        const isMachine =
+          params.methodId === 'espresso' ||
+          params.methodId === 'flair_58' ||
+          params.methodId === 'philips5500';
+        // Outer golden honey shimmer frames the brewed glass server meniscus cleanly OUTSIDE the glass;
+        // inner shimmer ring floats gently just ABOVE the aromatic top rim where relaxed steam curls!
+        const serverMeniscusY = isMachine ? baseY + 0.54 : baseY + 0.62;
+        const upperRimY = isMachine ? baseY + 0.64 : rimTopY + 0.045;
+        const serverScale = isMachine
+          ? 0.68
+          : Math.max(0.86, Math.min(1.22, (params.pourClearanceWorld.rimOuterRadius ?? 0.78) * 1.16));
+        const rimScale = isMachine
+          ? 0.56
+          : Math.max(0.78, Math.min(1.42, (params.pourClearanceWorld.rimOuterRadius ?? 0.78) * 1.48));
+
+        this._trpm5SweetSpotGroup.position.set(
+          params.steamOriginWorld.x,
+          0,
+          params.steamOriginWorld.z,
+        );
+        const sOuter = serverScale * (0.98 + shimmerPulse * 0.05);
+        const sInner = rimScale * (0.96 + (1 - shimmerPulse) * 0.05);
+        this._trpm5OuterRingMesh.position.set(0, serverMeniscusY, 0);
+        this._trpm5OuterRingMesh.scale.set(sOuter, 1, sOuter);
+        this._trpm5InnerRingMesh.position.set(0, upperRimY, 0);
+        this._trpm5InnerRingMesh.scale.set(sInner, 1, sInner);
+        this._trpm5HaloMat.alpha = sweetEnv * (0.56 + shimmerPulse * 0.30);
+        if (this._trpm5HaloMat.emissive) {
+          this._trpm5HaloMat.emissive.color = 0xffb832;
+          this._trpm5HaloMat.emissive.strength = sweetEnv * (0.96 + shimmerPulse * 0.36);
+        }
+      }
     }
 
-    // Update GPU backlit steam particle emitter (works on BOTH Front Door coral cup & Brew Studio!)
+    // Update GPU backlit steam particle emitter (works on BOTH Front Door & Brew Studio, with `TRPM5` cooling relaxation!)
     if (this._steamSystem) {
       this._steamSystem.position.set(
         params.steamOriginWorld.x,
@@ -2822,17 +2977,40 @@ export class BrewEffects {
         params.steamOriginWorld.z,
       );
 
-      const heatFactor = Math.max(0, Math.min(1, (params.tempC - 55) / 42));
+      const coolingF = params.postPourCoolingTempF;
+      const hasCoolingF =
+        params.isBrewMode && typeof coolingF === 'number' && Number.isFinite(coolingF);
+      // Peer-reviewed `TRPM5` cooling steam curve (`195°F` vigorous -> `145–130°F` calm lazy sweet-spot wisps -> `<112°F` quiet!)
+      let coolingSteamScale = 1.0;
+      if (hasCoolingF) {
+        if (coolingF >= 175) {
+          coolingSteamScale = 1.0;
+        } else if (coolingF >= 145) {
+          coolingSteamScale = 0.48 + ((coolingF - 145) / 30) * 0.52;
+        } else if (coolingF >= 130) {
+          coolingSteamScale = 0.24 + ((coolingF - 130) / 15) * 0.24;
+        } else if (coolingF >= 112) {
+          coolingSteamScale = 0.04 + ((coolingF - 112) / 18) * 0.20;
+        } else {
+          coolingSteamScale = 0;
+        }
+      }
+
+      const heatFactor = hasCoolingF
+        ? coolingSteamScale
+        : Math.max(0, Math.min(1, (params.tempC - 55) / 42));
       const shopBoost = !params.isBrewMode && params.barIntentFocus === 'coffee-shop' ? 1.35 : 1.0;
       const phaseBoost = !params.isBrewMode
         ? 1.15 * shopBoost
-        : params.phase === 'bloom' || params.phase === 'pour'
-          ? 1.0
-          : params.phase === 'steep' || params.phase === 'drawdown'
-            ? 0.72
-            : params.phase === 'complete' || params.phase === 'cupping'
-              ? 0.48
-              : 0.14;
+        : hasCoolingF
+          ? 0.92
+          : params.phase === 'bloom' || params.phase === 'pour'
+            ? 1.0
+            : params.phase === 'steep' || params.phase === 'drawdown'
+              ? 0.72
+              : params.phase === 'complete' || params.phase === 'cupping'
+                ? 0.48
+                : 0.14;
 
       const baseRate = (!params.isBrewMode ? 22 : 16) * heatFactor * phaseBoost * params.particleBudget01;
       // Under prefers-reduced-motion, stop continuous steam particle drift completely while keeping liquid/rings crisp!

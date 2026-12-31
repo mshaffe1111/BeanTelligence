@@ -41,6 +41,9 @@ export * from './icons/customIcons.ts';
 export { createFlavorWheel, FLAVOR_FAMILIES } from './components/FlavorWheel.ts';
 export type { FlavorFamily, FlavorWheelController } from './components/FlavorWheel.ts';
 
+const DEFAULT_ANDROID_APK_URL =
+  'https://github.com/mshaffe1111/BeanTelligence/releases/latest/download/BeanTelligence-Android.apk';
+
 interface NavTabDef {
   readonly route: UiRoute;
   readonly label: string;
@@ -219,6 +222,12 @@ export function mountBeanTelligenceUI(
             <span data-drawer-ble-difluid-label="1">Connect DiFluid R2</span>
           </button>
         </div>
+        <p id="bt-settings-native-apk-status" class="bt-drawer-native-apk kp-hidden bt-tnum" data-drawer-native-apk-status="1">Native Android APK Active (TRANSPORT_LE &middot; ISO-15693 NFC)</p>
+        <p class="kp-hint" style="font-size:0.76rem;" data-drawer-apk-note="1">Web app works 100% without any APK for all 26 brewers. Optional APK enables direct Android phone xBloom Bluetooth + 1-tap in-app Check for Updates without reinstalling.</p>
+        <a id="bt-settings-download-apk" class="bt-btn bt-btn--compact bt-btn--terracotta bt-drawer-apk-link" href="${DEFAULT_ANDROID_APK_URL}" target="_blank" rel="noopener noreferrer" data-drawer-download-apk="1">
+          ${renderUiIcon('downloadSave', { size: 16 })}
+          <span data-drawer-download-apk-label="1">Optional Android App (.APK) &middot; Direct xBloom BLE</span>
+        </a>
         <button type="button" class="bt-quiet-link" data-drawer-open-xbloom="1">Open xBloom Studio Cockpit &rarr;</button>
       </div>
     </div>
@@ -247,6 +256,7 @@ export function mountBeanTelligenceUI(
     <div class="bt-row bt-row--between" style="margin-top:auto;padding-top:12px;border-top:1px solid var(--hairline);gap:10px;">
       <div style="display:flex;flex-direction:column;gap:2px;min-width:0;">
         <span class="kp-hint bt-tnum" style="font-size:0.8125rem;" data-drawer-build="1">Build dev</span>
+        <span id="bt-settings-gpu-readout" class="kp-hint bt-tnum" style="font-size:0.75rem;color:var(--ink-secondary);" data-drawer-gpu-readout="1">3D Engine: WebGL2 &middot; Studio Shader</span>
         <span class="kp-hint bt-tnum kp-hidden" style="font-size:0.8125rem;color:var(--accent-support-ink);font-weight:600;" data-drawer-update-status="1" aria-live="polite"></span>
       </div>
       <button type="button" class="bt-btn bt-btn--compact bt-btn--mist" data-drawer-check-updates="1">
@@ -273,8 +283,13 @@ export function mountBeanTelligenceUI(
   const drawerBleXbloomLabelEl = drawer.querySelector('[data-drawer-ble-xbloom-label]') as HTMLElement;
   const drawerBleScaleLabelEl = drawer.querySelector('[data-drawer-ble-scale-label]') as HTMLElement;
   const drawerBleDifluidLabelEl = drawer.querySelector('[data-drawer-ble-difluid-label]') as HTMLElement;
+  const drawerNativeApkStatusEl = drawer.querySelector('[data-drawer-native-apk-status]') as HTMLElement;
+  const drawerApkNoteEl = drawer.querySelector('[data-drawer-apk-note]') as HTMLElement;
+  const drawerDownloadApkEl = drawer.querySelector('[data-drawer-download-apk]') as HTMLAnchorElement;
+  const drawerDownloadApkLabelEl = drawer.querySelector('[data-drawer-download-apk-label]') as HTMLElement;
   const vaultSummaryEl = drawer.querySelector('[data-vault-summary]') as HTMLElement;
   const drawerBuildEl = drawer.querySelector('[data-drawer-build]') as HTMLElement;
+  const drawerGpuReadoutEl = drawer.querySelector('[data-drawer-gpu-readout]') as HTMLElement;
   const drawerUpdateStatusEl = drawer.querySelector('[data-drawer-update-status]') as HTMLElement;
 
   let latestVm: UiViewModel = initialVm;
@@ -375,6 +390,10 @@ export function mountBeanTelligenceUI(
     const cafePart = vm.counts.cafeCount > 0 ? ` · ${vm.counts.cafeCount} café` : '';
     vaultSummaryEl.textContent = `${vm.counts.coffeeCount} ${coffeeLabel} · ${vm.counts.brewCount} ${brewLabel}${cafePart}${goldPart} · 100% local vault`;
     drawerBuildEl.textContent = `Build ${vm.buildId ?? 'dev'}`;
+    const rawGpu = (vm.hardware?.gpu3dSummary ?? '').trim();
+    drawerGpuReadoutEl.textContent = rawGpu
+      ? (rawGpu.toLowerCase().startsWith('3d engine') ? rawGpu : `3D Engine: ${rawGpu}`)
+      : '3D Engine: WebGL2 · Mobile Studio Shader';
     if (vm.updateStatusText) {
       drawerUpdateStatusEl.textContent = vm.updateStatusText;
       drawerUpdateStatusEl.classList.remove('kp-hidden');
@@ -385,8 +404,21 @@ export function mountBeanTelligenceUI(
     const xbConn = hw?.xbloomConnectionState === 'connected';
     const scaleConn = Boolean(hw?.scaleConnected);
     const refConn = Boolean(hw?.refractometerConnected);
-    const bleCap = hw?.webBluetoothSupported ? 'Web Bluetooth Ready' : 'Dry-Run / Browser BLE';
+    const bleCap = hw?.isNativeAndroidApk
+      ? 'Native Android BLE & NFC (TRANSPORT_LE)'
+      : hw?.webBluetoothSupported
+        ? 'Web Bluetooth Ready'
+        : 'Dry-Run / Browser BLE';
     drawerBleStatusEl.textContent = `${bleCap} · xBloom: ${xbConn ? hw?.xbloomDeviceName || 'Connected' : 'Standby'} · Scale: ${scaleConn ? hw?.scaleDeviceName || 'Connected' : 'Standby'} · R2: ${refConn ? 'Connected' : 'Standby'}`;
+    const isNativeApk = Boolean(hw?.isNativeAndroidApk);
+    drawerNativeApkStatusEl.classList.toggle('kp-hidden', !isNativeApk);
+    drawerApkNoteEl.classList.toggle('kp-hidden', isNativeApk);
+    drawerDownloadApkEl.href = (hw?.androidApkDownloadUrl ?? '').trim() || DEFAULT_ANDROID_APK_URL;
+    drawerDownloadApkEl.classList.toggle('bt-btn--mist', isNativeApk);
+    drawerDownloadApkEl.classList.toggle('bt-btn--terracotta', !isNativeApk);
+    drawerDownloadApkLabelEl.textContent = isNativeApk
+      ? 'Download Latest APK'
+      : 'Optional Android App (.APK) · Direct xBloom BLE';
     drawerBleXbloomLabelEl.textContent = xbConn
       ? 'Disconnect xBloom Studio (BLE)'
       : 'Connect xBloom Studio (BLE)';
@@ -577,7 +609,7 @@ export function mountBeanTelligenceUI(
   fileInput.addEventListener('change', onFileChange);
   shell.addEventListener('click', onShellClick);
   settingsToggleBtn.addEventListener('blur', onSettingsBtnBlur);
-  document.addEventListener('keydown', onKeyDown);
+  window.addEventListener('keydown', onKeyDown);
   update(initialVm);
 
   return {
@@ -589,7 +621,7 @@ export function mountBeanTelligenceUI(
       fileInput.removeEventListener('change', onFileChange);
       shell.removeEventListener('click', onShellClick);
       settingsToggleBtn.removeEventListener('blur', onSettingsBtnBlur);
-      document.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('keydown', onKeyDown);
       for (const screen of Object.values(screens)) {
         screen.dispose();
       }

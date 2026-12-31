@@ -10,6 +10,7 @@ import type {
   Scene3DPhase,
   Scene3DState,
 } from "../core/index.ts";
+import type { TimeOfDayMood } from "../scene3d/index.ts";
 import type { KalitaVariantId } from "../ui/types.ts";
 import type { AudioCueController, BeanjaminVoiceClip } from "./audio.ts";
 
@@ -87,6 +88,10 @@ export type BrewScene3DState = Omit<Scene3DState, "pourHeightCm"> & {
   readonly instrumentMotionCue?: InstrumentMotionCue | null;
   /** Active pre-brew scrubbed step index when previewing steps before Start Pour (`BT-176`). */
   readonly previewStepIndex?: number | null;
+  /** Sprint 15: Living `#/` Coffee Bar time-of-day atmospheric lighting mood. */
+  readonly timeOfDayMood?: TimeOfDayMood;
+  /** Sprint 15: Live post-pour `TRPM5` cup cooling temperature in °F for 3D steam relaxation. */
+  readonly postPourCoolingTempF?: number | null;
 };
 
 export interface BrewTimerPlan {
@@ -336,7 +341,7 @@ function resolveScenePourTrajectory(
   plan: BrewTimerPlan,
   status: BrewTimerStatus,
   activeStep: PourStep | null,
-  isActivelyPouring: boolean,
+  isWithinPourWindow: boolean,
   stallRescueActive: boolean,
 ): {
   readonly pourTrajectory: PourTrajectoryKind;
@@ -344,10 +349,19 @@ function resolveScenePourTrajectory(
   readonly pourTrajectoryLabel?: string;
   readonly pourTrajectoryWhy?: string;
 } {
-  if (status === "idle" || status === "complete" || !activeStep) {
+  // BT-196.4: Return 'none' when idle/complete, outside a pour window (post-pour rest, steep,
+  // or drawdown), or on non-kettle brewers — while keeping the real trajectory alive when
+  // running OR paused/stepped inside a pour step's active pour window!
+  if (
+    status === "idle" ||
+    status === "complete" ||
+    !activeStep ||
+    !isWithinPourWindow ||
+    !KETTLE_POUR_METHODS.has(plan.methodId)
+  ) {
     return { pourTrajectory: "none", pourRadiusMax01: 0 };
   }
-  if (stallRescueActive && isActivelyPouring && KETTLE_POUR_METHODS.has(plan.methodId)) {
+  if (stallRescueActive) {
     return {
       pourTrajectory: "center_column",
       pourRadiusMax01: 0.12,
@@ -372,9 +386,6 @@ function resolveScenePourTrajectory(
         ? { pourTrajectoryWhy: activeStep.pourTrajectoryWhy }
         : {}),
     };
-  }
-  if (!isActivelyPouring || !KETTLE_POUR_METHODS.has(plan.methodId)) {
-    return { pourTrajectory: "none", pourRadiusMax01: 0 };
   }
   if (plan.methodId === "ceado_hoop") {
     return { pourTrajectory: "outer_moat", pourRadiusMax01: 1.16 };
@@ -779,14 +790,17 @@ function computeSnapshot(
     slurryBloom01 = 0.28;
   }
 
-  // BT-176: Distinct POUR vs STOP & REST sub-step window! Kettle tilts upright & retracts the
-  // instant elapsedInStepS reaches activePourDurationS so the human sees "STOP POURING & REST!"
-  const isActivelyPouring =
-    status === "running" &&
+  // BT-176 & BT-196.4: Separate being inside a pour step's pour window (including paused/stepped
+  // preview so Auto camera stays overhead & shows the target trajectory bullseye!) from actively
+  // streaming kettle water while running (`isActivelyPouring`).
+  const isWithinPourWindow =
+    (status === "running" || status === "paused") &&
     activeStep !== null &&
     stepWaterDeltaG > 0 &&
     activePourDurationS > 0 &&
     elapsedInStepS < activePourDurationS;
+
+  const isActivelyPouring = status === "running" && isWithinPourWindow;
 
   const kettleRetracted = !isActivelyPouring || !KETTLE_POUR_METHODS.has(plan.methodId);
   const pourHeightCm = resolvePourHeightCm(plan, activeStep, isActivelyPouring, stallRescueActive);
@@ -794,7 +808,7 @@ function computeSnapshot(
     plan,
     status,
     activeStep,
-    isActivelyPouring,
+    isWithinPourWindow,
     stallRescueActive,
   );
   const pourFlowRate01 = isActivelyPouring ? clamp01((activeStep?.flowRateGps ?? 4.5) / 8) : 0;
@@ -805,7 +819,7 @@ function computeSnapshot(
   const extractionEyPct = status === "idle" ? 0 : Math.round(plan.targetEyPct * eyCurve * 10) / 10;
   const tdsPct = status === "idle" ? 0 : Math.round(plan.targetTdsPct * (0.4 + 0.6 * eyCurve) * 100) / 100;
 
-  const isPaused = clampedElapsed > 0 && status === "paused";
+  const isPaused = status === "paused";
   const stepProgress01 =
     status === "idle"
       ? 0
@@ -941,6 +955,7 @@ export function createBrewTimer(options: {
   let accumulatedMs = 0;
   let startedAtMs = 0;
   let lastAnnouncedStep = -1;
+  let lastCountdownKey = "";
   let explicitStepIndex: number | null = null;
   let stepTriggerNonce = 0;
   let lastTriggeredStepIndex = 0;
@@ -995,6 +1010,25 @@ export function createBrewTimer(options: {
     }
   };
 
+  const announceCountdownIfDue = (next: BrewTimerSnapshot): void => {
+    if (!options.audio?.playCountdownPip) return;
+    if (next.status !== "running" || !next.activeStep) return;
+    const step = next.activeStep;
+    const stepDurationS = step.endTimeS - step.startTimeS;
+    if (stepDurationS < 5) return;
+    const remainingS = step.endTimeS - next.elapsedS;
+    if (remainingS <= 0.05 || remainingS > 3.05) return;
+    const hasUpcomingTransition =
+      next.activeStepIndex + 1 < plan.steps.length || step.endTimeS >= plan.totalTimeS;
+    if (!hasUpcomingTransition) return;
+    const sec = Math.ceil(remainingS);
+    if (sec !== 3 && sec !== 2 && sec !== 1) return;
+    const key = `${next.activeStepIndex}:${sec}`;
+    if (key === lastCountdownKey) return;
+    lastCountdownKey = key;
+    options.audio.playCountdownPip(sec);
+  };
+
   const tick = (nowMs: number = nowFn()): BrewTimerSnapshot => {
     const elapsedS = currentElapsedS(nowMs);
     if (elapsedS > 0) {
@@ -1025,6 +1059,7 @@ export function createBrewTimer(options: {
       stepTriggerNonce,
     );
     announceStepIfChanged(snapshot);
+    announceCountdownIfDue(snapshot);
     emit();
     return snapshot;
   };
@@ -1047,6 +1082,7 @@ export function createBrewTimer(options: {
       accumulatedMs = 0;
       startedAtMs = 0;
       lastAnnouncedStep = -1;
+      lastCountdownKey = "";
       explicitStepIndex = null;
       lastTriggeredStepIndex = 0;
       completionTriggered = false;
@@ -1058,6 +1094,7 @@ export function createBrewTimer(options: {
       if (status === "complete") {
         accumulatedMs = 0;
         lastAnnouncedStep = -1;
+        lastCountdownKey = "";
         explicitStepIndex = null;
         lastTriggeredStepIndex = 0;
         completionTriggered = false;
@@ -1111,6 +1148,7 @@ export function createBrewTimer(options: {
       }
       const targetStep = plan.steps[nextIdx]!;
       accumulatedMs = targetStep.startTimeS * 1000;
+      lastCountdownKey = "";
       explicitStepIndex = targetStep.startTimeS <= 0 ? nextIdx : null;
       lastTriggeredStepIndex = nextIdx;
       stepTriggerNonce += 1;
@@ -1125,6 +1163,7 @@ export function createBrewTimer(options: {
       const prevIdx = Math.max(0, snapshot.activeStepIndex - 1);
       const targetStep = plan.steps[prevIdx]!;
       accumulatedMs = targetStep.startTimeS * 1000;
+      lastCountdownKey = "";
       explicitStepIndex = targetStep.startTimeS <= 0 ? prevIdx : null;
       lastTriggeredStepIndex = prevIdx;
       completionTriggered = false;
@@ -1141,6 +1180,7 @@ export function createBrewTimer(options: {
       accumulatedMs = 0;
       startedAtMs = 0;
       lastAnnouncedStep = -1;
+      lastCountdownKey = "";
       explicitStepIndex = null;
       lastTriggeredStepIndex = 0;
       completionTriggered = false;

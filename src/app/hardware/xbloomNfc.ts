@@ -21,9 +21,10 @@ import type {
   XBloomRecipeCard,
 } from "../../core/contracts.ts";
 import type { XBloomBoundCardEntry } from "../../core/xbloom/xbloomCardVault.ts";
-import { bytesToHex, hexToBytes } from "./xbloomBle.ts";
+import { bytesToHex, getNativeXBloomPlugin, hexToBytes } from "./xbloomBle.ts";
 import type {
   XBloomAgitation,
+  XBloomNativePluginListenerHandle,
   XBloomPourPattern,
   XBloomPourStepInput,
   XBloomRecipeProfile,
@@ -1119,9 +1120,60 @@ function recordDataToU8(data: WebNfcRecordLike["data"]): Uint8Array {
   return new Uint8Array(0);
 }
 
+/**
+ * Normalizes a hardware NFC UID into canonical 2-digit uppercase colon-separated hex
+ * (e.g. Chrome Pixel's `5:0B:AA:DC:02:3C:77:E0` -> `05:0B:AA:DC:02:3C:77:E0`).
+ */
+export function normalizeNfcUidHex(raw: string | null | undefined): string | null {
+  const trimmed = String(raw ?? "").trim();
+  if (!trimmed) return null;
+  if (/[:\-\s]/.test(trimmed)) {
+    const parts = trimmed
+      .split(/[:\-\s]+/)
+      .map((p) => p.trim())
+      .filter(Boolean);
+    if (parts.length > 0 && parts.every((p) => /^[0-9a-fA-F]{1,2}$/.test(p))) {
+      return parts.map((p) => p.padStart(2, "0").toUpperCase()).join(":");
+    }
+  }
+  const cleanHex = trimmed.replace(/[^0-9a-fA-F]/g, "");
+  if (cleanHex.length >= 4 && cleanHex.length % 2 === 0 && cleanHex.length === trimmed.length) {
+    const pairs: string[] = [];
+    for (let i = 0; i < cleanHex.length; i += 2) {
+      pairs.push(cleanHex.slice(i, i + 2).toUpperCase());
+    }
+    return pairs.join(":");
+  }
+  return trimmed.toUpperCase();
+}
+
+function buildUidLookupCandidates(rawUid: string | null | undefined): string[] {
+  const candidates: string[] = [];
+  const pushUnique = (val: string | null | undefined): void => {
+    const v = val?.trim();
+    if (v && !candidates.includes(v)) candidates.push(v);
+  };
+  const canonical = normalizeNfcUidHex(rawUid);
+  pushUnique(canonical);
+  pushUnique(rawUid);
+  if (canonical) {
+    // Also check unpadded byte variants (e.g. Chrome Web NFC `5:0B:...` or `5:B:...`)
+    const bytes = canonical.split(":");
+    if (bytes.length > 1) {
+      const stripFirst = bytes.map((b, i) => (i === 0 ? b.replace(/^0([0-9A-F])$/, "$1") : b)).join(":");
+      const stripAll = bytes.map((b) => b.replace(/^0([0-9A-F])$/, "$1")).join(":");
+      pushUnique(stripFirst);
+      pushUnique(stripAll);
+    }
+  }
+  return candidates;
+}
+
 export function isWebNfcSupported(): boolean {
   const win = globalThis.window as { NDEFReader?: unknown } | undefined;
-  return typeof win?.NDEFReader === "function";
+  if (typeof win?.NDEFReader === "function") return true;
+  const nativePlugin = getNativeXBloomPlugin();
+  return Boolean(nativePlugin && typeof nativePlugin.startNfcScan === "function");
 }
 
 /**
@@ -1159,20 +1211,32 @@ export function xbloomCardToProfile(card: XBloomRecipeCard): XBloomRecipeProfile
 
 function resolveVaultFallback(
   vaultLookup: XBloomCardVaultLookup | undefined,
-  query: { uid?: string | null; xid?: string | null },
+  query: { uid?: string | null; rawUid?: string | null; xid?: string | null },
   base?: XBloomDecodedCardResult,
 ): XBloomDecodedCardResult | null {
   if (!vaultLookup) return null;
-  const uidArg = query.uid?.trim() || undefined;
   const xidArg = query.xid?.trim() || undefined;
-  if (!uidArg && !xidArg) return null;
-  const bound = vaultLookup({ uid: uidArg, xid: xidArg });
+  const uidCandidates = [
+    ...buildUidLookupCandidates(query.uid),
+    ...buildUidLookupCandidates(query.rawUid),
+  ];
+  const uniqueUids = Array.from(new Set(uidCandidates));
+  if (uniqueUids.length === 0 && !xidArg) return null;
+
+  let bound: XBloomBoundCardEntry | null = null;
+  for (const uidCand of uniqueUids) {
+    bound = vaultLookup({ uid: uidCand, xid: xidArg });
+    if (bound) break;
+  }
+  if (!bound && xidArg) {
+    bound = vaultLookup({ xid: xidArg });
+  }
   if (!bound) return null;
 
   return {
     ok: true,
     format: "xbloom-vault-uid",
-    uid: bound.uid,
+    uid: normalizeNfcUidHex(bound.uid) ?? bound.uid,
     xid: bound.xid ?? bound.card.xid ?? base?.xid ?? null,
     shareId: base?.shareId ?? null,
     shareUrl: bound.shareUrl ?? base?.shareUrl ?? null,
@@ -1192,7 +1256,8 @@ export function decodeNdefReadingEvent(
   event: WebNfcReadingEventLike,
   opts?: { vaultLookup?: XBloomCardVaultLookup },
 ): XBloomDecodedCardResult {
-  const uid = event.serialNumber?.trim() || null;
+  const rawUid = event.serialNumber?.trim() || null;
+  const uid = normalizeNfcUidHex(rawUid);
   const records = event.message?.records ?? [];
 
   const flattenRecords = (list: readonly WebNfcRecordLike[]): WebNfcRecordLike[] => {
@@ -1244,7 +1309,7 @@ export function decodeNdefReadingEvent(
 
   const finalizeDecoded = (res: XBloomDecodedCardResult): XBloomDecodedCardResult => {
     if (!res.xbloomProfile) {
-      const vaultHit = resolveVaultFallback(opts?.vaultLookup, { uid, xid: res.xid }, res);
+      const vaultHit = resolveVaultFallback(opts?.vaultLookup, { uid, rawUid, xid: res.xid }, res);
       if (vaultHit) return attachDebug(vaultHit);
     }
     return attachDebug(res);
@@ -1293,7 +1358,7 @@ export function decodeNdefReadingEvent(
   }
 
   // Offline UID vault resolution for bound physical ISO-15693 factory xBloom cards!
-  const vaultMatch = resolveVaultFallback(opts?.vaultLookup, { uid });
+  const vaultMatch = resolveVaultFallback(opts?.vaultLookup, { uid, rawUid });
   if (vaultMatch) {
     return attachDebug(vaultMatch);
   }
@@ -1351,9 +1416,168 @@ export async function scanXBloomNfcCard(
     reader = options.readerFactory();
   } else {
     const win = globalThis.window as { NDEFReader?: new () => WebNfcReaderLike } | undefined;
+    const nativePlugin = !win?.NDEFReader ? getNativeXBloomPlugin() : null;
+
+    // BT-197: Native Capacitor Android NfcAdapter reader-mode bridge (NDEF + raw ISO-15693 NfcV blocks)
+    if (!win?.NDEFReader && nativePlugin && typeof nativePlugin.startNfcScan === "function") {
+      return new Promise<XBloomDecodedCardResult>((resolve, reject) => {
+        let settled = false;
+        let listenerHandle: XBloomNativePluginListenerHandle | null = null;
+
+        const cleanup = (): void => {
+          signal?.removeEventListener("abort", onAbort);
+          const h = listenerHandle;
+          listenerHandle = null;
+          if (h) {
+            try {
+              void Promise.resolve(h.remove()).catch(() => undefined);
+            } catch {
+              // Ignore listener cleanup errors
+            }
+          }
+          try {
+            void nativePlugin.stopNfcScan?.().catch(() => undefined);
+          } catch {
+            // Ignore stopNfcScan cleanup errors
+          }
+        };
+
+        const onAbort = (): void => {
+          if (settled) return;
+          settled = true;
+          cleanup();
+          reject(new Error("NFC scan aborted."));
+        };
+
+        signal?.addEventListener("abort", onAbort, { once: true });
+
+        void (async () => {
+          try {
+            listenerHandle = await Promise.resolve(
+              nativePlugin.addListener("xbloomNfcTag", (ev) => {
+                if (settled) return;
+                settled = true;
+                cleanup();
+
+                const rawUid = typeof ev?.uid === "string" ? ev.uid.trim() : "";
+                const uid = normalizeNfcUidHex(rawUid);
+                const rawBlocksHex =
+                  typeof ev?.rawBlocksHex === "string" ? ev.rawBlocksHex.trim() : "";
+                const rawRecords = Array.isArray(ev?.records) ? ev.records : [];
+
+                const webRecords: WebNfcRecordLike[] = rawRecords.map((item) => {
+                  const rec = (item ?? {}) as Record<string, unknown>;
+                  const dataHex = typeof rec.dataHex === "string" ? rec.dataHex : "";
+                  return {
+                    recordType: typeof rec.recordType === "string" ? rec.recordType : "unknown",
+                    ...(typeof rec.mediaType === "string" && rec.mediaType
+                      ? { mediaType: rec.mediaType }
+                      : {}),
+                    data: dataHex ? hexToBytes(dataHex) : new Uint8Array(0),
+                  };
+                });
+
+                // 1. Try NDEF records first when present
+                if (webRecords.length > 0) {
+                  const ndefRes = decodeNdefReadingEvent(
+                    { serialNumber: uid ?? rawUid, message: { records: webRecords } },
+                    { vaultLookup: options?.vaultLookup },
+                  );
+                  if (ndefRes.ok || !rawBlocksHex) {
+                    resolve({
+                      ...ndefRes,
+                      rawHex: ndefRes.rawHex || rawBlocksHex,
+                    });
+                    return;
+                  }
+                }
+
+                // 2. Decode raw ISO-15693 NfcV memory blocks directly when available
+                if (rawBlocksHex) {
+                  const blockBytes = hexToBytes(rawBlocksHex);
+                  const debugSummary = `native-nfcv:${blockBytes.length}B`;
+                  const decoded =
+                    decodeXBloomCardBytes(blockBytes, { uid }) ??
+                    decodeXBloomBleRecipeBlob(blockBytes, uid);
+                  if (decoded) {
+                    resolve({
+                      ...decoded,
+                      uid: uid ?? decoded.uid,
+                      rawHex: rawBlocksHex,
+                      ndefDebugSummary: debugSummary,
+                    });
+                    return;
+                  }
+                  const parsed = parseXBloomSharePayload(blockBytes, uid);
+                  if (parsed.ok) {
+                    resolve({
+                      ...parsed,
+                      uid: uid ?? parsed.uid,
+                      rawHex: rawBlocksHex,
+                      ndefDebugSummary: debugSummary,
+                    });
+                    return;
+                  }
+                  const vaultHit = resolveVaultFallback(
+                    options?.vaultLookup,
+                    { uid, rawUid },
+                  );
+                  if (vaultHit) {
+                    resolve({
+                      ...vaultHit,
+                      rawHex: rawBlocksHex,
+                      ndefDebugSummary: debugSummary,
+                    });
+                    return;
+                  }
+                  resolve({
+                    ok: false,
+                    format: "iso15693-raw-non-ndef",
+                    uid,
+                    xid: null,
+                    shareId: null,
+                    shareUrl: null,
+                    checksumValid: null,
+                    rawHex: rawBlocksHex,
+                    ndefDebugSummary: debugSummary,
+                    xbloomProfile: null,
+                    coffeeBagHint: {},
+                    warnings: [
+                      `Native ISO-15693 card scanned (UID ${uid ?? "unknown"}, ${blockBytes.length}B raw blocks).`,
+                    ],
+                    fallbackHint:
+                      "Tap this card on top of your connected xBloom machine, snap a photo of the card label, or paste an xBloom Share URL / XID to permanently link this UID.",
+                  });
+                  return;
+                }
+
+                // 3. No NDEF records and no raw NfcV blocks -> fall back cleanly to UID vault / honest prompt
+                resolve(
+                  decodeNdefReadingEvent(
+                    { serialNumber: uid ?? rawUid, message: { records: [] } },
+                    { vaultLookup: options?.vaultLookup },
+                  ),
+                );
+              }),
+            );
+
+            const startRes = await nativePlugin.startNfcScan!();
+            if (startRes && startRes.ok === false) {
+              throw new Error(startRes.error || "Native Android NFC reader failed to start.");
+            }
+          } catch (err) {
+            if (settled) return;
+            settled = true;
+            cleanup();
+            reject(err instanceof Error ? err : new Error(String(err)));
+          }
+        })();
+      });
+    }
+
     if (!win?.NDEFReader) {
       throw new Error(
-        "Web NFC is not supported in this browser (available on Android Chrome). Paste an xBloom Share URL or Recipe JSON instead.",
+        "Web NFC is not supported in this browser (available on Android Chrome or the BeanTelligence Android App). Paste an xBloom Share URL or Recipe JSON instead.",
       );
     }
     reader = new win.NDEFReader();

@@ -13,8 +13,9 @@
 
 import { classifyBagFlavorPalette } from '../../core/index.ts';
 import { renderUiIcon } from '../icons/customIcons.ts';
-import type { ScreenController, UiActions, UiViewModel } from '../types.ts';
-import { formatTemp } from '../utils/formatters.ts';
+import type { ConciergeMood, ScreenController, UiActions, UiViewModel } from '../types.ts';
+import { escapeHtml, formatTemp } from '../utils/formatters.ts';
+import { recommendMorningConciergePicks } from '../utils/sprint15Instruments.ts';
 
 export interface HomeShelfController extends ScreenController {
   getHomeStageMount(): HTMLElement;
@@ -141,6 +142,7 @@ export function createHomeShelfScreen(
     </div>
 
     <div class="bt-home-foot" data-home-foot="1"></div>
+    <div id="bt-home-concierge-host" class="bt-concierge-host kp-hidden" data-home-concierge-host="1"></div>
   `;
 
   root.append(stageWrap, choicesCol);
@@ -159,13 +161,95 @@ export function createHomeShelfScreen(
   const shelfSubEl = choicesCol.querySelector('[data-home-shelf-sub]') as HTMLElement;
   const shopSubEl = choicesCol.querySelector('[data-home-shop-sub]') as HTMLElement;
   const footEl = choicesCol.querySelector('[data-home-foot]') as HTMLElement;
+  const conciergeHostEl = choicesCol.querySelector('[data-home-concierge-host]') as HTMLElement;
 
   let lastFootKey = '';
   let lastHeroKey = '';
   let latestActiveCoffeeId: string | null = null;
   let latestHasCoffees = false;
+  let latestHomeVm: UiViewModel | null = null;
+  let conciergeOpen = false;
+  let conciergeMood: ConciergeMood = 'bright_juicy';
+  let conciergeEveningDecafOnly = false;
+
+  const renderConciergeSheet = (): void => {
+    const vm = latestHomeVm;
+    if (!conciergeOpen || !vm) {
+      conciergeHostEl.classList.add('kp-hidden');
+      conciergeHostEl.innerHTML = '';
+      return;
+    }
+    const localHour =
+      typeof vm.localHourOverride === 'number' ? vm.localHourOverride : new Date().getHours();
+    const isEvening = localHour >= 16 || localHour < 5;
+    const picks = recommendMorningConciergePicks(
+      vm.coffees,
+      vm.shelfBags,
+      vm.tastings,
+      localHour,
+      conciergeMood,
+      conciergeEveningDecafOnly,
+    );
+    conciergeHostEl.classList.remove('kp-hidden');
+    conciergeHostEl.innerHTML = `
+      <div class="bt-concierge-backdrop" data-home-concierge-close="1"></div>
+      <div class="bt-concierge-sheet" role="dialog" aria-modal="true" aria-label="Pick My Cup For Me Barista Concierge">
+        <div class="bt-concierge-sheet__head">
+          <div>
+            <span class="bt-concierge-sheet__kicker">${isEvening ? 'EVENING BARISTA CONCIERGE' : 'MORNING BARISTA CONCIERGE'}</span>
+            <h3>Pick My Cup For Me</h3>
+          </div>
+          <button type="button" class="bt-icon-action" data-home-concierge-close="1" aria-label="Close Pick My Cup concierge">
+            ${renderUiIcon('close', { size: 19 })}
+          </button>
+        </div>
+        <div class="bt-concierge-moods" role="group" aria-label="Choose your cup mood">
+          <button type="button" class="bt-concierge-mood-btn" data-concierge-mood="bright_juicy" aria-pressed="${conciergeMood === 'bright_juicy' ? 'true' : 'false'}">Bright &amp; Juicy</button>
+          <button type="button" class="bt-concierge-mood-btn" data-concierge-mood="sweet_chocolate" aria-pressed="${conciergeMood === 'sweet_chocolate' ? 'true' : 'false'}">Sweet &amp; Cocoa</button>
+          <button type="button" class="bt-concierge-mood-btn" data-concierge-mood="fast_espresso" aria-pressed="${conciergeMood === 'fast_espresso' ? 'true' : 'false'}">Fast 60s Shot</button>
+          <button type="button" class="bt-concierge-mood-btn" data-concierge-mood="surprise" aria-pressed="${conciergeMood === 'surprise' ? 'true' : 'false'}">Surprise Me</button>
+        </div>
+        ${
+          isEvening
+            ? `<button type="button" class="bt-concierge-decaf-btn" data-concierge-decaf-toggle="1" aria-pressed="${conciergeEveningDecafOnly ? 'true' : 'false'}">Evening Sleep-Safe Decaf Only (${conciergeEveningDecafOnly ? 'On' : 'Off'})</button>`
+            : ''
+        }
+        <div class="bt-concierge-picks">
+          ${
+            picks.length === 0
+              ? `<p class="kp-hint">No open coffees on your shelf yet. Start a Quick 1-Cup or add your first bag!</p>`
+              : picks
+                  .map(
+                    (p, idx) => `
+                      <article class="bt-concierge-pick ${idx === 0 ? 'is-top' : ''}">
+                        <div class="bt-concierge-pick__top">
+                          <div>
+                            <span class="bt-concierge-pick__rank">${idx === 0 ? 'TOP PICK FOR NOW' : `OPTION #${idx + 1}`}</span>
+                            <strong>${escapeHtml(p.bag.name || 'Coffee Bag')}</strong>
+                            ${p.bag.roaster ? `<span class="bt-concierge-pick__roaster">${escapeHtml(p.bag.roaster)}</span>` : ''}
+                          </div>
+                          <button type="button" class="bt-btn bt-btn--compact bt-btn--terracotta" data-concierge-brew="${escapeHtml(p.bag.id)}" data-concierge-method="${escapeHtml(p.suggestedMethodId ?? '')}">
+                            <span>Brew &rarr;</span>
+                          </button>
+                        </div>
+                        <p class="bt-concierge-pick__reason">${escapeHtml(p.headlineReason)}</p>
+                        ${
+                          p.badges.length > 0
+                            ? `<div class="bt-concierge-pick__badges">${p.badges.map((b) => `<span>${escapeHtml(b)}</span>`).join('')}</div>`
+                            : ''
+                        }
+                      </article>
+                    `,
+                  )
+                  .join('')
+          }
+        </div>
+      </div>
+    `;
+  };
 
   const update = (vm: UiViewModel): void => {
+    latestHomeVm = vm;
     const rawSub = (vm.homeGreetingLine?.trim() ?? '').replace(/\s*\u2014\s*/g, ' · ');
     const safeSub =
       rawSub.length > 0 && !/beanjamin|good morning|good afternoon|good evening/i.test(rawSub)
@@ -286,12 +370,15 @@ export function createHomeShelfScreen(
           '<button type="button" class="bt-quiet-link bt-home-foot__link" data-home-restore="1">Have a save file? Restore backup</button>';
       } else {
         footEl.innerHTML = `
+          <button type="button" id="bt-home-pick-for-me" class="bt-quiet-link bt-home-foot__link" data-home-concierge-open="1">Pick My Cup</button>
+          <span class="bt-home-foot__dot" aria-hidden="true">&middot;</span>
           <button type="button" class="bt-quiet-link bt-home-foot__link" data-home-go="cupping">Taste + Tune</button>
           <span class="bt-home-foot__dot" aria-hidden="true">&middot;</span>
-          <button type="button" class="bt-quiet-link bt-home-foot__link" data-home-go="lab">Coffee Science Lab</button>
+          <button type="button" class="bt-quiet-link bt-home-foot__link" data-home-go="lab">Lab</button>
         `;
       }
     }
+    if (conciergeOpen) renderConciergeSheet();
   };
 
   const onClick = (ev: Event): void => {
@@ -350,6 +437,49 @@ export function createHomeShelfScreen(
       return;
     }
 
+    if (target.closest('[data-home-concierge-open]')) {
+      conciergeOpen = true;
+      actions.onPlayDialDetentTick?.();
+      renderConciergeSheet();
+      return;
+    }
+
+    if (target.closest('[data-home-concierge-close]')) {
+      conciergeOpen = false;
+      renderConciergeSheet();
+      return;
+    }
+
+    const moodBtn = target.closest<HTMLElement>('[data-concierge-mood]');
+    if (moodBtn?.dataset.conciergeMood) {
+      conciergeMood = moodBtn.dataset.conciergeMood as ConciergeMood;
+      actions.onPlayDialDetentTick?.();
+      renderConciergeSheet();
+      return;
+    }
+
+    if (target.closest('[data-concierge-decaf-toggle]')) {
+      conciergeEveningDecafOnly = !conciergeEveningDecafOnly;
+      renderConciergeSheet();
+      return;
+    }
+
+    const conciergeBrewBtn = target.closest<HTMLElement>('[data-concierge-brew]');
+    if (conciergeBrewBtn?.dataset.conciergeBrew) {
+      const id = conciergeBrewBtn.dataset.conciergeBrew;
+      const mId = conciergeBrewBtn.dataset.conciergeMethod;
+      conciergeOpen = false;
+      renderConciergeSheet();
+      actions.onToggleQuickBrewMode?.(false);
+      if (mId) actions.onSelectMethod(mId as Parameters<UiActions['onSelectMethod']>[0]);
+      if (actions.onQuickRepeatBrewFromHome) {
+        actions.onQuickRepeatBrewFromHome(id);
+      } else {
+        actions.onSelectCoffee(id, 'brew');
+      }
+      return;
+    }
+
     if (target.closest('[data-home-restore]')) {
       onTriggerRestoreFile();
     }
@@ -371,7 +501,16 @@ export function createHomeShelfScreen(
     }
   };
 
+  const onKeyDown = (ev: KeyboardEvent): void => {
+    if (ev.key === 'Escape' && conciergeOpen) {
+      ev.preventDefault();
+      conciergeOpen = false;
+      renderConciergeSheet();
+    }
+  };
+
   root.addEventListener('click', onClick);
+  window.addEventListener('keydown', onKeyDown);
   choicesCol.addEventListener('pointerover', onFocusEnter);
   choicesCol.addEventListener('pointerout', onFocusLeave);
   choicesCol.addEventListener('focusin', onFocusEnter);
@@ -383,6 +522,7 @@ export function createHomeShelfScreen(
     getHomeStageMount: () => stageCanvasHost,
     dispose(): void {
       root.removeEventListener('click', onClick);
+      window.removeEventListener('keydown', onKeyDown);
       choicesCol.removeEventListener('pointerover', onFocusEnter);
       choicesCol.removeEventListener('pointerout', onFocusLeave);
       choicesCol.removeEventListener('focusin', onFocusEnter);

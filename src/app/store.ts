@@ -10,6 +10,8 @@ import type {
   BrewMethodId,
   BrewRecipe,
   BrewTechniqueId,
+  ConciergeMoodId,
+  CoolingVesselId,
   CustomPourPulseInput,
   DialInAdvice,
   DialInSymptomId,
@@ -26,13 +28,16 @@ import type {
   XBloomModelId,
   XBloomRecipeCard,
 } from "../core/index.ts";
+import type { TimeOfDayMood } from "../scene3d/index.ts";
 import type {
   BagPhotoScanResult,
   KalitaVariantId,
+  PostPourSipObservation,
   QuickBrewViewModel,
   UiToastMessage,
 } from "../ui/types.ts";
 import type { BrewScene3DState, BrewTimerSnapshot } from "./brewTimer.ts";
+import { resolveLocalHourOverride, resolveTimeOfDayMood } from "./greetings.ts";
 import type {
   XBloomMachinePhase,
   XBloomOrchestratorConnectionState,
@@ -101,6 +106,8 @@ export interface HardwareUiRuntimeState {
   readonly refractometerConnected: boolean;
   readonly lastMeasuredTdsPct: number | null;
   readonly lastRefractometerTempC: number | null;
+  /** BT-194: Live human-readable 3D GPU & shader pipeline readout for Settings. */
+  readonly gpu3dSummary: string;
 }
 
 export interface AppState {
@@ -152,6 +159,21 @@ export interface AppState {
   readonly timer: BrewTimerSnapshot;
   readonly scene3d: BrewScene3DState;
   readonly stage3dBackend: string;
+  /** Sprint 15: Living `#/` Time-of-Day lighting mood + optional local hour override. */
+  readonly timeOfDayMood: TimeOfDayMood;
+  readonly localHourOverride: number | null;
+  /** Sprint 15: Live post-pour `TRPM5` cooling-cup clock & 1-tap sip notes. */
+  readonly coolingVessel: CoolingVesselId;
+  readonly coolingStartedAtMs: number | null;
+  readonly coolingElapsedS: number;
+  readonly coolingSweetSpotChimed: boolean;
+  readonly postPourCoolingTempF: number | null;
+  readonly postPourSipNotes: readonly PostPourSipObservation[];
+  /** Sprint 15: Morning Barista Concierge mood & Blind Sip palate challenge state. */
+  readonly conciergeMood: ConciergeMoodId;
+  readonly blindTasteActive: boolean;
+  readonly blindPickedNotes: readonly string[];
+  readonly blindFoilPeeled: boolean;
 }
 
 export type StoreListener<T> = (state: Readonly<T>, prevState: Readonly<T>) => void;
@@ -316,6 +338,7 @@ export function createInitialAppState(params: {
       refractometerConnected: false,
       lastMeasuredTdsPct: savedTds,
       lastRefractometerTempC: savedR2Temp,
+      gpu3dSummary: "",
     },
     workspace: params.workspace,
     activeCoffeeId: firstCoffee?.id ?? null,
@@ -366,6 +389,18 @@ export function createInitialAppState(params: {
     timer: params.timer,
     scene3d: params.timer.scene3d,
     stage3dBackend: "initializing",
+    timeOfDayMood: resolveTimeOfDayMood(),
+    localHourOverride: resolveLocalHourOverride(),
+    coolingVessel: "ceramic_mug",
+    coolingStartedAtMs: null,
+    coolingElapsedS: 0,
+    coolingSweetSpotChimed: false,
+    postPourCoolingTempF: null,
+    postPourSipNotes: [],
+    conciergeMood: "bright_juicy",
+    blindTasteActive: false,
+    blindPickedNotes: [],
+    blindFoilPeeled: false,
   };
 }
 

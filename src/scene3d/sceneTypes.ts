@@ -126,6 +126,8 @@ export type Scene3DState = Omit<
   readonly pourRadiusMax01?: number;
   /** Optional time-of-day atmospheric lighting mood for `#/` Home Café Bar (`BT-177`, auto-resolved from local clock when omitted). */
   readonly timeOfDayMood?: TimeOfDayMood;
+  /** Optional live post-pour cooling cup temperature in °F (`Sprint 15 TRPM5`: `195°F -> 130-145°F` Peak Sweetness relaxes steam into lazy wisps & adds subtle golden rim shimmer). */
+  readonly postPourCoolingTempF?: number | null;
 };
 
 export type {

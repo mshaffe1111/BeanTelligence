@@ -12,6 +12,7 @@ import { classifyBagFlavorPalette } from '../../core/index.ts';
 import { renderUiIcon } from '../icons/customIcons.ts';
 import type {
   CoffeeSpendViewModel,
+  ConciergeMood,
   ScreenController,
   ShelfBagCardViewModel,
   ShelfBagTryDiffEntry,
@@ -27,6 +28,14 @@ import {
   normalizeBagNotes,
 } from '../utils/formatters.ts';
 import { renderDialInSparklineSvg } from '../utils/tactileInstruments.ts';
+import {
+  buildGoldRecipeSharePayload,
+  computeJoyPerDollarHallOfFame,
+  decodeGoldRecipeShareCode,
+  encodeGoldRecipeShareCode,
+  recommendMorningConciergePicks,
+  renderGoldRecipeTradingCardPng,
+} from '../utils/sprint15Instruments.ts';
 
 type FlavorFilterId = 'all' | BagFlavorPaletteId;
 
@@ -304,12 +313,25 @@ export function createCoffeeShelfScreen(
 
     <section id="bt-shelf-spend-strip" class="bt-spend-ledger-strip bt-tnum" data-shelf-spend-strip="1" aria-label="Coffee spend ledger"></section>
 
+    <div class="bt-shelf-discovery-bar" aria-label="Barista concierge, value hall of fame, and recipe code tools">
+      <button type="button" id="bt-shelf-pick-for-me" class="bt-btn bt-btn--compact bt-btn--forest" data-shelf-panel-toggle="concierge" aria-expanded="false">
+        <span>Pick My Cup For Me</span>
+      </button>
+      <button type="button" id="bt-shelf-worth-rebuy" class="bt-btn bt-btn--compact bt-btn--clay" data-shelf-panel-toggle="hof" aria-expanded="false">
+        <span>Worth Re-Buying?</span>
+      </button>
+      <button type="button" id="bt-shelf-btgold-toggle" class="bt-btn bt-btn--compact bt-btn--mist bt-shelf-discovery-bar__wide" data-shelf-panel-toggle="btgold" aria-expanded="false">
+        <span>Import Recipe Code</span>
+      </button>
+    </div>
+    <section id="bt-shelf-discovery-panel" class="bt-shelf-discovery-panel kp-hidden" data-shelf-discovery-panel="1"></section>
+
     <div class="bt-shelf-toolbar">
       <div class="bt-shelf-tab-strip">
         <div class="bt-sliding-track bt-sliding-track--full" role="tablist" aria-label="Household coffee status">
-          <button type="button" class="bt-sliding-track__opt" role="tab" data-shelf-tab="active" aria-selected="true" aria-pressed="true" data-shelf-tab-active="1">On Counter (0)</button>
+          <button type="button" class="bt-sliding-track__opt" role="tab" data-shelf-tab="active" aria-selected="true" aria-pressed="true" data-shelf-tab-active="1">Counter (0)</button>
           <button type="button" class="bt-sliding-track__opt" role="tab" data-shelf-tab="freezer" aria-selected="false" aria-pressed="false" data-shelf-tab-freezer="1">Freezer (0)</button>
-          <button type="button" class="bt-sliding-track__opt" role="tab" data-shelf-tab="finished" aria-selected="false" aria-pressed="false" data-shelf-tab-finished="1">All Out (0)</button>
+          <button type="button" class="bt-sliding-track__opt" role="tab" data-shelf-tab="finished" aria-selected="false" aria-pressed="false" data-shelf-tab-finished="1">Out (0)</button>
           <button type="button" class="bt-sliding-track__opt" role="tab" data-shelf-tab="all" aria-selected="false" aria-pressed="false" data-shelf-tab-all="1">All (0)</button>
         </div>
         <button type="button" id="bt-shelf-gold-filter" class="bt-btn bt-btn--compact bt-btn--clay bt-shelf-gold-filter-btn bt-tnum" data-shelf-gold-only="1" aria-pressed="false">
@@ -338,6 +360,125 @@ export function createCoffeeShelfScreen(
   `;
 
   const spendStripEl = root.querySelector('#bt-shelf-spend-strip') as HTMLElement;
+  const discoveryPanelEl = root.querySelector('[data-shelf-discovery-panel]') as HTMLElement;
+  let activeDiscoveryPanel: '' | 'concierge' | 'hof' | 'btgold' = '';
+  let shelfConciergeMood: ConciergeMood = 'bright_juicy';
+  let shelfEveningDecafOnly = false;
+  let shelfBtGoldStatus = '';
+
+  const renderDiscoveryPanel = (): void => {
+    root.querySelectorAll<HTMLElement>('[data-shelf-panel-toggle]').forEach((b) => {
+      b.setAttribute('aria-expanded', b.dataset.shelfPanelToggle === activeDiscoveryPanel ? 'true' : 'false');
+    });
+    if (!activeDiscoveryPanel || !latestVm) {
+      discoveryPanelEl.classList.add('kp-hidden');
+      discoveryPanelEl.innerHTML = '';
+      return;
+    }
+    discoveryPanelEl.classList.remove('kp-hidden');
+
+    if (activeDiscoveryPanel === 'concierge') {
+      const localHour =
+        typeof latestVm.localHourOverride === 'number'
+          ? latestVm.localHourOverride
+          : new Date().getHours();
+      const isEvening = localHour >= 16 || localHour < 5;
+      const picks = recommendMorningConciergePicks(
+        latestVm.coffees,
+        latestVm.shelfBags,
+        latestVm.tastings,
+        localHour,
+        shelfConciergeMood,
+        shelfEveningDecafOnly,
+      );
+      discoveryPanelEl.innerHTML = `
+        <div class="bt-discovery-head">
+          <strong>${isEvening ? 'Evening Barista Concierge' : 'Morning Barista Concierge'}</strong>
+          ${
+            isEvening
+              ? `<button type="button" class="bt-concierge-decaf-btn" data-shelf-decaf-toggle="1" aria-pressed="${shelfEveningDecafOnly ? 'true' : 'false'}">Evening Decaf (${shelfEveningDecafOnly ? 'On' : 'Off'})</button>`
+              : ''
+          }
+        </div>
+        <div class="bt-concierge-moods">
+          <button type="button" class="bt-concierge-mood-btn" data-shelf-mood="bright_juicy" aria-pressed="${shelfConciergeMood === 'bright_juicy' ? 'true' : 'false'}">Bright &amp; Juicy</button>
+          <button type="button" class="bt-concierge-mood-btn" data-shelf-mood="sweet_chocolate" aria-pressed="${shelfConciergeMood === 'sweet_chocolate' ? 'true' : 'false'}">Sweet &amp; Cocoa</button>
+          <button type="button" class="bt-concierge-mood-btn" data-shelf-mood="fast_espresso" aria-pressed="${shelfConciergeMood === 'fast_espresso' ? 'true' : 'false'}">Fast 60s Shot</button>
+          <button type="button" class="bt-concierge-mood-btn" data-shelf-mood="surprise" aria-pressed="${shelfConciergeMood === 'surprise' ? 'true' : 'false'}">Surprise Me</button>
+        </div>
+        <div class="bt-concierge-picks">
+          ${
+            picks.length === 0
+              ? '<p class="kp-hint">Add an open bag to get tailored barista picks.</p>'
+              : picks
+                  .map(
+                    (p, idx) => `
+                      <div class="bt-concierge-pick ${idx === 0 ? 'is-top' : ''}">
+                        <div class="bt-concierge-pick__top">
+                          <div>
+                            <span class="bt-concierge-pick__rank">${idx === 0 ? 'TOP PICK' : `#${idx + 1}`}</span>
+                            <strong>${escapeHtml(p.bag.name || 'Coffee')}</strong>
+                          </div>
+                          <button type="button" class="bt-btn bt-btn--compact bt-btn--terracotta" data-shelf-brew-now="${escapeHtml(p.bag.id)}">Brew &rarr;</button>
+                        </div>
+                        <p class="bt-concierge-pick__reason">${escapeHtml(p.headlineReason)}</p>
+                      </div>
+                    `,
+                  )
+                  .join('')
+          }
+        </div>
+      `;
+      return;
+    }
+
+    if (activeDiscoveryPanel === 'hof') {
+      const hof = computeJoyPerDollarHallOfFame(latestVm.coffees, latestVm.tastings);
+      discoveryPanelEl.innerHTML = `
+        <div class="bt-discovery-head">
+          <strong>Worth Re-Buying? · Joy-per-Dollar Hall of Fame</strong>
+          <span class="kp-hint bt-tnum">Enjoyment &divide; Cost/Cup</span>
+        </div>
+        ${
+          hof.length === 0
+            ? '<p class="kp-hint">Add a bag price (e.g. $22) when entering beans to build your Joy-per-Dollar Hall of Fame.</p>'
+            : `<div class="bt-hof-list">
+                ${hof
+                  .map(
+                    (row, idx) => `
+                      <div class="bt-hof-row">
+                        <span class="bt-hof-row__rank bt-tnum">#${idx + 1}</span>
+                        <div class="bt-hof-row__copy">
+                          <strong>${escapeHtml(row.bag.name || 'Coffee')}</strong>
+                          <span class="bt-tnum">${escapeHtml(row.bag.roaster || 'Specialty')} &middot; $${row.costPerCup.toFixed(2)}/cup &middot; ${escapeHtml(row.ratingLabel)} &middot; <em>${escapeHtml(row.verdictLabel)}</em></span>
+                        </div>
+                        ${
+                          row.safeRoasterUrl
+                            ? `<a href="${escapeHtml(row.safeRoasterUrl)}" target="_blank" rel="noopener noreferrer" class="bt-btn bt-btn--compact bt-btn--mist">Roaster &rarr;</a>`
+                            : `<button type="button" class="bt-btn bt-btn--compact bt-btn--mist" data-shelf-brew-now="${escapeHtml(row.bag.id)}">Brew</button>`
+                        }
+                      </div>
+                    `,
+                  )
+                  .join('')}
+              </div>`
+        }
+      `;
+      return;
+    }
+
+    discoveryPanelEl.innerHTML = `
+      <div class="bt-discovery-head">
+        <strong>Import Friend's Universal BTGOLD1: Recipe Code</strong>
+      </div>
+      <div class="bt-gold-share-panel__import">
+        <label class="kp-sr-only" for="bt-shelf-btgold-input">Paste BTGOLD1 share code</label>
+        <input id="bt-shelf-btgold-input" class="kp-input bt-tnum" type="text" placeholder="Paste BTGOLD1:... code to translate D50 µm onto your grinder" />
+        <button type="button" class="bt-btn bt-btn--compact bt-btn--terracotta" data-shelf-import-btgold="1">Translate &rarr;</button>
+      </div>
+      ${shelfBtGoldStatus ? `<p class="kp-hint bt-tnum" style="margin-top:6px;">${escapeHtml(shelfBtGoldStatus)}</p>` : ''}
+    `;
+  };
   const tabActiveEl = root.querySelector('[data-shelf-tab-active]') as HTMLButtonElement;
   const tabFreezerEl = root.querySelector('[data-shelf-tab-freezer]') as HTMLButtonElement;
   const tabFinishedEl = root.querySelector('[data-shelf-tab-finished]') as HTMLButtonElement;
@@ -505,6 +646,14 @@ export function createCoffeeShelfScreen(
             </button>
             <button type="button" class="bt-btn bt-btn--clay bt-btn--compact" data-shelf-setup="${escapeHtml(bag.id)}">Brewer Setup</button>
             <button type="button" class="bt-btn bt-btn--mist bt-btn--compact" data-shelf-edit="${escapeHtml(bag.id)}">Edit Coffee</button>
+            <button type="button" class="bt-btn bt-btn--forest bt-btn--compact" data-shelf-share-card="${escapeHtml(bag.id)}">
+              ${renderUiIcon('downloadSave', { size: 15 })}
+              <span>Gold Card PNG</span>
+            </button>
+            <button type="button" class="bt-btn bt-btn--mist bt-btn--compact" data-shelf-copy-btgold="${escapeHtml(bag.id)}">
+              ${renderUiIcon('copy', { size: 15 })}
+              <span>Copy BTGOLD1:</span>
+            </button>
             <button type="button" class="bt-btn bt-btn--mist bt-btn--compact" data-shelf-status="${escapeHtml(bag.id)}" data-next-status="${freezeNextStatus}">
               ${renderUiIcon('freezerSnow', { size: 15 })}
               <span>${freezeLabel}</span>
@@ -568,9 +717,9 @@ export function createCoffeeShelfScreen(
     const finishedCount = latestCards.filter((c) => getEffectiveStatus(c) === 'finished').length;
     const goldCount = latestCards.filter((c) => c.hasGoldLock).length;
 
-    tabActiveEl.textContent = `On Counter (${onCounterCount})`;
+    tabActiveEl.textContent = `Counter (${onCounterCount})`;
     tabFreezerEl.textContent = `Freezer (${freezerCount})`;
-    tabFinishedEl.textContent = `All Out (${finishedCount})`;
+    tabFinishedEl.textContent = `Out (${finishedCount})`;
     tabAllEl.textContent = `All (${latestCards.length})`;
     goldFilterLabelEl.textContent = `Gold (${goldCount})`;
     goldFilterBtn.setAttribute('aria-pressed', goldOnly ? 'true' : 'false');
@@ -734,11 +883,19 @@ export function createCoffeeShelfScreen(
   };
 
   const onKeyDown = (ev: KeyboardEvent): void => {
-    if (ev.key === 'Escape' && managingBagId !== null) {
-      ev.preventDefault();
-      managingBagId = null;
-      confirmDeleteId = null;
-      renderManageSheet();
+    if (ev.key === 'Escape') {
+      if (managingBagId !== null) {
+        ev.preventDefault();
+        managingBagId = null;
+        confirmDeleteId = null;
+        renderManageSheet();
+        return;
+      }
+      if (activeDiscoveryPanel !== '') {
+        ev.preventDefault();
+        activeDiscoveryPanel = '';
+        renderDiscoveryPanel();
+      }
     }
   };
 
@@ -750,6 +907,89 @@ export function createCoffeeShelfScreen(
       managingBagId = null;
       confirmDeleteId = null;
       renderManageSheet();
+      return;
+    }
+
+    const panelToggle = target.closest<HTMLElement>('[data-shelf-panel-toggle]');
+    if (panelToggle?.dataset.shelfPanelToggle) {
+      const next = panelToggle.dataset.shelfPanelToggle as 'concierge' | 'hof' | 'btgold';
+      activeDiscoveryPanel = activeDiscoveryPanel === next ? '' : next;
+      actions.onPlayDialDetentTick?.();
+      renderDiscoveryPanel();
+      return;
+    }
+
+    const shelfMoodBtn = target.closest<HTMLElement>('[data-shelf-mood]');
+    if (shelfMoodBtn?.dataset.shelfMood) {
+      shelfConciergeMood = shelfMoodBtn.dataset.shelfMood as ConciergeMood;
+      actions.onPlayDialDetentTick?.();
+      renderDiscoveryPanel();
+      return;
+    }
+
+    if (target.closest('[data-shelf-decaf-toggle]')) {
+      shelfEveningDecafOnly = !shelfEveningDecafOnly;
+      renderDiscoveryPanel();
+      return;
+    }
+
+    if (target.closest('[data-shelf-import-btgold]') && latestVm) {
+      const inp = discoveryPanelEl.querySelector<HTMLInputElement>('#bt-shelf-btgold-input');
+      const raw = inp?.value.trim() ?? '';
+      const decoded = decodeGoldRecipeShareCode(raw, latestVm.activeGrinderId);
+      if (!decoded) {
+        shelfBtGoldStatus = 'Paste a valid BTGOLD1:... code first.';
+      } else {
+        actions.onImportGoldRecipeCode?.(raw);
+        actions.onSelectMethod(decoded.payload.methodId);
+        actions.onSetTargetWater(decoded.payload.waterG);
+        actions.onPlayPassportStampThud?.();
+        shelfBtGoldStatus = `Loaded "${decoded.payload.coffeeName}" (${decoded.payload.targetGrindUm} µm) → ${decoded.translatedGrinderName}: ${decoded.translatedSettingLabel}!`;
+      }
+      renderDiscoveryPanel();
+      return;
+    }
+
+    const shareCardBtn = target.closest<HTMLElement>('[data-shelf-share-card]');
+    if (shareCardBtn?.dataset.shelfShareCard && latestVm) {
+      const id = shareCardBtn.dataset.shelfShareCard;
+      const item = latestCards.find((c) => c.bag.id === id || c.bag.coffeeId === id);
+      if (item) {
+        const mObj = latestVm.brewMethods.find((m) => m.id === latestVm?.activeMethodId);
+        const payload = buildGoldRecipeSharePayload(
+          item.bag,
+          latestVm.activeRecipe,
+          mObj?.name ?? latestVm.activeMethodId,
+          item.bestStars ? `${item.bestStars.toFixed(1)} / 5` : 'Gold Cup',
+        );
+        const { dataUrl, filename } = renderGoldRecipeTradingCardPng(payload, item.bag, latestVm.tempUnit);
+        if (dataUrl) {
+          const a = document.createElement('a');
+          a.href = dataUrl;
+          a.download = filename;
+          a.click();
+          actions.onPlayPassportStampThud?.();
+        }
+      }
+      return;
+    }
+
+    const copyGoldBtn = target.closest<HTMLElement>('[data-shelf-copy-btgold]');
+    if (copyGoldBtn?.dataset.shelfCopyBtgold && latestVm) {
+      const id = copyGoldBtn.dataset.shelfCopyBtgold;
+      const item = latestCards.find((c) => c.bag.id === id || c.bag.coffeeId === id);
+      if (item) {
+        const mObj = latestVm.brewMethods.find((m) => m.id === latestVm?.activeMethodId);
+        const payload = buildGoldRecipeSharePayload(
+          item.bag,
+          latestVm.activeRecipe,
+          mObj?.name ?? latestVm.activeMethodId,
+          item.bestStars ? `${item.bestStars.toFixed(1)} / 5` : 'Gold Cup',
+        );
+        const code = encodeGoldRecipeShareCode(payload);
+        void navigator.clipboard?.writeText?.(code).catch(() => undefined);
+        copyGoldBtn.textContent = 'Copied BTGOLD1!';
+      }
       return;
     }
 
@@ -916,6 +1156,7 @@ export function createCoffeeShelfScreen(
     }
     renderSpendStrip(vm);
     renderGrid();
+    if (activeDiscoveryPanel) renderDiscoveryPanel();
   };
 
   return {

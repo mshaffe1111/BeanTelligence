@@ -14,12 +14,18 @@ import { createCoffeePickerDropdown } from '../components/CoffeePickerDropdown.t
 import { renderUiIcon } from '../icons/customIcons.ts';
 import type {
   CameraPreset,
+  CoolingVesselType,
   KettleFillInfo,
   MidBrewStallRescuePlan,
+  PostPourSipObservation,
   ScreenController,
   UiActions,
   UiViewModel,
 } from '../types.ts';
+import {
+  computeCupCoolingSnapshot,
+  renderCoolingSweetSpotArcSvg,
+} from '../utils/sprint15Instruments.ts';
 import {
   escapeHtml,
   evidenceBadgeMeta,
@@ -1309,6 +1315,7 @@ export function createBrewStudioScreen(
     </div>
 
     <div class="bt-stall-rescue-banner kp-hidden" data-brew-stall-banner="1" role="status" aria-live="polite"></div>
+    <section id="bt-brew-cooling-clock" class="bt-cooling-clock kp-hidden" data-brew-cooling-clock="1" aria-label="Post-pour cup cooling sweet-spot clock"></section>
   `;
 
   // Tailored Recipe Strip + Step Schedule (Editorial Botanical Forest Header Band)
@@ -1488,6 +1495,76 @@ export function createBrewStudioScreen(
   const rescueLabelEl = timerPanel.querySelector('[data-brew-rescue-label]') as HTMLElement;
   const quickTareBtn = timerPanel.querySelector('#bt-brew-quick-tare') as HTMLButtonElement;
   const stallBannerEl = timerPanel.querySelector('[data-brew-stall-banner]') as HTMLElement;
+  const coolingClockEl = timerPanel.querySelector('[data-brew-cooling-clock]') as HTMLElement;
+
+  let coolingVessel: CoolingVesselType = 'ceramic_mug';
+  let coolingCompletedAtMs: number | null = null;
+  let coolingChimeFired = false;
+  let coolingIntervalId: ReturnType<typeof setInterval> | null = null;
+  const coolingSipLogged = new Set<PostPourSipObservation>();
+
+  const renderCoolingClock = (vm: UiViewModel, isComplete: boolean): void => {
+    if (!isComplete) {
+      coolingCompletedAtMs = null;
+      coolingChimeFired = false;
+      coolingSipLogged.clear();
+      if (coolingIntervalId !== null) {
+        clearInterval(coolingIntervalId);
+        coolingIntervalId = null;
+      }
+      coolingClockEl.classList.add('kp-hidden');
+      coolingClockEl.innerHTML = '';
+      return;
+    }
+    if (coolingCompletedAtMs === null) {
+      coolingCompletedAtMs = Date.now();
+    }
+    if (coolingIntervalId === null) {
+      coolingIntervalId = setInterval(() => {
+        if (latestVm && (latestVm.timer.completed || latestVm.scene3d.phase === 'complete')) {
+          renderCoolingClock(latestVm, true);
+        }
+      }, 1000);
+    }
+    const elapsedPostPourS = Math.max(0, Math.floor((Date.now() - coolingCompletedAtMs) / 1000));
+    const brewTempF = vm.activeRecipe?.tempF ?? 202;
+    const snap = computeCupCoolingSnapshot(brewTempF, coolingVessel, elapsedPostPourS);
+    if (snap.zone === 'trpm5_sweet_spot' && !coolingChimeFired) {
+      coolingChimeFired = true;
+      actions.onCoolingSweetSpotChime?.();
+    }
+    const minsLeft = Math.floor(snap.secondsToSweetSpot / 60);
+    const secsLeft = String(snap.secondsToSweetSpot % 60).padStart(2, '0');
+    const peakCountdown =
+      snap.secondsToSweetSpot > 0
+        ? `Peak 145°F in ${minsLeft}:${secsLeft}`
+        : snap.zone === 'trpm5_sweet_spot'
+          ? 'IN PEAK SWEETNESS NOW'
+          : 'COOL CLARITY PHASE';
+
+    coolingClockEl.classList.remove('kp-hidden');
+    coolingClockEl.innerHTML = `
+      <div class="bt-cooling-clock__head">
+        <div class="bt-cooling-clock__titles">
+          <span class="bt-cooling-clock__kicker">COOLING SWEET-SPOT CLOCK</span>
+          <strong class="bt-cooling-clock__headline">${escapeHtml(snap.zoneHeadline)}</strong>
+        </div>
+        <span class="bt-cooling-clock__badge bt-tnum ${snap.zone === 'trpm5_sweet_spot' ? 'is-peak' : ''}">${escapeHtml(peakCountdown)}</span>
+      </div>
+      <div class="bt-cooling-clock__vessels" role="group" aria-label="Drinking vessel thermal mass">
+        <button type="button" class="bt-cooling-vessel-btn" data-cooling-vessel="ceramic_mug" aria-pressed="${coolingVessel === 'ceramic_mug' ? 'true' : 'false'}">Ceramic Mug</button>
+        <button type="button" class="bt-cooling-vessel-btn" data-cooling-vessel="glass_server" aria-pressed="${coolingVessel === 'glass_server' ? 'true' : 'false'}">Glass Carafe</button>
+        <button type="button" class="bt-cooling-vessel-btn" data-cooling-vessel="double_wall_tumbler" aria-pressed="${coolingVessel === 'double_wall_tumbler' ? 'true' : 'false'}">Insulated Tumbler</button>
+      </div>
+      <div class="bt-cooling-clock__arc">${renderCoolingSweetSpotArcSvg(snap, vm.tempUnit)}</div>
+      <p class="bt-cooling-clock__note">${escapeHtml(snap.sensoryWhatToNotice)}</p>
+      <div class="bt-cooling-clock__sips" role="group" aria-label="Log cooling sip impression">
+        <button type="button" class="bt-cooling-sip-btn" data-cooling-sip="hot" aria-pressed="${coolingSipLogged.has('hot') ? 'true' : 'false'}">${coolingSipLogged.has('hot') ? '✓ ' : ''}Hot Sip</button>
+        <button type="button" class="bt-cooling-sip-btn bt-cooling-sip-btn--peak" data-cooling-sip="warm" aria-pressed="${coolingSipLogged.has('warm') ? 'true' : 'false'}">${coolingSipLogged.has('warm') ? '✓ ' : ''}Warm Peak Sip</button>
+        <button type="button" class="bt-cooling-sip-btn" data-cooling-sip="cool" aria-pressed="${coolingSipLogged.has('cool') ? 'true' : 'false'}">${coolingSipLogged.has('cool') ? '✓ ' : ''}Cool Sip</button>
+      </div>
+    `;
+  };
 
   const recipeHeadingEl = recipePanel.querySelector('[data-recipe-heading]') as HTMLElement;
   const brewProofEl = recipePanel.querySelector('[data-brew-recipe-proof]') as HTMLElement;
@@ -1815,6 +1892,7 @@ export function createBrewStudioScreen(
     finishToCupBtn.classList.toggle('kp-hidden', isComplete);
     timerBarEl.classList.toggle('kp-meter__fill--matcha', isComplete);
     studioControlsEl.classList.toggle('bt-studio-controls--complete', isComplete);
+    renderCoolingClock(vm, isComplete);
 
     // BT-051, BT-071 & BT-183: Track method|complete|running|elapsed>0 so primary CTA matches brewer verb!
     const toggleKey = `${vm.activeMethodId}|${isComplete ? 1 : 0}|${vm.timer.running ? 1 : 0}|${vm.timer.elapsedS > 0 ? 1 : 0}`;
@@ -2374,6 +2452,24 @@ export function createBrewStudioScreen(
       actions.onTimerReset();
       return;
     }
+    const vesselBtn = target.closest<HTMLElement>('[data-cooling-vessel]');
+    if (vesselBtn?.dataset.coolingVessel) {
+      coolingVessel = vesselBtn.dataset.coolingVessel as CoolingVesselType;
+      actions.onPlayDialDetentTick?.();
+      if (latestVm) renderCoolingClock(latestVm, true);
+      return;
+    }
+    const sipBtn = target.closest<HTMLElement>('[data-cooling-sip]');
+    if (sipBtn?.dataset.coolingSip && latestVm) {
+      const obs = sipBtn.dataset.coolingSip as PostPourSipObservation;
+      coolingSipLogged.add(obs);
+      const elapsedS = coolingCompletedAtMs ? Math.max(0, Math.floor((Date.now() - coolingCompletedAtMs) / 1000)) : 0;
+      const snap = computeCupCoolingSnapshot(latestVm.activeRecipe?.tempF ?? 202, coolingVessel, elapsedS);
+      actions.onRecordPostPourSip?.(obs, snap.estimatedCupTempF);
+      actions.onPlayPassportStampThud?.();
+      renderCoolingClock(latestVm, true);
+      return;
+    }
     if (target.closest('[data-brew-stall-rescue]')) {
       const cur =
         typeof latestVm?.stallRescueActive === 'boolean'
@@ -2469,6 +2565,10 @@ export function createBrewStudioScreen(
     getBrewStageMount: () => stageCanvasHost,
     getExtractionChartMount: () => legacyChartMount,
     dispose(): void {
+      if (coolingIntervalId !== null) {
+        clearInterval(coolingIntervalId);
+        coolingIntervalId = null;
+      }
       coffeePicker.dispose();
       brewLearningDrawer.dispose();
       stageCanvasHost.removeEventListener('pointerdown', onCanvasInteract);

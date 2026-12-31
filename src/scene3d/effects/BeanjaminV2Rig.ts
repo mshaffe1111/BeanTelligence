@@ -58,6 +58,8 @@ export interface BeanjaminV2UpdateParams {
   readonly hideForMacro?: boolean;
   /** Active `#/` Front Door live pour-over progress (`[0..1]`, `BT-177`): drives attentive pour lean & proud bloom-admire nod! */
   readonly welcomePour01?: number;
+  /** True on `#/` when a self-contained countertop machine (`Philips 5500`, `xBloom`, `Flair 58`, etc.) is staged beside Beanjamin (`Sprint 15`). */
+  readonly welcomePresenterMode?: boolean;
 }
 
 const FRONT_DOOR_HEIGHT = 1.22;
@@ -402,12 +404,13 @@ export class BeanjaminV2Rig {
       : Math.sin(p.timeSec * breathSpeed) * 0.78 +
         Math.sin(p.timeSec * breathSpeed * 2.0 + 0.6) * 0.22;
     const swayWave = p.reducedMotion ? 0 : Math.sin(p.timeSec * 1.38);
-    // Warm proud barista double-nod when pausing to admire the V60 bloom (`welcomePour01 < 0.22`)!
+    // Warm proud barista double-nod when pausing to admire the V60 bloom (`welcomePour01 < 0.22`) or presenting a countertop machine (`Sprint 15`)!
     const admireBloomNod =
-      !p.isBrewMode && !p.reducedMotion && welcomePour01 < 0.22
-        ? Math.sin(p.timeSec * 4.4) * 0.058 * (1 - welcomePour01 / 0.22)
+      !p.isBrewMode && !p.reducedMotion && (p.welcomePresenterMode || welcomePour01 < 0.22)
+        ? Math.sin(p.timeSec * (p.welcomePresenterMode ? 2.4 : 4.4)) *
+          (p.welcomePresenterMode ? 0.036 : 0.058 * (1 - welcomePour01 / 0.22))
         : 0;
-    const pourAttentiveTiltZ = !p.isBrewMode ? welcomePour01 * 0.075 : 0;
+    const pourAttentiveTiltZ = !p.isBrewMode && !p.welcomePresenterMode ? welcomePour01 * 0.075 : 0;
 
     // Deterministic aperiodic curious head-tilt pulse (`~0.95s` duration every `6.4s`, silent during pause/coach/celebrate)
     const tiltCycle = p.timeSec % 6.4;

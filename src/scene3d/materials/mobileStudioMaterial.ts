@@ -24,6 +24,7 @@ import {
 } from '@pixi/3d';
 import type { Container3D, ShaderBit, TextureInput } from '@pixi/3d';
 import { Color, Texture } from 'pixi.js';
+import type { TimeOfDayMood } from '../sceneTypes.ts';
 
 /**
  * Deterministic, straight-line 3-point warm specialty coffee studio lighting bit for `FlatMaterial`.
@@ -38,6 +39,8 @@ export const studioMobileLitBit: ShaderBit = {
       studioRoughMetalRim: 'vec4<f32>',
       /** rgb: linear emissive * strength, a: waterStreamGlowBoost [0|1] */
       studioEmissive: 'vec4<f32>',
+      /** x: morningSunriseWeight [0|1], y: eveningEdisonWeight [0|1], z: isBrewMode [0|1], w: 0 */
+      studioMood: 'vec4<f32>',
     },
   },
   gpu: {
@@ -53,20 +56,24 @@ export const studioMobileLitBit: ShaderBit = {
         let rimGain = material.studioRoughMetalRim.z;
         let isGlass = material.studioRoughMetalRim.w;
 
-        let skyCol = vec3<f32>(0.62, 0.59, 0.54);
-        let groundCol = vec3<f32>(0.24, 0.16, 0.10);
+        let wSun = material.studioMood.x;
+        let wEve = material.studioMood.y;
+
+        let skyCol = mix(mix(vec3<f32>(0.64, 0.61, 0.56), vec3<f32>(0.76, 0.58, 0.38), wSun), vec3<f32>(0.24, 0.21, 0.28), wEve);
+        let groundCol = mix(mix(vec3<f32>(0.24, 0.16, 0.10), vec3<f32>(0.34, 0.19, 0.09), wSun), vec3<f32>(0.22, 0.11, 0.05), wEve);
         let hemi = mix(groundCol, skyCol, n.y * 0.5 + 0.5);
 
-        let lKey = normalize(vec3<f32>(0.52, 0.72, 0.46));
-        let cKey = vec3<f32>(1.52, 1.41, 1.22);
+        let lKeyRaw = mix(mix(vec3<f32>(0.50, 0.74, 0.46), vec3<f32>(0.76, 0.44, 0.46), wSun), vec3<f32>(0.22, 0.80, 0.54), wEve);
+        let lKey = normalize(lKeyRaw);
+        let cKey = mix(mix(vec3<f32>(1.56, 1.48, 1.34), vec3<f32>(1.84, 1.34, 0.78), wSun), vec3<f32>(1.52, 0.84, 0.32), wEve);
         let ndKey = max(dot(n, lKey), 0.0);
 
         let lRim = normalize(vec3<f32>(-0.62, 0.56, -0.34));
-        let cRim = vec3<f32>(0.88, 0.70, 0.46);
+        let cRim = mix(mix(vec3<f32>(0.88, 0.72, 0.50), vec3<f32>(1.28, 0.76, 0.32), wSun), vec3<f32>(1.42, 0.62, 0.18), wEve);
         let ndRim = max(dot(n, lRim), 0.0);
 
         let lFill = normalize(vec3<f32>(-0.56, 0.40, 0.52));
-        let cFill = vec3<f32>(0.46, 0.44, 0.41);
+        let cFill = mix(mix(vec3<f32>(0.48, 0.46, 0.44), vec3<f32>(0.52, 0.42, 0.34), wSun), vec3<f32>(0.20, 0.21, 0.32), wEve);
         let ndFill = max(dot(n, lFill), 0.0);
 
         let diffAlbedo = albedo * (1.0 - metal * 0.85);
@@ -84,7 +91,8 @@ export const studioMobileLitBit: ShaderBit = {
         let specTint = mix(vec3<f32>(1.0, 0.96, 0.90), albedo * 1.16 + vec3<f32>(0.08), metal);
 
         let reflDir = reflect(-viewDir, n);
-        let reflGrad = mix(vec3<f32>(0.18, 0.12, 0.08), vec3<f32>(1.26, 1.15, 0.97), smoothstep(-0.25, 0.75, reflDir.y));
+        let reflTop = mix(mix(vec3<f32>(1.26, 1.15, 0.97), vec3<f32>(1.42, 1.04, 0.62), wSun), vec3<f32>(1.18, 0.68, 0.28), wEve);
+        let reflGrad = mix(vec3<f32>(0.18, 0.12, 0.08), reflTop, smoothstep(-0.25, 0.75, reflDir.y));
         let reflSoftbox = pow(max(dot(reflDir, normalize(vec3<f32>(0.32, 0.82, 0.48))), 0.0001), mix(18.0, 3.0, rough));
         let metalEnv = albedo * (reflGrad * 0.82 + vec3<f32>(1.05, 0.96, 0.82) * reflSoftbox * 0.72) * metal;
 
@@ -92,7 +100,8 @@ export const studioMobileLitBit: ShaderBit = {
 
         let ndV = max(dot(n, viewDir), 0.0);
         let fresnel = pow(max(1.0 - ndV, 0.0001), 3.0);
-        let rimCol = mix(vec3<f32>(0.95, 0.80, 0.62), vec3<f32>(1.0, 0.98, 0.95), isGlass);
+        let rimWarm = mix(mix(vec3<f32>(0.95, 0.80, 0.62), vec3<f32>(1.0, 0.72, 0.36), wSun), vec3<f32>(1.0, 0.56, 0.18), wEve);
+        let rimCol = mix(rimWarm, vec3<f32>(1.0, 0.98, 0.95), isGlass);
         let rim = rimCol * fresnel * (0.14 * rimGain + isGlass * 0.78 + metal * 0.24);
 
         let glassAlphaBoost = isGlass * (fresnel * 0.42 + min(sKey * 0.55 + sRim * 0.35, 0.52));
@@ -115,20 +124,24 @@ export const studioMobileLitBit: ShaderBit = {
         float rimGain = material.studioRoughMetalRim.z;
         float isGlass = material.studioRoughMetalRim.w;
 
-        vec3 skyCol = vec3(0.62, 0.59, 0.54);
-        vec3 groundCol = vec3(0.24, 0.16, 0.10);
+        float wSun = material.studioMood.x;
+        float wEve = material.studioMood.y;
+
+        vec3 skyCol = mix(mix(vec3(0.64, 0.61, 0.56), vec3(0.76, 0.58, 0.38), wSun), vec3(0.24, 0.21, 0.28), wEve);
+        vec3 groundCol = mix(mix(vec3(0.24, 0.16, 0.10), vec3(0.34, 0.19, 0.09), wSun), vec3(0.22, 0.11, 0.05), wEve);
         vec3 hemi = mix(groundCol, skyCol, n.y * 0.5 + 0.5);
 
-        vec3 lKey = normalize(vec3(0.52, 0.72, 0.46));
-        vec3 cKey = vec3(1.52, 1.41, 1.22);
+        vec3 lKeyRaw = mix(mix(vec3(0.50, 0.74, 0.46), vec3(0.76, 0.44, 0.46), wSun), vec3(0.22, 0.80, 0.54), wEve);
+        vec3 lKey = normalize(lKeyRaw);
+        vec3 cKey = mix(mix(vec3(1.56, 1.48, 1.34), vec3(1.84, 1.34, 0.78), wSun), vec3(1.52, 0.84, 0.32), wEve);
         float ndKey = max(dot(n, lKey), 0.0);
 
         vec3 lRim = normalize(vec3(-0.62, 0.56, -0.34));
-        vec3 cRim = vec3(0.88, 0.70, 0.46);
+        vec3 cRim = mix(mix(vec3(0.88, 0.72, 0.50), vec3(1.28, 0.76, 0.32), wSun), vec3(1.42, 0.62, 0.18), wEve);
         float ndRim = max(dot(n, lRim), 0.0);
 
         vec3 lFill = normalize(vec3(-0.56, 0.40, 0.52));
-        vec3 cFill = vec3(0.46, 0.44, 0.41);
+        vec3 cFill = mix(mix(vec3(0.48, 0.46, 0.44), vec3(0.52, 0.42, 0.34), wSun), vec3(0.20, 0.21, 0.32), wEve);
         float ndFill = max(dot(n, lFill), 0.0);
 
         vec3 diffAlbedo = albedo * (1.0 - metal * 0.85);
@@ -146,7 +159,8 @@ export const studioMobileLitBit: ShaderBit = {
         vec3 specTint = mix(vec3(1.0, 0.96, 0.90), albedo * 1.16 + vec3(0.08), metal);
 
         vec3 reflDir = reflect(-viewDir, n);
-        vec3 reflGrad = mix(vec3(0.18, 0.12, 0.08), vec3(1.26, 1.15, 0.97), smoothstep(-0.25, 0.75, reflDir.y));
+        vec3 reflTop = mix(mix(vec3(1.26, 1.15, 0.97), vec3(1.42, 1.04, 0.62), wSun), vec3(1.18, 0.68, 0.28), wEve);
+        vec3 reflGrad = mix(vec3(0.18, 0.12, 0.08), reflTop, smoothstep(-0.25, 0.75, reflDir.y));
         float reflSoftbox = pow(max(dot(reflDir, normalize(vec3(0.32, 0.82, 0.48))), 0.0001), mix(18.0, 3.0, rough));
         vec3 metalEnv = albedo * (reflGrad * 0.82 + vec3(1.05, 0.96, 0.82) * reflSoftbox * 0.72) * metal;
 
@@ -154,7 +168,8 @@ export const studioMobileLitBit: ShaderBit = {
 
         float ndV = max(dot(n, viewDir), 0.0);
         float fresnel = pow(max(1.0 - ndV, 0.0001), 3.0);
-        vec3 rimCol = mix(vec3(0.95, 0.80, 0.62), vec3(1.0, 0.98, 0.95), isGlass);
+        vec3 rimWarm = mix(mix(vec3(0.95, 0.80, 0.62), vec3(1.0, 0.72, 0.36), wSun), vec3(1.0, 0.56, 0.18), wEve);
+        vec3 rimCol = mix(rimWarm, vec3(1.0, 0.98, 0.95), isGlass);
         vec3 rim = rimCol * fresnel * (0.14 * rimGain + isGlass * 0.78 + metal * 0.24);
 
         float glassAlphaBoost = isGlass * (fresnel * 0.42 + min(sKey * 0.55 + sRim * 0.35, 0.52));
@@ -286,6 +301,41 @@ function writeStudioLightingParams(
 export class MobileStudioMaterialRegistry {
   private readonly _entries = new Map<Material3D, TrackedMobileMatEntry>();
   private _disposed = false;
+  private _moodSunWeight = 0;
+  private _moodEveWeight = 0;
+  private _moodIsBrew = 0;
+
+  /** Syncs `#/` Time-of-Day lighting mood (`morning_sunrise` | `midday_cafe` | `evening_edison`) into every active `studioMobileLitBit` material (`Sprint 15`). */
+  setLightingMood(mood: TimeOfDayMood, isBrewMode: boolean): void {
+    const sunW = !isBrewMode && mood === 'morning_sunrise' ? 1 : 0;
+    const eveW = !isBrewMode && mood === 'evening_edison' ? 1 : 0;
+    const brewF = isBrewMode ? 1 : 0;
+    if (
+      sunW === this._moodSunWeight &&
+      eveW === this._moodEveWeight &&
+      brewF === this._moodIsBrew
+    ) {
+      return;
+    }
+    this._moodSunWeight = sunW;
+    this._moodEveWeight = eveW;
+    this._moodIsBrew = brewF;
+    for (const entry of this._entries.values()) {
+      if (entry.dst.destroyed) continue;
+      this._writeMood(entry.dst);
+      entry.dst.update();
+    }
+  }
+
+  private _writeMood(dst: FlatMaterial): void {
+    const data = dst.data as unknown as { studioMood?: Float32Array };
+    if (data.studioMood) {
+      data.studioMood[0] = this._moodSunWeight;
+      data.studioMood[1] = this._moodEveWeight;
+      data.studioMood[2] = this._moodIsBrew;
+      data.studioMood[3] = 0;
+    }
+  }
 
   /** Converts (or returns cached) `FlatMaterial + studioMobileLitBit` equivalent for a `Material3D`. */
   toMobileMaterial(src: Material3D): FlatMaterial {
@@ -315,6 +365,7 @@ export class MobileStudioMaterialRegistry {
     });
 
     writeStudioLightingParams(src, dst, isFlowWaterStream, isEspressoCrema);
+    this._writeMood(dst);
     dst.update();
 
     const entry: TrackedMobileMatEntry = {

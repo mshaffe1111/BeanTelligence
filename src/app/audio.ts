@@ -1,6 +1,15 @@
 import type { SoundMode } from "../core/index.ts";
+import {
+  playCardstockFlipRustle,
+  playCountdownMarimbaPip,
+  playDialDetentTick,
+  playPassportStampThud,
+  playSweetSpotBellChime,
+} from "./audio/baristaFoley.ts";
+import type { CountdownMarimbaSecond } from "./audio/baristaFoley.ts";
 
 export type BrewCueKind = "step" | "bloom" | "finish" | "alert" | "click";
+export type { CountdownMarimbaSecond };
 
 export const BEANJAMIN_VOICE_CLIPS = [
   "welcome",
@@ -22,6 +31,11 @@ export interface AudioCueController {
   setMode(mode: SoundMode): void;
   playCue(kind: BrewCueKind): void;
   playTimerTick(): void;
+  playDialDetentTick(): void;
+  playCardstockFlipRustle(): void;
+  playPassportStampThud(): void;
+  playSweetSpotBellChime(): void;
+  playCountdownPip(secondsRemaining: CountdownMarimbaSecond): void;
   playVoiceClip(clip: BeanjaminVoiceClip, fallbackText?: string): void;
   speak(text: string): void;
   dispose(): void;
@@ -307,6 +321,26 @@ export function createAudioCueController(initialMode: SoundMode = "chime"): Audi
     playTimerTick(): void {
       if (mode === "off") return;
       this.playCue("click");
+    },
+    playDialDetentTick(): void {
+      if (mode === "off") return;
+      playDialDetentTick(ensureContext(), { enabled: true });
+    },
+    playCardstockFlipRustle(): void {
+      if (mode === "off") return;
+      playCardstockFlipRustle(ensureContext(), { enabled: true });
+    },
+    playPassportStampThud(): void {
+      if (mode === "off") return;
+      playPassportStampThud(ensureContext(), { enabled: true });
+    },
+    playSweetSpotBellChime(): void {
+      if (mode === "off") return;
+      playSweetSpotBellChime(ensureContext(), { enabled: true });
+    },
+    playCountdownPip(secondsRemaining: CountdownMarimbaSecond): void {
+      if (mode === "off") return;
+      playCountdownMarimbaPip(ensureContext(), secondsRemaining, { enabled: true });
     },
     playVoiceClip(clip: BeanjaminVoiceClip, fallbackText?: string): void {
       if (mode !== "voice") return;

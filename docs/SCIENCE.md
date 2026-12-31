@@ -535,6 +535,28 @@ Every gravity dripper forms a parallel hydraulic network between the coffee bed 
    - `recommendBestBrewersForBag` ranks all 26 brewers (overall and across `ownedBrewers`) by micro-dose remnant depth (`<= 14.5g` boosting `cafec_deep_27`, `kalita` `#155`, `aeropress`), porous decaf micro-fines protection (`switch`, `nextlevel_pulsar`, `clever`, `xbloom` `60 RPM`), high-altitude washed floral clarity (`v60`, `origami`, `orea_v4`, `xbloom` `70 RPM`, `april`), fermented/natural/rested immersion forgiveness, and medium-dark chocolate crema/body (`kalita` Hasami, `philips5500`, `fellow_stagg_x`, `press`).
    - `buildBeanToRecipeProof` emits 4 causal proof links (`thermal_density`, `process_fines` including cardless xBloom Omni Step + burr RPM, `age_bloom`, and `geometry_ratio`) tying the active bag's physical traits directly to the synthesized recipe numbers.
 
+---
+
+## 15. Sprint 15 (`v2.2.0`) — Post-Pour `TRPM5` Cooling Thermodynamics, Blind Palate & Salami Extraction Kinetics, Barista Concierge & Cross-Grinder `BTGOLD1:` Codec
+
+1. **Post-Pour `TRPM5` (`130-145°F` / `54.4-62.8°C`) Cooling-Cup Sweet-Spot Clock (`src/core/physics/coolingCurve.ts`):**
+   - **Evidence Tier:** `peer_reviewed` (Talavera, Yasumatsu, Voets et al., *Nature* 2005, `438:1022-1025` on thermal activation of `TRPM5` cation channels in sweet-taste transduction; Cotter, Batali, Ristenpart & Guinard, UC Davis Coffee Center 2021; SCA Cupping thermal stages) + `physics_model` (two-stage pour-in thermal sink $\Delta T_{\text{vessel}}$ plus Newtonian convective/radiative cooling $T(t) = T_{\text{amb}} + (T_0 - T_{\text{amb}})e^{-kt}$).
+   - Models vessel-specific heat absorption and cooling rate constants across **Ceramic Mug** ($\Delta T = 16^{\circ}\text{F}$, $k = 0.0031\text{ s}^{-1}$, reaching $145^{\circ}\text{F}$ in $\sim 2\text{ min}$), **Glass Carafe** ($\Delta T = 11^{\circ}\text{F}$, $k = 0.00435\text{ s}^{-1}$, $\sim 1\text{m }40\text{s}$), and **Insulated Double-Wall Tumbler** ($\Delta T = 6^{\circ}\text{F}$, $k = 0.00152\text{ s}^{-1}$, $\sim 5\text{m}+$ lid-off), mapping live cup temperature into four physiological sensory regimes: `too_hot` ($>160^{\circ}\text{F}$, `TRPV1` heat masking), `aroma_open` ($146\text{–}160^{\circ}\text{F}$, retronasal volatile florals), `trpm5_sweet_spot` ($130\text{–}145^{\circ}\text{F}$, peak `TRPM5` sweetness & body), and `juicy_cool` ($<130^{\circ}\text{F}$, unmasked malic/citric acid clarity).
+
+2. **Blind Sip Palate Match & 3-Cup Salami Split-Pour Extraction Kinetics (`src/core/cupping/blindPalate.ts`):**
+   - **Evidence Tier:** `peer_reviewed` (World Coffee Research / SCA 9-Family Flavor Wheel taxonomy; differential dissolution kinetics of fast organic acids/potassium salts -> medium-solubility sucrose/Maillard furanones -> slow-diffusing chlorogenic acid lactones/phenylindanes).
+   - `computeBlindPalateMatch` scores blind user descriptor picks against printed roaster bag notes using two-pass bipartite matching (`100%` exact/sub-descriptor hits + `80%` SCA 9-family sibling matches) with zero-shame curiosity celebration prose, while `buildSalamiSplitPourLesson` computes exact $1/3$ and $2/3$ mug-swap timestamps for any active `BrewRecipe`.
+
+3. **Time-of-Day Morning Concierge, Spouse-Proof Joy-per-Dollar Hall of Fame, Passport Stamps & `1:1` Millimeter Grind Comparator (`src/core/concierge/baristaConcierge.ts`):**
+   - **Morning & Evening Barista Concierge (`recommendMorningConciergePicks`):** Combines Gardiner et al. (2023) late-day adenosine/CYP1A2 sleep safety (`localHour >= 15` elevating decaf and low-caffeine *Laurina*/*Eugenioides* lots by `+32` pts or coaching a `50/50` half-caf / `12g` micro-cup), Smrke et al. (2018/2024) `Day 8-22` peak $\text{CO}_2$ degassing windows (`Day 4-18` on porous dark/decaf), `"Finish the Bag"` single-cup remnant alerts (`<= 28g` or `'low'`), locked Gold recipe history, and 1-tap mood pairing (`bright_juicy`, `sweet_chocolatey`, `fast_espresso`, `surprise_me`).
+   - **Joy-per-Dollar Hall of Fame (`computeJoyPerDollarHallOfFame`):** Combines empirical tasting enjoyment (`0..100`) with spouse-proof true cost-per-cup ($\text{Price} \times M_{\text{dose}} / M_{\text{bag}}$) and strict `https://` storefront resolution (`lookupKnownRoasterWebsiteUrl`) while gating low-enjoyment (`<70`) coffees below genuinely loved bags so cheap disliked beans never top value rankings.
+   - **Visual Passport Stamps & `1:1` Physical Grind References (`buildTastingPassportStamps`, `PHYSICAL_CALIBRATION_REFERENCES`, `PHYSICAL_GRIND_CLUSTER_BANDS`):** Generates deduplicated producing-country and independent-café postmarks (excluding `row === 'home'`) alongside statutory physical millimeter calibration targets (`24.26 mm` US Quarter `31 USC 5112`, `23.25 mm` 1 Euro Coin `EU No 729/2014`, `85.60 × 53.98 mm` `ISO/IEC 7810 ID-1`) and `200 / 450 / 650 / 950 µm` optical grind cluster bands.
+
+4. **Universal Cross-Grinder `BTGOLD1:` Gold Recipe Share Codec (`src/core/share/goldRecipeShare.ts`):**
+   - Encodes bean metadata, brewer, world-champion architecture, physical Kalita variant, mass/thermal targets, canonical optical particle target (`targetGrindUm` `D50 µm`), and compact per-pulse tuples into a pure-TypeScript IEEE 802.3 CRC-32 + Base64URL string (`BTGOLD1:<crc32>.<base64url>`).
+   - `decodeGoldRecipeShareCode` verifies CRC-32 integrity without throwing on malformed input and translates `targetGrindUm` automatically across all `30` calibrated grinders (`invertOmniOpticalD50ToGrinderSetting` when a scoped DiFluid Omni anchor is active, otherwise piecewise-linear `micronsToGrinderSetting` including physical third-detents and tenth-dials).
+
+
 
 
 

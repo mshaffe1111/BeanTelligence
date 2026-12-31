@@ -217,3 +217,27 @@ Byte 43+8P     CRC-8/MAXIM-DOW checksum over bytes [0 .. 42+8P] (poly 0x31 refle
   2. Uses permissive `XBRecipeWriterPlus` decoding (allowing low-bit flags in `data[40]`, `cupLow <= 4`, `tempByte === 0 -> "RT"`, `ratio 1..60`, and sliding offsets `0..16` across leading NDEF/TLV wrappers), built-in Partner Roaster 3-letter XID Prefix resolution (`VER`, `ONY`, `SEY`, `BLK`, `SAU`, etc.), and `tRecipeDetailOfPods.thtml` (`adaptedModel: 2 -> 1`) cloud metadata enrichment.
   3. On a first-time unbound physical ISO-15693 tag (such as `UID E6:2C:AA:DC:02:3C:77:E0` returning `recordType: "unknown"` / `0B`), switches `activeMethodId` to `'xbloom'`, sets `pendingNfcUid`, and permanently binds that physical UID into `beantelligence-xbloom-cards-v1` the instant the user taps the card on top of their connected xBloom (`FFE2` `cmd 40501` bi-directional readback), snaps a card label photo, imports an XID/Share URL, or saves the coffee on `#/entry`.
   4. Provides `parseXBloomSharePayload(input)` for **iOS Safari, Desktop, and Android** covering xBloom share links (`https://share-h5.xbloom.com/?id=...`), cloud `recipeVo` JSON, `XBRecipeWriterPlus` JSON, plain JSON recipes, raw physical NFC card hex dumps, raw BLE recipe blob hex, and `2..8` char XID codes.
+
+---
+
+## 7. Native Android Capacitor APK Architecture (`BT-197`, Realtek `RTL8762x`)
+
+### Why Pixel + Android Chrome WebBLE Can Stall on `XBLOOM`
+
+`XBLOOM` units (for example `XBLOOM 67V093`) use a **Realtek `RTL8762x`** BLE / Dual-Mode SoC. Chromium's Android Web Bluetooth backend (`ChromeBluetoothDevice.java`) calls the 3-argument `device.connectGatt(context, false, callback)` (`TRANSPORT_AUTO = 0`) without `BluetoothDevice.TRANSPORT_LE = 2` and without negotiating `requestMtu(185)`. On Pixel devices paired with `RTL8762x`, `TRANSPORT_AUTO` can resolve cached `0xE0FF` GATT services in `~125 ms` while stalling every over-the-air `ATT` CCCD write and `0xFFE1` command write.
+
+### Dual-Layer Solution (`WebBLE Hardening` + `Native Kotlin APK`)
+
+1. **Android Chrome WebBLE Hardening (`src/app/hardware/xbloomBle.ts`):**
+   - `resetConnection()` never calls `stopNotifications()` on a wedged characteristic, suppresses false `gattserverdisconnected` teardown during reset, awaits the disconnect event (`<= 1200 ms`), waits `1800 ms` on Android before reconnecting, waits `450 ms` post-connect, and waits `600 ms` post-discovery + `220 ms` on uncached characteristics before subscribing `0xFFE2`.
+   - When Android Chrome still blocks `ATT` writes at Step `4b/4`, surfaces `lastErrorCode: "gatt_att_blocked"` with direct steps and the 1-tap `BeanTelligence-Android.apk` download link.
+2. **Native Kotlin `XBloomBleManager.kt` + `XBloomNativePlugin.kt` (`mobile/android-native/`):**
+   - Packaged under Capacitor 6 (`appId: "app.beantelligence.studio"`, `compileSdk 35`, `targetSdk 35`) and built automatically by `.github/workflows/deploy.yml` (`build-android-apk`).
+   - Runs `LOW_LATENCY` BLE scan (with fallback to OS-held GATT devices) -> `stopScan` + `200 ms` -> `device.connectGatt(context, false, callback, BluetoothDevice.TRANSPORT_LE)` -> `requestMtu(185)` -> `discoverServices()` -> `0xFFE2` CCCD notify -> `8100` (`[185, 1]`) -> `8022` status query under a serialized Kotlin `Mutex`.
+   - Auto-selected transparently by `createXBloomBleClient()` whenever `Capacitor.isNativePlatform()` exposes `Capacitor.Plugins.XBloomNative`.
+3. **Native Android `NfcAdapter` ISO-15693 `NfcV` Reader (`XBloomNativePlugin.kt` & `src/app/hardware/xbloomNfc.ts`):**
+   - Uses `NfcAdapter.enableReaderMode` (`FLAG_READER_NFC_V | NFC_A | NFC_B | NFC_F`) to read NDEF records AND, when a factory card has `0` NDEF records, directly transceives addressed ISO-15693 `Read Single Block` (`0x22 0x20 <uid> <block>`) across blocks `0..27`, returning `rawBlocksHex` to `scanXBloomNfcCard()`.
+   - Normalizes 1-digit hex UID bytes (for example Chrome's `5:0B:AA:DC:02:3C:77:E0` -> `05:0B:AA:DC:02:3C:77:E0`) and checks both padded and unpadded variants against the local UID card vault.
+4. **1-Tap In-App Over-The-Air (`Update Now`) Live Bundle Updater (`XBloomNativePlugin.applyOtaUpdate`):**
+   - `.github/workflows/deploy.yml` emits `beantelligence-ota-bundle.zip` alongside `version.json` on GitHub Pages (while excluding `.zip` and `.map` files from the APK's bundled `www/`).
+   - Inside the installed Android APK, `checkForAppUpdate()` compares `getCurrentBuildId()` against `https://mshaffe1111.github.io/BeanTelligence/version.json`, downloads & Zip-Slip-safely extracts `beantelligence-ota-bundle.zip` into `filesDir/ota/<buildId>`, persists the active path in `SharedPreferences("beantelligence_ota")` (automatically clearing stale OTA paths whenever a newer APK `versionCode` is installed), and switches Capacitor live via `bridge.setServerBasePath(otaDir)` with zero `.apk` reinstall and 100% preserved `https://localhost` `localStorage`/`IndexedDB`.

@@ -5060,7 +5060,7 @@ describe("App Platform & Sprint 3 Integration", () => {
       let onyxId = "";
 
       try {
-        expect(window.__BEANTELLIGENCE_READY__?.version).toBe("2.1.0");
+        expect(window.__BEANTELLIGENCE_READY__?.version).toBe("2.2.0");
         expect(window.__BEANTELLIGENCE_READY__?.contractSummary.routes).toBe(9);
 
         // 1. Empty workspace 1-tap Brew Now routes cleanly to #/entry (never dead-ends)
@@ -5161,7 +5161,7 @@ describe("App Platform & Sprint 3 Integration", () => {
         expect(onyxCard.bag.finished).toBe(false);
         expect(onyxCard.freshnessBadge).toContain("Frozen in Vault");
         expect(onyxCard.remainingWeightG).toBe(192);
-        expect(onyxCard.estimatedCupsLeft).toBe(12);
+        expect(onyxCard.estimatedCupsLeft).toBe(10);
         expect(onyxCard.hasGoldLock).toBe(true);
         expect(onyxCard.tryHistory.length).toBe(2);
         expect(onyxCard.tryHistory[0]!.tryNumber).toBe(1);
@@ -6356,7 +6356,7 @@ describe("App Platform & Sprint 3 Integration", () => {
       expect(spend.thisMonthBeansSpend).toBe(21.5);
       expect(spend.thisMonthCafeSpend).toBe(5.5);
       expect(spend.thisMonthTotalSpend).toBe(27);
-      expect(spend.avgHomeCostPerCup).toBeCloseTo(1.01, 2);
+      expect(spend.avgHomeCostPerCup).toBeCloseTo(1.14, 2);
       expect(spend.avgCafeDrinkCost).toBe(5.5);
 
       // Spouse-proof Running Low ('low') -> All Out ('finished')
@@ -6412,6 +6412,108 @@ describe("App Platform & Sprint 3 Integration", () => {
       const boundEntry = rt.workspace.lookupXBloomBoundCard({ uid: "E6:2C:AA:DC:02:3C:77:E0" });
       expect(boundEntry).not.toBeNull();
       expect(boundEntry!.bag.name).toBe("Streetlevel Pod");
+    } finally {
+      rt.dispose();
+      window.location.hash = prevHash;
+    }
+  });
+
+  it("BT-196.4: preserves active pourTrajectory (center_column) & phase='pour' while paused/stepped via Next or scrubber on V60 Step 3/4, and returns 'none' on Drawdown & post-pour rest windows", () => {
+    localStorage.clear();
+    sessionStorage.clear();
+    const prevHash = window.location.hash;
+    window.location.hash = "#/brew";
+    const root = document.createElement("div");
+    document.body.appendChild(root);
+    const rt = bootstrapApp(root);
+
+    try {
+      const v60Bag: CoffeeBag = {
+        id: "bt-196-v60-bag",
+        coffeeId: "bt-196-v60-bag",
+        roaster: "Sey Coffee",
+        name: "Colombia Pink Bourbon",
+        origin: "Colombia",
+        species: "arabica",
+        blend: false,
+        roastLevel: "light",
+        process: "washed",
+        decaf: false,
+        elevationClass: "high",
+        bagNotes: ["Peach", "Jasmine"],
+        finished: false,
+      };
+      rt.uiActions.onSaveCoffee(v60Bag, false);
+      rt.uiActions.onSelectMethod("v60");
+      rt.uiActions.onNavigate("brew");
+      rt.uiActions.onTimerReset();
+
+      const recipe = rt.getUiViewModel().activeRecipe!;
+      expect(recipe.steps.length).toBeGreaterThanOrEqual(4);
+      const secondMainIdx = recipe.steps.findIndex(
+        (s) => s.kind === "pour" && s.pourTrajectory === "center_column",
+      );
+      expect(secondMainIdx).toBeGreaterThanOrEqual(2);
+
+      // 1. Stepping via Next from idle transitions to paused on Step 2, then Step 3 (Second Main Pour)
+      for (let i = 0; i < secondMainIdx; i += 1) {
+        rt.uiActions.onTimerNextStep();
+      }
+      const steppedSnap = rt.timer.getSnapshot();
+      const steppedVm = rt.getUiViewModel();
+      expect(steppedSnap.status).toBe("paused");
+      expect(steppedSnap.activeStepIndex).toBe(secondMainIdx);
+      expect(steppedVm.scene3d.isPaused).toBe(true);
+      expect(steppedVm.scene3d.phase).toBe("pour");
+      expect(steppedVm.scene3d.pourTrajectory).toBe("center_column");
+      expect(steppedVm.scene3d.pourFlowRate01).toBe(0);
+
+      // 2. Stepping forward to Final Drawdown emits pourTrajectory: "none" and phase: "drawdown"
+      const drawdownIdx = recipe.steps.findIndex((s) => s.kind === "drawdown");
+      expect(drawdownIdx).toBeGreaterThan(secondMainIdx);
+      for (let i = secondMainIdx; i < drawdownIdx; i += 1) {
+        rt.uiActions.onTimerNextStep();
+      }
+      expect(rt.getUiViewModel().scene3d.phase).toBe("drawdown");
+      expect(rt.getUiViewModel().scene3d.pourTrajectory).toBe("none");
+
+      // 3. Step Scrubber pill directly on Step 3/4 emits pourTrajectory: "center_column" & phase: "pour"
+      rt.uiActions.onTimerReset();
+      rt.uiActions.onSelectBrewPreviewStep(secondMainIdx);
+      expect(rt.getUiViewModel().scene3d.phase).toBe("pour");
+      expect(rt.getUiViewModel().scene3d.pourTrajectory).toBe("center_column");
+
+      // 4. Deterministic timer check: post-pour rest window (elapsedInStepS >= activePourDurationS)
+      // returns pourTrajectory: "none", and pausing at t = 0.0s emits isPaused: true!
+      let nowMs = 0;
+      const detTimer = createBrewTimer({
+        initialPlan: createPlanFromRecipe(recipe, v60Bag.roastLevel),
+        now: () => nowMs,
+        tickIntervalMs: 60_000,
+      });
+      try {
+        detTimer.start();
+        detTimer.pause(); // paused right at 0.0s on Step 0 (Bloom pour window!)
+        const p0 = detTimer.getSnapshot();
+        expect(p0.status).toBe("paused");
+        expect(p0.elapsedS).toBe(0);
+        expect(p0.scene3d.isPaused).toBe(true);
+        expect(p0.scene3d.pourTrajectory).not.toBe("none");
+
+        // Advance well into Bloom post-pour rest window (35s into 45s bloom) -> pourTrajectory MUST be "none"
+        detTimer.resume();
+        nowMs = 35_000;
+        const bloomRest = detTimer.tick(nowMs);
+        expect(bloomRest.activeStepIndex).toBe(0);
+        expect(bloomRest.scene3d.kettleRetracted).toBe(true);
+        expect(bloomRest.scene3d.pourTrajectory).toBe("none");
+
+        // Pause during rest window -> still "none"
+        detTimer.pause();
+        expect(detTimer.getSnapshot().scene3d.pourTrajectory).toBe("none");
+      } finally {
+        detTimer.dispose();
+      }
     } finally {
       rt.dispose();
       window.location.hash = prevHash;

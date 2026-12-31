@@ -1,3 +1,14 @@
+import {
+  ANDROID_APK_DOWNLOAD_URL,
+  getNativeXBloomPlugin,
+  isNativeAndroidApk,
+} from "./hardware/xbloomBle.ts";
+
+const REMOTE_GITHUB_VERSION_URL =
+  "https://mshaffe1111.github.io/BeanTelligence/version.json";
+const REMOTE_GITHUB_OTA_BUNDLE_URL =
+  "https://mshaffe1111.github.io/BeanTelligence/beantelligence-ota-bundle.zip";
+
 export interface VersionManifest {
   readonly version: string;
   readonly buildId: string;
@@ -8,6 +19,10 @@ export interface UpdateCheckResult {
   readonly status: "up-to-date" | "update-available" | "offline-or-unavailable";
   readonly currentBuildId: string;
   readonly remoteBuildId?: string;
+  readonly remoteVersion?: string;
+  readonly otaApplied?: boolean;
+  readonly otaError?: string;
+  readonly apkDownloadUrl?: string;
 }
 
 /** Returns the build-stamped ID injected at Vite build time (or `"dev"` locally). */
@@ -19,9 +34,13 @@ export function getCurrentBuildId(): string {
 }
 
 /**
- * Checks `./version.json` with `cache: "no-store"`:
+ * Checks `./version.json` (or GitHub Pages `version.json` when running inside the
+ * installed Native Android Capacitor APK) with `cache: "no-store"`:
  * - When up to date: returns `"up-to-date"` WITHOUT triggering a blind reload.
- * - When a newer build is live: flushes stale Service Workers and `CacheStorage`
+ * - Inside Native Android APK when newer build is live: downloads & applies the live
+ *   `beantelligence-ota-bundle.zip` via Capacitor `bridge.setServerBasePath` (`otaApplied: true`),
+ *   keeping 100% of `https://localhost` `localStorage`/`IndexedDB` intact with zero APK reinstall!
+ * - On Web / PWA when newer build is live: flushes stale Service Workers and `CacheStorage`
  *   while preserving 100% of `window.localStorage` and `IndexedDB` user coffee data.
  */
 export async function checkForAppUpdate(
@@ -32,8 +51,11 @@ export async function checkForAppUpdate(
     return { status: "offline-or-unavailable", currentBuildId };
   }
 
+  const nativeApk = isNativeAndroidApk();
+  const baseUrl = nativeApk ? REMOTE_GITHUB_VERSION_URL : "./version.json";
+
   try {
-    const res = await fetchImpl(`./version.json?t=${Date.now()}`, {
+    const res = await fetchImpl(`${baseUrl}?t=${Date.now()}`, {
       cache: "no-store",
     });
     if (!res.ok) {
@@ -42,15 +64,66 @@ export async function checkForAppUpdate(
     const manifest = (await res.json()) as Partial<VersionManifest>;
     const remoteBuildId =
       typeof manifest.buildId === "string" ? manifest.buildId.trim() : "";
+    const remoteVersion =
+      typeof manifest.version === "string" ? manifest.version.trim() : undefined;
     if (!remoteBuildId || remoteBuildId === currentBuildId) {
       return {
         status: "up-to-date",
         currentBuildId,
         remoteBuildId: remoteBuildId || currentBuildId,
+        ...(remoteVersion ? { remoteVersion } : {}),
       };
     }
 
-    // Flush stale SW & CacheStorage only — NEVER touch localStorage or IndexedDB!
+    // Native Android Capacitor APK: apply 1-tap live OTA bundle without reinstalling the .APK!
+    if (nativeApk) {
+      const nativePlugin = getNativeXBloomPlugin();
+      if (nativePlugin && typeof nativePlugin.applyOtaUpdate === "function") {
+        try {
+          const otaRes = await nativePlugin.applyOtaUpdate({
+            bundleUrl: `${REMOTE_GITHUB_OTA_BUNDLE_URL}?t=${Date.now()}`,
+            buildId: remoteBuildId,
+          });
+          if (otaRes?.ok) {
+            return {
+              status: "update-available",
+              currentBuildId,
+              remoteBuildId,
+              ...(remoteVersion ? { remoteVersion } : {}),
+              otaApplied: true,
+            };
+          }
+          return {
+            status: "update-available",
+            currentBuildId,
+            remoteBuildId,
+            ...(remoteVersion ? { remoteVersion } : {}),
+            otaApplied: false,
+            ...(otaRes?.error ? { otaError: otaRes.error } : {}),
+            apkDownloadUrl: ANDROID_APK_DOWNLOAD_URL,
+          };
+        } catch (otaErr) {
+          return {
+            status: "update-available",
+            currentBuildId,
+            remoteBuildId,
+            ...(remoteVersion ? { remoteVersion } : {}),
+            otaApplied: false,
+            otaError: otaErr instanceof Error ? otaErr.message : String(otaErr),
+            apkDownloadUrl: ANDROID_APK_DOWNLOAD_URL,
+          };
+        }
+      }
+      return {
+        status: "update-available",
+        currentBuildId,
+        remoteBuildId,
+        ...(remoteVersion ? { remoteVersion } : {}),
+        apkDownloadUrl: ANDROID_APK_DOWNLOAD_URL,
+      };
+    }
+
+    // Flush stale SW & CacheStorage only - NEVER touch localStorage or IndexedDB!
     const nav = globalThis.navigator;
     if (nav && "serviceWorker" in nav && typeof nav.serviceWorker.getRegistrations === "function") {
       try {
@@ -87,6 +160,7 @@ export async function checkForAppUpdate(
       status: "update-available",
       currentBuildId,
       remoteBuildId,
+      ...(remoteVersion ? { remoteVersion } : {}),
     };
   } catch {
     return { status: "offline-or-unavailable", currentBuildId };

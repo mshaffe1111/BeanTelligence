@@ -14,3 +14,5 @@ export * from './learning';
 export * from './philips';
 export * from './advisor';
 export * from './shelf';
+export * from './concierge';
+export * from './share';

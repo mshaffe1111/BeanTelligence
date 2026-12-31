@@ -407,12 +407,12 @@ export function createMethodGearScreen(
 
         <div class="kp-panel bt-stack">
           <div id="bt-gear-best-brewer" class="bt-best-brewer-card kp-hidden" data-gear-best-brewer="1" role="region" aria-label="Best brewer match for your coffee"></div>
-          <div class="bt-row bt-row--between">
+          <div class="bt-row bt-row--between bt-gear-method-head">
             <h2>1. Brew Method</h2>
-            <div class="bt-underline-index" style="width:auto;" role="group" aria-label="Filter brew methods">
+            <div class="bt-underline-index bt-gear-method-tabs" role="group" aria-label="Filter brew methods">
               <button type="button" class="bt-underline-index__tab kp-hidden" data-method-cat="my_gear" aria-pressed="false" data-method-cat-mygear="1">My Gear</button>
               <button type="button" class="bt-underline-index__tab" data-method-cat="all" aria-pressed="true" data-method-cat-all-label="1">All 26</button>
-              <button type="button" class="bt-underline-index__tab" data-method-cat="pourover" aria-pressed="false">Pour-over</button>
+              <button type="button" class="bt-underline-index__tab" data-method-cat="pourover" aria-pressed="false">Pour</button>
               <button type="button" class="bt-underline-index__tab" data-method-cat="hybrid_immersion" aria-pressed="false">Steep</button>
               <button type="button" class="bt-underline-index__tab" data-method-cat="pressure_cold" aria-pressed="false">Espresso</button>
             </div>
@@ -599,6 +599,7 @@ export function createMethodGearScreen(
                 <span class="bt-hardware-deck__grinder-val" data-active-grinder-setting="1">Medium</span>
                 <span class="bt-hardware-deck__analogy" data-active-grinder-analogy="1">Medium-fine, like table salt</span>
                 <span class="kp-hint bt-tnum kp-hidden" style="color:var(--ink-on-forest-muted);font-size:0.75rem;" data-gear-omni-badge="1"></span>
+                <button type="button" id="bt-gear-open-comparator" class="bt-hardware-deck__link" data-gear-open-comparator="1">Compare 1:1 grind size &rarr;</button>
               </div>
             </div>
           </div>
@@ -1304,7 +1305,12 @@ export function createMethodGearScreen(
           ? r.predictedOpticalD50Um
           : r.grindUm,
       );
-      liveStripGrindEl.textContent = r.grinderSettingLabel;
+      // BT-195: Keep GRIND summary tile concise ("Dial 5.2" / "Step 45 · 90R") so 390px never truncates with "..."
+      liveStripGrindEl.textContent = r.grinderSettingLabel
+        .replace(/^Omni\s+Step\s+(\d+)\s*·\s*(\d+)\s*RPM$/i, 'Step $1 · $2R')
+        .replace(/^Omni\s+Step\s+/i, 'Step ')
+        .replace(/\s*\([^)]*\)/g, '')
+        .trim();
       liveStripUmEl.textContent = `${d50Um} µm D50`;
       liveStripTempEl.textContent = formatTemp(r.tempF, r.tempC, vm.tempUnit);
       liveStripRatioEl.textContent = formatRatio(r.ratio);
@@ -1553,6 +1559,17 @@ export function createMethodGearScreen(
     const target = ev.target as HTMLElement | null;
     if (!target) return;
 
+    if (target.closest('[data-gear-open-comparator]')) {
+      try {
+        sessionStorage.setItem('bt_lab_target_tool', 'comparator');
+      } catch {
+        // ignore storage errors
+      }
+      actions.onPlayDialDetentTick?.();
+      actions.onNavigate('lab');
+      return;
+    }
+
     if (target.closest('[data-gear-add-coffee]')) {
       if (actions.onStartNewCoffeeFlow) {
         actions.onStartNewCoffeeFlow();
@@ -1774,6 +1791,7 @@ export function createMethodGearScreen(
 
     const methodBtn = target.closest<HTMLElement>('[data-select-method]');
     if (methodBtn && methodBtn.dataset.selectMethod) {
+      actions.onPlayDialDetentTick?.();
       actions.onSelectMethod(methodBtn.dataset.selectMethod as BrewMethodId);
       return;
     }
