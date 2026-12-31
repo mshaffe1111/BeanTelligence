@@ -204,7 +204,9 @@ describe('BT-027 & BT-028 — Zero Step-Skip, Exact Pour Sums, Turkish Alignment
         // BT-028 & BT-145B: Integer pour step water sums match Math.round(hotWaterG) (or expectedYieldG on Espresso) with 0g drift!
         const sumPourG = rec.steps.reduce((acc, s) => acc + s.pourWaterG, 0);
         const expectedPourTotal =
-          methodId === 'espresso' || methodId === 'flair_58'
+          methodId === 'espresso' ||
+          methodId === 'flair_58' ||
+          methodId === 'philips5500'
             ? rec.expectedYieldG
             : rec.hotWaterG;
         expect(sumPourG).toBe(Math.round(expectedPourTotal));

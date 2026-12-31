@@ -56,13 +56,12 @@ type CvaKey = (typeof CVA_FIELDS)[number]['key'];
 const FALLBACK_QUICK_FLAVORS = [
   'Berry',
   'Citrus',
-  'Jasmine',
-  'Honey',
+  'Floral',
+  'Stone Fruit',
   'Caramel',
   'Dark Chocolate',
-  'Stone Fruit',
   'Toasted Nut',
-  'Black Tea',
+  'Honey',
 ];
 
 const QUICK_SYMPTOM_CHIPS: ReadonlyArray<{
@@ -114,6 +113,13 @@ const QUICK_SYMPTOM_CHIPS: ReadonlyArray<{
     padY: -0.35,
     fallbackFix: 'Grind coarser and pour more gently dead-center to prevent channeling.',
   },
+  {
+    id: 'hollow',
+    label: 'Flat / Hollow',
+    padX: -0.35,
+    padY: -0.55,
+    fallbackFix: 'Bump water heat +2°F and tighten grind 1 click finer to wake up sweetness and finish.',
+  },
 ];
 
 export function createCuppingReviewScreen(
@@ -152,6 +158,8 @@ export function createCuppingReviewScreen(
   let activeCoffeeId = '';
   let lastActiveCoffeeId = '';
   let lastCoffeeNoteKey = '';
+  let setupEditOpen = false;
+  let setupOverrideDirty = false;
   let latestCupVm: UiViewModel | null = null;
   let lastSyncedHwTds: number | null = null;
 
@@ -180,19 +188,54 @@ export function createCuppingReviewScreen(
   root.innerHTML = `
     <div class="bt-screen-head">
       <div class="bt-screen-head__copy">
-        <h1>Taste &amp; Fix Next Brew</h1>
+        <h1>Taste + Tune Next Cup</h1>
       </div>
       <div class="bt-sliding-track" role="group" aria-label="Taste mode">
-        <button type="button" class="bt-sliding-track__opt" data-cup-mode="quick" aria-pressed="true">Quick Taste &amp; Fix</button>
+        <button type="button" class="bt-sliding-track__opt" data-cup-mode="quick" aria-pressed="true">Quick Taste</button>
         <button type="button" class="bt-sliding-track__opt" data-cup-mode="cva" aria-pressed="false">Full SCA Cupping</button>
-        <button type="button" class="bt-sliding-track__opt" data-cup-mode="dial" aria-pressed="false">Dial-In &amp; Trail</button>
+        <button type="button" class="bt-sliding-track__opt" data-cup-mode="dial" aria-pressed="false">Dial-In Trail</button>
       </div>
     </div>
 
     <div data-cup-picker-slot="1"></div>
 
+    <div class="bt-taste-setup-wrap">
+      <button type="button" id="bt-taste-setup-pill" class="bt-taste-setup-pill bt-tnum" data-taste-setup-toggle="1" aria-expanded="false">
+        <span class="bt-taste-setup-pill__summary" data-taste-setup-summary="1">V60 &middot; Medium-Fine &middot; 18g / 288g &middot; 201&deg;F &middot; 03:10</span>
+        <span class="bt-taste-setup-pill__cta" data-taste-setup-cta="1">Edit Setup &#9662;</span>
+      </button>
+      <div class="bt-taste-setup-drawer kp-hidden" data-taste-setup-drawer="1">
+        <div class="bt-taste-setup-grid">
+          <div class="kp-field">
+            <label class="kp-label" for="bt-cup-ov-method">Brewer</label>
+            <input id="bt-cup-ov-method" class="kp-input" type="text" placeholder="e.g. V60, Kalita" />
+          </div>
+          <div class="kp-field">
+            <label class="kp-label" for="bt-cup-ov-grind">Grind Setting</label>
+            <input id="bt-cup-ov-grind" class="kp-input" type="text" placeholder="e.g. Click 21" />
+          </div>
+          <div class="kp-field">
+            <label class="kp-label" for="bt-cup-ov-dose">Dose (g)</label>
+            <input id="bt-cup-ov-dose" class="kp-input bt-tnum" type="number" min="4" max="150" step="0.1" />
+          </div>
+          <div class="kp-field">
+            <label class="kp-label" for="bt-cup-ov-water">Water (g)</label>
+            <input id="bt-cup-ov-water" class="kp-input bt-tnum" type="number" min="20" max="2000" step="1" />
+          </div>
+          <div class="kp-field">
+            <label class="kp-label" for="bt-cup-ov-temp">Temp (&deg;F)</label>
+            <input id="bt-cup-ov-temp" class="kp-input bt-tnum" type="number" min="40" max="214" step="1" />
+          </div>
+          <div class="kp-field">
+            <label class="kp-label" for="bt-cup-ov-time">Time (sec)</label>
+            <input id="bt-cup-ov-time" class="kp-input bt-tnum" type="number" min="15" max="1800" step="5" />
+          </div>
+        </div>
+      </div>
+    </div>
+
     <div class="bt-cupping-quick-grid" data-pane-quick="1">
-      <div class="kp-panel bt-stack bt-cq-rating">
+      <div class="bt-taste-unified-card bt-stack bt-cq-rating">
         <div class="kp-field">
           <div class="bt-row bt-row--between">
             <span class="kp-label">1. Overall Cup Rating</span>
@@ -201,7 +244,7 @@ export function createCuppingReviewScreen(
           <div class="bt-star-track" role="group" aria-label="5-star rating. Tap the same star twice for a half star." data-star-track="1"></div>
         </div>
 
-        <div class="kp-field">
+        <div class="kp-field bt-taste-section-sep">
           <span class="kp-label">2. How Did It Taste? (1-Tap Diagnosis)</span>
           <div class="bt-quick-symptom-grid" role="group" aria-label="Quick taste diagnosis">
             ${QUICK_SYMPTOM_CHIPS.map(
@@ -211,7 +254,7 @@ export function createCuppingReviewScreen(
           </div>
         </div>
 
-        <div class="bt-inline-fix-card" data-cup-inline-fix="1" aria-live="polite">
+        <div class="bt-inline-fix-card bt-inline-fix-card--flat" data-cup-inline-fix="1" aria-live="polite">
           <div class="bt-inline-fix-card__head">
             <img src="./art/beanjamin/celebrate.png" class="bt-bean-companion bt-bean-companion--sm" data-inline-fix-bean="1" alt="Beanjamin" width="48" height="48" decoding="async" />
             <div class="bt-inline-fix-card__copy">
@@ -220,15 +263,25 @@ export function createCuppingReviewScreen(
             </div>
           </div>
           <div class="bt-inline-fix-card__deltas bt-tnum kp-hidden" data-inline-fix-deltas="1"></div>
-          <div class="bt-row" style="gap:8px;padding-top:4px;">
-            <button type="button" id="bt-taste-save-and-fix" class="bt-btn bt-btn--sprout kp-btn--lg" data-cup-save-mode="auto">
-              ${renderUiIcon('starFilled', { size: 18 })}
+          <div class="bt-taste-cta-row">
+            <button type="button" id="bt-taste-save-and-fix" class="bt-btn bt-btn--sprout bt-taste-cta-primary" data-cup-save-mode="auto">
+              ${renderUiIcon('starFilled', { size: 17 })}
               <span data-inline-fix-cta="1">Save &amp; Lock Gold Recipe</span>
             </button>
-            <button type="button" class="bt-btn bt-btn--clay bt-btn--compact" data-cup-save-mode="save_only">
+            <button type="button" class="bt-btn bt-btn--clay bt-btn--compact bt-taste-cta-secondary" data-cup-save-mode="save_only">
               <span>Save Only</span>
             </button>
           </div>
+        </div>
+
+        <div class="kp-field bt-taste-section-sep">
+          <span class="kp-label">3. Flavors You Tasted (1-Tap)</span>
+          <div class="bt-row bt-quick-flavors-row" data-quick-flavors="1"></div>
+        </div>
+
+        <div class="kp-field">
+          <label class="kp-sr-only" for="bt-cup-quick-note">Quick tasting note</label>
+          <input id="bt-cup-quick-note" class="kp-input" type="text" placeholder="Quick tasting note (optional)..." />
         </div>
       </div>
 
@@ -270,10 +323,7 @@ export function createCuppingReviewScreen(
           </div>
         </div>
 
-        <div class="kp-field">
-          <span class="kp-label">Flavors You Tasted</span>
-          <div class="bt-row" data-quick-flavors="1"></div>
-        </div>
+        <div class="bt-cup-prior-strip kp-hidden" data-cup-prior-strip="1" aria-label="Prior tasting notes and best cup"></div>
       </div>
     </div>
 
@@ -416,10 +466,22 @@ export function createCuppingReviewScreen(
   const wheelSlot = root.querySelector('[data-wheel-slot]') as HTMLElement;
   const tdsInput = root.querySelector('#bt-cup-tds') as HTMLInputElement;
   const eyInput = root.querySelector('#bt-cup-ey') as HTMLInputElement;
+  const quickNoteInput = root.querySelector('#bt-cup-quick-note') as HTMLInputElement;
   const notesInput = root.querySelector('#bt-cup-notes') as HTMLTextAreaElement;
+  const setupToggleBtn = root.querySelector('[data-taste-setup-toggle]') as HTMLButtonElement;
+  const setupSummaryEl = root.querySelector('[data-taste-setup-summary]') as HTMLElement;
+  const setupCtaEl = root.querySelector('[data-taste-setup-cta]') as HTMLElement;
+  const setupDrawerEl = root.querySelector('[data-taste-setup-drawer]') as HTMLElement;
+  const ovMethodInput = root.querySelector('#bt-cup-ov-method') as HTMLInputElement;
+  const ovGrindInput = root.querySelector('#bt-cup-ov-grind') as HTMLInputElement;
+  const ovDoseInput = root.querySelector('#bt-cup-ov-dose') as HTMLInputElement;
+  const ovWaterInput = root.querySelector('#bt-cup-ov-water') as HTMLInputElement;
+  const ovTempInput = root.querySelector('#bt-cup-ov-temp') as HTMLInputElement;
+  const ovTimeInput = root.querySelector('#bt-cup-ov-time') as HTMLInputElement;
   const pastToggleBtn = root.querySelector('[data-cup-past-toggle]') as HTMLButtonElement;
   const pastHeadingEl = root.querySelector('[data-cup-past-heading]') as HTMLElement;
   const pastBodyEl = root.querySelector('[data-cup-past-body]') as HTMLElement;
+  const priorStripEl = root.querySelector('[data-cup-prior-strip]') as HTMLElement;
   let pastOpen = false;
 
   wheelSlot.appendChild(wheel.element);
@@ -575,10 +637,69 @@ export function createCuppingReviewScreen(
     paneCva.classList.toggle('kp-hidden', mode !== 'cva');
   };
 
+  const syncSetupSummaryPill = (): void => {
+    const vm = latestCupVm;
+    const rec = vm?.activeRecipe;
+    const snap =
+      vm?.lastCompletedBrewSetup &&
+      vm.lastCompletedBrewSetup.coffeeId === vm.activeCoffeeId
+        ? vm.lastCompletedBrewSetup
+        : null;
+    const methodObj = vm?.brewMethods.find((m) => m.id === vm.activeMethodId);
+    const methodName =
+      ovMethodInput.value.trim() ||
+      snap?.methodName ||
+      methodObj?.shortName ||
+      vm?.activeMethodId ||
+      'V60';
+    const grindText =
+      ovGrindInput.value.trim() || snap?.grindSetting || rec?.grinderSettingLabel || 'Medium';
+    const doseNum = ovDoseInput.value.trim()
+      ? Number(ovDoseInput.value)
+      : snap?.doseG ?? rec?.doseG ?? 18;
+    const waterNum = ovWaterInput.value.trim()
+      ? Number(ovWaterInput.value)
+      : snap?.waterG ?? rec?.waterG ?? 288;
+    const tempFNum = ovTempInput.value.trim()
+      ? Number(ovTempInput.value)
+      : snap?.tempF ?? rec?.tempF ?? 201;
+    const timeSNum = ovTimeInput.value.trim()
+      ? Number(ovTimeInput.value)
+      : snap && snap.elapsedS > 0
+        ? snap.elapsedS
+        : vm && vm.timer.elapsedS > 10
+          ? vm.timer.elapsedS
+          : rec?.totalTimeS ?? 190;
+    const tempDisplay =
+      vm?.tempUnit === 'C'
+        ? `${Math.round(!setupOverrideDirty && snap ? snap.tempC : ((tempFNum - 32) * 5) / 9)}°C`
+        : `${Math.round(tempFNum)}°F`;
+    const mins = Math.floor(Math.round(timeSNum) / 60);
+    const secs = String(Math.round(timeSNum) % 60).padStart(2, '0');
+    setupSummaryEl.textContent = `${methodName} · ${grindText} · ${Number(doseNum).toFixed(1)}/${Math.round(waterNum)}g · ${tempDisplay} · ${mins}:${secs}`;
+    setupCtaEl.textContent = setupEditOpen ? 'Done ▴' : 'Edit ▾';
+  };
+
   const buildSubmission = (goToDialInAfter: boolean): UiCuppingSubmission => {
     const totalScore = computeCvaTotalScore({ ...cvaScores, defectDeduction });
     const tdsNum = tdsInput.value.trim() ? Number(tdsInput.value) : undefined;
     const eyNum = eyInput.value.trim() ? Number(eyInput.value) : undefined;
+    const combinedNote = notesInput.value.trim() || quickNoteInput.value.trim();
+
+    const ovDose = ovDoseInput.value.trim() ? Number(ovDoseInput.value) : undefined;
+    const ovWater = ovWaterInput.value.trim() ? Number(ovWaterInput.value) : undefined;
+    const ovTemp = ovTempInput.value.trim() ? Number(ovTempInput.value) : undefined;
+    const ovTime = ovTimeInput.value.trim() ? Number(ovTimeInput.value) : undefined;
+    const setupOverride = setupOverrideDirty
+      ? {
+          brewMethod: ovMethodInput.value.trim() || undefined,
+          grindSetting: ovGrindInput.value.trim() || undefined,
+          doseG: typeof ovDose === 'number' && Number.isFinite(ovDose) ? ovDose : undefined,
+          waterG: typeof ovWater === 'number' && Number.isFinite(ovWater) ? ovWater : undefined,
+          tempF: typeof ovTemp === 'number' && Number.isFinite(ovTemp) ? ovTemp : undefined,
+          brewTimeS: typeof ovTime === 'number' && Number.isFinite(ovTime) ? ovTime : undefined,
+        }
+      : undefined;
 
     const mappedArea: UiCuppingSubmission['quickAreas'] = {
       taste: ratingStars >= 4 ? 'good' : ratingStars >= 2.5 ? 'okay' : 'notgood',
@@ -617,8 +738,9 @@ export function createCuppingReviewScreen(
       cooling: { ...cooling },
       measuredTdsPct: Number.isFinite(tdsNum) ? tdsNum : undefined,
       measuredEyPct: Number.isFinite(eyNum) ? eyNum : undefined,
-      generalNotes: notesInput.value.trim(),
+      generalNotes: combinedNote,
       goToDialInAfter,
+      setupOverride,
     };
   };
 
@@ -626,6 +748,8 @@ export function createCuppingReviewScreen(
     actions.onSaveTasting(buildSubmission(goToDialInAfter));
     // BT-050: Clear written notes right after saving so they never carry over into the next tasting
     notesInput.value = '';
+    quickNoteInput.value = '';
+    setupOverrideDirty = false;
   };
 
   const submitWithFixMode = (applyMode: SaveTastingApplyMode): void => {
@@ -641,6 +765,8 @@ export function createCuppingReviewScreen(
       }
     }
     notesInput.value = '';
+    quickNoteInput.value = '';
+    setupOverrideDirty = false;
   };
 
   const resetCuppingDraftState = (): void => {
@@ -668,6 +794,8 @@ export function createCuppingReviewScreen(
     tdsInput.value = '';
     eyInput.value = '';
     notesInput.value = '';
+    quickNoteInput.value = '';
+    setupOverrideDirty = false;
 
     root.querySelectorAll<HTMLElement>('[data-make-again]').forEach((b) => {
       b.setAttribute('aria-pressed', b.dataset.makeAgain === 'yes' ? 'true' : 'false');
@@ -686,8 +814,21 @@ export function createCuppingReviewScreen(
   };
 
   const onInput = (ev: Event): void => {
-    const target = ev.target as HTMLInputElement | null;
+    const target = ev.target as HTMLInputElement | HTMLTextAreaElement | null;
     if (!target) return;
+    if (target.id === 'bt-cup-quick-note') {
+      notesInput.value = target.value;
+      return;
+    }
+    if (target.id === 'bt-cup-notes') {
+      quickNoteInput.value = target.value;
+      return;
+    }
+    if (target.id.startsWith('bt-cup-ov-')) {
+      setupOverrideDirty = true;
+      syncSetupSummaryPill();
+      return;
+    }
     const cvaKey = target.dataset.cvaSlider as CvaKey | undefined;
     if (cvaKey && cvaKey in cvaScores) {
       const val = Number(target.value);
@@ -728,6 +869,14 @@ export function createCuppingReviewScreen(
   const onClick = (ev: Event): void => {
     const target = ev.target as HTMLElement | null;
     if (!target) return;
+
+    if (target.closest('[data-taste-setup-toggle]')) {
+      setupEditOpen = !setupEditOpen;
+      setupToggleBtn.setAttribute('aria-expanded', setupEditOpen ? 'true' : 'false');
+      setupDrawerEl.classList.toggle('kp-hidden', !setupEditOpen);
+      syncSetupSummaryPill();
+      return;
+    }
 
     const modeBtn = target.closest<HTMLElement>('[data-cup-mode]');
     if (modeBtn?.dataset.cupMode) {
@@ -896,10 +1045,33 @@ export function createCuppingReviewScreen(
     pastHeadingEl.textContent = `Past Tastings & Notes (${matching.length})`;
 
     if (matching.length === 0) {
+      priorStripEl.classList.add('kp-hidden');
+      priorStripEl.innerHTML = '';
       pastBodyEl.innerHTML =
         '<p class="kp-hint">No tastings logged for this coffee yet. Your scores, flavor tags, and notes will appear here.</p>';
       return;
     }
+
+    const bestEntry = [...matching].sort(
+      (a, b) => (b.quick.ratingStars ?? 0) - (a.quick.ratingStars ?? 0),
+    )[0];
+    const latestEntry = matching[matching.length - 1];
+    const bestStarsVal = typeof bestEntry?.quick.ratingStars === 'number' ? bestEntry.quick.ratingStars : 0;
+    const latestNote = (latestEntry?.generalNotes ?? '').trim();
+    const priorFlavors = [
+      ...new Set(
+        matching.flatMap((t) => [...(t.quick.flavorsLiked ?? []), ...(t.cva.flavorWords?.flavor ?? [])]),
+      ),
+    ].slice(0, 4);
+    priorStripEl.classList.remove('kp-hidden');
+    priorStripEl.innerHTML = `
+      <div class="bt-cup-prior-strip__head bt-tnum">
+        <strong>Prior Cups on This Bag (${matching.length})</strong>
+        ${bestStarsVal > 0 ? `<span class="bt-cup-prior-strip__best">${renderUiIcon('starFilled', { size: 13 })} Best ${bestStarsVal.toFixed(1)}/5</span>` : ''}
+      </div>
+      ${priorFlavors.length > 0 ? `<div class="bt-cup-prior-strip__meta">Noted before: ${escapeHtml(priorFlavors.join(' · '))}</div>` : ''}
+      ${latestNote ? `<p class="bt-cup-prior-strip__note">&ldquo;${escapeHtml(latestNote)}&rdquo;</p>` : ''}
+    `;
 
     const recent = matching
       .map((t, idx) => ({ t, tryNum: idx + 1 }))
@@ -953,6 +1125,30 @@ export function createCuppingReviewScreen(
       lastActiveCoffeeId = nextCoffeeId;
     }
     coffeePicker.update(vm.coffees, vm.tastings, vm.activeCoffeeId);
+    if (!setupOverrideDirty) {
+      const rec = vm.activeRecipe;
+      const snap =
+        vm.lastCompletedBrewSetup &&
+        vm.lastCompletedBrewSetup.coffeeId === vm.activeCoffeeId
+          ? vm.lastCompletedBrewSetup
+          : null;
+      const mObj = vm.brewMethods.find((m) => m.id === vm.activeMethodId);
+      ovMethodInput.value = snap?.methodName || mObj?.shortName || vm.activeMethodId;
+      ovGrindInput.value = snap?.grindSetting || rec?.grinderSettingLabel || '';
+      ovDoseInput.value = (snap?.doseG ?? rec?.doseG ?? 18).toFixed(1);
+      ovWaterInput.value = String(Math.round(snap?.waterG ?? rec?.waterG ?? 288));
+      ovTempInput.value = String(Math.round(snap?.tempF ?? rec?.tempF ?? 201));
+      ovTimeInput.value = String(
+        Math.round(
+          snap && snap.elapsedS > 0
+            ? snap.elapsedS
+            : vm.timer.elapsedS > 10
+              ? vm.timer.elapsedS
+              : rec?.totalTimeS ?? 190,
+        ),
+      );
+    }
+    syncSetupSummaryPill();
     renderPastTastings(vm);
     syncInlineFixPreview();
 

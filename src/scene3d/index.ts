@@ -23,6 +23,7 @@ export {
   createSunlitCafeEnvironmentCube,
   SCALE_DECK_Y,
   SunlitBarDiorama,
+  WELCOME_BAG_ANCHOR,
   WELCOME_CUP_ANCHOR,
   WELCOME_KETTLE_ANCHOR,
 } from './environment/sunlitStudio.ts';
@@ -36,9 +37,18 @@ export type {
 
 export {
   detectRendererBackend,
+  probeGpuHardwareInfo,
   QualityGovernor,
 } from './QualityGovernor.ts';
-export type { QualityGovernorOptions } from './QualityGovernor.ts';
+export type {
+  GpuHardwareInfo,
+  QualityGovernorOptions,
+} from './QualityGovernor.ts';
+
+export {
+  MobileStudioMaterialRegistry,
+  studioMobileLitBit,
+} from './materials/mobileStudioMaterial.ts';
 
 export {
   createDeformableDiscGeometry,
@@ -65,6 +75,7 @@ export {
   SUNLIT_SAFE_ZONES,
 } from './sceneTypes.ts';
 export type {
+  ActiveBrewStepKind,
   BarIntentFocus,
   BeanjaminMood,
   BrewMethodId,
@@ -72,6 +83,10 @@ export type {
   BrewTechniqueId,
   CameraPreset,
   ExtractionPointSample,
+  HomePropTapId,
+  InstrumentMotionCue,
+  KalitaVariantId,
+  PourTrajectoryKind,
   QualitySnapshot,
   QualityTier,
   RendererBackend,
@@ -79,6 +94,7 @@ export type {
   Scene3DPhase,
   Scene3DState,
   StageDisplayMode,
+  TimeOfDayMood,
   ViewportMode,
   ViewportSafeArea,
   XBloomMachineState,

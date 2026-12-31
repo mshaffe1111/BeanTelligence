@@ -9,26 +9,36 @@
  *    ZERO pillbox confetti on read-only metadata, and step="1" exact slider sync.
  */
 
-import type { BrewRecipe } from '../../core/contracts.ts';
+import type { BrewRecipe, ProcessMethod, RoastLevel } from '../../core/contracts.ts';
 import {
   boilingPointAtAltitudeC,
   boilingPointAtAltitudeF,
   getMethodWaterBounds,
+  KALITA_VARIANTS,
   WATER_PROFILES,
   type BrewMethodCategory,
   type BrewMethodId,
   type BrewTechniqueId,
   type CoffeeBag,
   type FilterMedium,
+  type KalitaVariantId,
   type Pulse46Options,
   type WaterProfileKey,
 } from '../../core/index.ts';
 import { createCoffeeLearningDrawer } from '../components/CoffeeLearningDrawer.ts';
 import { createCoffeePickerDropdown } from '../components/CoffeePickerDropdown.ts';
 import { createCustomPourPulseEditor } from '../components/CustomPourPulseEditor.ts';
+import { createPhilips5500Cockpit } from '../components/Philips5500Cockpit.ts';
 import { createXBloomCockpit } from '../components/XBloomCockpit.ts';
-import { renderBrewMethodIcon, renderUiIcon } from '../icons/customIcons.ts';
-import type { KettleFillInfo, ScreenController, UiActions, UiViewModel } from '../types.ts';
+import { renderUiIcon } from '../icons/customIcons.ts';
+import type {
+  BeanBrewerMatchReport,
+  KettleHeatingMode,
+  KettleFillInfo,
+  ScreenController,
+  UiActions,
+  UiViewModel,
+} from '../types.ts';
 import {
   escapeHtml,
   formatRatio,
@@ -46,7 +56,7 @@ import {
   renderMineralWindowGaugeSvg,
 } from '../utils/tactileInstruments.ts';
 
-type CategoryFilter = 'all' | 'pourover' | 'hybrid_immersion' | 'pressure_cold';
+type CategoryFilter = 'my_gear' | 'all' | 'pourover' | 'hybrid_immersion' | 'pressure_cold';
 
 const WATER_PROFILE_OPTIONS: ReadonlyArray<{
   key: WaterProfileKey;
@@ -193,6 +203,76 @@ function computeFlavorCompass(ratio: number, tempF: number): { pct: number; labe
   return { pct, label };
 }
 
+function deriveFallbackBrewerMatch(
+  bag: CoffeeBag | undefined,
+  vm: UiViewModel,
+): BeanBrewerMatchReport {
+  const roast = bag?.roastLevel ?? 'medium_light';
+  const proc = bag?.process ?? 'washed';
+  const isLightDelicate =
+    (roast === 'light' || roast === 'medium_light') && (proc === 'washed' || proc === 'honey');
+  const isFunkyNatural =
+    proc === 'natural' || proc === 'anaerobic' || proc === 'co_ferment' || proc === 'thermal_shock';
+  const isDarkRich = roast === 'dark' || roast === 'medium_dark';
+
+  const bestOverall = isLightDelicate
+    ? {
+        methodId: 'v60' as BrewMethodId,
+        methodName: 'Hario V60',
+        reason: 'Conical fast-flow geometry unlocks sparkling acidity, tea-like clarity, and delicate floral aromatics.',
+      }
+    : isFunkyNatural
+      ? {
+          methodId: 'kalita' as BrewMethodId,
+          methodName: 'Kalita Wave',
+          reason: 'Flat-bottom percolation evens out soluble natural/fermented fines for syrupy berry sweetness without muddiness.',
+        }
+      : isDarkRich
+        ? {
+            methodId: 'switch' as BrewMethodId,
+            methodName: 'Hario Switch',
+            reason: 'Hybrid immersion steep rounds out deep cocoa and caramel notes while keeping the finish clean and sweet.',
+          }
+        : {
+            methodId: 'orea_v4' as BrewMethodId,
+            methodName: 'Orea V4',
+            reason: 'Low-bypass flat geometry delivers high sweet extraction and balanced everyday clarity.',
+          };
+
+  const runnerUp = isLightDelicate
+    ? {
+        methodId: 'origami' as BrewMethodId,
+        methodName: 'Origami Dripper',
+        reason: 'Ribbed cone air-channels preserve crisp fruit aromatics with effortless flow.',
+      }
+    : {
+        methodId: 'aeropress' as BrewMethodId,
+        methodName: 'AeroPress',
+        reason: 'Forgiving immersion + gentle pressure yields juicy sweetness in under 2 minutes.',
+      };
+
+  const owned = new Set(vm.ownedBrewers ?? []);
+  const ownedHit =
+    owned.size > 0
+      ? owned.has(bestOverall.methodId)
+        ? bestOverall
+        : owned.has(runnerUp.methodId)
+          ? runnerUp
+          : (() => {
+              const firstOwned = vm.brewMethods.find((m) => owned.has(m.id));
+              return firstOwned
+                ? {
+                    methodId: firstOwned.id,
+                    methodName: firstOwned.name,
+                    reason: `Top match from your owned gear for ${roast.replace('_', ' ')} ${proc} extraction balance.`,
+                  }
+                : null;
+            })()
+      : null;
+
+  return { bestOverall, bestOwned: ownedHit, runnerUp };
+}
+
 function matchesCategory(cat: BrewMethodCategory, filter: CategoryFilter): boolean {
   if (filter === 'all') return true;
   if (filter === 'pourover') return cat === 'percolation';
@@ -211,18 +291,37 @@ export function createMethodGearScreen(
   root.setAttribute('aria-label', 'Make Coffee: Select Coffee, Brewer, and Grinder');
 
   let categoryFilter: CategoryFilter = 'all';
+  let categoryUserPicked = false;
   let showAllMethods = false;
   let grinderSheetOpen = false;
   let grinderSearch = '';
   let scienceDrawerOpen = false;
   let localRatioLocked = true;
   let includeFilterRinse = false;
+  let localKettleHeatingMode: KettleHeatingMode = 'pid';
+  let localKalitaVariant: KalitaVariantId = 'wave_185_steel';
+  let gearProofExpanded = false;
+  let localQuickBrewActive = false;
+  let localQuickRoast: RoastLevel = 'medium_light';
+  let localQuickProcess: ProcessMethod = 'washed';
+  let localQuickDecaf = false;
   let latestVm: UiViewModel | null = null;
 
   const coffeePicker = createCoffeePickerDropdown({
     label: '',
-    onSelectCoffee: (coffeeId) => actions.onSelectCoffee(coffeeId, 'gear'),
-    onAddNewCoffee: () => actions.onNavigate('entry'),
+    onSelectCoffee: (coffeeId) => {
+      localQuickBrewActive = false;
+      actions.onToggleQuickBrewMode?.(false);
+      actions.onSelectCoffee(coffeeId, 'gear');
+    },
+    onAddNewCoffee: () => {
+      if (actions.onStartNewCoffeeFlow) {
+        actions.onStartNewCoffeeFlow();
+      } else {
+        actions.onClearEntryDraft?.();
+        actions.onNavigate('entry');
+      }
+    },
     onEditCoffee,
     onToggleBagFinished: actions.onToggleBagFinished
       ? (coffeeId) => actions.onToggleBagFinished?.(coffeeId)
@@ -235,20 +334,84 @@ export function createMethodGearScreen(
   root.innerHTML = `
     <div class="bt-gear-workspace">
       <div class="bt-gear-controls">
-        <div class="bt-row bt-row--between" style="flex-wrap:nowrap;gap:8px;">
-          <h1 style="font-size:clamp(1.35rem,3vw,1.65rem);">Make Coffee</h1>
-          <button type="button" class="kp-ticket kp-ticket--btn" data-gear-add-coffee="1">
-            <span>+ Add Coffee</span>
-          </button>
-        </div>
-        <div data-gear-picker-slot="1"></div>
-        <div class="bt-bag-palette-strip kp-hidden" data-gear-bag-palette="1"></div>
+        <section id="bt-gear-coffee-start" class="bt-gear-coffee-start" aria-label="What coffee are we brewing">
+          <div class="bt-row bt-row--between" style="flex-wrap:nowrap;gap:8px;">
+            <h1 style="font-size:clamp(1.2rem,3vw,1.5rem);">What Coffee Are We Brewing?</h1>
+            <button type="button" class="kp-ticket kp-ticket--btn" data-gear-add-coffee="1">
+              <span>+ New</span>
+            </button>
+          </div>
+          <div id="bt-gear-source-mode" class="bt-sliding-track bt-sliding-track--full" role="group" aria-label="Choose saved coffee or quick 1-cup brew">
+            <button type="button" class="bt-sliding-track__opt" data-gear-source="saved" aria-pressed="true">Saved Coffee</button>
+            <button type="button" class="bt-sliding-track__opt" data-gear-source="quick" aria-pressed="false">Quick 1-Cup (No Bag)</button>
+          </div>
+          <div data-gear-saved-pane="1">
+            <div data-gear-picker-slot="1"></div>
+            <div class="bt-gear-stock-row kp-hidden" data-gear-stock-row="1" role="group" aria-label="Household coffee status">
+              <span class="bt-gear-stock-row__label">Status:</span>
+              <button type="button" class="bt-gear-stock-btn" data-gear-bag-status="active" aria-pressed="true">On Counter</button>
+              <button type="button" class="bt-gear-stock-btn" data-gear-bag-status="low" aria-pressed="false">Running Low</button>
+              <button type="button" class="bt-gear-stock-btn" data-gear-bag-status="finished" aria-pressed="false">All Out</button>
+            </div>
+          </div>
+          <div id="bt-gear-quick-traits" class="bt-gear-quick-traits kp-hidden" data-gear-quick-pane="1" aria-label="Quick 1-cup roast and style">
+            <div class="bt-gear-quick-row" role="group" aria-label="Quick 1-cup roast level">
+              <span class="bt-gear-quick-row__k">Roast</span>
+              <div class="bt-gear-quick-chips">
+                <button type="button" class="bt-quick-trait-btn" data-quick-roast="light" aria-pressed="false">Light</button>
+                <button type="button" class="bt-quick-trait-btn" data-quick-roast="medium_light" aria-pressed="true">Med-Light</button>
+                <button type="button" class="bt-quick-trait-btn" data-quick-roast="medium" aria-pressed="false">Medium</button>
+                <button type="button" class="bt-quick-trait-btn" data-quick-roast="medium_dark" aria-pressed="false">Med-Dark</button>
+                <button type="button" class="bt-quick-trait-btn" data-quick-roast="dark" aria-pressed="false">Dark</button>
+              </div>
+            </div>
+            <div class="bt-gear-quick-row" role="group" aria-label="Quick 1-cup process and decaf">
+              <span class="bt-gear-quick-row__k">Style</span>
+              <div class="bt-gear-quick-chips">
+                <button type="button" class="bt-quick-trait-btn" data-quick-process="washed" aria-pressed="true">Washed</button>
+                <button type="button" class="bt-quick-trait-btn" data-quick-process="natural" aria-pressed="false">Natural</button>
+                <button type="button" class="bt-quick-trait-btn" data-quick-process="honey" aria-pressed="false">Honey</button>
+                <button type="button" class="bt-quick-trait-btn" data-quick-process="anaerobic" aria-pressed="false">Anaerobic</button>
+                <button type="button" class="bt-quick-trait-btn bt-quick-trait-btn--decaf" data-quick-decaf="1" aria-pressed="false">Decaf</button>
+              </div>
+            </div>
+            <button type="button" class="bt-quiet-link bt-gear-quick-save-link" data-gear-add-coffee="1">+ Save a New Coffee (Photo / AI / Name) &rarr;</button>
+          </div>
+        </section>
+
+        <section id="bt-gear-live-strip" class="bt-gear-live-strip" data-gear-live-strip="1" aria-label="Live recipe and taste bias">
+          <div class="bt-gear-live-strip__metrics bt-tnum">
+            <button type="button" class="bt-gear-live-metric bt-gear-live-metric--btn" data-open-grinder-sheet="1" aria-label="Change grinder">
+              <span class="bt-gear-live-metric__k">Grind</span>
+              <strong class="bt-gear-live-metric__v" data-live-strip-grind="1">Click 22</strong>
+              <span class="bt-gear-live-metric__sub" data-live-strip-um="1">650 &micro;m</span>
+            </button>
+            <div class="bt-gear-live-metric">
+              <span class="bt-gear-live-metric__k">Temp</span>
+              <strong class="bt-gear-live-metric__v" data-live-strip-temp="1">203&deg;F</strong>
+              <span class="bt-gear-live-metric__sub" data-live-strip-ratio="1">1:16</span>
+            </div>
+            <div class="bt-gear-live-metric">
+              <span class="bt-gear-live-metric__k">Dose : Water</span>
+              <strong class="bt-gear-live-metric__v" data-live-strip-dw="1">18g : 288g</strong>
+              <span class="bt-gear-live-metric__sub" data-live-strip-time="1">03:15</span>
+            </div>
+          </div>
+          <div class="bt-gear-live-strip__bias" role="group" aria-label="Cup taste bias">
+            <button type="button" class="bt-gear-bias-btn" data-gear-taste-bias="bright" aria-pressed="false">Bright</button>
+            <button type="button" class="bt-gear-bias-btn" data-gear-taste-bias="balanced" aria-pressed="true">Balanced</button>
+            <button type="button" class="bt-gear-bias-btn" data-gear-taste-bias="rich" aria-pressed="false">Rich</button>
+          </div>
+          <div id="bt-gear-recipe-proof" class="bt-recipe-proof-strip bt-recipe-proof-strip--dark kp-hidden" data-gear-recipe-proof="1" aria-label="Why this recipe fits your beans"></div>
+        </section>
 
         <div class="kp-panel bt-stack">
+          <div id="bt-gear-best-brewer" class="bt-best-brewer-card kp-hidden" data-gear-best-brewer="1" role="region" aria-label="Best brewer match for your coffee"></div>
           <div class="bt-row bt-row--between">
             <h2>1. Brew Method</h2>
             <div class="bt-underline-index" style="width:auto;" role="group" aria-label="Filter brew methods">
-              <button type="button" class="bt-underline-index__tab" data-method-cat="all" aria-pressed="true" data-method-cat-all-label="1">All 25</button>
+              <button type="button" class="bt-underline-index__tab kp-hidden" data-method-cat="my_gear" aria-pressed="false" data-method-cat-mygear="1">My Gear</button>
+              <button type="button" class="bt-underline-index__tab" data-method-cat="all" aria-pressed="true" data-method-cat-all-label="1">All 26</button>
               <button type="button" class="bt-underline-index__tab" data-method-cat="pourover" aria-pressed="false">Pour-over</button>
               <button type="button" class="bt-underline-index__tab" data-method-cat="hybrid_immersion" aria-pressed="false">Steep</button>
               <button type="button" class="bt-underline-index__tab" data-method-cat="pressure_cold" aria-pressed="false">Espresso</button>
@@ -265,16 +428,33 @@ export function createMethodGearScreen(
               <button type="button" class="bt-sliding-track__opt" data-shape-paper="paper_flat" aria-pressed="false">Flat Wave (Round &amp; Sweet)</button>
             </div>
           </div>
+          <div id="bt-kalita-variant-card" class="bt-shape-paper-card bt-kalita-variant-card kp-hidden" data-kalita-variant-card="1" role="region" aria-label="Kalita Dripper Model and Material">
+            <div class="bt-shape-paper-card__head">
+              <strong>Kalita Dripper Model &amp; Material</strong>
+              <span class="kp-hint bt-tnum" data-kalita-variant-badge="1">#185 · Steel</span>
+            </div>
+            <div class="bt-kalita-variant-grid" role="group" aria-label="Choose your Kalita dripper model">
+              ${KALITA_VARIANTS.map(
+                (v) => `
+                  <button type="button" class="bt-kalita-variant-btn" data-kalita-variant="${v.id}" aria-pressed="${v.id === 'wave_185_steel' ? 'true' : 'false'}">
+                    <span class="bt-kalita-variant-btn__name">${escapeHtml(v.shortLabel)}</span>
+                    <span class="bt-kalita-variant-btn__tag bt-tnum">${escapeHtml(v.tag)}</span>
+                  </button>
+                `,
+              ).join('')}
+            </div>
+            <p class="bt-kalita-variant-note" data-kalita-variant-note="1">${escapeHtml(KALITA_VARIANTS[0].physicsNote)}</p>
+          </div>
           <button type="button" class="bt-btn bt-btn--mist bt-btn--compact kp-hidden" data-toggle-all-methods="1" aria-expanded="false">
-            <span data-all-methods-label="1">Show all 25 brewers</span>
+            <span data-all-methods-label="1">Show all 26 brewers</span>
             ${renderUiIcon('chevronDown', { size: 15 })}
           </button>
-          <div class="kp-hidden" data-legacy-philips="1"></div>
         </div>
 
         <div data-xbloom-cockpit-slot="1"></div>
+        <div data-philips-cockpit-slot="1"></div>
 
-        <div class="kp-panel bt-stack">
+        <div class="kp-panel bt-stack" data-gear-recipe-style-panel="1">
           <div class="bt-row bt-row--between">
             <h2>2. Recipe Style</h2>
             <span class="kp-hint bt-tnum" data-tech-count-label="1">Champion styles</span>
@@ -285,7 +465,7 @@ export function createMethodGearScreen(
           <div class="kp-hidden" data-ice-panel="1"></div>
         </div>
 
-        <div class="kp-panel bt-stack">
+        <div class="kp-panel bt-stack" data-gear-dose-water-panel="1">
           <div class="bt-row bt-row--between">
             <h2>3. Dose &amp; Water</h2>
             <div class="bt-row" style="gap:6px;">
@@ -461,6 +641,13 @@ export function createMethodGearScreen(
   const xbloomCockpitSlot = root.querySelector('[data-xbloom-cockpit-slot]') as HTMLElement;
   xbloomCockpitSlot.appendChild(xbloomCockpit.element);
 
+  const philipsCockpit = createPhilips5500Cockpit(actions);
+  const philipsCockpitSlot = root.querySelector('[data-philips-cockpit-slot]') as HTMLElement;
+  philipsCockpitSlot.appendChild(philipsCockpit.element);
+
+  const recipeStylePanelEl = root.querySelector('[data-gear-recipe-style-panel]') as HTMLElement;
+  const doseWaterPanelEl = root.querySelector('[data-gear-dose-water-panel]') as HTMLElement;
+
   const customPulseEditor = createCustomPourPulseEditor(actions);
   const customPulseSlot = root.querySelector('[data-custom-pulse-slot]') as HTMLElement;
   customPulseSlot.appendChild(customPulseEditor.element);
@@ -469,14 +656,25 @@ export function createMethodGearScreen(
   const learningSlot = root.querySelector('[data-gear-learning-slot]') as HTMLElement;
   learningSlot.appendChild(learningDrawer.element);
 
-  const bagPaletteEl = root.querySelector('[data-gear-bag-palette]') as HTMLElement;
+  const gearLiveStripEl = root.querySelector('[data-gear-live-strip]') as HTMLElement;
+  const liveStripGrindEl = root.querySelector('[data-live-strip-grind]') as HTMLElement;
+  const liveStripUmEl = root.querySelector('[data-live-strip-um]') as HTMLElement;
+  const liveStripTempEl = root.querySelector('[data-live-strip-temp]') as HTMLElement;
+  const liveStripRatioEl = root.querySelector('[data-live-strip-ratio]') as HTMLElement;
+  const liveStripDwEl = root.querySelector('[data-live-strip-dw]') as HTMLElement;
+  const liveStripTimeEl = root.querySelector('[data-live-strip-time]') as HTMLElement;
+  const gearProofEl = root.querySelector('[data-gear-recipe-proof]') as HTMLElement;
+  const gearBestBrewerEl = root.querySelector('[data-gear-best-brewer]') as HTMLElement;
   const methodGridEl = root.querySelector('[data-method-grid]') as HTMLElement;
   const shapePaperCardEl = root.querySelector('[data-shape-paper-card]') as HTMLElement;
   const shapePaperTitleEl = root.querySelector('[data-shape-paper-title]') as HTMLElement;
+  const kalitaVariantCardEl = root.querySelector('[data-kalita-variant-card]') as HTMLElement;
+  const kalitaVariantBadgeEl = root.querySelector('[data-kalita-variant-badge]') as HTMLElement;
+  const kalitaVariantNoteEl = root.querySelector('[data-kalita-variant-note]') as HTMLElement;
+  const methodCatMyGearBtn = root.querySelector('[data-method-cat-mygear]') as HTMLButtonElement;
   const methodCatAllLabelEl = root.querySelector('[data-method-cat-all-label]') as HTMLElement;
   const toggleAllMethodsBtn = root.querySelector('[data-toggle-all-methods]') as HTMLButtonElement;
   const allMethodsLabelEl = root.querySelector('[data-all-methods-label]') as HTMLElement;
-  const legacyPhilipsEl = root.querySelector('[data-legacy-philips]') as HTMLElement;
   const techCountLabelEl = root.querySelector('[data-tech-count-label]') as HTMLElement;
   const techStationsEl = root.querySelector('[data-technique-stations]') as HTMLElement;
   const techSummaryEl = root.querySelector('[data-tech-summary]') as HTMLElement;
@@ -551,20 +749,43 @@ export function createMethodGearScreen(
   ]);
 
   const renderMethods = (vm: UiViewModel): void => {
+    const ownedSet = new Set<string>(
+      (vm.ownedBrewers ?? []).map((id) => String(id).trim()).filter(Boolean),
+    );
+    const ownedMatches = vm.brewMethods.filter((m) => ownedSet.has(String(m.id)));
+    const hasOwned = ownedMatches.length > 0;
+    if (hasOwned && !categoryUserPicked) {
+      categoryFilter = 'my_gear';
+    } else if (!hasOwned && categoryFilter === 'my_gear') {
+      categoryFilter = 'all';
+    }
+
+    methodCatMyGearBtn.classList.toggle('kp-hidden', !hasOwned);
+    methodCatMyGearBtn.textContent = `My Gear (${ownedMatches.length})`;
     methodCatAllLabelEl.textContent = `All ${vm.brewMethods.length}`;
-    const filtered = vm.brewMethods.filter((m) => matchesCategory(m.category, categoryFilter));
-    const canCollapse = categoryFilter === 'all' && filtered.length > 6;
+    root.querySelectorAll<HTMLElement>('[data-method-cat]').forEach((b) => {
+      b.setAttribute('aria-pressed', b.dataset.methodCat === categoryFilter ? 'true' : 'false');
+    });
+
+    const filtered =
+      categoryFilter === 'my_gear'
+        ? ownedMatches
+        : vm.brewMethods.filter((m) => matchesCategory(m.category, categoryFilter));
+    const canExpandFromMyGear =
+      categoryFilter === 'my_gear' && vm.brewMethods.length > filtered.length;
+    const canCollapse = (categoryFilter === 'all' && filtered.length > 6) || canExpandFromMyGear;
     const visible =
-      canCollapse && !showAllMethods
+      categoryFilter === 'all' && filtered.length > 6 && !showAllMethods
         ? filtered.filter((m) => CORE_METHOD_IDS.has(String(m.id)) || m.id === vm.activeMethodId)
         : filtered;
 
     toggleAllMethodsBtn.classList.toggle('kp-hidden', !canCollapse);
     if (canCollapse) {
-      toggleAllMethodsBtn.setAttribute('aria-expanded', showAllMethods ? 'true' : 'false');
-      allMethodsLabelEl.textContent = showAllMethods
+      const expanded = categoryFilter === 'all' && showAllMethods;
+      toggleAllMethodsBtn.setAttribute('aria-expanded', expanded ? 'true' : 'false');
+      allMethodsLabelEl.textContent = expanded
         ? 'Show popular brewers'
-        : `Show all ${filtered.length} brewers`;
+        : `Show all ${vm.brewMethods.length} brewers`;
     }
 
     methodGridEl.innerHTML = visible
@@ -596,18 +817,22 @@ export function createMethodGearScreen(
         btn.setAttribute('aria-pressed', btn.dataset.shapePaper === activePaper ? 'true' : 'false');
       });
     }
-
-    const hasPhilips = (vm.ownedBrewers ?? []).includes('philips5500');
-    if (hasPhilips) {
-      legacyPhilipsEl.classList.remove('kp-hidden');
-      legacyPhilipsEl.innerHTML = `
-        <div class="kp-band bt-row">
-          ${renderBrewMethodIcon('philips5500', { size: 28 })}
-          <span class="kp-hint"><strong>Philips 5500 LatteGo</strong> detected in your saved gear. Historical brews stay preserved losslessly.</span>
-        </div>
-      `;
-    } else {
-      legacyPhilipsEl.classList.add('kp-hidden');
+    // BT-165: Real 9-Model Kalita Dripper & Material selector when Kalita is active
+    const isKalita = vm.activeMethodId === 'kalita';
+    kalitaVariantCardEl.classList.toggle('kp-hidden', !isKalita);
+    if (isKalita) {
+      const activeKalita: KalitaVariantId = vm.kalitaVariant ?? localKalitaVariant;
+      localKalitaVariant = activeKalita;
+      const matched =
+        KALITA_VARIANTS.find((c) => c.id === activeKalita) ?? KALITA_VARIANTS[0];
+      kalitaVariantBadgeEl.textContent = matched.tag;
+      kalitaVariantNoteEl.textContent = matched.physicsNote;
+      kalitaVariantCardEl.querySelectorAll<HTMLElement>('[data-kalita-variant]').forEach((btn) => {
+        btn.setAttribute(
+          'aria-pressed',
+          btn.dataset.kalitaVariant === activeKalita ? 'true' : 'false',
+        );
+      });
     }
   };
 
@@ -880,23 +1105,33 @@ export function createMethodGearScreen(
 
     const coaching = buildRecipeCoaching(r);
     const compass = computeFlavorCompass(r.ratio, r.tempF);
-    const kf = String(r.methodId) === 'xbloom' ? null : readKettleFill(r);
+    const isAutomated =
+      String(r.methodId) === 'xbloom' || String(r.methodId) === 'philips5500';
+    const kf = isAutomated ? null : readKettleFill(r);
+    const heatMode: KettleHeatingMode = vm.kettleHeatingMode ?? localKettleHeatingMode;
+    const stovetopExtraG = heatMode === 'stovetop' && !vm.kettleHeatingMode ? 18 : 0;
+    const displayedEvapG = kf ? kf.evapLossG + stovetopExtraG : 0;
     const activeKettleFillG = kf
-      ? includeFilterRinse && kf.filterRinseG > 0
-        ? kf.withRinseFillG
-        : kf.recommendedFillG
+      ? (includeFilterRinse && kf.filterRinseG > 0 ? kf.withRinseFillG : kf.recommendedFillG) +
+        stovetopExtraG
       : 0;
     const kettleFillHtml = kf
       ? `<div class="bt-kettle-fill-strip" data-gear-kettle-fill="1">
           <span class="bt-kettle-fill-strip__icon">${renderUiIcon('brewer', { size: 20 })}</span>
           <div class="bt-kettle-fill-strip__body">
             <span class="bt-kettle-fill-strip__title bt-tnum">Fill Kettle to ${Math.round(activeKettleFillG)} g${includeFilterRinse && kf.filterRinseG > 0 ? ' (w/ Rinse)' : ''}</span>
-            <span class="bt-kettle-fill-strip__detail bt-tnum">${Math.round(kf.pourWaterG)}g pour + ~${Math.round(kf.evapLossG)}g steam evap + ${Math.round(kf.pourBufferG)}g buffer${includeFilterRinse && kf.filterRinseG > 0 ? ` + ${Math.round(kf.filterRinseG)}g rinse` : ''}</span>
-            ${
-              kf.filterRinseG > 0
-                ? `<button type="button" id="bt-gear-rinse-toggle" class="bt-kettle-rinse-toggle bt-tnum" data-toggle-kettle-rinse="1" aria-pressed="${includeFilterRinse ? 'true' : 'false'}">${includeFilterRinse ? '✓ ' : '+ '}Include Filter Rinse (+${Math.round(kf.filterRinseG)}g)</button>`
-                : ''
-            }
+            <span class="bt-kettle-fill-strip__detail bt-tnum">${Math.round(kf.pourWaterG)}g pour + ~${Math.round(displayedEvapG)}g ${heatMode === 'stovetop' ? 'stovetop boil-off' : 'PID evap'} + ${Math.round(kf.pourBufferG)}g buffer${includeFilterRinse && kf.filterRinseG > 0 ? ` + ${Math.round(kf.filterRinseG)}g rinse` : ''}</span>
+            <div class="bt-kettle-fill-controls">
+              <div class="bt-kettle-heat-toggle" role="group" aria-label="Kettle heating type">
+                <button type="button" id="bt-gear-kettle-pid" class="bt-kettle-rinse-toggle" data-kettle-heat="pid" aria-pressed="${heatMode === 'pid' ? 'true' : 'false'}">Electric PID</button>
+                <button type="button" id="bt-gear-kettle-stovetop" class="bt-kettle-rinse-toggle" data-kettle-heat="stovetop" aria-pressed="${heatMode === 'stovetop' ? 'true' : 'false'}">Stovetop Boil</button>
+              </div>
+              ${
+                kf.filterRinseG > 0
+                  ? `<button type="button" id="bt-gear-rinse-toggle" class="bt-kettle-rinse-toggle bt-tnum" data-toggle-kettle-rinse="1" aria-pressed="${includeFilterRinse ? 'true' : 'false'}">${includeFilterRinse ? '✓ ' : '+ '}Include Filter Rinse (+${Math.round(kf.filterRinseG)}g)</button>`
+                  : ''
+              }
+            </div>
           </div>
         </div>`
       : '';
@@ -914,7 +1149,7 @@ export function createMethodGearScreen(
 
     previewEl.innerHTML = `
       ${warningsHtml}
-      <div class="bt-stat-strip" style="grid-template-columns:repeat(2,minmax(0,1fr));">
+      <div class="bt-stat-strip bt-deck-dup-stats" style="grid-template-columns:repeat(2,minmax(0,1fr));">
         <div class="bt-metric-cell">
           <span class="bt-metric-cell__label">Coffee Dose</span>
           <span class="bt-metric-cell__value">${r.doseG.toFixed(1)} g</span>
@@ -990,25 +1225,49 @@ export function createMethodGearScreen(
     const shelfMatch = vm.shelfBags?.find(
       (s) => activeBag && (s.bag.id === activeBag.id || s.bag.coffeeId === activeBag.coffeeId),
     );
-    const remG =
-      typeof shelfMatch?.remainingWeightG === 'number'
-        ? shelfMatch.remainingWeightG
-        : typeof activeBag?.remainingG === 'number'
-          ? activeBag.remainingG
-          : null;
+    // BT-187: Kill fake remaining-gram policing on #/gear
     const remWrap = root.querySelector('[data-gear-remaining-wrap]') as HTMLElement | null;
-    const remBtn = root.querySelector('#bt-gear-use-remaining') as HTMLButtonElement | null;
-    const remLabel = root.querySelector('[data-gear-remaining-label]') as HTMLElement | null;
-    if (remWrap && remBtn && remLabel) {
-      if (remG !== null && Number.isFinite(remG) && remG > 4 && remG <= 32) {
-        const cleanRem = Math.round(remG * 10) / 10;
-        remWrap.classList.remove('kp-hidden');
-        remBtn.dataset.useRemainingGrams = String(cleanRem);
-        remLabel.textContent = `Use Remaining ${Number.isInteger(cleanRem) ? cleanRem : cleanRem.toFixed(1)}g in Bag`;
-      } else {
-        remWrap.classList.add('kp-hidden');
+    if (remWrap) {
+      remWrap.classList.add('kp-hidden');
+    }
+
+    // BT-187 + BT-188: Sync Saved Coffee vs Quick 1-Cup (No Bag) & 1-tap household status
+    const isQuickActive =
+      vm.quickBrew !== undefined ? Boolean(vm.quickBrew.active) : localQuickBrewActive;
+    localQuickBrewActive = isQuickActive;
+    if (vm.quickBrew) {
+      localQuickRoast = vm.quickBrew.roastLevel;
+      localQuickProcess = vm.quickBrew.process;
+      localQuickDecaf = vm.quickBrew.decaf;
+    }
+    const savedPaneEl = root.querySelector('[data-gear-saved-pane]') as HTMLElement | null;
+    const quickPaneEl = root.querySelector('[data-gear-quick-pane]') as HTMLElement | null;
+    const stockRowEl = root.querySelector('[data-gear-stock-row]') as HTMLElement | null;
+    root.querySelectorAll<HTMLElement>('[data-gear-source]').forEach((b) => {
+      b.setAttribute(
+        'aria-pressed',
+        (b.dataset.gearSource === 'quick') === isQuickActive ? 'true' : 'false',
+      );
+    });
+    savedPaneEl?.classList.toggle('kp-hidden', isQuickActive);
+    quickPaneEl?.classList.toggle('kp-hidden', !isQuickActive);
+    if (stockRowEl) {
+      stockRowEl.classList.toggle('kp-hidden', isQuickActive || !activeBag);
+      if (!isQuickActive && activeBag) {
+        const curStatus = shelfMatch?.storageStatus ?? (activeBag.finished ? 'finished' : 'active');
+        stockRowEl.querySelectorAll<HTMLElement>('[data-gear-bag-status]').forEach((b) => {
+          b.setAttribute('aria-pressed', b.dataset.gearBagStatus === curStatus ? 'true' : 'false');
+        });
       }
     }
+    root.querySelectorAll<HTMLElement>('[data-quick-roast]').forEach((b) => {
+      b.setAttribute('aria-pressed', b.dataset.quickRoast === localQuickRoast ? 'true' : 'false');
+    });
+    root.querySelectorAll<HTMLElement>('[data-quick-process]').forEach((b) => {
+      b.setAttribute('aria-pressed', b.dataset.quickProcess === localQuickProcess ? 'true' : 'false');
+    });
+    const quickDecafBtn = root.querySelector<HTMLElement>('[data-quick-decaf]');
+    quickDecafBtn?.setAttribute('aria-pressed', localQuickDecaf ? 'true' : 'false');
     const isEspressoMethod =
       vm.activeMethodId === 'espresso' || vm.activeMethodId === 'flair_58';
     directWaterLabelEl.textContent = isEspressoMethod ? 'Target Yield' : 'Brew Water';
@@ -1036,24 +1295,169 @@ export function createMethodGearScreen(
       btn.setAttribute('aria-pressed', active ? 'true' : 'false');
     });
 
-    const pal = vm.activeBagPalette;
-    if (pal && vm.activeCoffeeId) {
-      bagPaletteEl.classList.remove('kp-hidden');
-      bagPaletteEl.style.backgroundColor = pal.cardSurfaceHex;
-      bagPaletteEl.style.color = pal.inkHex;
-      bagPaletteEl.style.boxShadow = `inset 0 0 0 1px ${pal.spineAccentHex}`;
-      bagPaletteEl.innerHTML = `
-        <span class="bt-bag-palette-strip__swatch" style="background-color:${escapeHtml(pal.spineAccentHex)};" aria-hidden="true"></span>
-        <strong class="bt-bag-palette-strip__label">${escapeHtml(pal.label)}</strong>
-        <span class="bt-bag-palette-strip__mood">${escapeHtml(pal.tastingMoodLine)}</span>
+    const isPhilips = String(vm.activeMethodId) === 'philips5500';
+    gearLiveStripEl.classList.toggle('kp-hidden', isPhilips);
+    if (!isPhilips && vm.activeRecipe) {
+      const r = vm.activeRecipe;
+      const d50Um = Math.round(
+        typeof r.predictedOpticalD50Um === 'number' && Number.isFinite(r.predictedOpticalD50Um)
+          ? r.predictedOpticalD50Um
+          : r.grindUm,
+      );
+      liveStripGrindEl.textContent = r.grinderSettingLabel;
+      liveStripUmEl.textContent = `${d50Um} µm D50`;
+      liveStripTempEl.textContent = formatTemp(r.tempF, r.tempC, vm.tempUnit);
+      liveStripRatioEl.textContent = formatRatio(r.ratio);
+      liveStripDwEl.textContent = `${r.doseG.toFixed(1)}g : ${Math.round(r.waterG)}g`;
+      liveStripTimeEl.textContent = formatBrewDuration(r.totalTimeS);
+      const biasKey = isEspressoMethod
+        ? r.ratio >= 2.25
+          ? 'bright'
+          : r.ratio <= 1.85
+            ? 'rich'
+            : 'balanced'
+        : r.ratio >= 16.6
+          ? 'bright'
+          : r.ratio <= 15.1
+            ? 'rich'
+            : 'balanced';
+      gearLiveStripEl.querySelectorAll<HTMLElement>('[data-gear-taste-bias]').forEach((b) => {
+        b.setAttribute('aria-pressed', b.dataset.gearTasteBias === biasKey ? 'true' : 'false');
+      });
+
+      // BT-173: Compact 1-Line Causal Proof Chips + Expandable Details (keeps mobile-390 #/gear <= 2600px!)
+      const activeBagForProof = vm.coffees.find(
+        (c) => c.id === vm.activeCoffeeId || c.coffeeId === vm.activeCoffeeId,
+      );
+      const rawProofs = (vm.beanRecipeProof ?? []).slice(0, 4).map((p) => {
+        const cleanFactor = p.factor.replace(/\s*[·•-]\s*unknown\b/gi, '').trim();
+        const doseWaterPair = p.effect.match(/(\d+(?:\.\d+)?g)\s*(?:coffee)?\s*(?:to|:)\s*(\d+g)/i);
+        const fallbackWholeWords = p.effect
+          .replace(/\s*\([^)]*\)?/g, '')
+          .trim()
+          .split(/\s+/)
+          .slice(0, 3)
+          .join(' ');
+        const shortValMatch =
+          (doseWaterPair ? `${doseWaterPair[1]} : ${doseWaterPair[2]}` : null) ??
+          p.effect.match(/\b(\d{3}°[FC]|Click\s+[\d.]+|\d+\s*µm|\d+s\s+bloom|1:[\d.]+)/i)?.[1] ??
+          fallbackWholeWords;
+        return { label: cleanFactor, shortVal: shortValMatch, fullEffect: p.effect };
+      });
+      const proofItems =
+        rawProofs.length > 0
+          ? rawProofs
+          : [
+              {
+                label: activeBagForProof?.roastLevel
+                  ? `${activeBagForProof.roastLevel.replace('_', ' ')}`
+                  : 'Roast',
+                shortVal: formatTemp(r.tempF, r.tempC, vm.tempUnit),
+                fullEffect: `${formatTemp(r.tempF, r.tempC, vm.tempUnit)} tuned to bean density & roast solubility.`,
+              },
+              {
+                label:
+                  activeBagForProof?.process && activeBagForProof.process !== 'unknown'
+                    ? activeBagForProof.process
+                    : 'Grind',
+                shortVal: `${d50Um} µm`,
+                fullEffect: `${r.grinderSettingLabel} (${d50Um} µm D50) calibrated for even bed flow.`,
+              },
+              {
+                label: 'Bloom',
+                shortVal: `${Math.round(r.steps[0]?.endTimeS ?? 40)}s`,
+                fullEffect: `${Math.round(r.steps[0]?.endTimeS ?? 40)}s CO2 degas bloom for uniform saturation.`,
+              },
+              {
+                label: 'Ratio',
+                shortVal: formatRatio(r.ratio),
+                fullEffect: `${r.doseG.toFixed(1)}g to ${Math.round(r.waterG)}g (${formatRatio(r.ratio)}) in ${formatBrewDuration(r.totalTimeS)}.`,
+              },
+            ];
+      gearProofEl.classList.remove('kp-hidden');
+      gearProofEl.innerHTML = `
+        <div class="bt-recipe-proof-strip__head">
+          <span class="bt-recipe-proof-strip__title">Why this fits ${escapeHtml(activeBagForProof?.name || 'your beans')}</span>
+          <button type="button" class="bt-proof-why-btn" data-gear-proof-toggle="1" aria-expanded="${gearProofExpanded ? 'true' : 'false'}">${gearProofExpanded ? 'Hide' : 'Why? ▾'}</button>
+        </div>
+        <div class="bt-recipe-proof-strip__chips bt-tnum">
+          ${proofItems
+            .map((item) => {
+              const cleaned = item.label.replace(/\s*·[^)]*\)/g, ')').split('·')[0].trim();
+              const balanced =
+                cleaned.includes('(') && !cleaned.includes(')') ? `${cleaned})` : cleaned;
+              return `<span class="bt-recipe-proof-chip"><strong>${escapeHtml(balanced)}</strong> &rarr; ${escapeHtml(item.shortVal)}</span>`;
+            })
+            .join('')}
+        </div>
+        <div class="bt-recipe-proof-strip__details ${gearProofExpanded ? '' : 'kp-hidden'}">
+          ${proofItems
+            .map(
+              (item) =>
+                `<p class="bt-recipe-proof-detail"><strong>${escapeHtml(item.label)}:</strong> ${escapeHtml(item.fullEffect)}</p>`,
+            )
+            .join('')}
+        </div>
+      `;
+    }
+
+    // BT-174: Best-Brewer Matchmaker Card at top of 1. Brew Method
+    const activeBagMatch = vm.coffees.find(
+      (c) => c.id === vm.activeCoffeeId || c.coffeeId === vm.activeCoffeeId,
+    );
+    const matchReport = vm.brewerMatchReport ?? deriveFallbackBrewerMatch(activeBagMatch, vm);
+    const topRec = matchReport.bestOwned ?? matchReport.bestOverall;
+    if (topRec) {
+      const alreadyUsing = vm.activeMethodId === topRec.methodId;
+      gearBestBrewerEl.classList.remove('kp-hidden');
+      gearBestBrewerEl.innerHTML = `
+        <div class="bt-best-brewer-card__body">
+          <div class="bt-best-brewer-card__top">
+            <strong class="bt-best-brewer-card__headline">&#9733; Best Device: ${escapeHtml(topRec.methodName)}</strong>
+            ${
+              alreadyUsing
+                ? '<span class="bt-best-brewer-card__active">Active</span>'
+                : `<button type="button" class="bt-btn bt-btn--compact bt-btn--terracotta" data-select-method="${escapeHtml(topRec.methodId)}"><span>Use ${escapeHtml(topRec.methodName)} &rarr;</span></button>`
+            }
+          </div>
+          <p class="bt-best-brewer-card__reason">${escapeHtml(topRec.reason)}</p>
+          ${
+            matchReport.runnerUp
+              ? `<span class="bt-best-brewer-card__runner">#2 Runner-Up: <strong>${escapeHtml(matchReport.runnerUp.methodName)}</strong></span>`
+              : ''
+          }
+        </div>
       `;
     } else {
-      bagPaletteEl.classList.add('kp-hidden');
+      gearBestBrewerEl.classList.add('kp-hidden');
     }
+    const activeMethodSpec = vm.brewMethods.find((m) => m.id === vm.activeMethodId);
+    const NON_CUSTOM_PULSE_METHODS = new Set<string>([
+      'philips5500',
+      'xbloom',
+      'moka',
+      'turkish',
+      'drip',
+      'espresso',
+      'flair_58',
+      'siphon',
+      'press',
+      'cold',
+      'fellow_aiden',
+      'phin',
+    ]);
+    const showCustomPulses =
+      !isPhilips &&
+      !NON_CUSTOM_PULSE_METHODS.has(String(vm.activeMethodId)) &&
+      activeMethodSpec?.usesGooseneckKettle !== false;
+    recipeStylePanelEl.classList.toggle('kp-hidden', isPhilips);
+    doseWaterPanelEl.classList.toggle('kp-hidden', isPhilips);
+    customPulseSlot.classList.toggle('kp-hidden', !showCustomPulses);
 
     coffeePicker.update(vm.coffees, vm.tastings, vm.activeCoffeeId);
     renderMethods(vm);
     xbloomCockpit.update(vm);
+    philipsCockpit.update(vm);
     customPulseEditor.update(vm);
     learningDrawer.update(vm.learningCards);
     renderTechniques(vm);
@@ -1150,7 +1554,62 @@ export function createMethodGearScreen(
     if (!target) return;
 
     if (target.closest('[data-gear-add-coffee]')) {
-      actions.onNavigate('entry');
+      if (actions.onStartNewCoffeeFlow) {
+        actions.onStartNewCoffeeFlow();
+      } else {
+        actions.onClearEntryDraft?.();
+        actions.onStartEditCoffee?.(null);
+        actions.onNavigate('entry');
+      }
+      return;
+    }
+
+    const srcBtn = target.closest<HTMLElement>('[data-gear-source]');
+    if (srcBtn?.dataset.gearSource) {
+      const nextQuick = srcBtn.dataset.gearSource === 'quick';
+      localQuickBrewActive = nextQuick;
+      actions.onToggleQuickBrewMode?.(nextQuick);
+      if (latestVm) update(latestVm);
+      return;
+    }
+
+    const quickRoastBtn = target.closest<HTMLElement>('[data-quick-roast]');
+    if (quickRoastBtn?.dataset.quickRoast) {
+      localQuickBrewActive = true;
+      localQuickRoast = quickRoastBtn.dataset.quickRoast as RoastLevel;
+      actions.onToggleQuickBrewMode?.(true);
+      actions.onUpdateQuickBrew?.({ roastLevel: localQuickRoast });
+      if (latestVm) update(latestVm);
+      return;
+    }
+
+    const quickProcBtn = target.closest<HTMLElement>('[data-quick-process]');
+    if (quickProcBtn?.dataset.quickProcess) {
+      localQuickBrewActive = true;
+      localQuickProcess = quickProcBtn.dataset.quickProcess as ProcessMethod;
+      actions.onToggleQuickBrewMode?.(true);
+      actions.onUpdateQuickBrew?.({ process: localQuickProcess });
+      if (latestVm) update(latestVm);
+      return;
+    }
+
+    if (target.closest('[data-quick-decaf]')) {
+      localQuickBrewActive = true;
+      localQuickDecaf = !localQuickDecaf;
+      actions.onToggleQuickBrewMode?.(true);
+      actions.onUpdateQuickBrew?.({ decaf: localQuickDecaf });
+      if (latestVm) update(latestVm);
+      return;
+    }
+
+    const bagStatusBtn = target.closest<HTMLElement>('[data-gear-bag-status]');
+    if (bagStatusBtn?.dataset.gearBagStatus && latestVm?.activeCoffeeId) {
+      const nextSt = bagStatusBtn.dataset.gearBagStatus as 'active' | 'low' | 'finished';
+      if (actions.onSetBagStorageStatus) {
+        actions.onSetBagStorageStatus(latestVm.activeCoffeeId, nextSt);
+      } else if (nextSt === 'finished') {
+        actions.onToggleBagFinished?.(latestVm.activeCoffeeId);
+      }
       return;
     }
 
@@ -1203,6 +1662,15 @@ export function createMethodGearScreen(
       return;
     }
 
+    const heatBtn = target.closest<HTMLElement>('[data-kettle-heat]');
+    if (heatBtn?.dataset.kettleHeat === 'pid' || heatBtn?.dataset.kettleHeat === 'stovetop') {
+      const nextHeat = heatBtn.dataset.kettleHeat;
+      localKettleHeatingMode = nextHeat;
+      actions.onSetKettleHeatingMode?.(nextHeat);
+      if (latestVm) renderPreview(latestVm);
+      return;
+    }
+
     const doseStepBtn = target.closest<HTMLElement>('[data-step-dose]');
     if (doseStepBtn && doseStepBtn.dataset.stepDose) {
       const delta = Number(doseStepBtn.dataset.stepDose);
@@ -1238,6 +1706,36 @@ export function createMethodGearScreen(
       return;
     }
 
+    if (target.closest('[data-gear-proof-toggle]')) {
+      gearProofExpanded = !gearProofExpanded;
+      if (latestVm) update(latestVm);
+      return;
+    }
+
+    const biasBtn = target.closest<HTMLElement>('[data-gear-taste-bias]');
+    if (biasBtn?.dataset.gearTasteBias) {
+      const bias = biasBtn.dataset.gearTasteBias;
+      const isEsp =
+        latestVm?.activeMethodId === 'espresso' || latestVm?.activeMethodId === 'flair_58';
+      if (bias === 'bright') {
+        actions.onSetRatioOverride?.(isEsp ? 2.4 : 17.0);
+      } else if (bias === 'rich') {
+        actions.onSetRatioOverride?.(isEsp ? 1.8 : 14.8);
+      } else {
+        actions.onSetRatioOverride?.(null);
+      }
+      return;
+    }
+
+    const kalitaBtn = target.closest<HTMLElement>('[data-kalita-variant]');
+    if (kalitaBtn?.dataset.kalitaVariant) {
+      const nextVar = kalitaBtn.dataset.kalitaVariant as KalitaVariantId;
+      localKalitaVariant = nextVar;
+      actions.onSelectKalitaVariant?.(nextVar);
+      if (latestVm) renderMethods(latestVm);
+      return;
+    }
+
     const shapePaperBtn = target.closest<HTMLElement>('[data-shape-paper]');
     if (shapePaperBtn?.dataset.shapePaper) {
       actions.onSelectFilterMedium?.(shapePaperBtn.dataset.shapePaper as FilterMedium);
@@ -1252,13 +1750,20 @@ export function createMethodGearScreen(
     }
 
     if (target.closest('[data-toggle-all-methods]')) {
-      showAllMethods = !showAllMethods;
+      if (categoryFilter === 'my_gear') {
+        categoryUserPicked = true;
+        categoryFilter = 'all';
+        showAllMethods = true;
+      } else {
+        showAllMethods = !showAllMethods;
+      }
       if (latestVm) renderMethods(latestVm);
       return;
     }
 
     const catBtn = target.closest<HTMLElement>('[data-method-cat]');
     if (catBtn && catBtn.dataset.methodCat) {
+      categoryUserPicked = true;
       categoryFilter = catBtn.dataset.methodCat as CategoryFilter;
       root.querySelectorAll<HTMLElement>('[data-method-cat]').forEach((b) => {
         b.setAttribute('aria-pressed', b.dataset.methodCat === categoryFilter ? 'true' : 'false');
@@ -1340,6 +1845,7 @@ export function createMethodGearScreen(
       if (dockPulseTimer !== null) clearTimeout(dockPulseTimer);
       coffeePicker.dispose();
       xbloomCockpit.dispose();
+      philipsCockpit.dispose();
       customPulseEditor.dispose();
       learningDrawer.dispose();
       grinderSearchInput.removeEventListener('input', onGrinderSearch);

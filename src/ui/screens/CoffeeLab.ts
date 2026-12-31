@@ -131,6 +131,9 @@ export function createCoffeeLabScreen(actions: UiActions): ScreenController {
     </div>
 
     <div class="bt-lab-area" data-lab-area="charts">
+    <section id="bt-lab-dna-hero" class="bt-lab-dna-hero" data-lab-dna-hero="1" aria-label="Your Coffee DNA and Sweet Spot"></section>
+    <section id="bt-lab-spend-strip" class="bt-spend-ledger-strip bt-tnum" data-lab-spend-strip="1" aria-label="Coffee spend summary"></section>
+
     <section class="bt-lab-filter-bar" aria-label="Filter analytics">
       <div class="bt-lab-filter-grid">
         <div class="bt-lab-filter-slot" data-lab-filter-coffee="1"></div>
@@ -309,6 +312,7 @@ export function createCoffeeLabScreen(actions: UiActions): ScreenController {
   };
 
   const tallyEl = root.querySelector('[data-lab-tally]') as HTMLElement;
+  const dnaHeroEl = root.querySelector('[data-lab-dna-hero]') as HTMLElement;
   const coffeeSlot = root.querySelector('[data-lab-filter-coffee]') as HTMLElement;
   const originSlot = root.querySelector('[data-lab-filter-origin]') as HTMLElement;
   const processSlot = root.querySelector('[data-lab-filter-process]') as HTMLElement;
@@ -898,6 +902,181 @@ export function createCoffeeLabScreen(actions: UiActions): ScreenController {
     latestChartsTally = `${analytics.filteredTastingCount} ${tLabel} · ${analytics.filteredBagCount} ${cLabel}${goldCount > 0 ? ` · ${goldCount} Gold` : ''}`;
     if (activeSubArea === 'charts') {
       tallyEl.textContent = latestChartsTally;
+    }
+
+    const renderDnaHero = (): void => {
+      const topOrigin = analytics.progression.originLeaderboard.find(
+        (r) => r.label.trim() && r.label.trim().toLowerCase() !== 'unknown',
+      );
+      const topProc = analytics.progression.processLeaderboard.find(
+        (r) => r.label.trim() && r.label.trim().toLowerCase() !== 'unknown',
+      );
+      const topBrewer = analytics.progression.brewerLeaderboard.find(
+        (r) => r.label.trim() && r.label.trim().toLowerCase() !== 'unknown',
+      );
+      const likedNotes = (analytics.sensory.topLikedNotes ?? []).slice(0, 4).map((n) => n.note);
+      const shelfFallbackNotes =
+        likedNotes.length > 0
+          ? likedNotes
+          : [
+              ...new Set(
+                vm.coffees.flatMap((c) => (c.bagNotes ?? []).slice(0, 2)).filter(Boolean),
+              ),
+            ].slice(0, 4);
+
+      const originProcText =
+        topOrigin || topProc
+          ? [
+              topOrigin ? `${topOrigin.label} (${Math.round(topOrigin.bayesianScore0to100)} pts)` : '',
+              topProc ? `${topProc.label} (${Math.round(topProc.bayesianScore0to100)} pts)` : '',
+            ]
+              .filter(Boolean)
+              .join(' · ')
+          : 'Log 2+ tastings to rank your winning origins & processes';
+
+      const sweetHit = analytics.balanceAndControl.idealZoneSummary;
+      const brewerSweetText = topBrewer
+        ? `${formatMethodLabel(topBrewer.label, vm)} (${Math.round(topBrewer.bayesianScore0to100)} pts)${
+            sweetHit.totalCount > 0 ? ` · ${Math.round(sweetHit.hitRatePct)}% in ideal zone` : ''
+          }`
+        : `${formatMethodLabel(vm.activeMethodId, vm)} active · rate a cup to map your sweet spot`;
+
+      const flavorsText =
+        shelfFallbackNotes.length > 0
+          ? shelfFallbackNotes.join(' · ')
+          : 'Tap flavors on Quick Taste to build your palate fingerprint';
+
+      const bagRows = (vm.shelfBags ?? [])
+        .map((s) => ({
+          name: s.bag.name || 'Untitled Coffee',
+          roaster: s.bag.roaster || s.bag.origin || 'Roaster',
+          bestStars: s.bestStars ?? 0,
+          gold: s.hasGoldLock,
+          cost:
+            s.costPerCupLabel ??
+            (typeof s.bag.price === 'number' && s.bag.price > 0 && s.initialWeightG >= 18
+              ? `$${(s.bag.price / Math.max(1, s.initialWeightG / 18)).toFixed(2)}/cup`
+              : ''),
+        }))
+        .sort((a, b) => Number(b.gold) - Number(a.gold) || b.bestStars - a.bestStars)
+        .slice(0, 4);
+
+      const scoreboardHtml =
+        bagRows.length > 0
+          ? `
+            <div class="bt-lab-dna-scoreboard">
+              <span class="bt-lab-dna-scoreboard__k">Top-Rated Bags &amp; Gold Winners</span>
+              <div class="bt-lab-dna-scoreboard__rows bt-tnum">
+                ${bagRows
+                  .map(
+                    (b) => `
+                      <div class="bt-lab-dna-score-row">
+                        <span class="bt-lab-dna-score-row__bag"><strong>${escapeHtml(b.name)}</strong> <span class="kp-hint">&middot; ${escapeHtml(b.roaster)}</span></span>
+                        <span class="bt-lab-dna-score-row__meta">
+                          ${b.bestStars > 0 ? `<span class="bt-lab-dna-star">&#9733; ${b.bestStars.toFixed(1)}</span>` : '<span class="kp-hint">Unrated</span>'}
+                          ${b.gold ? '<span class="bt-lab-gold-mark">GOLD</span>' : ''}
+                          ${b.cost ? `<span class="bt-lab-dna-cost">${escapeHtml(b.cost)}</span>` : ''}
+                        </span>
+                      </div>
+                    `,
+                  )
+                  .join('')}
+              </div>
+            </div>
+          `
+          : '';
+
+      dnaHeroEl.innerHTML = `
+        <div class="bt-lab-dna-hero__head">
+          <div>
+            <span class="bt-lab-kicker bt-lab-kicker--ink">PLAIN-ENGLISH BRIEFING</span>
+            <h2>Your Coffee DNA &amp; Sweet Spot</h2>
+          </div>
+          <span class="bt-lab-dna-hero__count bt-tnum">${analytics.filteredTastingCount} ${tLabel} &middot; ${goldCount} Gold</span>
+        </div>
+        <div class="bt-lab-dna-pillars">
+          <div class="bt-lab-dna-pillar">
+            <span class="bt-lab-dna-pillar__k">Winning Origins &amp; Processes</span>
+            <strong class="bt-lab-dna-pillar__v">${escapeHtml(originProcText)}</strong>
+          </div>
+          <div class="bt-lab-dna-pillar">
+            <span class="bt-lab-dna-pillar__k">Best-Scoring Brewer &amp; Sweet Spot</span>
+            <strong class="bt-lab-dna-pillar__v">${escapeHtml(brewerSweetText)}</strong>
+          </div>
+          <div class="bt-lab-dna-pillar">
+            <span class="bt-lab-dna-pillar__k">Signature Loved Flavors</span>
+            <strong class="bt-lab-dna-pillar__v">${escapeHtml(flavorsText)}</strong>
+          </div>
+        </div>
+        ${scoreboardHtml}
+      `;
+    };
+    renderDnaHero();
+
+    const labSpendEl = root.querySelector('#bt-lab-spend-strip') as HTMLElement | null;
+    if (labSpendEl) {
+      const sp = vm.coffeeSpend ?? (() => {
+        const ym = new Date().toISOString().slice(0, 7);
+        let mBeans = 0;
+        let aBeans = 0;
+        let bags = 0;
+        let cupSum = 0;
+        for (const b of vm.coffees) {
+          const p = typeof b.price === 'number' && Number.isFinite(b.price) && b.price > 0 ? b.price : 0;
+          if (p > 0) {
+            bags += 1;
+            aBeans += p;
+            if ((b.roastDate || b.createdAt || '').slice(0, 7) === ym) mBeans += p;
+            cupSum += (p * 18) / (typeof b.bagWeightG === 'number' && b.bagWeightG >= 18 ? b.bagWeightG : 340);
+          }
+        }
+        let mCafe = 0;
+        let aCafe = 0;
+        let visits = 0;
+        for (const d of vm.shopDrinks ?? []) {
+          visits += 1;
+          const p = typeof d.price === 'number' && Number.isFinite(d.price) && d.price > 0 ? d.price : 0;
+          if (p > 0) {
+            aCafe += p;
+            if ((d.date || '').slice(0, 7) === ym) mCafe += p;
+          }
+        }
+        return {
+          currencySymbol: '$',
+          thisMonthBeansSpend: mBeans,
+          thisMonthCafeSpend: mCafe,
+          thisMonthTotalSpend: mBeans + mCafe,
+          allTimeBeansSpend: aBeans,
+          allTimeCafeSpend: aCafe,
+          allTimeTotalSpend: aBeans + aCafe,
+          pricedBagCount: bags,
+          cafeVisitCount: visits,
+          avgHomeCostPerCup: bags > 0 ? cupSum / bags : null,
+          avgCafeDrinkCost: visits > 0 && aCafe > 0 ? aCafe / visits : null,
+        };
+      })();
+      const sym = sp.currencySymbol || '$';
+      const homeCupTxt =
+        sp.avgHomeCostPerCup !== null && Number.isFinite(sp.avgHomeCostPerCup)
+          ? `~${sym}${sp.avgHomeCostPerCup.toFixed(2)} / cup`
+          : 'Add bag price';
+      labSpendEl.innerHTML = `
+        <div class="bt-spend-cell">
+          <span class="bt-spend-cell__k">This Month Spend</span>
+          <strong class="bt-spend-cell__v">${escapeHtml(sym)}${sp.thisMonthTotalSpend.toFixed(2)}</strong>
+          <span class="bt-spend-cell__sub">${escapeHtml(sym)}${Math.round(sp.thisMonthBeansSpend)} Beans + ${escapeHtml(sym)}${Math.round(sp.thisMonthCafeSpend)} Caf&eacute;</span>
+        </div>
+        <div class="bt-spend-cell">
+          <span class="bt-spend-cell__k">All Tracked Spend</span>
+          <strong class="bt-spend-cell__v">${escapeHtml(sym)}${sp.allTimeTotalSpend.toFixed(2)}</strong>
+          <span class="bt-spend-cell__sub">${sp.pricedBagCount} ${sp.pricedBagCount === 1 ? 'bag' : 'bags'} &middot; ${sp.cafeVisitCount} caf&eacute;</span>
+        </div>
+        <div class="bt-spend-cell">
+          <span class="bt-spend-cell__k">True Home Cup</span>
+          <strong class="bt-spend-cell__v">${escapeHtml(homeCupTxt)}</strong>
+          <span class="bt-spend-cell__sub">Price &times; 18g &divide; bag size</span>
+        </div>
+      `;
     }
 
     // Empty-state banner logic (zero fake data ever!)

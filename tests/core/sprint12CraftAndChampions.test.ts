@@ -54,7 +54,7 @@ const LIGHT_GESHA_BAG: CoffeeBag = {
 
 describe('Sprint 12 — 25 Modern Specialty Brewers, 14 Non-Placebo Architectures, Per-Pulse Editor & Beginner Hospitality', () => {
   it('registers all 25 brewers with exact geometry bounds, Origami Cone-vs-Wave hydrodynamics, and Deep 27 micro-dose Darcy scaling', () => {
-    expect(ALL_BREW_METHOD_IDS).toHaveLength(25);
+    expect(ALL_BREW_METHOD_IDS).toHaveLength(26);
     const new10: BrewMethodId[] = [
       'orea_v4',
       'origami',
@@ -498,7 +498,10 @@ describe('Sprint 12 — 25 Modern Specialty Brewers, 14 Non-Placebo Architecture
             expect(rec.waterG, ctx).toBeLessThanOrEqual(78);
           }
 
-          const isEsp = methodId === 'espresso' || methodId === 'flair_58';
+          const isEsp =
+            methodId === 'espresso' ||
+            methodId === 'flair_58' ||
+            methodId === 'philips5500';
           const expectedPourSum = Math.round(
             isEsp ? rec.expectedYieldG : rec.hotWaterG,
           );
@@ -542,7 +545,7 @@ describe('Sprint 12 — 25 Modern Specialty Brewers, 14 Non-Placebo Architecture
         }
       }
     }
-    expect(checkedPairs).toBe(121);
+    expect(checkedPairs).toBe(123);
 
     // Explicit V60 288g checks from QA report (Hoffmann 5-Pulse, Kasuya 4:6, Osmotic Flow === 288g, NEVER 290g or 287g!)
     for (const tid of ['hoffmann', 'pulse', 'osmotic_flow'] as const) {

@@ -63,6 +63,10 @@ export interface XBloomOrchestratorState {
   readonly liveWeightG: number | null;
   readonly activePourStep: number;
   readonly lastScannedUid: string | null;
+  readonly lastMachineScannedPodId: string | null;
+  readonly liveGrindSize: number | null;
+  readonly liveGrindRpm: number | null;
+  readonly liveRatio: number | null;
   readonly activeCard: XBloomRecipeCard | null;
   readonly diagnosticLog: readonly string[];
   readonly webBluetoothSupported: boolean;
@@ -90,7 +94,9 @@ export interface XBloomOrchestratorDeps {
 export interface XBloomOrchestrator {
   getState(): Readonly<XBloomOrchestratorState>;
   subscribe(listener: (state: Readonly<XBloomOrchestratorState>) => void): () => void;
+  onMachinePodScanned(listener: (podId: string) => void): () => void;
   scanNfcCard(options?: { signal?: AbortSignal }): Promise<XBloomDecodedCardResult>;
+  lookupCloudRecipe(idOrXid: string, timeoutMs?: number): Promise<XBloomDecodedCardResult>;
   importCardOrSharePayload(rawInput: string): ParsedXBloomImport;
   bindActiveCardToUid(
     uid: string,
@@ -107,6 +113,8 @@ export interface XBloomOrchestrator {
     card: XBloomRecipeCard,
   ): Promise<{ push: XBloomPushRecipeResult; start: XBloomStartBrewResult }>;
   stopMachineBrew(): Promise<boolean>;
+  /** BT-191: Appends an external hardware/GPU diagnostic entry (e.g. `[3D:gpu]`) to Settings Diagnostics. */
+  recordExternalDiagnostic(kind: string, message: string): void;
   getDiagnosticReportText(): string;
   dispose(): void;
 }
@@ -167,6 +175,7 @@ function formatBleDiagLine(entry: XBloomBleDiagnosticEntry): string {
 export function createXBloomOrchestrator(deps: XBloomOrchestratorDeps): XBloomOrchestrator {
   const { xbloom, nfc, workspace, stage3d } = deps;
   const listeners = new Set<(state: Readonly<XBloomOrchestratorState>) => void>();
+  const podScanListeners = new Set<(podId: string) => void>();
   const eventLog: string[] = [];
   let disposed = false;
 
@@ -179,6 +188,10 @@ export function createXBloomOrchestrator(deps: XBloomOrchestratorDeps): XBloomOr
     liveWeightG: initialBle.weightG,
     activePourStep: initialBle.pourIndex ?? 0,
     lastScannedUid: null,
+    lastMachineScannedPodId: initialBle.lastScannedPodId || null,
+    liveGrindSize: initialBle.grindSizeCurrent ?? null,
+    liveGrindRpm: initialBle.grindRpmCurrent ?? null,
+    liveRatio: initialBle.ratioCurrent ?? null,
     activeCard: null,
     diagnosticLog: [],
     webBluetoothSupported: xbloom.isSupported(),
@@ -291,12 +304,25 @@ export function createXBloomOrchestrator(deps: XBloomOrchestratorDeps): XBloomOr
         : nextPhase === "idle"
           ? 0
           : state.activePourStep;
+    const nextPodId = frame.scannedPodId || state.lastMachineScannedPodId;
+    if (frame.scannedPodId) {
+      appendEvent("BLE", `Machine-top NFC card scanned: XID ${frame.scannedPodId}`);
+    }
     updateState({
       machinePhase: nextPhase,
       liveTempC: frame.tempC ?? state.liveTempC,
       liveWeightG: nextWeight,
       activePourStep: nextPourStep,
+      lastMachineScannedPodId: nextPodId,
+      liveGrindSize: frame.grindSizeCurrent ?? state.liveGrindSize,
+      liveGrindRpm: frame.grindRpmCurrent ?? state.liveGrindRpm,
+      liveRatio: frame.ratioCurrent ?? state.liveRatio,
     });
+    if (frame.scannedPodId) {
+      for (const cb of podScanListeners) {
+        cb(frame.scannedPodId);
+      }
+    }
   });
 
   const resolvePresetCard = (rawInput: string): XBloomRecipeCard | null => {
@@ -325,6 +351,15 @@ export function createXBloomOrchestrator(deps: XBloomOrchestratorDeps): XBloomOr
         listeners.delete(listener);
       };
     },
+    onMachinePodScanned(listener: (podId: string) => void): () => void {
+      podScanListeners.add(listener);
+      return () => {
+        podScanListeners.delete(listener);
+      };
+    },
+    lookupCloudRecipe(idOrXid: string, timeoutMs = 1800): Promise<XBloomDecodedCardResult> {
+      return nfc.fetchCloudRecipe(idOrXid, undefined, timeoutMs);
+    },
     async scanNfcCard(options?: { signal?: AbortSignal }): Promise<XBloomDecodedCardResult> {
       appendEvent("NFC", "Starting W3C Web NFC card scan...");
       const res = await nfc.scanCard({
@@ -333,6 +368,11 @@ export function createXBloomOrchestrator(deps: XBloomOrchestratorDeps): XBloomOr
       });
 
       const normUid = res.uid ? normalizeNfcUid(res.uid) : state.lastScannedUid;
+      // BT-185: Always log full [NFC:hex] diagnostic line so zero bytes are hidden on physical cards
+      appendEvent(
+        "NFC:hex",
+        `uid=${normUid ?? "none"} ${res.ndefDebugSummary ?? "records=0"} hex=${res.rawHex || "(0B non-NDEF ISO-15693)"}`,
+      );
       let resolvedCard: XBloomRecipeCard | null = state.activeCard;
 
       if (res.boundCard) {
@@ -549,6 +589,13 @@ export function createXBloomOrchestrator(deps: XBloomOrchestratorDeps): XBloomOr
       });
       return ok;
     },
+    recordExternalDiagnostic(kind: string, message: string): void {
+      const cleanKind = kind.trim() || "SYS";
+      const cleanMsg = message.trim();
+      if (!cleanMsg) return;
+      appendEvent(cleanKind, cleanMsg);
+      updateState({}, false);
+    },
     getDiagnosticReportText(): string {
       const ble = xbloom.getState();
       const lines = [
@@ -573,6 +620,7 @@ export function createXBloomOrchestrator(deps: XBloomOrchestratorDeps): XBloomOr
       unsubBleState();
       unsubBleTelemetry();
       listeners.clear();
+      podScanListeners.clear();
     },
   };
 }

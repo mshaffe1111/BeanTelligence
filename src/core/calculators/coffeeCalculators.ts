@@ -211,6 +211,7 @@ const YIELD_RETENTION_BANDS: Record<
   ceado_hoop: { r: 1.95, lo: 1.7, hi: 2.3, defaultTds: 1.34 },
   fellow_aiden: { r: 2.0, lo: 1.75, hi: 2.4, defaultTds: 1.36 },
   flair_58: { r: 1.2, lo: 1.0, hi: 1.5, defaultTds: 9.2 },
+  philips5500: { r: 1.6, lo: 1.3, hi: 2.0, defaultTds: 2.6 },
 };
 
 /**

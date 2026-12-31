@@ -1,11 +1,14 @@
 import {
   ALL_BREW_METHOD_IDS,
   applyCustomPourPulses,
+  applyPhilips5500BrewCompletion,
   applyRecipeDialInDeltas,
   boilingPointAtAltitudeC,
   BREW_METHOD_LIST,
   BREW_METHODS,
+  buildBrewRecipeFromPhilips5500,
   buildBrewRecipeFromXBloomCard,
+  buildBeanToRecipeProof,
   buildDialInTrail,
   buildMidBrewStallRescuePlan,
   buildUsualCafeOrders,
@@ -16,13 +19,22 @@ import {
   diagnoseBrew,
   encodeXBloomNfcPayload,
   findGrinderByNameOrId,
+  formatPhilips5500TechniqueDetail,
   getContextualLearningCards,
   getMethodWaterBounds,
   getWaterProfile,
   GRINDER_PROFILES,
   isShopDrinkFavorite,
   isTechniqueCompatible,
+  KALITA_VARIANTS,
+  normalizeNfcUid,
+  normalizePhilips5500MachineState,
+  parseLegacyPhilipsTechniqueDetail,
   parseQuickAddCoffeeLine,
+  parseXBloomCardToCoffeeAndRecipe,
+  recommendBestBrewersForBag,
+  recommendPhilips5500SettingsForBag,
+  setPhilips5500HopperStep,
   snapXBloomRpm,
   splitVolumeIntoFirmwareSubPackets,
   synthesizeBrewRecipe,
@@ -48,6 +60,7 @@ import type {
   MidBrewStallRescuePlan,
   OmniParticleCalibration,
   ParsedXBloomImport,
+  Philips5500MachineState,
   PriceBagRecord,
   Pulse46Options,
   Scene3DState,
@@ -65,7 +78,12 @@ import type {
 import type {
   BagPhotoScanResult,
   BarIntentFocus,
+  BeanBrewerMatchItem,
+  BeanBrewerMatchReport as UiBeanBrewerMatchReport,
+  BeanRecipeProofItem as UiBeanRecipeProofItem,
   CameraPreset,
+  CoffeeSpendViewModel,
+  KalitaVariantId,
   SaveTastingApplyMode,
   ShelfBagCardViewModel,
   ShelfStorageStatus,
@@ -77,10 +95,11 @@ import type {
   UiViewModel,
 } from "../ui/types.ts";
 import type { AudioCueController } from "./audio.ts";
-import { createPlanFromRecipe } from "./brewTimer.ts";
-import type { BrewTimerController } from "./brewTimer.ts";
+import { buildPreviewScene3DState, createPlanFromRecipe } from "./brewTimer.ts";
+import type { BrewScene3DState, BrewTimerController } from "./brewTimer.ts";
 import { buildHomeGreetingLine } from "./greetings.ts";
 import type { AppHardwarePort } from "./hardware/bleAdapter.ts";
+import { resolveXBloomRoasterFromXid } from "./hardware/xbloomNfc.ts";
 import type {
   XBloomMachinePhase,
   XBloomOrchestrator,
@@ -88,15 +107,23 @@ import type {
 import type { PersistenceAdapter } from "./persistence.ts";
 import { formatEntryHash } from "./router.ts";
 import type { AppRoute, AppRouter } from "./router.ts";
-import { buildShelfBagCards } from "./shelfSelectors.ts";
+import { buildShelfBagCards, computeCoffeeSpendViewModel } from "./shelfSelectors.ts";
 import type { Stage3DBridge } from "./stageBridge.ts";
 import { clampMethodWaterG, setTasteAnalyticsFilter } from "./store.ts";
-import type { AppState, AppStore, HardwareUiRuntimeState } from "./store.ts";
+import type {
+  AppQuickBrewState,
+  AppState,
+  AppStore,
+  CompletedBrewSetupSnapshot,
+  HardwareUiRuntimeState,
+} from "./store.ts";
 import { checkForAppUpdate, getCurrentBuildId } from "./updateCheck.ts";
 import type { UpdateCheckResult } from "./updateCheck.ts";
 import { scanCoffeeBagPhoto } from "./vision/bagPhotoScanner.ts";
+import { normalizeKalitaVariant } from "./workspaceController.ts";
 import type {
   ActiveFilterMedium,
+  KettleHeatingMode,
   PersistedDialInOverride,
   ShopDrinkInput,
   WorkspaceController,
@@ -118,6 +145,11 @@ export interface ExtendedUiViewModel extends UiViewModel {
   readonly manualRatio: number | null;
   readonly manualDoseG: number | null;
   readonly ratioLocked: boolean;
+  readonly kettleHeatingMode: KettleHeatingMode;
+  readonly kalitaVariant: KalitaVariantId;
+  readonly brewerMatchReport: UiBeanBrewerMatchReport | null;
+  readonly beanRecipeProof: readonly UiBeanRecipeProofItem[];
+  readonly philipsMachine: Philips5500MachineState;
   readonly customPourPulses: readonly CustomPourPulseInput[] | null;
   readonly learningCards: readonly CoffeeLearningCard[];
   readonly activeBagPalette: BagFlavorPalette;
@@ -125,9 +157,14 @@ export interface ExtendedUiViewModel extends UiViewModel {
   readonly usualCafeOrders: readonly UsualCafeOrderPreset[];
   readonly stallRescueActive: boolean;
   readonly stallRescuePlan: MidBrewStallRescuePlan | null;
+  readonly previewStepIndex: number | null;
+  readonly lastCompletedBrewSetup: CompletedBrewSetupSnapshot | null;
   readonly lastBagPhotoScan: BagPhotoScanResult | null;
+  readonly quickBrew: AppQuickBrewState;
+  readonly coffeeSpend: CoffeeSpendViewModel;
   readonly omniCalibration: OmniParticleCalibration | null;
   readonly hardware: UiHardwareSnapshot;
+  readonly scene3d: BrewScene3DState;
   readonly buildId: string;
 }
 
@@ -135,6 +172,10 @@ export interface ExtendedUiActions extends UiActions {
   onNavigate(route: AppRoute): void;
   onSelectCoffee(coffeeId: string, nextRoute?: AppRoute): void;
   onStartEditCoffee(coffeeId: string | null): void;
+  onStartNewCoffeeFlow(): void;
+  onClearEntryDraft(): void;
+  onToggleQuickBrewMode(active: boolean): void;
+  onUpdateQuickBrew(patch: Partial<Omit<AppQuickBrewState, "active">>): void;
   onUpdateCoffee(bag: CoffeeBag): void;
   onToggleBagFinished(coffeeId: string): void;
   onQuickRepeatBrewFromHome(coffeeId?: string): void;
@@ -143,11 +184,18 @@ export interface ExtendedUiActions extends UiActions {
   onQuickAddCoffee(rawLine: string, brewImmediately: boolean): CoffeeBag | null;
   onScanBagPhoto(file: File): Promise<BagPhotoScanResult>;
   onToggleMidBrewStallRescue(active?: boolean): void;
+  onSelectBrewPreviewStep(stepIndex: number | null): void;
   onSaveTastingAndApplyDialIn(
     submission: UiCuppingSubmission,
     mode: SaveTastingApplyMode,
   ): void;
   onLogUsualCafeOrder(presetId: string): void;
+  onSetKettleHeatingMode(mode: KettleHeatingMode): void;
+  onSelectKalitaVariant(variantId: KalitaVariantId): void;
+  onOptimizeCustomBagForXBloom(bag: CoffeeBag): void;
+  onUpdatePhilipsMachine(patch: Partial<Philips5500MachineState>): void;
+  onMatchPhilipsMachineToActiveBean(): void;
+  onLoadHistoricalTryToBrew(tastingId: string): void;
   onSelectFilterMedium(filterMedium: ActiveFilterMedium | null): void;
   onSetAltitudeFt(altitudeFt: number): void;
   onSetWaterProfile(profileKey: WaterProfileKey): void;
@@ -168,7 +216,9 @@ export interface ExtendedUiActions extends UiActions {
   onDeleteShopDrink(drinkKey: string): void;
   onCheckForUpdates(): Promise<UpdateCheckResult>;
   onScanXBloomNfc(): Promise<ParsedXBloomImport | null>;
+  onLookupXBloomXid(xidOrUrl: string): Promise<ParsedXBloomImport | null>;
   onImportXBloomPayload(rawInput: string, applyToWorkspace?: boolean): ParsedXBloomImport;
+  onImportXBloomSharePayload(rawInput: string, applyToWorkspace?: boolean): ParsedXBloomImport;
   onSelectBuiltinXBloomCard(presetId: string, applyToWorkspace?: boolean): ParsedXBloomImport | null;
   onUpdateActiveXBloomCard(card: XBloomRecipeCard): void;
   onResetXBloomCardToScienceRecipe(): void;
@@ -202,6 +252,59 @@ const FALLBACK_COFFEE_BAG: CoffeeBag = {
   bagNotes: ["Caramel", "Citrus", "Milk Chocolate"],
 };
 
+const QUICK_BREW_COFFEE_ID = "__quick_brew__";
+
+function buildEphemeralQuickBrewBag(qb: AppQuickBrewState): CoffeeBag {
+  const cleanLabel = (qb.name?.trim() || qb.label?.trim() || "Quick Single-Dose Brew");
+  const isDecaf = Boolean(qb.decaf || qb.halfCaf);
+  const bagNotes =
+    qb.bagNotes && qb.bagNotes.length > 0
+      ? [...qb.bagNotes]
+      : qb.halfCaf
+        ? ["Half-Caf", "Balanced", "Sweet"]
+        : ["Single Dose", "Clean", "Sweet"];
+  return {
+    id: QUICK_BREW_COFFEE_ID,
+    coffeeId: QUICK_BREW_COFFEE_ID,
+    roaster: qb.roaster?.trim() || "Single-Dose Quick Brew",
+    name: cleanLabel,
+    origin: qb.origin?.trim() || "Single Origin",
+    ...(qb.region?.trim() ? { region: qb.region.trim() } : {}),
+    ...(qb.varietal?.trim() ? { varietal: qb.varietal.trim() } : {}),
+    species: "arabica",
+    blend: false,
+    roastLevel: qb.roastLevel ?? "medium_light",
+    process: qb.process ?? "washed",
+    decaf: isDecaf,
+    ...(qb.halfCaf ? { decafProcess: "swiss_water" as const } : {}),
+    elevationClass: qb.elevationClass ?? "high",
+    ...(typeof qb.elevationM === "number" && Number.isFinite(qb.elevationM) && qb.elevationM > 0
+      ? { elevationM: Math.round(qb.elevationM) }
+      : {}),
+    ...(qb.roastDate?.trim() ? { roastDate: qb.roastDate.trim() } : {}),
+    bagNotes,
+    bagNotesRaw: bagNotes.join(", "),
+  };
+}
+
+function resolveActiveCoffeeForState(
+  state: Readonly<AppState>,
+  coffeeIdOverride?: string | null,
+): CoffeeBag | null {
+  if (state.quickBrew.active && coffeeIdOverride === undefined) {
+    return buildEphemeralQuickBrewBag(state.quickBrew);
+  }
+  const targetId = coffeeIdOverride !== undefined ? coffeeIdOverride : state.activeCoffeeId;
+  if (targetId === QUICK_BREW_COFFEE_ID) {
+    return buildEphemeralQuickBrewBag(state.quickBrew);
+  }
+  return (
+    state.workspace.coffees.find((c) => c.id === targetId || c.coffeeId === targetId) ??
+    state.workspace.coffees[0] ??
+    null
+  );
+}
+
 function makeToast(tone: UiToastMessage["tone"], text: string): UiToastMessage {
   return {
     id: `toast_${Date.now()}_${Math.random().toString(36).slice(2, 6)}`,
@@ -216,6 +319,14 @@ function resolveGrinderId(requested: string): string {
 
 function isXBloomMethodId(methodId: string): boolean {
   return methodId === "xbloom";
+}
+
+function isPhilipsMethodId(methodId: string): boolean {
+  return methodId === "philips5500";
+}
+
+function isBuiltInMachineGrinderId(grinderId: string): boolean {
+  return grinderId === "xbloom-omni" || grinderId === "philips-5500-ceramic";
 }
 
 function resolveXBloomMethodId(): BrewMethodId {
@@ -261,6 +372,9 @@ function resolveEffectiveOmniCalibration(
   workspace: AppState["workspace"],
   grinderId: string,
 ): ScopedOmniCalibration | undefined {
+  // BT-179: Built-in machine grinders (xBloom Omni / Philips 5500 ceramic) NEVER inherit
+  // standalone DiFluid Omni optical calibration from a manual hand/flat grinder.
+  if (isBuiltInMachineGrinderId(grinderId)) return undefined;
   const raw = workspace.prefs.gear.omniCalibration as ScopedOmniCalibration | undefined;
   if (!raw) return undefined;
   const bleOwner =
@@ -275,8 +389,6 @@ function resolveEffectiveOmniCalibration(
     const ownerResolved = findGrinderByNameOrId(ownerRaw)?.id ?? ownerRaw;
     return ownerResolved === grinderId ? { ...raw, grinderId: ownerResolved } : undefined;
   }
-  // Never let an unscoped legacy standalone calibration leak onto xBloom's built-in Omni grinder
-  if (grinderId === "xbloom-omni") return undefined;
   return raw;
 }
 
@@ -363,8 +475,25 @@ function buildAltitudeAwareXBloomRecipe(
   const capped =
     built.wasBoilCapped ||
     clampedCard.notes.some((n) => n.startsWith("Altitude boiling cap:"));
+  // BT-179: Sync header recipe tempC/tempF directly to Pour 1's rounded tempC so
+  // #/gear Live Strip and XBloomCockpit never drift by 1-3°F on multi-temp pour cards.
+  const firstPourTempC =
+    typeof clampedCard.pours[0]?.tempC === "number" &&
+    Number.isFinite(clampedCard.pours[0].tempC)
+      ? clampedCard.pours[0].tempC
+      : clampedCard.pours[0]?.effectiveTempC;
+  const syncedTempC =
+    typeof firstPourTempC === "number" && Number.isFinite(firstPourTempC)
+      ? Math.round(firstPourTempC)
+      : built.tempC;
+  const syncedTempF =
+    typeof firstPourTempC === "number" && Number.isFinite(firstPourTempC)
+      ? Math.round((syncedTempC * 9) / 5 + 32)
+      : built.tempF;
   return {
     ...built,
+    tempC: syncedTempC,
+    tempF: syncedTempF,
     altitudeBoilCapC: Math.round(boilC * 10) / 10,
     altitudeBoilCapF: boilF,
     wasBoilCapped: capped,
@@ -395,13 +524,15 @@ function computeRecipeForState(
     waterProfileKey?: WaterProfileKey;
     manualRatio?: number | null;
     manualDoseG?: number | null;
+    kettleHeatingMode?: KettleHeatingMode;
+    kalitaVariant?: KalitaVariantId;
+    philipsMachine?: Philips5500MachineState;
     pulse46?: Pulse46Options;
     iceSharePct?: number;
     ratioDelta?: number;
     dialInOverride?: PersistedDialInOverride | null;
   },
 ): { coffee: CoffeeBag; rawRecipe: BrewRecipe; recipe: BrewRecipe } {
-  const coffeeId = overrides?.coffeeId !== undefined ? overrides.coffeeId : state.activeCoffeeId;
   const methodId = overrides?.methodId ?? state.activeMethodId;
   const requestedTech = overrides?.techniqueId ?? state.activeTechniqueId;
   const techniqueId: BrewTechniqueId = isTechniqueCompatible(methodId, requestedTech)
@@ -417,19 +548,22 @@ function computeRecipeForState(
     overrides?.manualRatio !== undefined ? overrides.manualRatio : state.manualRatio;
   const manualDoseG =
     overrides?.manualDoseG !== undefined ? overrides.manualDoseG : state.manualDoseG;
+  const kettleHeatingMode = overrides?.kettleHeatingMode ?? state.kettleHeatingMode;
+  const kalitaVariant = overrides?.kalitaVariant ?? state.kalitaVariant;
   const pulse46 = overrides?.pulse46 ?? state.pulse46;
   const iceSharePct = overrides?.iceSharePct ?? state.iceSharePct;
 
   const coffee =
-    state.workspace.coffees.find((c) => c.id === coffeeId || c.coffeeId === coffeeId) ??
-    state.workspace.coffees[0] ??
-    FALLBACK_COFFEE_BAG;
+    resolveActiveCoffeeForState(state, overrides?.coffeeId) ?? FALLBACK_COFFEE_BAG;
 
   const baseSpec = BREW_METHODS[methodId];
   const dialOverride = overrides?.dialInOverride ?? null;
   const combinedRatioDelta = (overrides?.ratioDelta ?? 0) + (dialOverride?.ratioDelta ?? 0);
 
-  const baseRequest: BrewRecipeRequest & { filterMedium?: ActiveFilterMedium } = {
+  const baseRequest: BrewRecipeRequest & {
+    filterMedium?: ActiveFilterMedium;
+    kalitaVariant?: KalitaVariantId;
+  } = {
     coffee,
     methodId,
     techniqueId,
@@ -437,6 +571,8 @@ function computeRecipeForState(
     grinderCalibration: state.workspace.prefs.calibrations[grinderId],
     omniCalibration: resolveEffectiveOmniCalibration(state.workspace, grinderId),
     ...(filterMedium ? { filterMedium } : {}),
+    ...(methodId === "kalita" ? { kalitaVariant } : {}),
+    kettleHeatingMode: kettleHeatingMode === "stovetop" ? "stovetop" : "electric_pid",
     targetWaterG: targetWaterG > 0 ? targetWaterG : baseSpec.defaultWaterG,
     targetDoseG: manualDoseG ?? undefined,
     targetRatio: manualRatio ?? undefined,
@@ -497,16 +633,50 @@ function computeRecipeForState(
   return { coffee, rawRecipe, recipe };
 }
 
+interface CuppingSetupOverride {
+  readonly methodId?: BrewMethodId;
+  readonly brewMethod?: string;
+  readonly grindSetting?: string;
+  readonly doseG?: number;
+  readonly waterG?: number;
+  readonly tempF?: number;
+  readonly brewTimeS?: number;
+}
+
+function resolveOverrideMethodId(raw?: string): BrewMethodId | null {
+  if (!raw || !raw.trim()) return null;
+  const trimmed = raw.trim();
+  if (trimmed in BREW_METHODS) return trimmed as BrewMethodId;
+  const low = trimmed.toLowerCase();
+  for (const spec of BREW_METHOD_LIST) {
+    if (
+      spec.id.toLowerCase() === low ||
+      spec.name.toLowerCase() === low ||
+      spec.shortName.toLowerCase() === low ||
+      spec.legacyDisplayNames.some((alias) => alias.toLowerCase() === low)
+    ) {
+      return spec.id;
+    }
+  }
+  return null;
+}
+
 function buildTastingFromSubmission(
   submission: UiCuppingSubmission,
   coffee: CoffeeBag,
   recipe: BrewRecipe | null,
   elapsedS: number,
   priorAttemptCount: number,
+  philipsMachine?: Philips5500MachineState,
+  liveScaleWeightG?: number | null,
+  completedSetup?: CompletedBrewSetupSnapshot | null,
 ): TastingRecord {
   const now = new Date().toISOString();
   const today = now.slice(0, 10);
   const id = `taste_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
+  const setupOverride = (
+    submission as UiCuppingSubmission & { readonly setupOverride?: CuppingSetupOverride }
+  ).setupOverride;
 
   const baseCva = submission.cva ?? {};
   const cvaPayload = {
@@ -542,7 +712,84 @@ function buildTastingFromSubmission(
 
   const cvaCalc = submission.scoreKind === "cva_affective" ? computeCvaTotal(cvaPayload) : null;
   const totalScore = cvaCalc ? cvaCalc.totalScore : baseCva.totalScore;
-  const methodId = recipe?.methodId ?? "v60";
+  const baseMethodId = recipe?.methodId ?? "v60";
+  const resolvedOverrideMethod =
+    resolveOverrideMethodId(setupOverride?.methodId) ??
+    resolveOverrideMethodId(setupOverride?.brewMethod);
+  const methodId: BrewMethodId = resolvedOverrideMethod ?? baseMethodId;
+  const philipsTechniqueDetail =
+    methodId === "philips5500" && philipsMachine
+      ? formatPhilips5500TechniqueDetail(philipsMachine)
+      : undefined;
+
+  const matchingCompleted =
+    completedSetup &&
+    (completedSetup.coffeeId === coffee.id || completedSetup.coffeeId === coffee.coffeeId)
+      ? completedSetup
+      : null;
+
+  // BT-167, BT-170 & BT-181: Honor Quick Taste setupOverride edits & carry forward
+  // completed brew snapshot (exact stopwatch elapsedS + exact tempF) & measured BLE scale weight
+  const resolvedDoseG =
+    typeof setupOverride?.doseG === "number" &&
+    Number.isFinite(setupOverride.doseG) &&
+    setupOverride.doseG > 0
+      ? Number(setupOverride.doseG.toFixed(1))
+      : matchingCompleted?.doseG ?? recipe?.doseG;
+  const resolvedWaterG =
+    typeof setupOverride?.waterG === "number" &&
+    Number.isFinite(setupOverride.waterG) &&
+    setupOverride.waterG > 0
+      ? Math.round(setupOverride.waterG)
+      : matchingCompleted?.waterG ?? recipe?.waterG;
+  const resolvedRatio =
+    resolvedDoseG && resolvedWaterG && (setupOverride?.doseG || setupOverride?.waterG)
+      ? Number((resolvedWaterG / resolvedDoseG).toFixed(2))
+      : recipe?.ratio;
+  const resolvedTempF =
+    typeof setupOverride?.tempF === "number" &&
+    Number.isFinite(setupOverride.tempF) &&
+    setupOverride.tempF >= 32 &&
+    setupOverride.tempF <= 215
+      ? Number(setupOverride.tempF.toFixed(1))
+      : matchingCompleted?.tempF ?? recipe?.tempF;
+  const resolvedTempC =
+    typeof setupOverride?.tempF === "number" && Number.isFinite(setupOverride.tempF)
+      ? Number((((resolvedTempF! - 32) * 5) / 9).toFixed(1))
+      : matchingCompleted?.tempC ??
+        (resolvedTempF !== undefined
+          ? Number((((resolvedTempF - 32) * 5) / 9).toFixed(1))
+          : recipe?.tempC);
+  const resolvedGrindSetting =
+    typeof setupOverride?.grindSetting === "string" && setupOverride.grindSetting.trim()
+      ? setupOverride.grindSetting.trim()
+      : matchingCompleted?.grindSetting || recipe?.grinderSettingLabel;
+  const resolvedActualTimeS =
+    typeof setupOverride?.brewTimeS === "number" &&
+    Number.isFinite(setupOverride.brewTimeS) &&
+    setupOverride.brewTimeS > 0
+      ? Math.round(setupOverride.brewTimeS)
+      : matchingCompleted && matchingCompleted.elapsedS > 0
+        ? Math.round(matchingCompleted.elapsedS)
+        : elapsedS > 5
+          ? Math.round(elapsedS)
+          : recipe?.totalTimeS;
+  const candidateScaleG =
+    typeof liveScaleWeightG === "number" &&
+    Number.isFinite(liveScaleWeightG) &&
+    liveScaleWeightG > 10
+      ? liveScaleWeightG
+      : matchingCompleted?.measuredWeightG;
+  const measuredScaleOutG =
+    typeof candidateScaleG === "number" &&
+    Number.isFinite(candidateScaleG) &&
+    candidateScaleG > 10
+      ? Number(candidateScaleG.toFixed(1))
+      : undefined;
+  const resolvedOutG =
+    setupOverride?.waterG !== undefined
+      ? resolvedWaterG
+      : measuredScaleOutG ?? recipe?.expectedYieldG;
 
   return {
     id,
@@ -574,22 +821,26 @@ function buildTastingFromSubmission(
     },
     brew: {
       methodId,
-      methodRaw: BREW_METHODS[methodId].name,
+      methodRaw:
+        setupOverride?.brewMethod && !resolvedOverrideMethod
+          ? setupOverride.brewMethod.trim()
+          : BREW_METHODS[methodId].name,
       techniqueId: recipe?.techniqueId ?? "standard",
+      ...(philipsTechniqueDetail ? { techniqueDetail: philipsTechniqueDetail } : {}),
       attempt: priorAttemptCount + 1,
-      doseG: recipe?.doseG,
-      waterG: recipe?.waterG,
-      ratio: recipe?.ratio,
+      doseG: resolvedDoseG,
+      waterG: resolvedWaterG,
+      ratio: resolvedRatio,
       ratioRecommended: recipe?.ratio,
-      tempF: recipe?.tempF,
-      tempC: recipe?.tempC,
+      tempF: resolvedTempF,
+      tempC: resolvedTempC,
       tempRecommendedF: recipe?.tempF,
       grindTargetUm: recipe?.grindUm,
-      grindSetting: recipe?.grinderSettingLabel,
+      grindSetting: resolvedGrindSetting,
       grinderName: recipe?.grinderName,
       targetTimeS: recipe?.totalTimeS,
-      actualTimeS: elapsedS > 0 ? Math.round(elapsedS) : recipe?.totalTimeS,
-      outG: recipe?.expectedYieldG,
+      actualTimeS: resolvedActualTimeS,
+      outG: resolvedOutG,
       tdsPct: submission.measuredTdsPct ?? recipe?.predictedTdsPct,
       eyPct: submission.measuredEyPct ?? recipe?.predictedEyPct,
       eyModelPct: recipe?.predictedEyPct,
@@ -617,6 +868,9 @@ function buildTastingFromSubmission(
       locked: submission.symptom === "great" && submission.ratingStars >= 4.5,
     },
     generalNotes: submission.generalNotes,
+    ...(methodId === "philips5500" && philipsMachine
+      ? { setupJson: { machine: { ...philipsMachine } } }
+      : {}),
     rawExtra: {},
   };
 }
@@ -626,18 +880,18 @@ export function buildUiViewModel(
   workspace: WorkspaceController,
 ): ExtendedUiViewModel {
   const resolvedGrinder = resolveGrinderId(state.activeGrinderId);
-  const activeCoffee =
-    state.workspace.coffees.find((c) => c.id === state.activeCoffeeId || c.coffeeId === state.activeCoffeeId) ??
-    state.workspace.coffees[0] ??
-    null;
+  const activeCoffee = resolveActiveCoffeeForState(state);
 
-  const dialInTrail = activeCoffee
-    ? buildDialInTrail(state.workspace.tastings, activeCoffee)
-    : [];
+  const dialInTrail =
+    activeCoffee && activeCoffee.id !== QUICK_BREW_COFFEE_ID
+      ? buildDialInTrail(state.workspace.tastings, activeCoffee)
+      : [];
   const shopHomePlace = workspace.getShopHomePlace();
   const tasteAnalytics = workspace.getTasteAnalytics(
     state.tasteAnalyticsFilter,
-    activeCoffee?.id ?? state.activeCoffeeId,
+    activeCoffee && activeCoffee.id !== QUICK_BREW_COFFEE_ID
+      ? activeCoffee.id
+      : state.activeCoffeeId,
   );
   const hw = state.hardwareUi;
   const boundCards = Object.values(workspace.getXBloomCardVault());
@@ -658,6 +912,8 @@ export function buildUiViewModel(
     xbloomLiveWeightG: effectiveDryRun ? hw.xbloomDryRunWeightG : hw.xbloomLiveWeightG,
     xbloomActivePourStep: effectiveDryRun ? hw.xbloomDryRunPourStep : hw.xbloomActivePourStep,
     lastScannedNfcUid: hw.lastScannedNfcUid,
+    pendingNfcUid: hw.pendingNfcUid,
+    lastMachineScannedPodId: hw.lastMachineScannedPodId,
     boundCardCount: boundCards.length,
     boundCards,
     builtinReferenceCards: BUILTIN_XBLOOM_REFERENCE_CARDS,
@@ -683,19 +939,104 @@ export function buildUiViewModel(
   const shelfBags = buildShelfBagCards({
     coffees: state.workspace.coffees,
     tastings: state.workspace.tastings,
-    activeCoffeeId: state.activeCoffeeId,
+    priceBags: state.workspace.priceBags,
+    activeCoffeeId: state.quickBrew.active ? null : state.activeCoffeeId,
     tempUnit: state.tempUnit,
     overrides: workspace.getBagShelfOverrides(),
+  });
+  const coffeeSpend = computeCoffeeSpendViewModel({
+    coffees: state.workspace.coffees,
+    priceBags: state.workspace.priceBags,
+    shopDrinks: state.workspace.shopDrinks,
   });
   const usualCafeOrders = buildUsualCafeOrders(state.workspace.shopDrinks, 4);
   const stallRescuePlan =
     state.stallRescueActive && state.activeRecipe
       ? buildMidBrewStallRescuePlan(state.activeRecipe, state.timer.elapsedS, state.tempUnit)
       : null;
-  const enrichedScene3d: Scene3DState = {
+  const activeShelfCard = activeCoffee
+    ? shelfBags.find(
+        (s) => s.bag.id === activeCoffee.id || s.bag.coffeeId === activeCoffee.coffeeId,
+      )
+    : undefined;
+  const rawMatchReport = activeCoffee
+    ? recommendBestBrewersForBag(activeCoffee, {
+        ownedBrewers: state.workspace.prefs.gear.ownedBrewers,
+        remainingGrams: activeShelfCard?.remainingWeightG ?? activeCoffee.remainingG ?? null,
+        activeMethodId: state.activeMethodId,
+      })
+    : null;
+  const toUiMatchItem = (
+    c: NonNullable<typeof rawMatchReport>["bestOverall"],
+  ): BeanBrewerMatchItem => ({
+    methodId: c.methodId,
+    methodName: c.methodName,
+    score: c.score,
+    reason: c.headlineReason,
+  });
+  const runnerUpCandidate =
+    rawMatchReport?.runnerUpOwned ??
+    rawMatchReport?.topCandidates.find(
+      (c) =>
+        c.methodId !== rawMatchReport.bestOverall.methodId &&
+        c.methodId !== rawMatchReport.bestOwned?.methodId,
+    ) ??
+    null;
+  const brewerMatchReport: UiBeanBrewerMatchReport | null = rawMatchReport
+    ? {
+        bestOverall: toUiMatchItem(rawMatchReport.bestOverall),
+        bestOwned: rawMatchReport.bestOwned ? toUiMatchItem(rawMatchReport.bestOwned) : null,
+        runnerUp: runnerUpCandidate ? toUiMatchItem(runnerUpCandidate) : null,
+      }
+    : null;
+
+  const effectiveOmniCal =
+    resolveEffectiveOmniCalibration(state.workspace, resolvedGrinder) ?? null;
+
+  const beanRecipeProof: readonly UiBeanRecipeProofItem[] = state.activeRecipe
+    ? (() => {
+        // BT-179: Feed the exact optical-calibrated D50 µm shown in the Grinder Dial Tile
+        // into buildBeanToRecipeProof so there is 0 µm discrepancy between header and proof!
+        const effectiveGrindUm = Math.round(
+          typeof state.activeRecipe.predictedOpticalD50Um === "number" &&
+            Number.isFinite(state.activeRecipe.predictedOpticalD50Um)
+            ? state.activeRecipe.predictedOpticalD50Um
+            : state.activeRecipe.grindUm,
+        );
+        const proofRecipe: BrewRecipe = {
+          ...state.activeRecipe,
+          grindUm: effectiveGrindUm,
+        };
+        return buildBeanToRecipeProof(activeCoffee, proofRecipe, {
+          methodId: state.activeMethodId,
+          tempUnit: state.tempUnit,
+          effectiveGrindUm,
+          isCardlessXbloom: state.activeMethodId === "xbloom",
+          xbloomRpm: hw.activeXBloomCard?.rpm,
+          xbloomGrindStep:
+            typeof hw.activeXBloomCard?.grindSize === "number"
+              ? hw.activeXBloomCard.grindSize
+              : undefined,
+          kalitaVariant: state.kalitaVariant,
+        }).map((item) => ({
+          factor: item.factorLabel,
+          effect: item.recipeEffect,
+        }));
+      })()
+    : [];
+
+  const enrichedScene3d: BrewScene3DState = {
     ...state.scene3d,
     activeBagAccentHex: activeBagPalette.spineAccentHex ?? null,
     stallRescueActive: state.stallRescueActive,
+    kalitaVariant: state.kalitaVariant,
+    ...(state.stallRescueActive && state.scene3d.pourHeightCm
+      ? {
+          pourHeightCm: 3,
+          pourTrajectory: "center_column" as const,
+          pourRadiusMax01: 0.12,
+        }
+      : {}),
   };
 
   return {
@@ -736,6 +1077,11 @@ export function buildUiViewModel(
     manualRatio: state.manualRatio,
     manualDoseG: state.manualDoseG,
     ratioLocked: state.ratioLocked,
+    kettleHeatingMode: state.kettleHeatingMode,
+    kalitaVariant: state.kalitaVariant,
+    brewerMatchReport,
+    beanRecipeProof,
+    philipsMachine: state.philipsMachine,
     customPourPulses: state.customPourPulses,
     learningCards: getContextualLearningCards(activeCoffee, state.activeRecipe),
     activeBagPalette,
@@ -743,8 +1089,12 @@ export function buildUiViewModel(
     usualCafeOrders,
     stallRescueActive: state.stallRescueActive,
     stallRescuePlan,
+    previewStepIndex: state.previewStepIndex,
+    lastCompletedBrewSetup: state.lastCompletedBrewSetup,
     lastBagPhotoScan: state.lastBagPhotoScan,
-    omniCalibration: state.workspace.prefs.gear.omniCalibration ?? null,
+    quickBrew: state.quickBrew,
+    coffeeSpend,
+    omniCalibration: effectiveOmniCal,
     buildId: getCurrentBuildId(),
     pulse46: state.pulse46,
     iceSharePct: state.iceSharePct,
@@ -753,7 +1103,14 @@ export function buildUiViewModel(
     scene3d: enrichedScene3d,
     timer: {
       running: state.timer.status === "running",
-      elapsedS: state.timer.elapsedS,
+      elapsedS:
+        state.route === "cupping" &&
+        state.timer.elapsedS <= 0 &&
+        state.lastCompletedBrewSetup &&
+        state.lastCompletedBrewSetup.elapsedS > 0 &&
+        state.lastCompletedBrewSetup.coffeeId === state.activeCoffeeId
+          ? state.lastCompletedBrewSetup.elapsedS
+          : state.timer.elapsedS,
       currentStepIndex: state.timer.activeStepIndex,
       targetWaterNowG: state.timer.liveTargetWaterG,
       completed: state.timer.status === "complete",
@@ -781,14 +1138,28 @@ export interface UiActionsBundle {
     waterProfileKey?: WaterProfileKey;
     manualRatio?: number | null;
     manualDoseG?: number | null;
+    kettleHeatingMode?: KettleHeatingMode;
+    kalitaVariant?: KalitaVariantId;
+    philipsMachine?: Philips5500MachineState;
     pulse46?: Pulse46Options;
     iceSharePct?: number;
     customPourPulses?: readonly CustomPourPulseInput[] | null;
     statusMessage?: string;
   }): void;
+  handleMachinePodScanned(podId: string): Promise<void>;
+  showBaristaTip(): void;
   clearToast(): void;
   dispose(): void;
 }
+
+const HOME_BARISTA_TIPS: readonly string[] = [
+  "Morning tip: Light roasts hit peak sweetness around Days 10 to 21 post-roast.",
+  "Morning tip: Rinse paper filters with hot water to pre-warm your carafe and keep flavors clean.",
+  "Morning tip: If a cup tastes sharply lemony, nudge your grind one notch finer next brew.",
+  "Morning tip: Pour low and steady near the bed so micro-fines stay out of the filter wall.",
+  "Morning tip: Freezing extra beans in airtight portions pauses aging right at peak flavor.",
+  "Morning tip: One gentle swirl after your bloom wets dry pockets evenly for sweeter cups.",
+];
 
 export function createUiActions(params: {
   store: AppStore<AppState>;
@@ -808,6 +1179,7 @@ export function createUiActions(params: {
   let scaleDryRunTareOffsetG = 0;
   let scaleDryRunElapsedS = 0;
   let scaleDryRunPrevWeightG = 0;
+  let baristaTipIndex = 0;
 
   const patchHardwareUi = (partial: Partial<HardwareUiRuntimeState>): void => {
     store.setState((prev) => ({
@@ -1092,9 +1464,16 @@ export function createUiActions(params: {
         ? overrides.customPourPulses && overrides.customPourPulses.length > 0
           ? overrides.customPourPulses.map((p) => ({ ...p }))
           : null
-        : coffeeChanged || methodChanged || techniqueChanged || isXBloomMethodId(nextMethodId)
+        : coffeeChanged ||
+            methodChanged ||
+            techniqueChanged ||
+            isXBloomMethodId(nextMethodId) ||
+            isPhilipsMethodId(nextMethodId)
           ? null
           : prev.customPourPulses;
+    const nextPhilipsMachine = overrides?.philipsMachine
+      ? normalizePhilips5500MachineState(overrides.philipsMachine)
+      : prev.philipsMachine;
     let nextActiveCard = prev.hardwareUi.activeXBloomCard;
     let nextCardUserEdited = prev.hardwareUi.xbloomCardUserEdited;
 
@@ -1145,6 +1524,19 @@ export function createUiActions(params: {
           ? prev.hardwareUi.xbloomDryRunPhase
           : prev.hardwareUi.xbloomMachinePhase,
       );
+    } else if (isPhilipsMethodId(nextMethodId)) {
+      if (methodChanged) {
+        stopXBloomDryRun(true);
+        nextCardUserEdited = false;
+        stage3d.setXBloomReadout(null);
+      }
+      const targetTech = computed.recipe.techniqueId;
+      const built = buildBrewRecipeFromPhilips5500(nextPhilipsMachine, coffee, {
+        altitudeFt: overrides?.altitudeFt ?? prev.altitudeFt,
+        tempUnit: prev.tempUnit,
+        history: prev.workspace.tastings,
+      });
+      recipe = { ...built, techniqueId: targetTech };
     } else {
       if (methodChanged) {
         stopXBloomDryRun(true);
@@ -1160,11 +1552,16 @@ export function createUiActions(params: {
     const latestTimer = timer.getSnapshot();
     const nextStallRescueActive =
       coffeeChanged || methodChanged ? false : prev.stallRescueActive;
+    const nextPreviewStepIndex =
+      coffeeChanged || methodChanged ? null : prev.previewStepIndex;
+    const nextKalitaVariant = overrides?.kalitaVariant ?? prev.kalitaVariant;
     const bagAccentHex = classifyBagFlavorPalette(coffee).spineAccentHex ?? null;
-    const enrichedScene: Scene3DState = {
+    const enrichedScene: BrewScene3DState = {
       ...latestTimer.scene3d,
       activeBagAccentHex: bagAccentHex,
       stallRescueActive: nextStallRescueActive,
+      kalitaVariant: nextKalitaVariant,
+      previewStepIndex: nextPreviewStepIndex,
     };
 
     const restoredSymptom = persistedDialOverride?.symptom ?? prev.selectedSymptom;
@@ -1193,10 +1590,14 @@ export function createUiActions(params: {
         overrides?.manualRatio !== undefined ? overrides.manualRatio : prev.manualRatio,
       manualDoseG:
         overrides?.manualDoseG !== undefined ? overrides.manualDoseG : prev.manualDoseG,
+      kettleHeatingMode: overrides?.kettleHeatingMode ?? prev.kettleHeatingMode,
+      kalitaVariant: nextKalitaVariant,
+      philipsMachine: nextPhilipsMachine,
       pulse46: overrides?.pulse46 ?? prev.pulse46,
       iceSharePct: overrides?.iceSharePct ?? prev.iceSharePct,
       customPourPulses: nextCustomPulses,
       stallRescueActive: nextStallRescueActive,
+      previewStepIndex: nextPreviewStepIndex,
       selectedSymptom: persistedDialOverride ? restoredSymptom : prev.selectedSymptom,
       dialInAdvice: persistedDialOverride ? restoredAdvice : prev.dialInAdvice,
       activeRecipe: recipe,
@@ -1232,10 +1633,12 @@ export function createUiActions(params: {
   const actions: ExtendedUiActions = {
     onNavigate(route: AppRoute): void {
       clearToast();
-      if (route !== "entry" && store.getState().editingCoffeeId !== null) {
+      // BT-188: Navigating to #/entry normally (e.g. "+ Start a New Coffee") ALWAYS starts fresh & blank
+      // (`editingCoffeeId = null`) — only explicit `onStartEditCoffee(id)` opens Edit Mode!
+      if (store.getState().editingCoffeeId !== null) {
         store.setState({ editingCoffeeId: null });
       }
-      router.navigate(route);
+      router.navigate(route, route === "entry" ? { editCoffeeId: null } : undefined);
     },
     onStartEditCoffee(coffeeId: string | null): void {
       clearToast();
@@ -1261,6 +1664,59 @@ export function createUiActions(params: {
         statusMessage: `Editing "${match.name}" (${formatEntryHash(match.id)}).`,
       });
       router.navigate("entry", { editCoffeeId: match.id });
+    },
+    onStartNewCoffeeFlow(): void {
+      clearToast();
+      store.setState((prev) => ({
+        ...prev,
+        editingCoffeeId: null,
+        quickBrew: { ...prev.quickBrew, active: false },
+        aiParseResult: null,
+        lastBagPhotoScan: null,
+        statusMessage: "Ready to add a new coffee.",
+      }));
+      router.navigate("entry", { editCoffeeId: null });
+    },
+    onClearEntryDraft(): void {
+      clearToast();
+      store.setState({
+        editingCoffeeId: null,
+        aiParseResult: null,
+        lastBagPhotoScan: null,
+        statusMessage: "Started a clean new coffee draft.",
+      });
+      if (store.getState().route === "entry") {
+        router.navigate("entry", { editCoffeeId: null });
+      }
+    },
+    onToggleQuickBrewMode(active: boolean): void {
+      const nextActive = Boolean(active);
+      store.setState((prev) => ({
+        ...prev,
+        quickBrew: {
+          ...prev.quickBrew,
+          active: nextActive,
+        },
+        ...(nextActive ? { lastCompletedBrewSetup: null } : {}),
+        statusMessage: nextActive
+          ? `Quick 1-Cup Brew active (${prev.quickBrew.label}) — no bag required.`
+          : "Returned to your saved coffee shelf.",
+      }));
+      recomputeActiveRecipe();
+    },
+    onUpdateQuickBrew(patch: Partial<Omit<AppQuickBrewState, "active">>): void {
+      const prev = store.getState();
+      const nextQb: AppQuickBrewState = {
+        ...prev.quickBrew,
+        ...patch,
+        label:
+          (patch.label !== undefined ? patch.label : patch.name !== undefined ? patch.name : prev.quickBrew.label) ||
+          "Quick Single-Dose Brew",
+      };
+      store.setState({ quickBrew: nextQb });
+      if (nextQb.active) {
+        recomputeActiveRecipe();
+      }
     },
     onSetExperienceLevel(level: ExperienceLevel): void {
       workspace.updatePreferences({ experienceLevel: level });
@@ -1310,9 +1766,10 @@ export function createUiActions(params: {
             store.getState().activeGrinderId,
         );
         const nextStandaloneGrinder =
-          importedGrinderId !== "xbloom-omni"
+          !isBuiltInMachineGrinderId(importedGrinderId)
             ? importedGrinderId
             : store.getState().lastStandaloneGrinderId;
+        const importedPhilipsMachine = workspace.getPersistedPhilips5500State();
         workspace.updateSessionMeta({
           activeCoffeeId: importedFirstCoffeeId,
           activeGrinderId: importedGrinderId,
@@ -1325,6 +1782,7 @@ export function createUiActions(params: {
           editingCoffeeId: null,
           activeGrinderId: importedGrinderId,
           lastStandaloneGrinderId: nextStandaloneGrinder,
+          philipsMachine: importedPhilipsMachine,
           altitudeFt: importedAltitude,
           waterProfileKey: importedWaterKey,
           persistence: health,
@@ -1371,12 +1829,21 @@ export function createUiActions(params: {
     onSelectCoffee(coffeeId: string, nextRoute?: AppRoute): void {
       workspace.updateSessionMeta({ activeCoffeeId: coffeeId });
       const override = workspace.getDialInOverride(coffeeId);
-      if (!override) {
-        store.setState({
-          selectedSymptom: "",
-          dialInAdvice: null,
-          nextRecipePreview: null,
-        });
+      const prevState = store.getState();
+      const coffeeChanged = prevState.activeCoffeeId !== coffeeId;
+      if (!override || coffeeChanged || prevState.quickBrew.active) {
+        store.setState((prev) => ({
+          ...prev,
+          ...(prev.quickBrew.active ? { quickBrew: { ...prev.quickBrew, active: false } } : {}),
+          ...(coffeeChanged ? { lastCompletedBrewSetup: null } : {}),
+          ...(!override
+            ? {
+                selectedSymptom: "",
+                dialInAdvice: null,
+                nextRecipePreview: null,
+              }
+            : {}),
+        }));
       }
       recomputeActiveRecipe({ coffeeId });
       if (nextRoute) {
@@ -1396,25 +1863,51 @@ export function createUiActions(params: {
         return;
       }
       const nextWorkspace = workspace.addCoffeeBag(bag);
-      const savedId =
-        nextWorkspace.coffees.find((c) => c.id === bag.id || c.coffeeId === bag.coffeeId)?.id ??
-        nextWorkspace.coffees[0]?.id ??
-        bag.id;
+      const savedBag =
+        nextWorkspace.coffees.find((c) => c.id === bag.id || c.coffeeId === bag.coffeeId) ??
+        nextWorkspace.coffees[0] ??
+        bag;
+      const savedId = savedBag.id;
       workspace.updateSessionMeta({ activeCoffeeId: savedId });
       audio.playCue("step");
+
+      // BT-185: If a physical NFC card UID (e.g. E6:2C:AA:DC:02:3C:77:E0) is pending link,
+      // permanently bind it to this newly saved coffee + active xBloom card in the vault!
+      const pendingUid = store.getState().hardwareUi.pendingNfcUid;
+      let linkedNotice: string | null = null;
+      if (pendingUid) {
+        const stNow = store.getState();
+        const cardForBind =
+          stNow.hardwareUi.activeXBloomCard ??
+          (stNow.activeRecipe
+            ? sanitizeXBloomCardForHardware(
+                synthesizeXBloomCardFromRecipe(stNow.activeRecipe, savedBag, {
+                  model: stNow.hardwareUi.xbloomModel,
+                  altitudeFt: stNow.altitudeFt,
+                }),
+                stNow.altitudeFt,
+              )
+            : sanitizeXBloomCardForHardware(BUILTIN_XBLOOM_REFERENCE_CARDS[0]!.card, stNow.altitudeFt));
+        xbloom.bindActiveCardToUid(pendingUid, cardForBind, savedBag);
+        patchHardwareUi({ pendingNfcUid: null, activeXBloomCard: cardForBind });
+        linkedNotice = `Saved "${savedBag.name}" & linked NFC Card ${pendingUid}!`;
+      }
+
       // BT-035: 'Save & Pick Brewer' / 'Save & Make Coffee' (true) routes to 'gear' (NOT skipping straight to 'brew')!
       // 'Save to Shelf' / 'Save to My Coffees' (false) saves persistently & returns cleanly to 'home'.
       router.navigate(startBrewAfter ? "gear" : "home");
-      store.setState({
-        workspace: nextWorkspace,
+      store.setState((prev) => ({
+        ...prev,
+        workspace: workspace.getWorkspace(),
         activeCoffeeId: savedId,
         editingCoffeeId: null,
+        quickBrew: { ...prev.quickBrew, active: false },
         selectedSymptom: "",
         dialInAdvice: null,
         nextRecipePreview: null,
-        statusMessage: `Saved "${bag.name}" to your coffee list.`,
-        toast: pushToast("matcha", `Saved ${bag.name}`),
-      });
+        statusMessage: linkedNotice ?? `Saved "${bag.name}" to your coffee list.`,
+        toast: pushToast("matcha", linkedNotice ?? `Saved ${bag.name}`),
+      }));
       recomputeActiveRecipe({ coffeeId: savedId });
     },
     onUpdateCoffee(bag: CoffeeBag): void {
@@ -1497,12 +1990,14 @@ export function createUiActions(params: {
         status === "freezer"
           ? `Moved ${name} to Freezer Vault`
           : status === "finished"
-            ? `Marked ${name} Finished`
-            : `Moved ${name} back to Active Shelf`;
+            ? `Marked ${name} All Out`
+            : status === "low"
+              ? `Marked ${name} Running Low`
+              : `Moved ${name} back to Counter`;
       store.setState({
         workspace: nextWorkspace,
         statusMessage: label,
-        toast: pushToast(status === "finished" ? "yuzu" : "cobalt", label),
+        toast: pushToast(status === "finished" || status === "low" ? "yuzu" : "cobalt", label),
       });
     },
     onSetBagRemainingGrams(coffeeId: string, remainingG: number | null): void {
@@ -1599,6 +2094,28 @@ export function createUiActions(params: {
 
       if (result.parsedBag) {
         audio.playVoiceClip("ai_filled", "Coffee details read from photo.");
+        // BT-185: If a physical NFC card UID is pending link, auto-bind this scanned card label photo!
+        const pendingUid = store.getState().hardwareUi.pendingNfcUid;
+        if (pendingUid) {
+          const stNow = store.getState();
+          const baseCard =
+            stNow.hardwareUi.activeXBloomCard ??
+            sanitizeXBloomCardForHardware(BUILTIN_XBLOOM_REFERENCE_CARDS[0]!.card, stNow.altitudeFt);
+          const labeledCard: XBloomRecipeCard = {
+            ...baseCard,
+            title:
+              result.parsedBag.name?.trim() ||
+              (result.parsedBag.roaster ? `${result.parsedBag.roaster} Card` : baseCard.title),
+          };
+          xbloom.bindActiveCardToUid(pendingUid, labeledCard, result.parsedBag);
+          patchHardwareUi({ pendingNfcUid: null, activeXBloomCard: labeledCard });
+          store.setState({
+            workspace: workspace.getWorkspace(),
+            statusMessage: `Read card label photo & linked NFC Card ${pendingUid}!`,
+            toast: pushToast("matcha", `Linked Card ${pendingUid} from label photo`),
+          });
+          return result;
+        }
         store.setState({
           toast: pushToast("matcha", "Read coffee bag photo and filled details"),
         });
@@ -1655,16 +2172,22 @@ export function createUiActions(params: {
     onSelectMethod(methodId: BrewMethodId): void {
       const bounds = getMethodWaterBounds(methodId);
       const state = store.getState();
+      // BT-190.7b: Auto-stop simulated BLE Scale Dry-Run when switching brewers so simulated
+      // grams never keep streaming over #/brew step-preview clicks on the new brewer!
+      if (state.hardwareUi.scaleDryRunActive && methodId !== state.activeMethodId) {
+        stopScaleDryRun(true);
+      }
       const currentTech = state.activeTechniqueId;
       const validTech: BrewTechniqueId = isTechniqueCompatible(methodId, currentTech)
         ? currentTech
         : "standard";
       const choosingXBloom = isXBloomMethodId(methodId);
+      const choosingPhilips = isPhilipsMethodId(methodId);
       let nextGrinderId = state.activeGrinderId;
       let nextStandaloneGrinderId = state.lastStandaloneGrinderId;
 
       if (choosingXBloom) {
-        if (state.activeGrinderId !== "xbloom-omni") {
+        if (!isBuiltInMachineGrinderId(state.activeGrinderId)) {
           nextStandaloneGrinderId = state.activeGrinderId;
         }
         if (state.activeGrinderId !== "xbloom-omni") {
@@ -1681,17 +2204,38 @@ export function createUiActions(params: {
             });
           }
         }
+      } else if (choosingPhilips) {
+        stopXBloomDryRun(true);
+        stage3d.setXBloomReadout(null);
+        if (!isBuiltInMachineGrinderId(state.activeGrinderId)) {
+          nextStandaloneGrinderId = state.activeGrinderId;
+        }
+        if (state.activeGrinderId !== "philips-5500-ceramic") {
+          const ceramic = GRINDER_PROFILES.find((g) => g.id === "philips-5500-ceramic");
+          if (ceramic) {
+            nextGrinderId = ceramic.id;
+            workspace.updatePreferences({
+              gear: {
+                ...workspace.getWorkspace().prefs.gear,
+                grinderKey: ceramic.id,
+                grinderName: ceramic.name,
+                grinderType: ceramic.burrType,
+              },
+            });
+          }
+        }
       } else {
         stopXBloomDryRun(true);
         stage3d.setXBloomReadout(null);
-        // BT-140: Switching from xBloom Studio to a manual brewer automatically restores the user's standalone grinder!
-        if (state.activeGrinderId === "xbloom-omni") {
+        // BT-140 & Sprint 14: Switching from xBloom Studio or Philips 5500 LatteGo to a manual brewer
+        // automatically restores the user's standalone hand/electric grinder!
+        if (isBuiltInMachineGrinderId(state.activeGrinderId)) {
           const candidate = resolveGrinderId(
-            state.lastStandaloneGrinderId && state.lastStandaloneGrinderId !== "xbloom-omni"
+            state.lastStandaloneGrinderId && !isBuiltInMachineGrinderId(state.lastStandaloneGrinderId)
               ? state.lastStandaloneGrinderId
               : "comandante-c40",
           );
-          const restoredId = candidate === "xbloom-omni" ? "comandante-c40" : candidate;
+          const restoredId = isBuiltInMachineGrinderId(candidate) ? "comandante-c40" : candidate;
           const restoredGrinder = GRINDER_PROFILES.find((g) => g.id === restoredId);
           nextGrinderId = restoredId;
           nextStandaloneGrinderId = restoredId;
@@ -1707,13 +2251,18 @@ export function createUiActions(params: {
           }
         }
       }
+      const initialKalita155 =
+        methodId === "kalita" &&
+        KALITA_VARIANTS.find((v) => v.id === state.kalitaVariant)?.sizeClass === "155";
+      const initialTargetWaterG = initialKalita155 ? 240 : bounds.defaultG;
+
       workspace.updateSessionMeta({
         activeMethodId: methodId,
         activeTechniqueId: validTech,
         activeGrinderId: nextGrinderId,
         lastStandaloneGrinderId: nextStandaloneGrinderId,
         activeFilterMedium: null,
-        targetWaterG: bounds.defaultG,
+        targetWaterG: initialTargetWaterG,
         manualRatio: null,
         manualDoseG: null,
         ratioLocked: true,
@@ -1722,6 +2271,7 @@ export function createUiActions(params: {
         ...prev,
         workspace: workspace.getWorkspace(),
         lastStandaloneGrinderId: nextStandaloneGrinderId,
+        lastCompletedBrewSetup: null,
         ratioLocked: true,
         hardwareUi: {
           ...prev.hardwareUi,
@@ -1733,7 +2283,7 @@ export function createUiActions(params: {
         techniqueId: validTech,
         grinderId: nextGrinderId,
         filterMedium: null,
-        targetWaterG: bounds.defaultG,
+        targetWaterG: initialTargetWaterG,
         manualRatio: null,
         manualDoseG: null,
       });
@@ -1745,6 +2295,49 @@ export function createUiActions(params: {
         statusMessage: filterMedium
           ? `Filter medium set to ${filterMedium.replace(/_/g, " ")}.`
           : "Filter medium reset to brewer default.",
+      });
+    },
+    onSelectKalitaVariant(variantId: KalitaVariantId): void {
+      const safeVariant = normalizeKalitaVariant(variantId);
+      const prevState = store.getState();
+      const prevSpec = KALITA_VARIANTS.find((v) => v.id === prevState.kalitaVariant);
+      const kalitaSpec = KALITA_VARIANTS.find((v) => v.id === safeVariant);
+      const prevGear = workspace.getWorkspace().prefs.gear;
+      workspace.updatePreferences({
+        gear: {
+          ...prevGear,
+          rawExtra: {
+            ...prevGear.rawExtra,
+            kalitaVariant: safeVariant,
+          },
+        },
+      });
+      // BT-182: Compact #155 Kalita auto-downscales default 288g -> 240g (~15g solo bed)
+      // and restores 288g when switching back to a larger #185/#102 dripper.
+      let nextTargetWaterG = prevState.targetWaterG;
+      if (prevState.activeMethodId === "kalita" && prevState.manualDoseG === null) {
+        if (kalitaSpec?.sizeClass === "155" && prevState.targetWaterG >= 260) {
+          nextTargetWaterG = 240;
+        } else if (
+          prevSpec?.sizeClass === "155" &&
+          kalitaSpec?.sizeClass !== "155" &&
+          prevState.targetWaterG <= 250
+        ) {
+          nextTargetWaterG = BREW_METHODS.kalita.defaultWaterG;
+        }
+      }
+      workspace.updateSessionMeta({
+        kalitaVariant: safeVariant,
+        ...(nextTargetWaterG !== prevState.targetWaterG ? { targetWaterG: nextTargetWaterG } : {}),
+      });
+      store.setState({
+        workspace: workspace.getWorkspace(),
+        kalitaVariant: safeVariant,
+      });
+      recomputeActiveRecipe({
+        kalitaVariant: safeVariant,
+        ...(nextTargetWaterG !== prevState.targetWaterG ? { targetWaterG: nextTargetWaterG } : {}),
+        statusMessage: `Kalita brewer set to ${kalitaSpec?.name ?? safeVariant.replace(/_/g, " ")}.`,
       });
     },
     onSelectTechnique(techniqueId: BrewTechniqueId): void {
@@ -1812,7 +2405,7 @@ export function createUiActions(params: {
         });
       }
       const nextStandalone =
-        resolved !== "xbloom-omni" ? resolved : store.getState().lastStandaloneGrinderId;
+        !isBuiltInMachineGrinderId(resolved) ? resolved : store.getState().lastStandaloneGrinderId;
       workspace.updateSessionMeta({
         activeGrinderId: resolved,
         lastStandaloneGrinderId: nextStandalone,
@@ -1920,6 +2513,180 @@ export function createUiActions(params: {
           : "Ratio unlocked — edit coffee g and water g independently.",
       });
     },
+    onSetKettleHeatingMode(mode: KettleHeatingMode): void {
+      const safeMode: KettleHeatingMode = mode === "stovetop" ? "stovetop" : "pid";
+      if (safeMode === store.getState().kettleHeatingMode) return;
+      workspace.updateSessionMeta({ kettleHeatingMode: safeMode });
+      recomputeActiveRecipe({
+        kettleHeatingMode: safeMode,
+        statusMessage:
+          safeMode === "stovetop"
+            ? "Kettle fill set to Stovetop Boil evaporation buffer."
+            : "Kettle fill set to Electric PID precision buffer.",
+      });
+    },
+    onUpdatePhilipsMachine(patch: Partial<Philips5500MachineState>): void {
+      const prev = store.getState();
+      const prevMachine = prev.philipsMachine;
+      const hopperChanged =
+        typeof patch.hopperStep === "number" &&
+        Number.isFinite(patch.hopperStep) &&
+        Math.round(patch.hopperStep) !== prevMachine.hopperStep;
+      const merged =
+        hopperChanged && patch.sasShotsRemaining === undefined && typeof patch.hopperStep === "number"
+          ? setPhilips5500HopperStep(
+              { ...prevMachine, ...patch, hopperStep: prevMachine.hopperStep },
+              patch.hopperStep,
+            )
+          : normalizePhilips5500MachineState({
+              ...prevMachine,
+              ...patch,
+            });
+      const nextWorkspace = workspace.setPersistedPhilips5500State(merged);
+      store.setState({
+        workspace: nextWorkspace,
+        philipsMachine: merged,
+        statusMessage: hopperChanged
+          ? `Philips 5500 Hopper Step ${merged.hopperStep} set (SAS settling: ${merged.sasShotsRemaining} shots).`
+          : `Updated Philips 5500 LatteGo (${merged.drink.replace(/_/g, " ")}, Step ${merged.hopperStep}).`,
+      });
+      if (isPhilipsMethodId(prev.activeMethodId)) {
+        recomputeActiveRecipe({ philipsMachine: merged });
+      }
+    },
+    onMatchPhilipsMachineToActiveBean(): void {
+      const prev = store.getState();
+      const activeCoffee =
+        prev.workspace.coffees.find(
+          (c) => c.id === prev.activeCoffeeId || c.coffeeId === prev.activeCoffeeId,
+        ) ??
+        prev.workspace.coffees[0] ??
+        FALLBACK_COFFEE_BAG;
+      const dialOffset = workspace.getDialInOverride(activeCoffee.coffeeId);
+      const recommended = recommendPhilips5500SettingsForBag(
+        activeCoffee,
+        prev.philipsMachine,
+        dialOffset,
+      );
+      const nextWorkspace = workspace.setPersistedPhilips5500State(recommended);
+      audio.playCue("step");
+      store.setState({
+        workspace: nextWorkspace,
+        philipsMachine: recommended,
+        statusMessage: `Matched Philips 5500 to ${activeCoffee.name}: Hopper Step ${recommended.hopperStep}, ${recommended.aromaStrength} Beans, ${recommended.temp} temp.`,
+        toast: pushToast(
+          "matcha",
+          `Philips 5500 matched: Step ${recommended.hopperStep} · ${recommended.aromaStrength} Beans`,
+        ),
+      });
+      if (isPhilipsMethodId(prev.activeMethodId)) {
+        recomputeActiveRecipe({ philipsMachine: recommended });
+      }
+    },
+    onLoadHistoricalTryToBrew(tastingId: string): void {
+      const state = store.getState();
+      const target = state.workspace.tastings.find((t) => t.id === tastingId);
+      if (!target) return;
+      const matchingBag =
+        state.workspace.coffees.find(
+          (c) =>
+            c.id === target.coffeeId ||
+            c.coffeeId === target.coffeeId ||
+            Boolean(c.legacyCoffeeIds?.includes(target.coffeeId)) ||
+            (c.name.trim().toLowerCase() === target.coffee.coffeeName.trim().toLowerCase() &&
+              c.roaster.trim().toLowerCase() === target.coffee.roaster.trim().toLowerCase()),
+        ) ??
+        state.workspace.coffees.find(
+          (c) => c.id === state.activeCoffeeId || c.coffeeId === state.activeCoffeeId,
+        );
+
+      const candidateMethod = target.brew.methodId;
+      const methodId: BrewMethodId =
+        candidateMethod in BREW_METHODS
+          ? (candidateMethod as BrewMethodId)
+          : state.activeMethodId;
+      const techniqueId: BrewTechniqueId = isTechniqueCompatible(methodId, target.brew.techniqueId)
+        ? target.brew.techniqueId
+        : "standard";
+      const rawWater =
+        typeof target.brew.waterG === "number" && Number.isFinite(target.brew.waterG) && target.brew.waterG >= 15
+          ? target.brew.waterG
+          : typeof target.brew.outG === "number" && Number.isFinite(target.brew.outG) && target.brew.outG >= 15
+            ? target.brew.outG
+            : getMethodWaterBounds(methodId).defaultG;
+      const clampedWater = clampMethodWaterG(methodId, rawWater, techniqueId);
+      const nextDose =
+        typeof target.brew.doseG === "number" && Number.isFinite(target.brew.doseG) && target.brew.doseG >= 4
+          ? Number(target.brew.doseG.toFixed(1))
+          : null;
+      const nextRatio =
+        typeof target.brew.ratio === "number" && Number.isFinite(target.brew.ratio) && target.brew.ratio >= 1.2
+          ? Number(target.brew.ratio.toFixed(2))
+          : null;
+      const resolvedCoffeeId = matchingBag?.id ?? state.activeCoffeeId;
+
+      let nextPhilipsMachine = state.philipsMachine;
+      let nextGrinderId = state.activeGrinderId;
+      let nextStandaloneGrinderId = state.lastStandaloneGrinderId;
+      if (isPhilipsMethodId(methodId)) {
+        if (!isBuiltInMachineGrinderId(state.activeGrinderId)) {
+          nextStandaloneGrinderId = state.activeGrinderId;
+        }
+        nextGrinderId = "philips-5500-ceramic";
+        const parsedPh = parseLegacyPhilipsTechniqueDetail(
+          target.brew.techniqueDetail,
+          target.brew.outG,
+          target.brew.tdsPct,
+          target.brew.grindSetting,
+        );
+        nextPhilipsMachine = normalizePhilips5500MachineState({
+          ...state.philipsMachine,
+          drink: parsedPh.drinkId,
+          hopperStep: parsedPh.hopperStep,
+          aromaStrength: parsedPh.aromaStrength,
+          temp: parsedPh.tempLevel,
+          extraShot: parsedPh.extraShot,
+          twoX: parsedPh.twoX,
+          scoopMode: parsedPh.scoopMode,
+        });
+        workspace.setPersistedPhilips5500State(nextPhilipsMachine);
+      }
+
+      workspace.updateSessionMeta({
+        activeCoffeeId: resolvedCoffeeId,
+        activeMethodId: methodId,
+        activeTechniqueId: techniqueId,
+        activeGrinderId: nextGrinderId,
+        lastStandaloneGrinderId: nextStandaloneGrinderId,
+        targetWaterG: clampedWater,
+        manualDoseG: nextDose,
+        manualRatio: nextRatio,
+      });
+      timer.reset();
+      store.setState({
+        lastStandaloneGrinderId: nextStandaloneGrinderId,
+        philipsMachine: nextPhilipsMachine,
+      });
+      recomputeActiveRecipe({
+        coffeeId: resolvedCoffeeId,
+        methodId,
+        techniqueId,
+        grinderId: nextGrinderId,
+        targetWaterG: clampedWater,
+        manualDoseG: nextDose,
+        manualRatio: nextRatio,
+        philipsMachine: nextPhilipsMachine,
+        statusMessage: `Loaded Try #${target.brew.attempt || 1} (${BREW_METHODS[methodId].shortName}) into Brew Studio.`,
+      });
+      audio.playCue("step");
+      router.navigate("brew");
+      store.setState({
+        toast: pushToast(
+          "matcha",
+          `Loaded Try #${target.brew.attempt || 1} for ${matchingBag?.name ?? target.coffee.coffeeName}`,
+        ),
+      });
+    },
     onSetDoseOverride(doseG: number | null): void {
       if (doseG === null) {
         workspace.updateSessionMeta({ manualDoseG: null });
@@ -2007,29 +2774,101 @@ export function createUiActions(params: {
           return null;
         }
         const scanRes = await xbloom.scanNfcCard();
-        const card = scanRes.boundCard?.card ?? xbloom.getState().activeCard;
-        if (!scanRes.ok || !card) {
-          const hint =
-            scanRes.fallbackHint ??
-            scanRes.warnings[0] ??
-            "Card scanned! Paste an xBloom Share Link or pick a reference card to save it.";
+        const normUid = scanRes.uid ? normalizeNfcUid(scanRes.uid) : null;
+        let card = scanRes.boundCard?.card ?? (scanRes.ok ? xbloom.getState().activeCard : null);
+        let mergedBag: Partial<CoffeeBag> = {
+          ...scanRes.coffeeBagHint,
+          ...scanRes.boundCard?.bag,
+        };
+
+        // BT-185: When a binary NFC card decodes an XID (e.g. VER001 / SAU012), run a best-effort
+        // 1800ms cloud enrichment so printed Coffee Name & Subtitle auto-populate on the spot!
+        if (!scanRes.boundCard && scanRes.xid) {
+          try {
+            const cloud = await xbloom.lookupCloudRecipe(scanRes.xid, 1800);
+            if (cloud.ok) {
+              mergedBag = {
+                ...mergedBag,
+                ...cloud.coffeeBagHint,
+              };
+              if (!card && cloud.xbloomProfile) {
+                const parsedCloud = parseXBloomCardToCoffeeAndRecipe({
+                  title: cloud.xbloomProfile.name ?? cloud.coffeeBagHint.name ?? `xBloom ${scanRes.xid}`,
+                  xid: cloud.xid ?? scanRes.xid,
+                  model: cloud.xbloomProfile.model ?? "studio",
+                  cupType:
+                    cloud.xbloomProfile.vessel === "xpod"
+                      ? "xpod"
+                      : cloud.xbloomProfile.vessel === "third_party"
+                        ? "other"
+                        : "omni_dripper_2",
+                  doseG: cloud.xbloomProfile.doseG,
+                  ratio: cloud.xbloomProfile.ratio,
+                  grindSize: cloud.xbloomProfile.preGround ? 0 : cloud.xbloomProfile.grindStep,
+                  grinderOn: cloud.xbloomProfile.grinderOn,
+                  rpm: cloud.xbloomProfile.grindRpm,
+                  pours: cloud.xbloomProfile.pours.map((p) => ({
+                    volumeMl: p.volumeMl,
+                    tempC: p.tempC,
+                    pattern: p.pattern,
+                    agitation: p.agitation,
+                    pauseS: p.pauseS,
+                    flowRateMlPerS: p.flowRateMls,
+                  })),
+                });
+                card = parsedCloud.card;
+              } else if (card && cloud.coffeeBagHint.name) {
+                card = {
+                  ...card,
+                  title: cloud.coffeeBagHint.roaster
+                    ? `${cloud.coffeeBagHint.roaster} | ${cloud.coffeeBagHint.name}`
+                    : cloud.coffeeBagHint.name,
+                };
+              }
+            }
+          } catch {
+            // Offline or CORS blocked — binary/prefix decode still succeeds cleanly
+          }
+        }
+
+        if (!card) {
+          // BT-185: NEVER leave a first-time physical ISO-15693 card scan (e.g. UID E6:2C:AA:DC:02:3C:77:E0)
+          // dead or empty! Switch active brewer to xBloom, store pendingNfcUid, and guide the 1-tap link!
+          const xbloomMethodId = resolveXBloomMethodId();
+          if (store.getState().activeMethodId !== xbloomMethodId) {
+            actions.onSelectMethod(xbloomMethodId);
+          }
+          const hint = normUid
+            ? `Physical card ${normUid} detected! Tap it on top of your connected xBloom, snap a card label photo, or paste its XID/Share link to permanently link it.`
+            : scanRes.fallbackHint ??
+              scanRes.warnings[0] ??
+              "Card scanned! Paste an xBloom Share Link or pick a reference card to save it.";
           patchHardwareUi({
-            lastScannedNfcUid: scanRes.uid ?? store.getState().hardwareUi.lastScannedNfcUid,
+            lastScannedNfcUid: normUid ?? store.getState().hardwareUi.lastScannedNfcUid,
+            pendingNfcUid: normUid ?? store.getState().hardwareUi.pendingNfcUid,
             lastHardwareNotice: hint,
           });
           store.setState({
             statusMessage: hint,
-            toast: pushToast("yuzu", scanRes.uid ? `Card UID ${scanRes.uid} scanned. Link a recipe to save it.` : hint),
+            toast: pushToast(
+              "cobalt",
+              normUid
+                ? `Card ${normUid} ready to link — tap on xBloom or snap photo`
+                : hint,
+            ),
           });
           return null;
         }
 
-        const mergedBag: Partial<CoffeeBag> = {
-          ...scanRes.coffeeBagHint,
-          ...scanRes.boundCard?.bag,
-        };
         const notice = `Scanned xBloom NFC card: ${card.title} (${card.doseG}g / ${card.totalWaterMl}mL)`;
         armXBloomCardInWorkspace(card, mergedBag, notice, true);
+        if (normUid) {
+          xbloom.bindActiveCardToUid(normUid, store.getState().hardwareUi.activeXBloomCard ?? card, mergedBag);
+          patchHardwareUi({ lastScannedNfcUid: normUid, pendingNfcUid: null });
+          store.setState({ workspace: workspace.getWorkspace() });
+        } else {
+          patchHardwareUi({ pendingNfcUid: null });
+        }
         audio.playCue("step");
         const stAfter = store.getState();
         const activeCoffee =
@@ -2054,17 +2893,100 @@ export function createUiActions(params: {
         return null;
       }
     },
+    async onLookupXBloomXid(xidOrUrl: string): Promise<ParsedXBloomImport | null> {
+      const trimmed = xidOrUrl.trim();
+      if (!trimmed) return null;
+      try {
+        const vaultHit = workspace.lookupXBloomBoundCard({ uid: trimmed, xid: trimmed });
+        if (vaultHit) {
+          return actions.onImportXBloomPayload(trimmed, true);
+        }
+        const cloud = await xbloom.lookupCloudRecipe(trimmed, 3000);
+        if (cloud.ok && cloud.xbloomProfile) {
+          const parsedCloud = parseXBloomCardToCoffeeAndRecipe({
+            title: cloud.xbloomProfile.name ?? cloud.coffeeBagHint.name ?? `xBloom ${trimmed}`,
+            xid: cloud.xid ?? trimmed,
+            model: cloud.xbloomProfile.model ?? "studio",
+            cupType:
+              cloud.xbloomProfile.vessel === "xpod"
+                ? "xpod"
+                : cloud.xbloomProfile.vessel === "third_party"
+                  ? "other"
+                  : "omni_dripper_2",
+            doseG: cloud.xbloomProfile.doseG,
+            ratio: cloud.xbloomProfile.ratio,
+            grindSize: cloud.xbloomProfile.preGround ? 0 : cloud.xbloomProfile.grindStep,
+            grinderOn: cloud.xbloomProfile.grinderOn,
+            rpm: cloud.xbloomProfile.grindRpm,
+            pours: cloud.xbloomProfile.pours.map((p) => ({
+              volumeMl: p.volumeMl,
+              tempC: p.tempC,
+              pattern: p.pattern,
+              agitation: p.agitation,
+              pauseS: p.pauseS,
+              flowRateMlPerS: p.flowRateMls,
+            })),
+          });
+          const mergedCoffee = { ...parsedCloud.coffee, ...cloud.coffeeBagHint };
+          const notice = `Loaded xBloom Pod "${parsedCloud.card.title}" (${parsedCloud.card.doseG}g · ${parsedCloud.card.totalWaterMl}mL).`;
+          armXBloomCardInWorkspace(parsedCloud.card, mergedCoffee, notice, true);
+          const pendingUid = store.getState().hardwareUi.pendingNfcUid;
+          if (pendingUid) {
+            xbloom.bindActiveCardToUid(
+              pendingUid,
+              store.getState().hardwareUi.activeXBloomCard ?? parsedCloud.card,
+              mergedCoffee,
+              cloud.shareUrl ?? undefined,
+            );
+            patchHardwareUi({ pendingNfcUid: null });
+            store.setState({ workspace: workspace.getWorkspace() });
+          }
+          audio.playCue("step");
+          return {
+            ...parsedCloud,
+            coffee: mergedCoffee,
+            card: store.getState().hardwareUi.activeXBloomCard ?? parsedCloud.card,
+            recipe: store.getState().activeRecipe ?? parsedCloud.recipe,
+          };
+        }
+        return actions.onImportXBloomPayload(trimmed, true);
+      } catch {
+        return actions.onImportXBloomPayload(trimmed, true);
+      }
+    },
     onImportXBloomPayload(rawInput: string, applyToWorkspace = true): ParsedXBloomImport {
       const parsed = xbloom.importCardOrSharePayload(rawInput);
       const sanitizedCard = sanitizeXBloomCardForHardware(parsed.card, store.getState().altitudeFt);
-      const notice = `Loaded xBloom card "${sanitizedCard.title}" (${sanitizedCard.doseG}g · ${sanitizedCard.totalWaterMl}mL · ${sanitizedCard.pours.length} pours).`;
-      armXBloomCardInWorkspace(sanitizedCard, parsed.coffee, notice, applyToWorkspace);
+      const inferredRoaster = resolveXBloomRoasterFromXid(sanitizedCard.xid);
+      const enrichedCoffee: CoffeeBag = {
+        ...parsed.coffee,
+        ...(inferredRoaster && !parsed.coffee.roaster ? { roaster: inferredRoaster } : {}),
+      };
+      const pendingUid = store.getState().hardwareUi.pendingNfcUid;
+      const notice = pendingUid
+        ? `Loaded "${sanitizedCard.title}" & linked physical NFC Card ${pendingUid}!`
+        : `Loaded xBloom card "${sanitizedCard.title}" (${sanitizedCard.doseG}g · ${sanitizedCard.totalWaterMl}mL · ${sanitizedCard.pours.length} pours).`;
+      armXBloomCardInWorkspace(sanitizedCard, enrichedCoffee, notice, applyToWorkspace);
+      if (pendingUid && applyToWorkspace) {
+        xbloom.bindActiveCardToUid(
+          pendingUid,
+          sanitizedCard,
+          enrichedCoffee,
+          /^https?:\/\//i.test(rawInput.trim()) ? rawInput.trim() : undefined,
+        );
+        patchHardwareUi({ pendingNfcUid: null });
+        store.setState({ workspace: workspace.getWorkspace() });
+      }
       audio.playCue("step");
       return {
         ...parsed,
+        coffee: enrichedCoffee,
         card: sanitizedCard,
         recipe: store.getState().activeRecipe ?? parsed.recipe,
       };
+    },
+    onImportXBloomSharePayload(rawInput: string, applyToWorkspace = true): ParsedXBloomImport {
+      return actions.onImportXBloomPayload(rawInput, applyToWorkspace);
     },
     onSelectBuiltinXBloomCard(presetId: string, applyToWorkspace = true): ParsedXBloomImport | null {
       const preset = BUILTIN_XBLOOM_REFERENCE_CARDS.find(
@@ -2160,6 +3082,82 @@ export function createUiActions(params: {
       });
       store.setState({
         toast: pushToast("cobalt", "xBloom card reset to science recipe"),
+      });
+    },
+    onOptimizeCustomBagForXBloom(bag: CoffeeBag): void {
+      const check = validateCoffeeBag(bag);
+      if (!check.valid) {
+        const msg = check.issues.map((i) => i.message).join(" ");
+        store.setState({
+          statusMessage: `Cannot optimize coffee for xBloom: ${msg}`,
+          toast: pushToast("berry", msg),
+        });
+        return;
+      }
+      const prevState = store.getState();
+      const exists = prevState.workspace.coffees.some(
+        (c) => c.id === bag.id || c.coffeeId === bag.coffeeId,
+      );
+      const nextWorkspace = exists ? workspace.updateCoffeeBag(bag) : workspace.addCoffeeBag(bag);
+      const savedId =
+        nextWorkspace.coffees.find((c) => c.id === bag.id || c.coffeeId === bag.coffeeId)?.id ??
+        nextWorkspace.coffees[0]?.id ??
+        bag.id;
+      const preservedStandalone = !isBuiltInMachineGrinderId(prevState.activeGrinderId)
+        ? prevState.activeGrinderId
+        : prevState.lastStandaloneGrinderId;
+      const omni = GRINDER_PROFILES.find((g) => g.id === "xbloom-omni");
+      if (omni) {
+        workspace.updatePreferences({
+          gear: {
+            ...workspace.getWorkspace().prefs.gear,
+            grinderKey: omni.id,
+            grinderName: omni.name,
+            grinderType: omni.burrType,
+          },
+        });
+      }
+      const xbloomMethodId = resolveXBloomMethodId();
+      const bounds = getMethodWaterBounds(xbloomMethodId);
+      workspace.updateSessionMeta({
+        activeCoffeeId: savedId,
+        activeMethodId: xbloomMethodId,
+        activeTechniqueId: "standard",
+        activeGrinderId: "xbloom-omni",
+        lastStandaloneGrinderId: preservedStandalone,
+        activeFilterMedium: null,
+        targetWaterG: bounds.defaultG,
+        manualDoseG: null,
+        manualRatio: null,
+        ratioLocked: true,
+      });
+      patchHardwareUi({
+        xbloomCardUserEdited: false,
+        lastHardwareNotice: `Synthesized cardless xBloom recipe tailored to "${bag.name}".`,
+      });
+      store.setState((s) => ({
+        ...s,
+        workspace: workspace.getWorkspace(),
+        activeCoffeeId: savedId,
+        editingCoffeeId: null,
+        lastStandaloneGrinderId: preservedStandalone,
+        ratioLocked: true,
+      }));
+      recomputeActiveRecipe({
+        coffeeId: savedId,
+        methodId: xbloomMethodId,
+        techniqueId: "standard",
+        grinderId: "xbloom-omni",
+        filterMedium: null,
+        targetWaterG: bounds.defaultG,
+        manualDoseG: null,
+        manualRatio: null,
+        statusMessage: `Optimized cardless xBloom recipe for "${bag.name}".`,
+      });
+      router.navigate("gear");
+      audio.playCue("step");
+      store.setState({
+        toast: pushToast("matcha", `xBloom cardless recipe tuned for ${bag.name}`),
       });
     },
     onSetXBloomModel(model: XBloomModelId): void {
@@ -2533,6 +3531,20 @@ export function createUiActions(params: {
           liveScaleFlowGps: smoothedFlow,
         });
         stage3d.setScaleReadout(netWeightG, cur.timer.elapsedS);
+
+        // BT-170: Dry-run bench scale auto-starts #/brew timer on first pour (>= 0.6g rise)
+        if (
+          cur.route === "brew" &&
+          cur.hardwareUi.scaleAutoStart &&
+          cur.timer.status === "idle" &&
+          cur.timer.elapsedS === 0 &&
+          netWeightG >= 0.6
+        ) {
+          timer.start();
+          store.setState({
+            statusMessage: `Scale detected first pour (${netWeightG.toFixed(1)}g) — brew timer auto-started.`,
+          });
+        }
       }, 250);
     },
     async onTareBleScale(): Promise<void> {
@@ -2621,9 +3633,13 @@ export function createUiActions(params: {
       return res.tdsPct;
     },
     onSaveOmniCalibration(calibration: OmniParticleCalibration | null): void {
+      const curState = store.getState();
+      const ownerGrinderId = !isBuiltInMachineGrinderId(curState.activeGrinderId)
+        ? curState.activeGrinderId
+        : curState.lastStandaloneGrinderId;
       const nextWorkspace = workspace.setOmniCalibration(
         calibration as ScopedOmniCalibration | null,
-        store.getState().activeGrinderId,
+        ownerGrinderId,
       );
       const saved = nextWorkspace.prefs.gear.omniCalibration ?? null;
       const msg = saved
@@ -2643,47 +3659,147 @@ export function createUiActions(params: {
       setTasteAnalyticsFilter(store, filter);
     },
     onTimerToggle(): void {
+      if (store.getState().previewStepIndex !== null) {
+        store.setState({ previewStepIndex: null });
+      }
       timer.toggle();
     },
     onTimerNextStep(): void {
+      if (store.getState().previewStepIndex !== null) {
+        store.setState({ previewStepIndex: null });
+      }
       timer.nextStep();
     },
     onTimerReset(): void {
       timer.reset();
-      if (store.getState().stallRescueActive) {
-        const nextScene: Scene3DState = {
-          ...store.getState().scene3d,
+      const prev = store.getState();
+      if (prev.stallRescueActive || prev.previewStepIndex !== null) {
+        const nextScene: BrewScene3DState = {
+          ...timer.getSnapshot().scene3d,
+          activeBagAccentHex: prev.scene3d.activeBagAccentHex ?? null,
+          kalitaVariant: prev.kalitaVariant,
           stallRescueActive: false,
+          previewStepIndex: null,
         };
         store.setState({
           stallRescueActive: false,
+          previewStepIndex: null,
+          lastCompletedBrewSetup: null,
           scene3d: nextScene,
         });
         stage3d.updateState(nextScene);
+      } else if (prev.lastCompletedBrewSetup !== null) {
+        store.setState({ lastCompletedBrewSetup: null });
       }
+    },
+    onSelectBrewPreviewStep(stepIndex: number | null): void {
+      const prev = store.getState();
+      // Ignore step scrubber preview while live timer is actively running
+      if (stepIndex !== null && prev.timer.status === "running") {
+        return;
+      }
+      if (stepIndex === null) {
+        const baseSnap = timer.getSnapshot();
+        const restoredScene: BrewScene3DState = {
+          ...baseSnap.scene3d,
+          activeBagAccentHex: prev.scene3d.activeBagAccentHex ?? null,
+          stallRescueActive: prev.stallRescueActive,
+          kalitaVariant: prev.kalitaVariant,
+          previewStepIndex: null,
+        };
+        store.setState({
+          previewStepIndex: null,
+          scene3d: restoredScene,
+        });
+        stage3d.updateState(restoredScene);
+        stage3d.setScaleReadout(baseSnap.liveTargetWaterG, baseSnap.elapsedS);
+        return;
+      }
+      const recipe = prev.activeRecipe;
+      if (!recipe || recipe.steps.length === 0) return;
+      const coffee =
+        prev.workspace.coffees.find(
+          (c) => c.id === prev.activeCoffeeId || c.coffeeId === prev.activeCoffeeId,
+        ) ??
+        prev.workspace.coffees[0] ??
+        FALLBACK_COFFEE_BAG;
+      const plan = createPlanFromRecipe(recipe, coffee.roastLevel);
+      const preview = buildPreviewScene3DState(
+        plan,
+        stepIndex,
+        prev.scene3d.reducedMotion,
+        prev.stallRescueActive,
+      );
+      const enrichedPreview: BrewScene3DState = {
+        ...preview.scene3d,
+        activeBagAccentHex: prev.scene3d.activeBagAccentHex ?? null,
+        stallRescueActive: prev.stallRescueActive,
+        kalitaVariant: prev.kalitaVariant,
+      };
+      const safeIdx = enrichedPreview.previewStepIndex ?? 0;
+      const previewLabel = recipe.steps[safeIdx]?.label ?? `Step ${safeIdx + 1}`;
+      store.setState({
+        previewStepIndex: safeIdx,
+        scene3d: enrichedPreview,
+        statusMessage: `Previewing Step ${safeIdx + 1}: ${previewLabel}.`,
+      });
+      stage3d.updateState(enrichedPreview);
+      stage3d.setScaleReadout(preview.targetWaterG, preview.sampleElapsedS);
     },
     onToggleMidBrewStallRescue(active?: boolean): void {
       const prev = store.getState();
       const nextActive = active !== undefined ? Boolean(active) : !prev.stallRescueActive;
-      const nextScene: Scene3DState = {
+      const nextScene: BrewScene3DState = {
         ...prev.scene3d,
         stallRescueActive: nextActive,
+        ...(nextActive && prev.scene3d.pourHeightCm
+          ? {
+              pourHeightCm: 3,
+              pourTrajectory: "center_column" as const,
+              pourRadiusMax01: 0.12,
+            }
+          : {}),
       };
+      // BT-162: Do NOT emit a top .bt-toast banner on Stall Rescue toggle — #/brew's inline
+      // rescue banner opens immediately inside the brew card without covering the 3D top plaque!
+      clearToast();
       store.setState({
         stallRescueActive: nextActive,
         scene3d: nextScene,
+        toast: null,
         statusMessage: nextActive
           ? "Mid-brew stall rescue active: skip remaining swirls and pour gently dead-center."
           : "Cleared mid-brew stall rescue.",
-        toast: nextActive
-          ? pushToast("cobalt", "Stall rescue on: pour gently center, skip swirls")
-          : null,
       });
       stage3d.updateState(nextScene);
     },
     onFinishBrewToCup(): void {
-      timer.pause();
+      // BT-181: Snapshot exact live stopwatch elapsedS & active recipe tempF BEFORE pausing
+      // so Taste + Tune Next Cup preserves the exact completed brew setup with zero drift.
+      const prePauseTimer = timer.getSnapshot();
       const state = store.getState();
+      const rec = state.activeRecipe;
+      const completedSetup: CompletedBrewSetupSnapshot | null = rec
+        ? {
+            coffeeId: state.activeCoffeeId,
+            methodId: rec.methodId,
+            methodName: BREW_METHODS[rec.methodId]?.shortName ?? rec.methodId,
+            grindSetting: rec.grinderSettingLabel,
+            doseG: rec.doseG,
+            waterG: Math.round(rec.waterG),
+            tempF: rec.tempF,
+            tempC: rec.tempC,
+            elapsedS: Math.max(0, Math.round(prePauseTimer.elapsedS)),
+            measuredWeightG:
+              typeof state.hardwareUi.liveScaleWeightG === "number" &&
+              Number.isFinite(state.hardwareUi.liveScaleWeightG) &&
+              state.hardwareUi.liveScaleWeightG > 10
+                ? Number(state.hardwareUi.liveScaleWeightG.toFixed(1))
+                : null,
+            capturedAt: new Date().toISOString(),
+          }
+        : null;
+      timer.pause();
       if (state.stallRescueActive) {
         const advice = diagnoseBrew("choked", state.activeRecipe ?? undefined, {
           methodId: state.activeMethodId,
@@ -2695,6 +3811,7 @@ export function createUiActions(params: {
         };
         store.setState({
           stallRescueActive: false,
+          lastCompletedBrewSetup: completedSetup,
           scene3d: nextScene,
           selectedSymptom: "choked",
           dialInAdvice: advice,
@@ -2702,6 +3819,8 @@ export function createUiActions(params: {
           statusMessage: "Pre-selected Slow / Choked Brew diagnosis from mid-brew stall rescue.",
         });
         stage3d.updateState(nextScene);
+      } else {
+        store.setState({ lastCompletedBrewSetup: completedSetup });
       }
       router.navigate("cupping");
     },
@@ -2825,12 +3944,16 @@ export function createUiActions(params: {
       mode: SaveTastingApplyMode,
     ): void {
       const state = store.getState();
-      const coffee =
-        state.workspace.coffees.find(
-          (c) => c.id === submission.coffeeId || c.coffeeId === submission.coffeeId,
-        ) ??
-        state.workspace.coffees[0] ??
-        FALLBACK_COFFEE_BAG;
+      const isQuickBrew =
+        state.quickBrew.active &&
+        (!submission.coffeeId || submission.coffeeId === QUICK_BREW_COFFEE_ID);
+      const coffee = isQuickBrew
+        ? buildEphemeralQuickBrewBag(state.quickBrew)
+        : state.workspace.coffees.find(
+            (c) => c.id === submission.coffeeId || c.coffeeId === submission.coffeeId,
+          ) ??
+          state.workspace.coffees[0] ??
+          FALLBACK_COFFEE_BAG;
       const priorCount = state.workspace.tastings.filter(
         (t) => t.coffeeId === coffee.coffeeId,
       ).length;
@@ -2840,6 +3963,9 @@ export function createUiActions(params: {
         state.activeRecipe,
         state.timer.elapsedS,
         priorCount,
+        state.philipsMachine,
+        state.hardwareUi.liveScaleWeightG,
+        state.lastCompletedBrewSetup,
       );
       const record: TastingRecord =
         mode === "save_and_lock_gold"
@@ -2847,6 +3973,22 @@ export function createUiActions(params: {
           : baseRecord;
 
       let nextWorkspace = workspace.addTastingRecord(record);
+      const graduatedBag = nextWorkspace.coffees.find(
+        (c) =>
+          c.id === coffee.id ||
+          c.coffeeId === coffee.coffeeId ||
+          Boolean(c.legacyCoffeeIds?.includes(coffee.id)),
+      );
+      const resolvedAfterSaveId = graduatedBag?.id ?? coffee.id;
+      if (state.activeCoffeeId === coffee.id && resolvedAfterSaveId !== state.activeCoffeeId) {
+        workspace.updateSessionMeta({ activeCoffeeId: resolvedAfterSaveId });
+      }
+      let nextPhilipsAfterBrew = state.philipsMachine;
+      if (isPhilipsMethodId(state.activeMethodId)) {
+        nextPhilipsAfterBrew = applyPhilips5500BrewCompletion(state.philipsMachine);
+        nextWorkspace = workspace.setPersistedPhilips5500State(nextPhilipsAfterBrew);
+        store.setState({ philipsMachine: nextPhilipsAfterBrew });
+      }
       if (state.stallRescueActive) {
         const clearedScene: Scene3DState = { ...state.scene3d, stallRescueActive: false };
         store.setState({ stallRescueActive: false, scene3d: clearedScene });
@@ -2855,7 +3997,7 @@ export function createUiActions(params: {
 
       if (mode === "save_and_lock_gold") {
         workspace.setDialInOverride(coffee.coffeeId, null);
-        nextWorkspace = workspace.lockGoldForCoffee(coffee.id, record);
+        nextWorkspace = workspace.lockGoldForCoffee(resolvedAfterSaveId, record);
         const advice = diagnoseBrew("great", state.activeRecipe ?? undefined, {
           methodId: state.activeMethodId,
           techniqueId: state.activeTechniqueId,
@@ -2864,7 +4006,8 @@ export function createUiActions(params: {
         audio.playVoiceClip("dialed_in", "Gold recipe locked.");
         store.setState({
           workspace: nextWorkspace,
-          activeCoffeeId: coffee.id,
+          activeCoffeeId: resolvedAfterSaveId,
+          lastCompletedBrewSetup: null,
           selectedSymptom: "great",
           dialInAdvice: advice,
           nextRecipePreview: null,
@@ -2877,7 +4020,8 @@ export function createUiActions(params: {
       if (mode === "save_and_dial" && submission.symptom && submission.symptom !== "great") {
         store.setState({
           workspace: nextWorkspace,
-          activeCoffeeId: coffee.id,
+          activeCoffeeId: resolvedAfterSaveId,
+          lastCompletedBrewSetup: null,
         });
         actions.onApplyDialIn(submission.symptom);
         const advice = diagnoseBrew(submission.symptom, store.getState().activeRecipe ?? undefined, {
@@ -2909,6 +4053,9 @@ export function createUiActions(params: {
       }
       store.setState({
         workspace: nextWorkspace,
+        ...(state.activeCoffeeId === coffee.id ? { activeCoffeeId: resolvedAfterSaveId } : {}),
+        lastCompletedBrewSetup: null,
+        philipsMachine: nextPhilipsAfterBrew,
         selectedSymptom: symptom,
         dialInAdvice: advice,
         nextRecipePreview: advice ? previewNextRecipe(advice) : null,
@@ -2918,10 +4065,14 @@ export function createUiActions(params: {
     },
     onSaveTasting(submission: UiCuppingSubmission): void {
       const state = store.getState();
-      const coffee =
-        state.workspace.coffees.find((c) => c.id === submission.coffeeId || c.coffeeId === submission.coffeeId) ??
-        state.workspace.coffees[0] ??
-        FALLBACK_COFFEE_BAG;
+      const isQuickBrew =
+        state.quickBrew.active &&
+        (!submission.coffeeId || submission.coffeeId === QUICK_BREW_COFFEE_ID);
+      const coffee = isQuickBrew
+        ? buildEphemeralQuickBrewBag(state.quickBrew)
+        : state.workspace.coffees.find((c) => c.id === submission.coffeeId || c.coffeeId === submission.coffeeId) ??
+          state.workspace.coffees[0] ??
+          FALLBACK_COFFEE_BAG;
       const priorCount = state.workspace.tastings.filter((t) => t.coffeeId === coffee.coffeeId).length;
       const record = buildTastingFromSubmission(
         submission,
@@ -2929,8 +4080,26 @@ export function createUiActions(params: {
         state.activeRecipe,
         state.timer.elapsedS,
         priorCount,
+        state.philipsMachine,
+        state.hardwareUi.liveScaleWeightG,
+        state.lastCompletedBrewSetup,
       );
-      const nextWorkspace = workspace.addTastingRecord(record);
+      let nextWorkspace = workspace.addTastingRecord(record);
+      const graduatedBag = nextWorkspace.coffees.find(
+        (c) =>
+          c.id === coffee.id ||
+          c.coffeeId === coffee.coffeeId ||
+          Boolean(c.legacyCoffeeIds?.includes(coffee.id)),
+      );
+      const resolvedAfterSaveId = graduatedBag?.id ?? coffee.id;
+      if (state.activeCoffeeId === coffee.id && resolvedAfterSaveId !== state.activeCoffeeId) {
+        workspace.updateSessionMeta({ activeCoffeeId: resolvedAfterSaveId });
+      }
+      let nextPhilipsAfterBrew = state.philipsMachine;
+      if (isPhilipsMethodId(state.activeMethodId)) {
+        nextPhilipsAfterBrew = applyPhilips5500BrewCompletion(state.philipsMachine);
+        nextWorkspace = workspace.setPersistedPhilips5500State(nextPhilipsAfterBrew);
+      }
       audio.playCue("finish");
       audio.playVoiceClip("cup_saved", "Tasting logged.");
 
@@ -2950,6 +4119,9 @@ export function createUiActions(params: {
       }
       store.setState({
         workspace: nextWorkspace,
+        ...(state.activeCoffeeId === coffee.id ? { activeCoffeeId: resolvedAfterSaveId } : {}),
+        lastCompletedBrewSetup: null,
+        philipsMachine: nextPhilipsAfterBrew,
         selectedSymptom: symptom,
         dialInAdvice: advice,
         nextRecipePreview: advice ? previewNextRecipe(advice) : null,
@@ -3034,6 +4206,15 @@ export function createUiActions(params: {
       }
 
       const latestWorkspace = workspace.getWorkspace();
+      let tunedPhilips = state.philipsMachine;
+      if (isPhilipsMethodId(state.activeMethodId) && symptom !== "great") {
+        tunedPhilips = recommendPhilips5500SettingsForBag(
+          coffee,
+          state.philipsMachine,
+          advice.nextBrewDeltas,
+        );
+        workspace.setPersistedPhilips5500State(tunedPhilips);
+      }
 
       audio.playCue("step");
       audio.playVoiceClip("dialed_in", "Next cup adjusted.");
@@ -3042,13 +4223,15 @@ export function createUiActions(params: {
       // to `#/brew` so BrewStudio renders with the fresh recipe + synced banner + idle Start Pour button!
       timer.reset();
       store.setState({
-        workspace: latestWorkspace,
+        workspace: workspace.getWorkspace(),
         activeCoffeeId: coffee.id,
+        philipsMachine: tunedPhilips,
         selectedSymptom: symptom,
         dialInAdvice: advice,
       });
-      recomputeActiveRecipe({ coffeeId: coffee.id });
+      recomputeActiveRecipe({ coffeeId: coffee.id, philipsMachine: tunedPhilips });
       const adjustedRecipe = store.getState().activeRecipe;
+      void latestWorkspace;
 
       router.navigate("brew");
       store.setState({
@@ -3117,9 +4300,155 @@ export function createUiActions(params: {
     },
   };
 
+  const handleMachinePodScanned = async (rawPodId: string): Promise<void> => {
+    const podId = rawPodId.trim().toUpperCase();
+    if (!podId) return;
+    const prev = store.getState();
+    const orchSt = xbloom.getState();
+    const pendingUid =
+      prev.hardwareUi.pendingNfcUid ??
+      (prev.hardwareUi.lastScannedNfcUid &&
+      !workspace.lookupXBloomBoundCard({ uid: prev.hardwareUi.lastScannedNfcUid })
+        ? prev.hardwareUi.lastScannedNfcUid
+        : null);
+
+    let resolvedCard: XBloomRecipeCard | null = null;
+    let resolvedBag: Partial<CoffeeBag> = {};
+    let shareUrl: string | undefined;
+
+    // 1. Bound vault lookup by XID
+    const vaultHit = workspace.lookupXBloomBoundCard({ xid: podId });
+    if (vaultHit) {
+      resolvedCard = vaultHit.card;
+      resolvedBag = { ...vaultHit.bag };
+      shareUrl = vaultHit.shareUrl;
+    }
+
+    // 2. Built-in reference cards
+    if (!resolvedCard) {
+      const preset = BUILTIN_XBLOOM_REFERENCE_CARDS.find(
+        (p) => p.card.xid.trim().toUpperCase() === podId,
+      );
+      if (preset) {
+        resolvedCard = preset.card;
+        resolvedBag = { ...preset.bag };
+      }
+    }
+
+    // 3. Live xBloom Cloud Pod metadata lookup (tRecipeDetailOfPods.thtml, adaptedModel 2 -> 1)
+    if (!resolvedCard) {
+      try {
+        const cloud = await xbloom.lookupCloudRecipe(podId, 2500);
+        if (cloud.ok && cloud.xbloomProfile) {
+          const parsedCloud = parseXBloomCardToCoffeeAndRecipe({
+            title: cloud.xbloomProfile.name ?? cloud.coffeeBagHint.name ?? `xBloom Pod ${podId}`,
+            xid: cloud.xid ?? podId,
+            model: cloud.xbloomProfile.model ?? "studio",
+            cupType:
+              cloud.xbloomProfile.vessel === "xpod"
+                ? "xpod"
+                : cloud.xbloomProfile.vessel === "third_party"
+                  ? "other"
+                  : "omni_dripper_2",
+            doseG: cloud.xbloomProfile.doseG,
+            ratio: cloud.xbloomProfile.ratio,
+            grindSize: cloud.xbloomProfile.preGround ? 0 : cloud.xbloomProfile.grindStep,
+            grinderOn: cloud.xbloomProfile.grinderOn,
+            rpm: cloud.xbloomProfile.grindRpm,
+            pours: cloud.xbloomProfile.pours.map((p) => ({
+              volumeMl: p.volumeMl,
+              tempC: p.tempC,
+              pattern: p.pattern,
+              agitation: p.agitation,
+              pauseS: p.pauseS,
+              flowRateMlPerS: p.flowRateMls,
+            })),
+          });
+          resolvedCard = parsedCloud.card;
+          resolvedBag = { ...parsedCloud.coffee, ...cloud.coffeeBagHint };
+          shareUrl = cloud.shareUrl ?? undefined;
+        }
+      } catch {
+        // Offline / CORS fallback below
+      }
+    }
+
+    // 4. Offline Partner Roaster XID Prefix + live 8105..8109 machine telemetry fallback!
+    if (!resolvedCard) {
+      const inferredRoaster = resolveXBloomRoasterFromXid(podId) ?? "xBloom Roaster";
+      const doseG = 15;
+      const ratio = orchSt.liveRatio ?? 16;
+      const totalWaterMl = Math.round(doseG * ratio);
+      const grindSize = orchSt.liveGrindSize ?? 55;
+      const rpm = orchSt.liveGrindRpm ?? 90;
+      const tempC = orchSt.liveTempC ?? 93;
+      const bloomMl = Math.max(30, Math.round(totalWaterMl * 0.25));
+      const mainMl = Math.max(40, totalWaterMl - bloomMl);
+      const synthesized = parseXBloomCardToCoffeeAndRecipe({
+        title: `${inferredRoaster} | Pod ${podId}`,
+        xid: podId,
+        model: prev.hardwareUi.xbloomModel,
+        cupType: "omni_dripper_2",
+        doseG,
+        ratio,
+        grindSize,
+        grinderOn: true,
+        rpm,
+        pours: [
+          { volumeMl: bloomMl, tempC, pattern: "spiral", agitation: "after", pauseS: 30, flowRateMlPerS: 3.1 },
+          { volumeMl: mainMl, tempC, pattern: "spiral", agitation: "none", pauseS: 0, flowRateMlPerS: 3.0 },
+        ],
+      });
+      resolvedCard = synthesized.card;
+      resolvedBag = {
+        roaster: inferredRoaster,
+        name: `Pod ${podId}`,
+        origin: "Single Origin",
+        bagNotes: [`xBloom XID: ${podId}`],
+        bagNotesRaw: `xBloom XID: ${podId}`,
+      };
+    }
+
+    const shortUid = pendingUid ? pendingUid.slice(-8) : "";
+    const notice = pendingUid
+      ? `xBloom machine read Pod ${podId} & linked Card ${shortUid}!`
+      : `xBloom machine read Pod ${podId}: ${resolvedCard.title}`;
+
+    armXBloomCardInWorkspace(resolvedCard, resolvedBag, notice, true);
+    const armedCard = store.getState().hardwareUi.activeXBloomCard ?? resolvedCard;
+
+    if (pendingUid) {
+      xbloom.bindActiveCardToUid(pendingUid, armedCard, resolvedBag, shareUrl);
+      patchHardwareUi({
+        lastMachineScannedPodId: podId,
+        pendingNfcUid: null,
+        lastHardwareNotice: notice,
+      });
+      store.setState({ workspace: workspace.getWorkspace() });
+    } else {
+      patchHardwareUi({
+        lastMachineScannedPodId: podId,
+        lastHardwareNotice: notice,
+      });
+    }
+    audio.playCue("step");
+  };
+
+  const showBaristaTip = (): void => {
+    const tip = HOME_BARISTA_TIPS[baristaTipIndex % HOME_BARISTA_TIPS.length]!;
+    baristaTipIndex += 1;
+    audio.playCue("step");
+    store.setState({
+      statusMessage: tip,
+      toast: pushToast("cobalt", tip),
+    });
+  };
+
   return {
     actions,
     recomputeActiveRecipe,
+    handleMachinePodScanned,
+    showBaristaTip,
     clearToast,
     dispose(): void {
       stopXBloomDryRun(true);

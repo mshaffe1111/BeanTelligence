@@ -18,7 +18,7 @@ import type {
   Scene3DState as CoreScene3DState,
 } from '../core/contracts.ts';
 
-/** All 25 sculpted 3D brew methods (14 classic + live `xbloom` + 10 modern specialty brewers). */
+/** All 26 sculpted 3D brew methods (14 classic + live `xbloom` + 10 modern specialty + `philips5500` super-auto). */
 export type BrewMethodId =
   | CoreBrewMethodId
   | 'xbloom'
@@ -31,10 +31,68 @@ export type BrewMethodId =
   | 'nextlevel_pulsar'
   | 'ceado_hoop'
   | 'fellow_aiden'
-  | 'flair_58';
+  | 'flair_58'
+  | 'philips5500';
 
-/** Typed 3D stage state contract supporting all 25 canonical brew methods and expressive Beanjamin triggers. */
-export type Scene3DState = Omit<CoreScene3DState, 'methodId'> & {
+/** Interactive `#/` Front Door 3D countertop prop tap targets (`S14`). */
+export type HomePropTapId = 'kettle' | 'cup_beanjamin' | 'shelf_bag';
+
+/** All 9 physical Kalita 3D dripper variants (`BT-165`). */
+export type KalitaVariantId =
+  | 'wave_185_steel'
+  | 'wave_155_steel'
+  | 'tsubame_185_steel'
+  | 'tsubame_185_copper'
+  | 'tsubame_155_copper'
+  | 'wave_185_ceramic'
+  | 'wave_155_ceramic'
+  | 'wave_185_glass'
+  | 'kalita_102_trapezoid';
+
+/** Explicit interactive 3D barista instrument motion cue (`BT-176`). */
+export type InstrumentMotionCue =
+  | 'none'
+  | 'close_valve'
+  | 'open_valve'
+  | 'snap_cap'
+  | 'swirl_gentle'
+  | 'shake_level'
+  | 'stir_crust'
+  | 'tamp_level'
+  | 'plunge_steady'
+  | 'lever_pull';
+
+/** Distinct physically grounded 3D pour-over trajectory demonstrations (`BT-186`). */
+export type PourTrajectoryKind =
+  | 'full_spiral'
+  | 'modified_spiral'
+  | 'circle_to_center'
+  | 'center_column'
+  | 'outer_moat'
+  | 'dispersion_screen'
+  | 'none';
+
+/** Time-of-day atmospheric specialty café lighting mood on `#/` (`BT-177`). */
+export type TimeOfDayMood = 'morning_sunrise' | 'midday_cafe' | 'evening_edison';
+
+/** Step-level 3D brew choreography kind (`BT-164`). */
+export type ActiveBrewStepKind =
+  | 'pour_spiral'
+  | 'pour_center'
+  | 'bloom'
+  | 'steep_closed'
+  | 'valve_release'
+  | 'plunge_press'
+  | 'lever_pull'
+  | 'drawdown'
+  | 'swirl'
+  | 'machine_extract';
+
+/** Typed 3D stage state contract supporting all 26 canonical brew methods and expressive Beanjamin triggers. */
+export type Scene3DState = Omit<
+  CoreScene3DState,
+  'methodId' | 'stepActionKind' | 'kalitaVariant' | 'instrumentMotionCue' | 'pourTrajectory'
+> & {
   readonly methodId: BrewMethodId;
   /** True when brew timer is paused mid-brew (triggers Beanjamin empathetic head-tilt). */
   readonly isPaused?: boolean;
@@ -42,8 +100,32 @@ export type Scene3DState = Omit<CoreScene3DState, 'methodId'> & {
   readonly stepTriggerNonce?: number;
   /** Optional active coffee bag flavor accent hex (e.g. `activeBagPalette.spineAccentHex`) softly tinting the `#/` matte stoneware cup & saucer rim (`S13`). */
   readonly activeBagAccentHex?: string | null;
-  /** True when `#/brew`'s 1-tap `Drawdown Slow / Stalling?` rescue is active (shifts Beanjamin to calm steady coach nod). */
+  /** True when `#/brew`'s 1-tap `Drawdown Slow / Stalling?` rescue is active (shifts Beanjamin to calm steady coach nod & forces CENTER dime pour). */
   readonly stallRescueActive?: boolean;
+  /** Optional explicit step choreography kind driving Auto camera & method-specific 3D mechanics (`BT-164`). */
+  readonly activeStepKind?: ActiveBrewStepKind;
+  /** Alias for `activeStepKind` supporting wider string emitters from `@core/contracts` cleanly (`BT-164`). */
+  readonly stepActionKind?: ActiveBrewStepKind | string;
+  /** Optional human-readable active step label (e.g. "Flip Switch Open & Drain", "Swirl & Drawdown"). */
+  readonly stepActionLabel?: string;
+  /** Optional explicit valve state for immersion switch drippers (`switch`, `clever`, `nextlevel_pulsar`). */
+  readonly valveOpen?: boolean;
+  /** Optional `[0..1]` progress within the current active step (drives plunger descent, lever pull, and switch drain). */
+  readonly stepProgress01?: number;
+  /** Active physical Kalita dripper material & silhouette variant (`BT-165`, default `'wave_185_steel'`). */
+  readonly kalitaVariant?: KalitaVariantId | string;
+  /** Target pour height in cm above the slurry (`BT-176`: e.g. `3` = low gentle bloom/center, `11` = high Gagné laminar agitation). */
+  readonly pourHeightCm?: number | null;
+  /** Explicit kettle retraction override (`BT-176`: true tilts kettle upright & retracts off-cone during rest/degas/drain!). */
+  readonly kettleRetracted?: boolean;
+  /** Explicit 3D barista instrument demonstration cue (`BT-176`: valve chevron, stir spoon, 58mm tamper, wrist-swirl, level-shake). */
+  readonly instrumentMotionCue?: InstrumentMotionCue | string;
+  /** Distinct physically true 3D pour trajectory geometry (`BT-186`: `full_spiral`, `modified_spiral`, `circle_to_center`, `center_column`, `outer_moat`, `dispersion_screen`). */
+  readonly pourTrajectory?: PourTrajectoryKind | string;
+  /** Maximum normalized pour radius fraction `[0..1]` of the inner coffee bed radius `R_bed` (`BT-186`, e.g. `0.88` full spiral, `0.58` modified spiral, `0.15` center column). */
+  readonly pourRadiusMax01?: number;
+  /** Optional time-of-day atmospheric lighting mood for `#/` Home Café Bar (`BT-177`, auto-resolved from local clock when omitted). */
+  readonly timeOfDayMood?: TimeOfDayMood;
 };
 
 export type {
@@ -80,8 +162,8 @@ export type RendererBackend = 'webgpu' | 'webgl2' | 'unknown';
 /** Active diorama mode displayed by the shared `BrewStage3D` instance. */
 export type StageDisplayMode = 'bar-welcome' | 'brew' | 'mascot' | 'chart';
 
-/** Interactive 3D camera presets (`'beanjamin'` kept as a safe alias to `'bar'`). */
-export type CameraPreset = 'bar' | 'pour' | 'scale' | 'beanjamin';
+/** Interactive 3D camera presets (`'auto'` Director default on `#/brew`, `'beanjamin'` kept as safe alias to `'bar'`). */
+export type CameraPreset = 'auto' | 'bar' | 'pour' | 'scale' | 'beanjamin';
 
 /** Subtle Front Door hover/focus intent steering the 3D craft spotlight & gaze. */
 export type BarIntentFocus =
@@ -182,6 +264,20 @@ export interface BrewStageDiagnostics {
   kettleGlbLoaded: boolean;
   iblActive: boolean;
   cachedVesselCount: number;
+  /** Live GPU renderer string (`UNMASKED_RENDERER_WEBGL` / `gl.RENDERER`, `BT-191`). */
+  gpuRenderer: string;
+  /** Live GPU vendor string (`UNMASKED_VENDOR_WEBGL` / `gl.VENDOR`, `BT-191`). */
+  gpuVendor: string;
+  /** Drawing buffer depth bits reported by WebGL2 (`gl.DEPTH_BITS`, `BT-191`). */
+  depthBits: number;
+  /** Active material pipeline (`'desktop-pbr'` vs PowerVR-safe `'mobile-studio-lit'`, `BT-191`). */
+  materialMode: 'desktop-pbr' | 'mobile-studio-lit';
+  /** True when live shadow-map rendering is currently active on the key light (`BT-191`). */
+  shadowsActive: boolean;
+  /** True after Post-Frame-1 WebGL error + hero-band pixel variance self-test passes (`BT-191`). */
+  pixelProbePassed: boolean;
+  /** Count of active `lit === true` (`Material3D`) bindings currently in the scene (`0` on `mobile-studio-lit`!). */
+  activeLitMaterialCount: number;
 }
 
 /**
@@ -191,8 +287,10 @@ export interface BrewStageDiagnostics {
  * - 10% Persimmon-Terracotta `#C84B28` + Brushed Antique Brass `#C29240`
  */
 export const SUNLIT_PALETTE = {
-  /** Exact match to UI `--surface-canvas: #F6F3EC` (Warm Sunlit Cream) for 0px seam! */
+  /** Exact match to UI `--surface-canvas: #F6F3EC` (Warm Sunlit Cream) */
   studioCanvas: 0xf6f3ec,
+  /** Rich warm roasted-espresso architectural café backdrop clear color (`BT-163.2`) */
+  cafeAtmosphere: 0x1e1815,
   /** Lush Botanical Sage-Celadon studio arch wash `#C4DCCE` */
   skyMintMist: 0xc4dcce,
   /** Oiled American Walnut barista tabletop base `#4A2C18` */

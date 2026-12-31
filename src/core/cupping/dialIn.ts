@@ -21,6 +21,10 @@ import type {
   TastingRecord,
 } from '../contracts';
 import { getBrewMethod } from '../gear/methods';
+import {
+  parseLegacyPhilipsTechniqueDetail,
+  PHILIPS_5500_HARDWARE_SAFETY_CUE,
+} from '../philips/philips5500';
 import { normalizeCoffeeIdentityKey } from '../storage/schema';
 
 export interface SymptomMeta {
@@ -145,6 +149,655 @@ export interface ExtendedDialInAdvice extends DialInAdvice {
   pulseRecommendation?: Partial<Pulse46Options>;
 }
 
+function diagnosePhilips5500Brew(
+  symptom: DialInSymptomId,
+  meta: SymptomMeta,
+): ExtendedDialInAdvice {
+  switch (symptom) {
+    case 'great':
+      return {
+        symptom,
+        symptomLabel: meta.label,
+        plainSummary:
+          'Right in the Philips 5500 sweet spot! Save these Hopper Step, Aroma Strength, and Bar settings to your Profile and lock this as your Gold Cup.',
+        likelyCause:
+          'Balanced ceramic-burr puck resistance, SAS dosing, and thermoblock temperature.',
+        adjustments: [],
+        nextBrewDeltas: {
+          grindDeltaUm: 0,
+          tempDeltaF: 0,
+          ratioDelta: 0,
+          timeDeltaS: 0,
+        },
+        evidenceTier: 'empirical_personal',
+        canLockAsGold: true,
+      };
+
+    case 'sour':
+      return {
+        symptom,
+        symptomLabel: meta.label,
+        plainSummary:
+          'Turn the internal ceramic hopper dial 1 step finer (e.g. Step 5 -> Step 4 ONLY WHILE GRINDING; allow 3-5 SAS shots to adapt), raise Brew Temp to High, or bump Aroma Strength +1 bean.',
+        likelyCause:
+          'Coarse ceramic hopper step or cool thermoblock setting let pressurized water rush past dense grounds before sugars dissolved.',
+        adjustments: [
+          {
+            parameter: 'grind',
+            direction: 'finer',
+            magnitudeLabel:
+              '1 Hopper Step finer (-30 µm, ONLY WHILE GRINDING; 3-5 SAS shots to settle)',
+            deltaUm: -30,
+            priority: 1,
+            why: `Finer ceramic particles increase puck resistance and surface area. ${PHILIPS_5500_HARDWARE_SAFETY_CUE}`,
+            evidenceTier: 'peer_reviewed',
+          },
+          {
+            parameter: 'temp',
+            direction: 'hotter',
+            magnitudeLabel: 'Set Philips Temp menu Medium -> High (+5°F)',
+            deltaTempF: 5,
+            priority: 2,
+            why: 'Higher thermoblock temperature (~201°F) accelerates sweet Maillard extraction on light and medium roasts.',
+            evidenceTier: 'peer_reviewed',
+          },
+          {
+            parameter: 'ratio',
+            direction: 'weaker',
+            magnitudeLabel: 'Raise Coffee Length +1 Bar (or bump Aroma Strength 3 -> 4 beans)',
+            deltaRatio: 0.25,
+            priority: 3,
+            why: 'Slightly longer coffee bar volume pulls balancing sugars to soften sharp early acids.',
+            evidenceTier: 'peer_reviewed',
+          },
+        ],
+        nextBrewDeltas: {
+          grindDeltaUm: -30,
+          tempDeltaF: 5,
+          ratioDelta: 0.25,
+          timeDeltaS: 0,
+        },
+        evidenceTier: 'peer_reviewed',
+        canLockAsGold: false,
+      };
+
+    case 'bitter':
+      return {
+        symptom,
+        symptomLabel: meta.label,
+        plainSummary:
+          'Turn the internal ceramic hopper dial 1 step coarser (e.g. Step 4 -> Step 5 ONLY WHILE GRINDING; allow 3-5 SAS shots to adapt), lower Temp High -> Medium/Low, or shorten Coffee Length to Bar 1-2 (+Hot Bypass instead).',
+        likelyCause:
+          'Over-fine hopper step or long single-puck Coffee Bar pull stripped bitter late compounds from the SAS puck.',
+        adjustments: [
+          {
+            parameter: 'grind',
+            direction: 'coarser',
+            magnitudeLabel:
+              '1 Hopper Step coarser (+30 µm, ONLY WHILE GRINDING; 3-5 SAS shots to settle)',
+            deltaUm: 30,
+            priority: 1,
+            why: `Opening the ceramic gap reduces harsh late-stage phenolic extraction. ${PHILIPS_5500_HARDWARE_SAFETY_CUE}`,
+            evidenceTier: 'peer_reviewed',
+          },
+          {
+            parameter: 'temp',
+            direction: 'cooler',
+            magnitudeLabel: 'Set Philips Temp menu High -> Medium or Low (-5°F)',
+            deltaTempF: -5,
+            priority: 2,
+            why: 'Cooler thermoblock extraction (~190-196°F) tames roasty bitterness on medium-dark and dark beans.',
+            evidenceTier: 'peer_reviewed',
+          },
+          {
+            parameter: 'ratio',
+            direction: 'stronger',
+            magnitudeLabel: 'Shorten Coffee Length to Bar 1-2 (use Americano Water Bar for mug volume)',
+            deltaRatio: -0.3,
+            priority: 3,
+            why: 'Cutting pressurized puck flow early and adding clean bypass water eliminates bitter tail over-pulling.',
+            evidenceTier: 'physics_model',
+          },
+        ],
+        nextBrewDeltas: {
+          grindDeltaUm: 30,
+          tempDeltaF: -5,
+          ratioDelta: -0.3,
+          timeDeltaS: 0,
+        },
+        evidenceTier: 'peer_reviewed',
+        canLockAsGold: false,
+      };
+
+    case 'astringent':
+      return {
+        symptom,
+        symptomLabel: meta.label,
+        plainSummary:
+          'Mouth-drying super-auto astringency comes from pushing too much water through 1 fine puck: step the ceramic hopper 1 notch coarser ONLY WHILE GRINDING (allow 3-5 SAS shots) and use ExtraShot or Americano Water Bars instead of Coffee Bar 3.',
+        likelyCause:
+          'Long Coffee Bar 3 volume or tight Hopper Step forced localized channeling through the pressurized brew-group screen.',
+        adjustments: [
+          {
+            parameter: 'grind',
+            direction: 'coarser',
+            magnitudeLabel:
+              '1 Hopper Step coarser (+30 µm, ONLY WHILE GRINDING; 3-5 SAS shots)',
+            deltaUm: 30,
+            priority: 1,
+            why: 'Relieves localized high-velocity channeling inside the removable brew group.',
+            evidenceTier: 'physics_model',
+          },
+          {
+            parameter: 'temp',
+            direction: 'cooler',
+            magnitudeLabel: 'Lower Philips Temp 1 level (-5°F)',
+            deltaTempF: -5,
+            priority: 2,
+            why: 'Reduces extraction of drying polyphenols at the tail of the cycle.',
+            evidenceTier: 'peer_reviewed',
+          },
+        ],
+        nextBrewDeltas: {
+          grindDeltaUm: 30,
+          tempDeltaF: -5,
+          ratioDelta: 0,
+          timeDeltaS: 0,
+        },
+        evidenceTier: 'physics_model',
+        canLockAsGold: false,
+      };
+
+    case 'thin':
+      return {
+        symptom,
+        symptomLabel: meta.label,
+        plainSummary:
+          'Boost Philips 5500 Aroma Strength to 4-5 beans (up to 11.5g puck), toggle +ExtraShot (+8.8g Ristretto booster), or drop Coffee/Water Length by 1 bar for richer body.',
+        likelyCause:
+          'Low Aroma Strength bean count or high Coffee/Water Bar volume diluted dissolved solids (low TDS%).',
+        adjustments: [
+          {
+            parameter: 'ratio',
+            direction: 'stronger',
+            magnitudeLabel:
+              'Bump Aroma Strength +1-2 beans (or enable +ExtraShot) & drop Water/Coffee 1 Bar',
+            deltaRatio: -0.4,
+            priority: 1,
+            why: 'Increases dry coffee puck mass from ~8-9g up to 11.5g (+8.8g ExtraShot) so TDS climbs without bitter over-pull.',
+            evidenceTier: 'peer_reviewed',
+          },
+          {
+            parameter: 'grind',
+            direction: 'finer',
+            magnitudeLabel:
+              '1 Hopper Step finer (-30 µm, ONLY WHILE GRINDING; 3-5 SAS shots)',
+            deltaUm: -30,
+            priority: 2,
+            why: 'Slows pressurized flow slightly to build thicker crema and syrupy mouthfeel.',
+            evidenceTier: 'physics_model',
+          },
+        ],
+        nextBrewDeltas: {
+          grindDeltaUm: -30,
+          tempDeltaF: 0,
+          ratioDelta: -0.4,
+          timeDeltaS: 0,
+        },
+        evidenceTier: 'peer_reviewed',
+        canLockAsGold: false,
+      };
+
+    case 'strong':
+      return {
+        symptom,
+        symptomLabel: meta.label,
+        plainSummary:
+          'Lower Aroma Strength by 1 bean (or turn off +ExtraShot), or add +1 Water/Milk Bar on the Philips 5500 display so flavors open up.',
+        likelyCause:
+          'High 5-bean + ExtraShot concentration or short Bar 1 volume packed high TDS intensity.',
+        adjustments: [
+          {
+            parameter: 'ratio',
+            direction: 'weaker',
+            magnitudeLabel:
+              'Raise Water/Milk Bar +1 (or lower Aroma Strength by 1 bean)',
+            deltaRatio: 0.45,
+            priority: 1,
+            why: 'Clean hot-water bypass or milk volume lowers TDS cleanly without changing puck extraction.',
+            evidenceTier: 'peer_reviewed',
+          },
+          {
+            parameter: 'grind',
+            direction: 'coarser',
+            magnitudeLabel:
+              'Optional: 1 Hopper Step coarser (+30 µm while grinding)',
+            deltaUm: 30,
+            priority: 2,
+            why: 'Lightens body slightly while keeping the shot brisk and clean.',
+            evidenceTier: 'physics_model',
+          },
+        ],
+        nextBrewDeltas: {
+          grindDeltaUm: 30,
+          tempDeltaF: 0,
+          ratioDelta: 0.45,
+          timeDeltaS: 0,
+        },
+        evidenceTier: 'peer_reviewed',
+        canLockAsGold: false,
+      };
+
+    case 'hollow':
+      return {
+        symptom,
+        symptomLabel: meta.label,
+        plainSummary:
+          'Bump Aroma Strength +1 bean (toward 4-5 beans), step the ceramic hopper 1 notch finer ONLY WHILE GRINDING (allow 3-5 SAS shots), and set Temp Medium -> High.',
+        likelyCause:
+          'Light puck dose or slightly coarse ceramic grind left mid-palate sugars under-developed.',
+        adjustments: [
+          {
+            parameter: 'grind',
+            direction: 'finer',
+            magnitudeLabel:
+              '1 Hopper Step finer (-30 µm, ONLY WHILE GRINDING; 3-5 SAS shots)',
+            deltaUm: -30,
+            priority: 1,
+            why: 'Pushes pressurized super-auto extraction into the sweet ~20-21.5% EY window.',
+            evidenceTier: 'peer_reviewed',
+          },
+          {
+            parameter: 'ratio',
+            direction: 'stronger',
+            magnitudeLabel: 'Increase Aroma Strength +1 bean (up to 11.5g puck)',
+            deltaRatio: -0.3,
+            priority: 2,
+            why: 'Fills out mid-palate sweetness and crema density.',
+            evidenceTier: 'peer_reviewed',
+          },
+          {
+            parameter: 'temp',
+            direction: 'hotter',
+            magnitudeLabel: 'Set Philips Temp +1 level (+5°F)',
+            deltaTempF: 5,
+            priority: 3,
+            why: 'Helps denser specialty beans finish extracting caramel sweetness.',
+            evidenceTier: 'physics_model',
+          },
+        ],
+        nextBrewDeltas: {
+          grindDeltaUm: -30,
+          tempDeltaF: 5,
+          ratioDelta: -0.3,
+          timeDeltaS: 0,
+        },
+        evidenceTier: 'peer_reviewed',
+        canLockAsGold: false,
+      };
+
+    case 'muted':
+      return {
+        symptom,
+        symptomLabel: meta.label,
+        plainSummary:
+          'Raise Philips 5500 Brew Temp to High, step the ceramic hopper 1 notch finer ONLY WHILE GRINDING (allow 3-5 SAS shots), and check your AquaClean water filter.',
+        likelyCause:
+          'Cool thermoblock setting, aged AquaClean cartridge, or high-alkalinity tank water muting aromatics.',
+        adjustments: [
+          {
+            parameter: 'temp',
+            direction: 'hotter',
+            magnitudeLabel: 'Set Philips Temp menu to High (201°F)',
+            deltaTempF: 5,
+            priority: 1,
+            why: 'Higher thermoblock heat lifts volatile fruit and floral aromatics.',
+            evidenceTier: 'peer_reviewed',
+          },
+          {
+            parameter: 'grind',
+            direction: 'finer',
+            magnitudeLabel:
+              '1 Hopper Step finer (-30 µm, ONLY WHILE GRINDING; 3-5 SAS shots)',
+            deltaUm: -30,
+            priority: 2,
+            why: 'Increases aromatic extraction yield from dense specialty beans.',
+            evidenceTier: 'physics_model',
+          },
+          {
+            parameter: 'water',
+            direction: 'check',
+            magnitudeLabel: 'Check AquaClean filter life & tank water KH (<50 ppm)',
+            priority: 3,
+            why: 'Hard bicarbonate tank water neutralizes lively organic acids.',
+            evidenceTier: 'peer_reviewed',
+          },
+        ],
+        nextBrewDeltas: {
+          grindDeltaUm: -30,
+          tempDeltaF: 5,
+          ratioDelta: 0,
+          timeDeltaS: 0,
+        },
+        evidenceTier: 'peer_reviewed',
+        canLockAsGold: false,
+      };
+
+    case 'muddy':
+      return {
+        symptom,
+        symptomLabel: meta.label,
+        plainSummary:
+          'Turn the ceramic hopper dial 1 step coarser ONLY WHILE GRINDING (allow 3-5 SAS shots) and rinse the removable Philips brew group under lukewarm tap water to clear settled fines.',
+        likelyCause:
+          'Fine ceramic dust or residual oils on the stainless brew-group shower screen clouded the cup.',
+        adjustments: [
+          {
+            parameter: 'grind',
+            direction: 'coarser',
+            magnitudeLabel:
+              '1 Hopper Step coarser (+30 µm, ONLY WHILE GRINDING; 3-5 SAS shots)',
+            deltaUm: 30,
+            priority: 1,
+            why: 'Cuts fine ceramic dust passing through the metal brew-group screen.',
+            evidenceTier: 'physics_model',
+          },
+          {
+            parameter: 'water',
+            direction: 'check',
+            magnitudeLabel: 'Rinse removable brew group under lukewarm tap water',
+            priority: 2,
+            why: 'Flushing accumulated coffee oils and micro-fines off the upper piston restores crisp clarity.',
+            evidenceTier: 'craft_convention',
+          },
+        ],
+        nextBrewDeltas: {
+          grindDeltaUm: 30,
+          tempDeltaF: 0,
+          ratioDelta: 0,
+          timeDeltaS: 0,
+        },
+        evidenceTier: 'physics_model',
+        canLockAsGold: false,
+      };
+
+    case 'burnt':
+      return {
+        symptom,
+        symptomLabel: meta.label,
+        plainSummary:
+          'Set Philips 5500 Brew Temp to Low (190°F), turn the ceramic hopper dial 1-2 steps coarser ONLY WHILE GRINDING (1 step per shot, allow 3-5 SAS shots), and shorten Coffee Length to Bar 1.',
+        likelyCause:
+          'High thermoblock heat and long puck flow rapidly pull smoky pyrolysis compounds from dark roasts.',
+        adjustments: [
+          {
+            parameter: 'temp',
+            direction: 'cooler',
+            magnitudeLabel: 'Set Philips Temp menu to Low (190°F, -6°F)',
+            deltaTempF: -6,
+            priority: 1,
+            why: 'Low thermoblock setting dramatically suppresses smoky, ashy dark-roast bitterness.',
+            evidenceTier: 'peer_reviewed',
+          },
+          {
+            parameter: 'grind',
+            direction: 'coarser',
+            magnitudeLabel:
+              '1-2 Hopper Steps coarser (+30 to +60 µm while grinding; 1 step per shot)',
+            deltaUm: 30,
+            priority: 2,
+            why: `Shortens contact resistance on porous dark beans. ${PHILIPS_5500_HARDWARE_SAFETY_CUE}`,
+            evidenceTier: 'physics_model',
+          },
+          {
+            parameter: 'ratio',
+            direction: 'stronger',
+            magnitudeLabel: 'Set Coffee Length to Bar 1 (use Water/Milk Bars for volume)',
+            deltaRatio: -0.35,
+            priority: 3,
+            why: 'Stops puck flow before the bitter dark-roast tail extracts.',
+            evidenceTier: 'craft_convention',
+          },
+        ],
+        nextBrewDeltas: {
+          grindDeltaUm: 30,
+          tempDeltaF: -6,
+          ratioDelta: -0.35,
+          timeDeltaS: 0,
+        },
+        evidenceTier: 'peer_reviewed',
+        canLockAsGold: false,
+      };
+
+    case 'uneven':
+      return {
+        symptom,
+        symptomLabel: meta.label,
+        plainSummary:
+          'Super-auto puck channeling (sour + bitter together): step the ceramic hopper 1 notch coarser ONLY WHILE GRINDING, allow 3-5 SAS shots to recalibrate puck tamp density, and rinse the brew group.',
+        likelyCause:
+          'Over-fine Hopper Step (Step 1-2) or uncalibrated SAS transition cracked the compacted puck under pump pressure.',
+        adjustments: [
+          {
+            parameter: 'grind',
+            direction: 'coarser',
+            magnitudeLabel:
+              '1 Hopper Step coarser (+30 µm, ONLY WHILE GRINDING; 3-5 SAS shots)',
+            deltaUm: 30,
+            priority: 1,
+            why: 'Per Cameron & Hendon (2020), backing off an over-fine espresso step restores uniform puck permeation.',
+            evidenceTier: 'peer_reviewed',
+          },
+          {
+            parameter: 'beans',
+            direction: 'check',
+            magnitudeLabel: 'Pull 3-5 SAS settling shots & rinse removable brew group',
+            priority: 2,
+            why: 'Saeco Adapting System needs 3-5 consecutive cycles after any hopper move to stabilize dry puck mass.',
+            evidenceTier: 'craft_convention',
+          },
+        ],
+        nextBrewDeltas: {
+          grindDeltaUm: 30,
+          tempDeltaF: 0,
+          ratioDelta: 0,
+          timeDeltaS: 0,
+        },
+        evidenceTier: 'peer_reviewed',
+        canLockAsGold: false,
+      };
+
+    case 'choked':
+      return {
+        symptom,
+        symptomLabel: meta.label,
+        plainSummary:
+          'Philips 5500 brew group choked (slow drips): on your next shot turn the internal ceramic hopper knob 1 step coarser ONLY WHILE GRINDING (repeat 1 step per shot if needed, allow 3-5 SAS shots) and rinse the brew group in lukewarm water.',
+        likelyCause:
+          'Hopper Step set too fine (Step 1-2) or oily beans blinded the pressurized brew-group piston screen.',
+        adjustments: [
+          {
+            parameter: 'grind',
+            direction: 'coarser',
+            magnitudeLabel:
+              '1-2 Hopper Steps coarser (+60 µm, 1 step per shot ONLY WHILE GRINDING)',
+            deltaUm: 60,
+            priority: 1,
+            why: `Opens ceramic burr clearance so the pump flows steadily. ${PHILIPS_5500_HARDWARE_SAFETY_CUE}`,
+            evidenceTier: 'physics_model',
+          },
+          {
+            parameter: 'beans',
+            direction: 'check',
+            magnitudeLabel: 'Lower Aroma Strength 1 bean & rinse removable brew group',
+            priority: 2,
+            why: 'Slightly thinner puck + clean stainless piston screen restores smooth crema flow immediately.',
+            evidenceTier: 'craft_convention',
+          },
+        ],
+        nextBrewDeltas: {
+          grindDeltaUm: 60,
+          tempDeltaF: 0,
+          ratioDelta: 0,
+          timeDeltaS: 0,
+        },
+        evidenceTier: 'physics_model',
+        canLockAsGold: false,
+      };
+
+    case 'gassy':
+      return {
+        symptom,
+        symptomLabel: meta.label,
+        plainSummary:
+          'Ultra-fresh beans (<7 days off roast) foam heavily inside the pressurized brew group: rest beans in a valve bag for 7-12 days before loading the Philips 5500 hopper.',
+        likelyCause:
+          'High trapped roast CO₂ (Smrke 2018) disrupts short super-auto pre-wetting and creates airy, tart crema.',
+        adjustments: [
+          {
+            parameter: 'beans',
+            direction: 'rest',
+            magnitudeLabel: 'Rest beans 7-12 days off roast before filling hopper',
+            priority: 1,
+            why: 'Letting peak CO₂ degas naturally stabilizes SAS dosing weight and pressurized crema texture.',
+            evidenceTier: 'peer_reviewed',
+          },
+          {
+            parameter: 'grind',
+            direction: 'coarser',
+            magnitudeLabel:
+              'Optional: 1 Hopper Step coarser (+30 µm while grinding)',
+            deltaUm: 30,
+            priority: 2,
+            why: 'Helps pressurized water wet gassy grounds evenly if brewing fresh today.',
+            evidenceTier: 'physics_model',
+          },
+        ],
+        nextBrewDeltas: {
+          grindDeltaUm: 30,
+          tempDeltaF: 0,
+          ratioDelta: 0,
+          timeDeltaS: 0,
+        },
+        evidenceTier: 'peer_reviewed',
+        canLockAsGold: false,
+      };
+
+    case 'papery':
+      return {
+        symptom,
+        symptomLabel: meta.label,
+        plainSummary:
+          'Philips 5500 uses a stainless metal brew-group screen (no paper filter), so cardboard or papery notes point to beans staling in the open hopper. Keep only 2-3 days of beans in the Aroma Seal hopper!',
+        likelyCause:
+          'Oxidized bean lipids from beans sitting warm inside the machine hopper or an overdue brew-group oil clean.',
+        adjustments: [
+          {
+            parameter: 'beans',
+            direction: 'check',
+            magnitudeLabel: 'Store main bag airtight & load only 2-3 days of beans in hopper',
+            priority: 1,
+            why: 'Warmth above the thermoblock speeds lipid oxidation when a full bag sits in the hopper all week.',
+            evidenceTier: 'peer_reviewed',
+          },
+          {
+            parameter: 'ratio',
+            direction: 'stronger',
+            magnitudeLabel: 'Bump Aroma Strength +1 bean & run a coffee-oil cleaning tablet',
+            deltaRatio: -0.2,
+            priority: 2,
+            why: 'Fresh oil removal and fuller dose restore clean caramel sweetness.',
+            evidenceTier: 'craft_convention',
+          },
+        ],
+        nextBrewDeltas: {
+          grindDeltaUm: 0,
+          tempDeltaF: 0,
+          ratioDelta: -0.2,
+          timeDeltaS: 0,
+        },
+        evidenceTier: 'peer_reviewed',
+        canLockAsGold: false,
+      };
+
+    case 'stale':
+      return {
+        symptom,
+        symptomLabel: meta.label,
+        plainSummary:
+          'Bump Aroma Strength to 5 beans (or add +ExtraShot), step the ceramic hopper 1 notch finer ONLY WHILE GRINDING (allow 3-5 SAS shots), and lower Temp to Medium so faded beans taste rich instead of woody.',
+        likelyCause:
+          'Aged beans lose CO₂ puck resistance and volatile top notes, running fast and thin through the brew group.',
+        adjustments: [
+          {
+            parameter: 'ratio',
+            direction: 'stronger',
+            magnitudeLabel: 'Set Aroma Strength 5 beans (or toggle +ExtraShot)',
+            deltaRatio: -0.35,
+            priority: 1,
+            why: 'Maximizes dry coffee mass (11.5g + 8.8g ExtraShot) to rebuild body and sweetness.',
+            evidenceTier: 'craft_convention',
+          },
+          {
+            parameter: 'grind',
+            direction: 'finer',
+            magnitudeLabel:
+              '1 Hopper Step finer (-30 µm, ONLY WHILE GRINDING; 3-5 SAS shots)',
+            deltaUm: -30,
+            priority: 2,
+            why: 'Restores puck resistance lost when CO₂ finishes degassing.',
+            evidenceTier: 'physics_model',
+          },
+          {
+            parameter: 'temp',
+            direction: 'cooler',
+            magnitudeLabel: 'Set Philips Temp to Medium or Low (-4°F)',
+            deltaTempF: -4,
+            priority: 3,
+            why: 'Avoids pulling flat woody notes out of older beans.',
+            evidenceTier: 'craft_convention',
+          },
+        ],
+        nextBrewDeltas: {
+          grindDeltaUm: -30,
+          tempDeltaF: -4,
+          ratioDelta: -0.35,
+          timeDeltaS: 0,
+        },
+        evidenceTier: 'craft_convention',
+        canLockAsGold: false,
+      };
+
+    case 'notforme':
+      return {
+        symptom,
+        symptomLabel: meta.label,
+        plainSummary:
+          'Extraction looks clean on your Philips 5500, so this bean profile just is not your favorite black. Try it as a LatteGo Cortado, Flat White, or Iced Latte before moving on!',
+        likelyCause:
+          'Bean-intrinsic origin or roast character rather than a Philips 5500 setting flaw.',
+        adjustments: [
+          {
+            parameter: 'beans',
+            direction: 'check',
+            magnitudeLabel: 'Try LatteGo Flat White, Cortado, or Iced Americano',
+            priority: 1,
+            why: 'Cyclonic milk microfoam or cold-extraction over ice softens intense roast or ferment notes beautifully.',
+            evidenceTier: 'craft_convention',
+          },
+        ],
+        nextBrewDeltas: {
+          grindDeltaUm: 0,
+          tempDeltaF: 0,
+          ratioDelta: 0,
+          timeDeltaS: 0,
+        },
+        evidenceTier: 'empirical_personal',
+        canLockAsGold: false,
+      };
+  }
+}
+
 /**
  * Diagnose a cup symptom and output prioritized, peer-reviewed + method-aware
  * next-brew adjustments and exact parameter deltas.
@@ -157,6 +810,10 @@ export function diagnoseBrew(
   const methodId: BrewMethodId = context.methodId ?? recipe?.methodId ?? 'v60';
   const techniqueId: BrewTechniqueId =
     context.techniqueId ?? recipe?.techniqueId ?? 'standard';
+  const meta = DIAL_IN_SYMPTOM_META[symptom];
+  if (methodId === 'philips5500') {
+    return diagnosePhilips5500Brew(symptom, meta);
+  }
   const method = getBrewMethod(methodId);
   const isEspresso = methodId === 'espresso' || methodId === 'flair_58';
   const isCold = methodId === 'cold';
@@ -178,7 +835,6 @@ export function diagnoseBrew(
 
   // Scale grind step size to the brewer's natural micron window
   const baseGrindStep = isEspresso ? 18 : isTurkish ? 15 : isCold ? 90 : 45;
-  const meta = DIAL_IN_SYMPTOM_META[symptom];
 
   switch (symptom) {
     case 'great':
@@ -1056,6 +1712,9 @@ export function diagnoseBrew(
   }
 }
 
+/** Canonical alias of `diagnoseBrew` supporting Philips 5500 LatteGo & all 26 brewers. */
+export const computeDialInAdvice = diagnoseBrew;
+
 // ---------------------------------------------------------------------------
 // Per-Coffee Dial-In Trail Builder
 // ---------------------------------------------------------------------------
@@ -1164,26 +1823,38 @@ export function buildDialInTrail(
     return a.brew.attempt - b.brew.attempt;
   });
 
-  const entries: DialInTrailEntry[] = chronological.map((t, index) => ({
-    tastingId: t.id,
-    attempt: index + 1,
-    rawAttempt: t.brew.attempt,
-    date: t.cuppingDate || t.savedAt.slice(0, 10),
-    methodId: t.brew.methodId,
-    methodRaw: t.brew.methodRaw || t.brew.methodId,
-    doseG: t.brew.doseG,
-    waterG: t.brew.waterG,
-    ratio: t.brew.ratio,
-    tempF: t.brew.tempF,
-    grindUm: t.brew.grindTargetUm,
-    grindSetting: t.brew.grindSetting,
-    actualTimeS: t.brew.actualTimeS,
-    symptom: t.quick.symptom || t.dialIn.symptom || '',
-    ratingStars: t.quick.ratingStars,
-    cvaScore: t.cva.totalScore,
-    changeNote: t.dialIn.change || t.brew.adjustmentNote,
-    locked: t.dialIn.locked,
-  }));
+  const entries: DialInTrailEntry[] = chronological.map((t, index) => {
+    const philipsFallback =
+      t.brew.methodId === 'philips5500'
+        ? parseLegacyPhilipsTechniqueDetail(
+            t.brew.techniqueDetail || t.brew.pourNotes || '',
+            t.brew.outG,
+            t.brew.tdsPct,
+            t.brew.grindSetting,
+          )
+        : null;
+
+    return {
+      tastingId: t.id,
+      attempt: index + 1,
+      rawAttempt: t.brew.attempt,
+      date: t.cuppingDate || t.savedAt.slice(0, 10),
+      methodId: t.brew.methodId,
+      methodRaw: t.brew.methodRaw || t.brew.methodId,
+      doseG: t.brew.doseG ?? philipsFallback?.doseG,
+      waterG: t.brew.waterG ?? philipsFallback?.effectiveBeverageOutG,
+      ratio: t.brew.ratio ?? philipsFallback?.ratio,
+      tempF: t.brew.tempF ?? philipsFallback?.tempF,
+      grindUm: t.brew.grindTargetUm ?? philipsFallback?.grindUm,
+      grindSetting: t.brew.grindSetting ?? philipsFallback?.grindLabel,
+      actualTimeS: t.brew.actualTimeS,
+      symptom: t.quick.symptom || t.dialIn.symptom || '',
+      ratingStars: t.quick.ratingStars,
+      cvaScore: t.cva.totalScore,
+      changeNote: t.dialIn.change || t.brew.adjustmentNote,
+      locked: t.dialIn.locked,
+    };
+  });
 
   return order === 'newest_first' ? [...entries].reverse() : entries;
 }

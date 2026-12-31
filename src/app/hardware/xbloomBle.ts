@@ -1,11 +1,13 @@
 /**
  * Hardware-verified xBloom Original & Studio (J15 / V12.0D.500) Web Bluetooth GATT Engine.
  *
- * Implements the verified binary wire protocol over FFE1 (writeWithoutResponse ATT 0x52),
- * FFE2 (telemetry & ACK notifications), and FFE3 (auxiliary / ATT liveness read probe):
- *   - Multi-service GATT discovery across xBloom Studio & Original UUID aliases
+ * Implements the verified binary wire protocol over FFE1 (strictly writeWithoutResponse ATT 0x52)
+ * and FFE2 (telemetry, ACK, knob readback 8105..8109, and machine-top NFC Pod scan 40501):
+ *   - Targeted single-service 0xE0FF discovery first (no 15-request GATT discovery storm)
+ *   - Universal 350ms post-connect LL/MTU settle across Windows, Android, and macOS
  *   - Serialized GATT operation mutex (`createGattOpQueue`) preventing Chromium overlap crashes
- *   - 3-attempt connect retry, 10s Android notify timeout + FFE2 CCCD un-wedge cooldown reset
+ *   - Clean FFE2 subscribe + retry-once + paced fallback (NEVER reads FFE3 or sends ATT 0x12 to FFE1)
+ *   - Verified session handshake: 0xA4 (8100) -> 0x56 (8022) + post-0x56 settle before recipe push
  *   - Strict <=20B standalone ArrayBuffer chunking for un-negotiated 23B ATT MTU stacks
  *   - Verified opcode sequence: 8100 -> 8102 -> 8104 -> 8001/8004 -> 8002 (+ pause/resume/stop/tare)
  *   - 1024 B MTU stream reassembler for split/coalesced `58 02 07` and legacy `58 42` frames
@@ -193,6 +195,9 @@ export interface XBloomTelemetryFrame {
   readonly serial: string | null;
   readonly hwModel: string | null;
   readonly grindSizeCurrent: number | null;
+  readonly grindRpmCurrent?: number | null;
+  readonly ratioCurrent?: number | null;
+  readonly scannedPodId?: string | null;
   readonly mode: "auto" | "pro" | null;
   readonly sleeping?: boolean;
   readonly tared?: boolean;
@@ -231,6 +236,10 @@ export interface XBloomClientState {
   readonly weightG: number | null;
   readonly waterMl: number | null;
   readonly tempC: number | null;
+  readonly grindSizeCurrent?: number | null;
+  readonly grindRpmCurrent?: number | null;
+  readonly ratioCurrent?: number | null;
+  readonly lastScannedPodId: string;
   readonly fwVersion: string;
   readonly serial: string;
   readonly hwModel: string;
@@ -325,6 +334,10 @@ export interface XBloomBleTransport {
 
 export interface XBloomBleTimings {
   readonly notifyStartMs: number;
+  readonly notifyRetryMs: number;
+  readonly notifySettleMs: number;
+  readonly postConnectSettleMs: number;
+  readonly postStatusSettleMs: number;
   readonly firstWriteMs: number;
   readonly steadyWriteMs: number;
   readonly probeReadMs: number;
@@ -879,6 +892,9 @@ export function decodeXBloomFrame(input: Uint8Array): XBloomTelemetryFrame | nul
       serial: null,
       hwModel: null,
       grindSizeCurrent: null,
+      grindRpmCurrent: null,
+      ratioCurrent: null,
+      scannedPodId: null,
       mode: null,
       refusal: null,
       refusalCode: null,
@@ -977,6 +993,9 @@ export function decodeXBloomFrame(input: Uint8Array): XBloomTelemetryFrame | nul
       serial: null,
       hwModel: null,
       grindSizeCurrent: null,
+      grindRpmCurrent: null,
+      ratioCurrent: null,
+      scannedPodId: null,
       mode: null,
       refusal,
       refusalCode,
@@ -1016,34 +1035,105 @@ export function decodeXBloomFrame(input: Uint8Array): XBloomTelemetryFrame | nul
     }
 
     if (cmdCode === 8023 && payloadDv && payload.length >= 4) {
-      const act = payloadDv.getUint32(0, true);
+      const act = payload[0]!;
       let stage: XBloomStage | null = null;
       let mod: XBloomModule | null = null;
-      if (act === 1) {
+      let statusRefusal: XBloomRefusalKind | null = refusal;
+      let statusRefusalMsg: string | null = refusalMessage;
+      let waterEnough: boolean | null = null;
+      if (act === 0x01) {
         stage = "idle";
         mod = "home";
-      } else if (act === 2) {
+      } else if (act === 0x02) {
         mod = "grinder";
-      } else if (act === 3) {
+      } else if (act === 0x03) {
         mod = "brewer";
-      } else if (act === 4 || act === 5) {
+      } else if (act === 0x04 || act === 0x05) {
         mod = "scale";
-      } else if (act === 65) {
-        mod = "auto";
-      } else if (act === 29) {
-        stage = "idle";
-      } else if (act === 30) {
-        stage = "armed";
-      } else if (act === 31) {
-        stage = "paused";
-      } else if (act === 34) {
-        stage = "grinding";
-      } else if (act === 16 || act === 35) {
+      } else if (act === 0x0c) {
+        stage = "error";
+        waterEnough = false;
+        statusRefusal = "no_water";
+        statusRefusalMsg = "Water tank is low: refill water tank first.";
+      } else if (act === 0x0f) {
+        stage = "error";
+        statusRefusal = "no_beans";
+        statusRefusalMsg = "xBloom hopper has no beans: add beans or switch to Pre-Ground.";
+      } else if (act === 0x10 || act === 0x23 || act === 0x3b) {
         stage = "pouring";
-      } else if (act === 36) {
+      } else if (act === 0x1d) {
+        stage = "idle";
+      } else if (act === 0x1e) {
+        stage = "armed";
+      } else if (act === 0x1f) {
+        stage = "paused";
+      } else if (act === 0x22) {
+        stage = "grinding";
+      } else if (act === 0x24) {
         stage = "done";
+      } else if (act === 0x41) {
+        mod = "auto";
       }
-      return { ...base, activity: act, stage, module: mod };
+      return {
+        ...base,
+        activity: act,
+        stage,
+        module: mod,
+        waterEnough,
+        refusal: statusRefusal,
+        refusalMessage: statusRefusalMsg,
+      };
+    }
+
+    // BT-184: Machine-top physical ISO-15693 NFC card/xPod scan pushed over FFE2 (`NOTIFY_PODS` 40501 / 0x9E35)
+    if (cmdCode === 40501 && payload.length > 0) {
+      const podId = decodeAsciiField(payload, 0, payload.length);
+      if (podId) {
+        return {
+          ...base,
+          packetType: "telemetry",
+          scannedPodId: podId,
+        };
+      }
+    }
+
+    // BT-184: Live machine knob / loaded-card parameter readback (`8105..8109`)
+    if (cmdCode === 8105 && payloadDv && payload.length >= 4) {
+      const g = payloadDv.getUint32(0, true);
+      return {
+        ...base,
+        grindSizeCurrent: g >= 1 && g <= 80 ? g : null,
+      };
+    }
+    if (cmdCode === 8106 && payloadDv && payload.length >= 4) {
+      const rpm = payloadDv.getUint32(0, true);
+      return {
+        ...base,
+        grindRpmCurrent: rpm >= 60 && rpm <= 120 ? rpm : null,
+      };
+    }
+    if (cmdCode === 8108 && payloadDv && payload.length >= 4) {
+      const rawKnob = payloadDv.getUint32(0, true);
+      let tempC: number | null = null;
+      if (rawKnob >= 39 && rawKnob <= 96) {
+        tempC = rawKnob;
+      } else if (rawKnob >= 103 && rawKnob <= 204) {
+        tempC = Math.round((rawKnob - 32) / 1.8);
+      }
+      return {
+        ...base,
+        tempC,
+      };
+    }
+    if (cmdCode === 8109 && payloadDv && payload.length >= 4) {
+      const ratioRaw = payloadDv.getFloat32(0, true);
+      return {
+        ...base,
+        ratioCurrent:
+          Number.isFinite(ratioRaw) && ratioRaw >= 5 && ratioRaw <= 25
+            ? Number(ratioRaw.toFixed(1))
+            : null,
+      };
     }
 
     if (cmdCode === 40521 && payload.length >= 35) {
@@ -1530,6 +1620,8 @@ export function createWebBluetoothXBloomTransport(): XBloomBleTransport {
       const activeNotifyCleanups: Array<() => void> = [];
       let wedged = false;
       let server = await rawDev.gatt.connect();
+      // BT-184: Universal 350ms post-connect LL/MTU settle on ALL platforms (Windows WinRT, Android, macOS)
+      await waitMs(350);
 
       const handleDisconnect = (): void => {
         charCache.clear();
@@ -1576,33 +1668,10 @@ export function createWebBluetoothXBloomTransport(): XBloomBleTransport {
         },
         async discoverServices(candidateUuids): Promise<readonly XBloomGattServiceInfo[]> {
           return queue.enqueue(async () => {
-            const discovered: XBloomGattServiceInfo[] = [];
-            const seen = new Set<string>();
-            const rawServices: WebBleServiceLike[] = [];
-
-            if (typeof server.getPrimaryServices === "function") {
-              try {
-                rawServices.push(...(await server.getPrimaryServices()));
-              } catch {
-                // Fall back to explicit per-service probes below
-              }
-            }
-            for (const cand of candidateUuids) {
-              const nu = normalizeUuid(cand);
-              if (rawServices.some((s) => normalizeUuid(s.uuid) === nu)) continue;
-              try {
-                rawServices.push(await server.getPrimaryService(nu));
-              } catch {
-                // Service absent on this peripheral
-              }
-            }
-
-            for (const svc of rawServices) {
+            const inspectService = async (
+              svc: WebBleServiceLike,
+            ): Promise<XBloomGattServiceInfo> => {
               const su = normalizeUuid(svc.uuid);
-              if (seen.has(su)) continue;
-              seen.add(su);
-              if (su === XBLOOM_UUID.OTA_SVC) continue;
-
               const chars: XBloomGattCharacteristicInfo[] = [];
               if (typeof svc.getCharacteristics === "function") {
                 try {
@@ -1635,7 +1704,61 @@ export function createWebBluetoothXBloomTransport(): XBloomBleTransport {
                   }
                 }
               }
-              discovered.push({ uuid: su, characteristics: chars });
+              return { uuid: su, characteristics: chars };
+            };
+
+            const hasFfe1 = (info: XBloomGattServiceInfo): boolean =>
+              info.characteristics.some((c) => c.uuid.includes("ffe1"));
+
+            // BT-184: Targeted single-service 0xE0FF discovery FIRST! Avoids the 15-request
+            // getPrimaryServices() + 11-UUID GATT storm that wedges FFE2 CCCD on XBLOOM Studio.
+            try {
+              const primarySvc = await server.getPrimaryService(XBLOOM_UUID.PRIMARY_SVC);
+              const primaryInfo = await inspectService(primarySvc);
+              if (hasFfe1(primaryInfo)) {
+                return [primaryInfo];
+              }
+            } catch {
+              // Fall through to short FFE0 / full fallback discovery
+            }
+
+            try {
+              const shortSvc = await server.getPrimaryService(XBLOOM_UUID.SHORT_FFE0_SVC);
+              const shortInfo = await inspectService(shortSvc);
+              if (hasFfe1(shortInfo)) {
+                return [shortInfo];
+              }
+            } catch {
+              // Fall through to full enumeration
+            }
+
+            const discovered: XBloomGattServiceInfo[] = [];
+            const seen = new Set<string>();
+            const rawServices: WebBleServiceLike[] = [];
+
+            if (typeof server.getPrimaryServices === "function") {
+              try {
+                rawServices.push(...(await server.getPrimaryServices()));
+              } catch {
+                // Fall back to explicit per-service probes below
+              }
+            }
+            for (const cand of candidateUuids) {
+              const nu = normalizeUuid(cand);
+              if (rawServices.some((s) => normalizeUuid(s.uuid) === nu)) continue;
+              try {
+                rawServices.push(await server.getPrimaryService(nu));
+              } catch {
+                // Service absent on this peripheral
+              }
+            }
+
+            for (const svc of rawServices) {
+              const su = normalizeUuid(svc.uuid);
+              if (seen.has(su)) continue;
+              seen.add(su);
+              if (su === XBLOOM_UUID.OTA_SVC) continue;
+              discovered.push(await inspectService(svc));
             }
             return discovered;
           }, 10_000);
@@ -1725,8 +1848,10 @@ export function createWebBluetoothXBloomTransport(): XBloomBleTransport {
           } catch {
             // Ignore already-closed server
           }
-          await waitMs(opts?.settleMs ?? 1200);
+          await waitMs(opts?.settleMs ?? 700);
           server = await rawDev.gatt!.connect();
+          // BT-184: Universal 350ms post-reconnect LL/MTU settle on ALL platforms
+          await waitMs(350);
           wedged = false;
         },
         async disconnect(): Promise<void> {
@@ -1751,17 +1876,21 @@ export function createWebBluetoothXBloomTransport(): XBloomBleTransport {
 // ---------------------------------------------------------------------------
 
 const DEFAULT_TIMINGS: XBloomBleTimings = {
-  notifyStartMs: 10_000,
-  firstWriteMs: 9500,
+  notifyStartMs: 6000,
+  notifyRetryMs: 4000,
+  notifySettleMs: 300,
+  postConnectSettleMs: 350,
+  postStatusSettleMs: 1200,
+  firstWriteMs: 5500,
   steadyWriteMs: 5500,
   probeReadMs: 4500,
   probeWithRespMs: 6000,
-  resetSettleMs: 1500,
-  postDiscoverySettleMs: 400,
+  resetSettleMs: 700,
+  postDiscoverySettleMs: 150,
   chunkGapMs: 35,
   retryBackoffMs: [0, 550, 1100],
-  echoTimeoutMs: 2400,
-  pacedStepDelayMs: 380,
+  echoTimeoutMs: 2200,
+  pacedStepDelayMs: 450,
   confirmWatchMs: 1400,
 };
 
@@ -1805,7 +1934,7 @@ export function createXBloomBleClient(options?: XBloomBleClientOptions): XBloomB
     notifyActive: boolean;
     writeMode: XBloomWriteMode;
     aborted: boolean;
-    probedFallback: boolean;
+    statusQueriedAtMs: number;
     assembler: XBloomStreamAssembler;
     echoWaiters: Map<number, (frame: XBloomTelemetryFrame) => void>;
     opChain: Promise<unknown>;
@@ -1836,6 +1965,10 @@ export function createXBloomBleClient(options?: XBloomBleClientOptions): XBloomB
     weightG: null,
     waterMl: null,
     tempC: null,
+    grindSizeCurrent: null,
+    grindRpmCurrent: null,
+    ratioCurrent: null,
+    lastScannedPodId: "",
     fwVersion: "",
     serial: "",
     hwModel: "",
@@ -1884,7 +2017,16 @@ export function createXBloomBleClient(options?: XBloomBleClientOptions): XBloomB
       }
 
       const patch: { -readonly [K in keyof XBloomClientState]?: XBloomClientState[K] } = {};
-      if (frame.stage) {
+      if (frame.cmd === 8023 && frame.activity === 0x1f) {
+        patch.stage =
+          state.stage === "grinding" || state.stage === "pouring" ? "paused" : "armed";
+      } else if (
+        frame.cmd === 8023 &&
+        frame.activity === 0x41 &&
+        (state.stage === "grinding" || state.stage === "pouring")
+      ) {
+        patch.stage = "done";
+      } else if (frame.stage) {
         patch.stage = frame.stage;
         if (frame.stage === "grinding" || frame.stage === "pouring" || frame.stage === "done") {
           patch.recipeArmed = false;
@@ -1900,11 +2042,22 @@ export function createXBloomBleClient(options?: XBloomBleClientOptions): XBloomB
       if (frame.weightG !== null) patch.weightG = frame.weightG;
       if (frame.waterMl !== null) patch.waterMl = frame.waterMl;
       if (frame.tempC !== null) patch.tempC = frame.tempC;
+      if (frame.grindSizeCurrent !== null) patch.grindSizeCurrent = frame.grindSizeCurrent;
+      if (frame.grindRpmCurrent !== undefined && frame.grindRpmCurrent !== null) {
+        patch.grindRpmCurrent = frame.grindRpmCurrent;
+      }
+      if (frame.ratioCurrent !== undefined && frame.ratioCurrent !== null) {
+        patch.ratioCurrent = frame.ratioCurrent;
+      }
+      if (frame.scannedPodId) {
+        patch.lastScannedPodId = frame.scannedPodId;
+        logDiag("info", `Machine-top NFC card scanned: XID ${frame.scannedPodId}`);
+      }
       if (frame.fwVersion) patch.fwVersion = frame.fwVersion;
       if (frame.serial) patch.serial = frame.serial;
       if (frame.hwModel) patch.hwModel = frame.hwModel;
       if (frame.waterEnough !== null) patch.waterOk = frame.waterEnough;
-      if (frame.refusalMessage && frame.stage === "error") {
+      if (frame.refusalMessage && (frame.stage === "error" || patch.stage === "error")) {
         patch.lastError = frame.refusalMessage;
         patch.lastErrorCode = "xbloom_refused";
       }
@@ -1927,14 +2080,14 @@ export function createXBloomBleClient(options?: XBloomBleClientOptions): XBloomB
     const chunks = splitFrameIntoMtuChunks(frameBytes, 20);
     if (chunks.length === 0) return true;
 
-    const withoutResponse = sess.writeMode !== "with-response";
+    // BT-184: FFE1 ONLY supports ATT Write Command 0x52 (writeValueWithoutResponse) — NEVER 0x12!
     for (let i = 0; i < chunks.length; i++) {
       const chunk = chunks[i]!;
       const ok = await sess.gatt.write(
         sess.profile.writeServiceUuid,
         sess.profile.writeUuid,
         chunk,
-        { withoutResponse, timeoutMs: writeTimeoutMs },
+        { withoutResponse: true, timeoutMs: writeTimeoutMs },
       );
       if (!ok) return false;
       if (i + 1 < chunks.length) {
@@ -2027,94 +2180,6 @@ export function createXBloomBleClient(options?: XBloomBleClientOptions): XBloomB
       return { ok: true, echoed: false };
     }
     return { ok: false, echoed: false };
-  };
-
-  const probeAttBearerAndFallback = async (
-    sess: ActiveSession,
-    causeLabel: string,
-  ): Promise<{ recovered: boolean; blocked: boolean; writeMode?: XBloomWriteMode }> => {
-    sess.probedFallback = true;
-    logDiag("warn", `Probing ATT bearer & FFE1 fallback (${causeLabel})`);
-    await sess.gatt.resetConnection({ settleMs: timings.resetSettleMs });
-    sess.notifyActive = false;
-    updateState({ notifyMode: "paced" });
-
-    let attAlive = false;
-    const probeTags: string[] = [];
-
-    // Probe A: Read 0xFFE3 (or Device Info 0x2A26) over the air
-    if (sess.profile.readProbeServiceUuid && sess.profile.readProbeUuid) {
-      try {
-        const bytes = await sess.gatt.read(
-          sess.profile.readProbeServiceUuid,
-          sess.profile.readProbeUuid,
-          { timeoutMs: timings.probeReadMs },
-        );
-        attAlive = true;
-        probeTags.push(`read_ok(${shortUuid(sess.profile.readProbeUuid)}:${bytes.length}B)`);
-        logDiag(
-          "info",
-          `ATT read probe OK (${shortUuid(sess.profile.readProbeUuid)}, ${bytes.length}B)`,
-        );
-      } catch (rErr) {
-        const rMsg = rErr instanceof Error ? rErr.message : String(rErr);
-        if (/timed out/i.test(rMsg)) {
-          probeTags.push(`read_timeout(${shortUuid(sess.profile.readProbeUuid)})`);
-          logDiag("warn", `ATT read probe timed out (${shortUuid(sess.profile.readProbeUuid)})`);
-          await sess.gatt.resetConnection({ settleMs: timings.resetSettleMs });
-        } else {
-          probeTags.push("read_err");
-          logDiag("warn", `ATT read probe warn: ${rMsg}`);
-        }
-      }
-    }
-
-    // Probe B: Controlled writeValueWithResponse (ATT 0x12) on FFE1
-    const hsFrame = encodeXBloomWireFrame(XBLOOM_CMD.HANDSHAKE, [185, 1]);
-    try {
-      const wrOk = await sess.gatt.write(
-        sess.profile.writeServiceUuid,
-        sess.profile.writeUuid,
-        hsFrame,
-        { withoutResponse: false, timeoutMs: timings.probeWithRespMs },
-      );
-      if (wrOk) {
-        sess.writeMode = "with-response";
-        probeTags.push("wr_ok");
-        updateState({
-          writeMode: "with-response",
-          writeReady: true,
-          attProbeSummary: probeTags.join("+"),
-        });
-        logDiag("info", "Fallback OK: FFE1 writeValueWithResponse active");
-        return { recovered: true, blocked: false, writeMode: "with-response" };
-      }
-    } catch (wrErr) {
-      const wrMsg = wrErr instanceof Error ? wrErr.message : String(wrErr);
-      if (/timed out/i.test(wrMsg)) {
-        probeTags.push("wr_timeout");
-        logDiag("warn", `FFE1 writeWithResponse probe timed out (${timings.probeWithRespMs}ms)`);
-      } else if (!/in progress|disconnected|invalidstate|not found|not supported/i.test(wrMsg)) {
-        attAlive = true;
-        probeTags.push("wr_remote_reject");
-        logDiag("info", `FFE1 ATT 0x12 rejected by brewer (${wrMsg}): radio bearer verified live`);
-      } else {
-        probeTags.push("wr_unsupported");
-      }
-    }
-
-    const summary = probeTags.join("+") || "none";
-    updateState({ attProbeSummary: summary });
-
-    if (attAlive) {
-      sess.writeMode = "blind-no-response";
-      updateState({ writeMode: "blind-no-response", writeReady: true });
-      logDiag("info", `Fallback OK: blind-no-response mode active (${summary})`);
-      return { recovered: true, blocked: false, writeMode: "blind-no-response" };
-    }
-
-    logDiag("error", `ATT bearer blocked (${summary}): close official xBloom app and retry`);
-    return { recovered: false, blocked: true };
   };
 
   const disconnectInternal = async (markIntentional: boolean): Promise<void> => {
@@ -2232,9 +2297,17 @@ export function createXBloomBleClient(options?: XBloomBleClientOptions): XBloomB
             });
           });
           logDiag("info", `2/4 GATT connected (attempt ${attempt}/3)`);
+          // BT-184: Universal post-connect settle for mock/custom transports before GATT discovery
+          if (transport.kind !== "web-bluetooth" && timings.postConnectSettleMs > 0) {
+            await waitMs(timings.postConnectSettleMs);
+          }
 
           updateState({ connectPhase: `Step 3/4: Discovering xBloom GATT services (${attempt}/3)...` });
-          services = await gatt.discoverServices(XBLOOM_OPTIONAL_SERVICES);
+          services = await gatt.discoverServices([
+            XBLOOM_UUID.PRIMARY_SVC,
+            XBLOOM_UUID.SHORT_FFE0_SVC,
+            ...XBLOOM_OPTIONAL_SERVICES,
+          ]);
           profile = discoverXBloomGattProfile(services);
           if (!profile) {
             throw new Error(
@@ -2279,14 +2352,8 @@ export function createXBloomBleClient(options?: XBloomBleClientOptions): XBloomB
         throw new Error(msg);
       }
 
-      const ffe1Props = gatt.getCharacteristicProperties?.(
-        profile.writeServiceUuid,
-        profile.writeUuid,
-      );
-      const initialWriteMode: XBloomWriteMode =
-        ffe1Props && ffe1Props.writeWithoutResponse === false && ffe1Props.write === true
-          ? "with-response"
-          : "without-response";
+      // BT-184: FFE1 strictly uses ATT Write Command 0x52 ("without-response") — NEVER ATT 0x12!
+      const initialWriteMode: XBloomWriteMode = "without-response";
 
       const sess: ActiveSession = {
         gatt,
@@ -2295,7 +2362,7 @@ export function createXBloomBleClient(options?: XBloomBleClientOptions): XBloomB
         notifyActive: false,
         writeMode: initialWriteMode,
         aborted: false,
-        probedFallback: false,
+        statusQueriedAtMs: 0,
         assembler: createXBloomStreamAssembler(1024),
         echoWaiters: new Map(),
         opChain: Promise.resolve(),
@@ -2308,79 +2375,113 @@ export function createXBloomBleClient(options?: XBloomBleClientOptions): XBloomB
         connectPhase: "Step 4/4: Subscribing FFE2 notifications...",
       });
 
-      // Step 4a: Subscribe to FFE2 notifications with 10s Android timeout + CCCD un-wedge fallback
-      if (profile.notifyServiceUuid && profile.notifyUuid) {
-        if (transport.isAndroid?.()) {
-          await waitMs(timings.postDiscoverySettleMs);
+      const rediscoverPrimaryProfile = async (): Promise<void> => {
+        const refreshed = await gatt!.discoverServices([
+          XBLOOM_UUID.PRIMARY_SVC,
+          XBLOOM_UUID.SHORT_FFE0_SVC,
+        ]);
+        const nextProfile = discoverXBloomGattProfile(refreshed);
+        if (nextProfile) {
+          sess.services = refreshed;
+          sess.profile = nextProfile;
         }
-        try {
-          logDiag(
-            "info",
-            `4a/4 Subscribing FFE2 (${shortUuid(profile.notifyUuid)}, timeout=${timings.notifyStartMs}ms)`,
-          );
-          await withTimeout(
-            gatt.startNotifications(
-              profile.notifyServiceUuid,
-              profile.notifyUuid,
-              (chunk) => handleRxBytes(sess, chunk),
-              { timeoutMs: timings.notifyStartMs },
-            ),
-            timings.notifyStartMs + 500,
-            "FFE2 startNotifications",
-          );
-          sess.notifyActive = true;
-          updateState({ notifyMode: "notify" });
-          logDiag("info", "4a/4 FFE2 notify active");
-        } catch (nErr) {
-          const nMsg = nErr instanceof Error ? nErr.message : String(nErr);
+      };
+
+      // Step 4a: Clean 0xFFE2 subscribe + retry-once + clean paced fallback (ZERO FFE3 reads, ZERO ATT 0x12!)
+      if (sess.profile.notifyServiceUuid && sess.profile.notifyUuid) {
+        await waitMs(timings.postDiscoverySettleMs);
+        let subscribed = false;
+        for (let subAttempt = 1; subAttempt <= 2; subAttempt++) {
+          const subTimeout = subAttempt === 1 ? timings.notifyStartMs : timings.notifyRetryMs;
+          try {
+            logDiag(
+              "info",
+              `4a/4 Subscribing FFE2 (${shortUuid(sess.profile.notifyUuid)}, attempt=${subAttempt}/2, timeout=${subTimeout}ms)`,
+            );
+            await withTimeout(
+              gatt.startNotifications(
+                sess.profile.notifyServiceUuid!,
+                sess.profile.notifyUuid!,
+                (chunk) => handleRxBytes(sess, chunk),
+                { timeoutMs: subTimeout },
+              ),
+              subTimeout + 300,
+              "FFE2 startNotifications",
+            );
+            sess.notifyActive = true;
+            subscribed = true;
+            updateState({ notifyMode: "notify" });
+            logDiag("info", "4a/4 FFE2 notify active");
+            await waitMs(timings.notifySettleMs);
+            break;
+          } catch (nErr) {
+            const nMsg = nErr instanceof Error ? nErr.message : String(nErr);
+            sess.notifyActive = false;
+            if (subAttempt === 1) {
+              logDiag(
+                "warn",
+                `4a/4 FFE2 notify attempt 1 failed (${nMsg}): resetting GATT & retrying once`,
+              );
+              await gatt.resetConnection({ settleMs: timings.resetSettleMs });
+              await rediscoverPrimaryProfile();
+              await waitMs(timings.postDiscoverySettleMs);
+            } else {
+              logDiag(
+                "warn",
+                `4a/4 FFE2 notify attempt 2 failed (${nMsg}): clean reset into paced FFE1 write mode`,
+              );
+              await gatt.resetConnection({ settleMs: Math.min(600, timings.resetSettleMs) });
+              await rediscoverPrimaryProfile();
+            }
+          }
+        }
+        if (!subscribed) {
           sess.notifyActive = false;
           updateState({ notifyMode: "paced" });
-          logDiag("warn", `4a/4 FFE2 notify skipped (${nMsg}): performing GATT un-wedge reset`);
-          await gatt.resetConnection({ settleMs: timings.resetSettleMs });
-          logDiag("info", "4a/4 Clean FFE1 write link ready (paced mode)");
+          logDiag("info", "4a/4 Clean FFE1 write link ready (paced mode, ATT 0x52)");
         }
       } else {
         updateState({ notifyMode: "paced" });
       }
 
-      // Step 4b: Verify 8100 handshake strictly before marking connected
-      updateState({ connectPhase: "Step 4/4: Verifying 8100 handshake..." });
+      // Step 4b: Session Start 0xA4 (8100) -> 400ms -> Status Query 0x56 (8022) via ATT 0x52
+      updateState({ connectPhase: "Step 4/4: Waking xBloom session (8100 -> 8022)..." });
       const hsFrame = encodeXBloomWireFrame(XBLOOM_CMD.HANDSHAKE, [185, 1]);
+      const statusFrame = encodeXBloomWireFrame(XBLOOM_CMD.BACK_TO_HOME);
       let handshakePassed = false;
       try {
         const hsRes = await runExclusive(sess, () =>
           writeFrameConfirmed(sess, "handshake", hsFrame, {
             timeoutMs: timings.echoTimeoutMs,
-            writeTimeoutMs: timings.firstWriteMs,
+            writeTimeoutMs: timings.steadyWriteMs,
             maxAttempts: 1,
             allowSilentAccept: true,
           }),
         );
         handshakePassed = hsRes.ok;
         if (hsRes.echoed) updateState({ handshakeOk: true });
+        if (!handshakePassed) {
+          throw new Error("xBloom FFE1 8100 handshake write did not complete.");
+        }
+
+        // Wait 400ms (scaled cleanly by pacedStepDelayMs in fast tests), then send 0x56 (8022)
+        // so XBLOOM exits its post-connect transitional state and emits 40521/8023 status!
+        await waitMs(Math.min(400, timings.pacedStepDelayMs));
+        await runExclusive(sess, () =>
+          writeFrameConfirmed(sess, "status_query", statusFrame, {
+            timeoutMs: Math.min(1200, timings.echoTimeoutMs),
+            writeTimeoutMs: timings.steadyWriteMs,
+            maxAttempts: 1,
+            allowSilentAccept: true,
+          }),
+        );
+        sess.statusQueriedAtMs = Date.now();
       } catch (hsErr) {
         const hsMsg = hsErr instanceof Error ? hsErr.message : String(hsErr);
-        logDiag("warn", `4b/4 Handshake warn: ${hsMsg}`);
-        if (/timed out/i.test(hsMsg) && sess.writeMode === "without-response" && !sess.probedFallback) {
-          const probe = await probeAttBearerAndFallback(sess, "8100 handshake");
-          if (probe.recovered) {
-            handshakePassed = true;
-            if (probe.writeMode === "blind-no-response") {
-              await writeRawChunked(sess, hsFrame, timings.steadyWriteMs);
-            }
-          } else if (probe.blocked) {
-            const blockedMsg =
-              "Bluetooth ATT bearer blocked: force-stop the official xBloom app, toggle Bluetooth OFF/ON, and reconnect.";
-            await disconnectInternal(true);
-            updateState({ lastErrorCode: "gatt_att_blocked", lastError: blockedMsg });
-            throw new Error(blockedMsg);
-          }
-        }
-        if (!handshakePassed) {
-          await disconnectInternal(true);
-          updateState({ lastErrorCode: "gatt_wedged", lastError: hsMsg });
-          throw hsErr;
-        }
+        logDiag("error", `4b/4 Handshake failed: ${hsMsg}`);
+        await disconnectInternal(true);
+        updateState({ lastErrorCode: "gatt_wedged", lastError: hsMsg });
+        throw hsErr;
       }
 
       updateState({
@@ -2391,7 +2492,7 @@ export function createXBloomBleClient(options?: XBloomBleClientOptions): XBloomB
       });
       logDiag(
         "info",
-        `4b/4 Ready: write=${shortUuid(profile.writeUuid)}(${sess.writeMode}), notify=${sess.notifyActive ? shortUuid(profile.notifyUuid) : "paced"}`,
+        `4b/4 Ready: write=${shortUuid(sess.profile.writeUuid)}(${sess.writeMode}), notify=${sess.notifyActive ? shortUuid(sess.profile.notifyUuid) : "paced"}`,
       );
       return state;
     },
@@ -2419,6 +2520,14 @@ export function createXBloomBleClient(options?: XBloomBleClientOptions): XBloomB
       const totalWireBytes = bundle.frames.reduce((sum, f) => sum + f.frame.length, 0);
 
       return runExclusive(sess, async () => {
+        // BT-184: Ensure >= 1200ms post-0x56 status settle on a fresh connection so
+        // 8102 -> 8104 -> 8001/8004 always arm cleanly on XBLOOM Studio!
+        if (sess.statusQueriedAtMs > 0 && timings.postStatusSettleMs > 0) {
+          const sinceStatusMs = Date.now() - sess.statusQueriedAtMs;
+          if (sinceStatusMs < timings.postStatusSettleMs) {
+            await waitMs(timings.postStatusSettleMs - sinceStatusMs);
+          }
+        }
         if (!sess.notifyActive && state.recipeArmed) {
           await writeRawChunked(
             sess,

@@ -7,10 +7,11 @@
  *  - 100% lossless fallback derivation from `vm.coffees` & `vm.tastings` if `vm.shelfBags` is absent
  */
 
-import type { BagFlavorPaletteId, CoffeeBag } from '../../core/contracts.ts';
+import type { BagFlavorPaletteId, BrewMethodId, CoffeeBag } from '../../core/contracts.ts';
 import { classifyBagFlavorPalette } from '../../core/index.ts';
 import { renderUiIcon } from '../icons/customIcons.ts';
 import type {
+  CoffeeSpendViewModel,
   ScreenController,
   ShelfBagCardViewModel,
   ShelfBagTryDiffEntry,
@@ -39,25 +40,110 @@ const FLAVOR_FILTER_OPTIONS: ReadonlyArray<{ readonly id: FlavorFilterId; readon
   { id: 'tropical_coral', label: 'Tropical' },
 ];
 
-function renderBagFillGaugeSvg(params: {
-  remainingG: number;
-  initialG: number;
-  pct: number;
-  spineHex: string;
-  inkHex: string;
-  isFrozen: boolean;
-}): string {
-  const safePct = Math.max(0, Math.min(100, Math.round(params.pct)));
-  const fillW = Math.round((safePct / 100) * 130);
-  const barColor = params.isFrozen ? '#2C657D' : params.spineHex;
+type ShelfFilterTab = 'active' | 'freezer' | 'finished' | 'all';
+
+function deriveCoffeeSpendFallback(vm: UiViewModel): CoffeeSpendViewModel {
+  if (vm.coffeeSpend) return vm.coffeeSpend;
+  const now = new Date();
+  const ym = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+  let thisMonthBeansSpend = 0;
+  let allTimeBeansSpend = 0;
+  let pricedBagCount = 0;
+  let homeCupSum = 0;
+  let homeCupN = 0;
+  for (const bag of vm.coffees) {
+    const p = typeof bag.price === 'number' && Number.isFinite(bag.price) && bag.price > 0 ? bag.price : 0;
+    if (p > 0) {
+      pricedBagCount += 1;
+      allTimeBeansSpend += p;
+      const dStr = (bag.roastDate || bag.createdAt || '').slice(0, 7);
+      if (dStr === ym) thisMonthBeansSpend += p;
+      const wG = typeof bag.bagWeightG === 'number' && bag.bagWeightG >= 18 ? bag.bagWeightG : 340;
+      homeCupSum += (p * 18) / wG;
+      homeCupN += 1;
+    }
+  }
+  let thisMonthCafeSpend = 0;
+  let allTimeCafeSpend = 0;
+  let cafeVisitCount = 0;
+  for (const d of vm.shopDrinks ?? []) {
+    const p = typeof d.price === 'number' && Number.isFinite(d.price) && d.price > 0 ? d.price : 0;
+    cafeVisitCount += 1;
+    if (p > 0) {
+      allTimeCafeSpend += p;
+      const dStr = (d.date || '').slice(0, 7);
+      if (dStr === ym) thisMonthCafeSpend += p;
+    }
+  }
+  return {
+    currencySymbol: '$',
+    thisMonthBeansSpend,
+    thisMonthCafeSpend,
+    thisMonthTotalSpend: thisMonthBeansSpend + thisMonthCafeSpend,
+    allTimeBeansSpend,
+    allTimeCafeSpend,
+    allTimeTotalSpend: allTimeBeansSpend + allTimeCafeSpend,
+    pricedBagCount,
+    cafeVisitCount,
+    avgHomeCostPerCup: homeCupN > 0 ? homeCupSum / homeCupN : null,
+    avgCafeDrinkCost: cafeVisitCount > 0 && allTimeCafeSpend > 0 ? allTimeCafeSpend / cafeVisitCount : null,
+  };
+}
+
+function statusBadgeLabel(status: ShelfStorageStatus): string {
+  switch (status) {
+    case 'low':
+      return 'Running Low';
+    case 'freezer':
+      return 'In Freezer';
+    case 'finished':
+      return 'All Out';
+    default:
+      return 'On Counter';
+  }
+}
+
+function recommendBrewerForBag(bag: CoffeeBag): {
+  methodId: BrewMethodId;
+  methodName: string;
+  reason: string;
+} {
+  const roast = bag.roastLevel ?? 'medium_light';
+  const proc = bag.process ?? 'washed';
+  if ((roast === 'light' || roast === 'medium_light') && (proc === 'washed' || proc === 'honey')) {
+    return {
+      methodId: 'v60',
+      methodName: 'Hario V60',
+      reason: 'Fast conical flow highlights delicate florals and bright fruit clarity.',
+    };
+  }
+  if (proc === 'natural' || proc === 'anaerobic' || proc === 'co_ferment' || proc === 'thermal_shock') {
+    return {
+      methodId: 'kalita',
+      methodName: 'Kalita Wave',
+      reason: 'Flat-bottom percolation delivers syrupy berry sweetness without choking on fines.',
+    };
+  }
+  if (roast === 'dark' || roast === 'medium_dark') {
+    return {
+      methodId: 'switch',
+      methodName: 'Hario Switch',
+      reason: 'Hybrid immersion rounds out dark cocoa notes with a clean, sweet finish.',
+    };
+  }
+  return {
+    methodId: 'orea_v4',
+    methodName: 'Orea V4',
+    reason: 'Low-bypass flat bed maximizes balanced sweetness and everyday clarity.',
+  };
+}
+
+function renderPouchWaxSealSvg(foilHex: string, spineHex: string): string {
   return `
-    <svg class="bt-shelf-fill-svg" viewBox="0 0 180 28" width="180" height="28" role="img" aria-label="${Math.round(params.remainingG)} of ${Math.round(params.initialG)} grams remaining (${safePct}%)" xmlns="http://www.w3.org/2000/svg">
-      <rect x="2" y="8" width="134" height="12" rx="3" fill="rgba(22,40,31,0.10)"/>
-      ${fillW > 0 ? `<rect x="4" y="10" width="${fillW}" height="8" rx="2" fill="${barColor}"/>` : ''}
-      <line x1="36" y1="7" x2="36" y2="21" stroke="rgba(255,255,255,0.55)" stroke-width="1"/>
-      <line x1="69" y1="7" x2="69" y2="21" stroke="rgba(255,255,255,0.55)" stroke-width="1"/>
-      <line x1="102" y1="7" x2="102" y2="21" stroke="rgba(255,255,255,0.55)" stroke-width="1"/>
-      <text x="178" y="18" text-anchor="end" fill="${escapeHtml(params.inkHex)}" font-size="11" font-weight="700" font-family="Plus Jakarta Sans, sans-serif">${safePct}%</text>
+    <svg class="bt-pouch-seal" viewBox="0 0 28 28" width="22" height="22" aria-hidden="true">
+      <path d="M14 1.5l2.7 1.9 3.2-.5 1.4 2.9 2.9 1.4-.5 3.2L26 14l-2 2.8.5 3.2-2.9 1.4-1.4 2.9-3.2-.5L14 26.5l-2.7-1.9-3.2.5-1.4-2.9-2.9-1.4.5-3.2L2 14l2-2.8-.5-3.2 2.9-1.4 1.4-2.9 3.2.5z" fill="${escapeHtml(foilHex)}" stroke="${escapeHtml(spineHex)}" stroke-width="1.2"/>
+      <ellipse cx="14" cy="14" rx="3.2" ry="4.6" fill="${escapeHtml(spineHex)}" transform="rotate(-18 14 14)"/>
+      <path d="M12.9 10.2c1.4 2.2 1.4 5.4 0 7.6" fill="none" stroke="${escapeHtml(foilHex)}" stroke-width="1.1" stroke-linecap="round" transform="rotate(-18 14 14)"/>
     </svg>
   `;
 }
@@ -157,6 +243,14 @@ function buildFallbackShelfCards(vm: UiViewModel): ShelfBagCardViewModel[] {
       };
     });
 
+    const costPerCupLabel =
+      typeof bag.price === 'number' &&
+      Number.isFinite(bag.price) &&
+      bag.price > 0 &&
+      initialWeightG >= 18
+        ? `$${(bag.price / Math.max(1, initialWeightG / 18)).toFixed(2)}/cup`
+        : undefined;
+
     return {
       bag,
       isActive: bag.id === vm.activeCoffeeId || bag.coffeeId === vm.activeCoffeeId,
@@ -168,6 +262,7 @@ function buildFallbackShelfCards(vm: UiViewModel): ShelfBagCardViewModel[] {
       estimatedCupsLeft,
       roastAgeDays,
       freshnessBadge,
+      costPerCupLabel,
       brewCount: matching.length,
       bestStars,
       hasGoldLock,
@@ -185,30 +280,42 @@ export function createCoffeeShelfScreen(
   root.dataset.screen = 'shelf';
   root.setAttribute('aria-label', 'My Coffee Shelf and Freezer Vault');
 
-  let storageTab: ShelfStorageStatus = 'active';
+  let storageTab: ShelfFilterTab = 'active';
+  let goldOnly = false;
   let flavorFilter: FlavorFilterId = 'all';
   let searchQuery = '';
+  let confirmDeleteId: string | null = null;
+  let managingBagId: string | null = null;
   const expandedTriesIds = new Set<string>();
-  const editingGramsIds = new Set<string>();
+  const localStatusOverrides = new Map<string, ShelfStorageStatus>();
   let latestVm: UiViewModel | null = null;
   let latestCards: readonly ShelfBagCardViewModel[] = [];
 
   root.innerHTML = `
     <div class="bt-screen-head bt-shelf-head">
       <div class="bt-screen-head__copy">
-        <h1>My Coffee Shelf</h1>
+        <h1>My Coffee Shelf + Spend</h1>
       </div>
       <button type="button" id="bt-shelf-add-bag" class="bt-btn bt-btn--terracotta bt-btn--compact" data-shelf-add-bag="1">
         ${renderUiIcon('addBag', { size: 18 })}
-        <span>+ Add a New Coffee Bag</span>
+        <span>+ Add Coffee</span>
       </button>
     </div>
 
+    <section id="bt-shelf-spend-strip" class="bt-spend-ledger-strip bt-tnum" data-shelf-spend-strip="1" aria-label="Coffee spend ledger"></section>
+
     <div class="bt-shelf-toolbar">
-      <div class="bt-sliding-track bt-sliding-track--full" role="tablist" aria-label="Coffee storage location">
-        <button type="button" class="bt-sliding-track__opt" role="tab" data-shelf-tab="active" aria-selected="true" aria-pressed="true" data-shelf-tab-active="1">Active Shelf (0)</button>
-        <button type="button" class="bt-sliding-track__opt" role="tab" data-shelf-tab="freezer" aria-selected="false" aria-pressed="false" data-shelf-tab-freezer="1">Freezer Vault (0)</button>
-        <button type="button" class="bt-sliding-track__opt" role="tab" data-shelf-tab="finished" aria-selected="false" aria-pressed="false" data-shelf-tab-finished="1">Finished (0)</button>
+      <div class="bt-shelf-tab-strip">
+        <div class="bt-sliding-track bt-sliding-track--full" role="tablist" aria-label="Household coffee status">
+          <button type="button" class="bt-sliding-track__opt" role="tab" data-shelf-tab="active" aria-selected="true" aria-pressed="true" data-shelf-tab-active="1">On Counter (0)</button>
+          <button type="button" class="bt-sliding-track__opt" role="tab" data-shelf-tab="freezer" aria-selected="false" aria-pressed="false" data-shelf-tab-freezer="1">Freezer (0)</button>
+          <button type="button" class="bt-sliding-track__opt" role="tab" data-shelf-tab="finished" aria-selected="false" aria-pressed="false" data-shelf-tab-finished="1">All Out (0)</button>
+          <button type="button" class="bt-sliding-track__opt" role="tab" data-shelf-tab="all" aria-selected="false" aria-pressed="false" data-shelf-tab-all="1">All (0)</button>
+        </div>
+        <button type="button" id="bt-shelf-gold-filter" class="bt-btn bt-btn--compact bt-btn--clay bt-shelf-gold-filter-btn bt-tnum" data-shelf-gold-only="1" aria-pressed="false">
+          ${renderUiIcon('starFilled', { size: 15 })}
+          <span data-shelf-gold-label="1">Gold (0)</span>
+        </button>
       </div>
 
       <div class="bt-shelf-controls-row">
@@ -227,13 +334,19 @@ export function createCoffeeShelfScreen(
     </div>
 
     <div class="bt-shelf-grid" data-shelf-grid="1"></div>
+    <div class="bt-shelf-manage-host kp-hidden" data-shelf-manage-host="1"></div>
   `;
 
+  const spendStripEl = root.querySelector('#bt-shelf-spend-strip') as HTMLElement;
   const tabActiveEl = root.querySelector('[data-shelf-tab-active]') as HTMLButtonElement;
   const tabFreezerEl = root.querySelector('[data-shelf-tab-freezer]') as HTMLButtonElement;
   const tabFinishedEl = root.querySelector('[data-shelf-tab-finished]') as HTMLButtonElement;
+  const tabAllEl = root.querySelector('[data-shelf-tab-all]') as HTMLButtonElement;
+  const goldFilterBtn = root.querySelector('#bt-shelf-gold-filter') as HTMLButtonElement;
+  const goldFilterLabelEl = root.querySelector('[data-shelf-gold-label]') as HTMLElement;
   const searchInput = root.querySelector('#bt-shelf-search') as HTMLInputElement;
   const gridEl = root.querySelector('[data-shelf-grid]') as HTMLElement;
+  const manageHostEl = root.querySelector('[data-shelf-manage-host]') as HTMLElement;
 
   const renderTryDiffSheet = (item: ShelfBagCardViewModel): string => {
     if (item.tryHistory.length === 0) {
@@ -281,6 +394,11 @@ export function createCoffeeShelfScreen(
                 ? `<p class="bt-shelf-try-notes">${escapeHtml(entry.summaryNotes)}</p>`
                 : ''
             }
+            <div class="bt-shelf-try-row__foot">
+              <button type="button" class="bt-shelf-load-try-btn" data-shelf-load-try="${escapeHtml(entry.tastingId)}" data-shelf-load-coffee="${escapeHtml(item.bag.id)}">
+                <span>Load &amp; Brew This Exact Try &rarr;</span>
+              </button>
+            </div>
           </div>
         `;
       })
@@ -289,14 +407,174 @@ export function createCoffeeShelfScreen(
     return `${sparkHtml}<div class="bt-shelf-try-list">${rows}</div>`;
   };
 
-  const renderGrid = (): void => {
-    const activeCount = latestCards.filter((c) => c.storageStatus === 'active').length;
-    const freezerCount = latestCards.filter((c) => c.storageStatus === 'freezer').length;
-    const finishedCount = latestCards.filter((c) => c.storageStatus === 'finished').length;
+  const renderManageSheet = (): void => {
+    const item = managingBagId
+      ? latestCards.find((c) => c.bag.id === managingBagId || c.bag.coffeeId === managingBagId)
+      : null;
+    if (!item) {
+      managingBagId = null;
+      manageHostEl.classList.add('kp-hidden');
+      manageHostEl.innerHTML = '';
+      return;
+    }
+    const { bag, palette } = item;
+    const effectiveStatus: ShelfStorageStatus =
+      localStatusOverrides.get(bag.id) ?? item.storageStatus;
+    const notes = normalizeBagNotes(bag.bagNotes, bag.bagNotesRaw, 6);
+    const subtitle = formatCoffeeSubtitleMeta(bag);
+    const triesExpanded = expandedTriesIds.has(bag.id);
+    const freezeNextStatus: ShelfStorageStatus =
+      effectiveStatus === 'freezer' ? 'active' : 'freezer';
+    const freezeLabel = effectiveStatus === 'freezer' ? 'Thaw to Counter' : 'Move to Freezer';
+    const costLabel =
+      item.costPerCupLabel ??
+      (typeof bag.price === 'number' && bag.price > 0 && item.initialWeightG >= 18
+        ? `$${((bag.price * 18) / item.initialWeightG).toFixed(2)}/cup`
+        : '');
 
-    tabActiveEl.textContent = `Active Shelf (${activeCount})`;
-    tabFreezerEl.textContent = `Freezer Vault (${freezerCount})`;
-    tabFinishedEl.textContent = `Finished (${finishedCount})`;
+    manageHostEl.classList.remove('kp-hidden');
+    manageHostEl.innerHTML = `
+      <div class="bt-shelf-manage-backdrop" data-shelf-manage-close="1"></div>
+      <div
+        class="bt-shelf-manage-sheet"
+        role="dialog"
+        aria-modal="true"
+        aria-label="Manage ${escapeHtml(bag.name || 'Coffee Bag')}"
+        style="--bag-surface:${escapeHtml(palette.cardSurfaceHex)};--bag-spine:${escapeHtml(palette.spineAccentHex)};--bag-ink:${escapeHtml(palette.inkHex)};--bag-foil:${escapeHtml(palette.foilBadgeHex)};"
+      >
+        <div class="bt-pouch-crimp" aria-hidden="true"></div>
+        <div class="bt-shelf-manage-sheet__head">
+          <div class="bt-shelf-manage-sheet__title-wrap">
+            <div class="bt-row" style="gap:6px;align-items:center;">
+              ${renderPouchWaxSealSvg(palette.foilBadgeHex, palette.spineAccentHex)}
+              <span class="bt-shelf-foil-stamp">${escapeHtml(palette.label)}</span>
+              ${item.isActive ? '<span class="bt-shelf-status-tag bt-shelf-status-tag--active">ON BAR</span>' : ''}
+              ${item.hasGoldLock ? `<span class="bt-shelf-status-tag bt-shelf-status-tag--gold">${renderUiIcon('starFilled', { size: 11 })} GOLD</span>` : ''}
+            </div>
+            <h2 class="bt-shelf-manage-sheet__title">${escapeHtml(bag.name || 'Untitled Coffee')}</h2>
+            ${subtitle ? `<p class="bt-shelf-bag-card__meta bt-tnum">${escapeHtml(subtitle)}</p>` : ''}
+          </div>
+          <button type="button" class="bt-icon-action" data-shelf-manage-close="1" aria-label="Close bag manager">
+            ${renderUiIcon('close', { size: 20 })}
+          </button>
+        </div>
+
+        <div class="bt-shelf-manage-sheet__body">
+          <p class="bt-shelf-bag-card__notes">${escapeHtml(notes.length > 0 ? notes.join(' · ') : palette.tastingMoodLine)}</p>
+          ${(() => {
+            const bestDev = recommendBrewerForBag(bag);
+            return `
+              <div class="bt-best-brewer-card bt-best-brewer-card--compact">
+                <div class="bt-best-brewer-card__top">
+                  <strong class="bt-best-brewer-card__headline">&#9733; Best Device: ${escapeHtml(bestDev.methodName)}</strong>
+                  <button type="button" class="bt-btn bt-btn--compact bt-btn--clay" data-shelf-brew-method="${escapeHtml(bestDev.methodId)}" data-shelf-brew-bag="${escapeHtml(bag.id)}">
+                    <span>Use &rarr;</span>
+                  </button>
+                </div>
+                <p class="bt-best-brewer-card__reason">${escapeHtml(bestDev.reason)}</p>
+              </div>
+            `;
+          })()}
+
+          <div class="bt-shelf-bag-card__freshness bt-tnum">
+            <span>${escapeHtml(item.freshnessBadge)}</span>
+            <div class="bt-shelf-bag-card__freshness-right">
+              ${costLabel ? `<span class="bt-shelf-cost-tag">${escapeHtml(costLabel)}</span>` : ''}
+              ${
+                item.bestStars !== null && item.bestStars > 0
+                  ? `<span class="bt-shelf-bag-card__best">${renderUiIcon('starFilled', { size: 13 })} Best ${item.bestStars.toFixed(1)}</span>`
+                  : ''
+              }
+            </div>
+          </div>
+
+          <div class="bt-shelf-status-picker">
+            <span class="kp-label">Household Status (1-Tap Update)</span>
+            <div class="bt-sliding-track bt-sliding-track--full" role="group" aria-label="Household bag status">
+              <button type="button" class="bt-sliding-track__opt" data-shelf-status="${escapeHtml(bag.id)}" data-next-status="active" aria-pressed="${effectiveStatus === 'active' ? 'true' : 'false'}">On Counter</button>
+              <button type="button" class="bt-sliding-track__opt" data-shelf-status="${escapeHtml(bag.id)}" data-next-status="low" aria-pressed="${effectiveStatus === 'low' ? 'true' : 'false'}">Running Low</button>
+              <button type="button" class="bt-sliding-track__opt" data-shelf-status="${escapeHtml(bag.id)}" data-next-status="finished" aria-pressed="${effectiveStatus === 'finished' ? 'true' : 'false'}">All Out</button>
+            </div>
+            <p class="kp-hint" style="font-size:0.76rem;margin-top:4px;">Marking All Out archives this coffee cleanly while keeping its Gold recipe, tasting notes, and spend record.</p>
+          </div>
+
+          <div class="bt-shelf-manage-actions">
+            <button type="button" class="bt-btn bt-btn--terracotta bt-btn--compact" data-shelf-brew-now="${escapeHtml(bag.id)}">
+              ${renderUiIcon('brewer', { size: 16 })}
+              <span>Brew Now &rarr;</span>
+            </button>
+            <button type="button" class="bt-btn bt-btn--clay bt-btn--compact" data-shelf-setup="${escapeHtml(bag.id)}">Brewer Setup</button>
+            <button type="button" class="bt-btn bt-btn--mist bt-btn--compact" data-shelf-edit="${escapeHtml(bag.id)}">Edit Coffee</button>
+            <button type="button" class="bt-btn bt-btn--mist bt-btn--compact" data-shelf-status="${escapeHtml(bag.id)}" data-next-status="${freezeNextStatus}">
+              ${renderUiIcon('freezerSnow', { size: 15 })}
+              <span>${freezeLabel}</span>
+            </button>
+            ${
+              actions.onDeleteCoffee
+                ? `<button type="button" class="bt-btn bt-btn--compact ${confirmDeleteId === bag.id ? 'bt-btn--danger-confirm' : 'bt-btn--mist'}" data-shelf-delete="${escapeHtml(bag.id)}">${renderUiIcon('trash', { size: 15 })}<span>${confirmDeleteId === bag.id ? 'Confirm Delete?' : 'Delete Coffee'}</span></button>`
+                : ''
+            }
+          </div>
+
+          <div class="bt-shelf-tries-wrap">
+            <button type="button" class="bt-shelf-tries-toggle" data-shelf-tries-toggle="${escapeHtml(bag.id)}" aria-expanded="${triesExpanded ? 'true' : 'false'}">
+              <span class="bt-tnum">Tries &amp; Brew Diff (${item.brewCount})</span>
+              ${renderUiIcon('chevronDown', { size: 15 })}
+            </button>
+            <div class="bt-shelf-tries-body ${triesExpanded ? '' : 'kp-hidden'}" data-shelf-tries-body="${escapeHtml(bag.id)}">
+              ${triesExpanded ? renderTryDiffSheet(item) : ''}
+            </div>
+          </div>
+        </div>
+      </div>
+    `;
+  };
+
+  const renderSpendStrip = (vm: UiViewModel): void => {
+    const sp = deriveCoffeeSpendFallback(vm);
+    const sym = sp.currencySymbol || '$';
+    const homeCupText =
+      sp.avgHomeCostPerCup !== null && Number.isFinite(sp.avgHomeCostPerCup)
+        ? `~${sym}${sp.avgHomeCostPerCup.toFixed(2)} / cup`
+        : 'Add bag price';
+    spendStripEl.innerHTML = `
+      <div class="bt-spend-cell">
+        <span class="bt-spend-cell__k">This Month</span>
+        <strong class="bt-spend-cell__v">${escapeHtml(sym)}${sp.thisMonthTotalSpend.toFixed(2)}</strong>
+        <span class="bt-spend-cell__sub">${escapeHtml(sym)}${Math.round(sp.thisMonthBeansSpend)} Beans + ${escapeHtml(sym)}${Math.round(sp.thisMonthCafeSpend)} Caf&eacute;</span>
+      </div>
+      <div class="bt-spend-cell">
+        <span class="bt-spend-cell__k">All Tracked Spend</span>
+        <strong class="bt-spend-cell__v">${escapeHtml(sym)}${sp.allTimeTotalSpend.toFixed(2)}</strong>
+        <span class="bt-spend-cell__sub">${sp.pricedBagCount} ${sp.pricedBagCount === 1 ? 'bag' : 'bags'} &middot; ${sp.cafeVisitCount} caf&eacute; ${sp.cafeVisitCount === 1 ? 'drink' : 'drinks'}</span>
+      </div>
+      <div class="bt-spend-cell">
+        <span class="bt-spend-cell__k">True Home Cup</span>
+        <strong class="bt-spend-cell__v">${escapeHtml(homeCupText)}</strong>
+        <span class="bt-spend-cell__sub">Price &times; 18g &divide; bag size</span>
+      </div>
+    `;
+  };
+
+  const getEffectiveStatus = (item: ShelfBagCardViewModel): ShelfStorageStatus =>
+    localStatusOverrides.get(item.bag.id) ?? item.storageStatus;
+
+  const renderGrid = (): void => {
+    const onCounterCount = latestCards.filter((c) => {
+      const st = getEffectiveStatus(c);
+      return st === 'active' || st === 'low';
+    }).length;
+    const freezerCount = latestCards.filter((c) => getEffectiveStatus(c) === 'freezer').length;
+    const finishedCount = latestCards.filter((c) => getEffectiveStatus(c) === 'finished').length;
+    const goldCount = latestCards.filter((c) => c.hasGoldLock).length;
+
+    tabActiveEl.textContent = `On Counter (${onCounterCount})`;
+    tabFreezerEl.textContent = `Freezer (${freezerCount})`;
+    tabFinishedEl.textContent = `All Out (${finishedCount})`;
+    tabAllEl.textContent = `All (${latestCards.length})`;
+    goldFilterLabelEl.textContent = `Gold (${goldCount})`;
+    goldFilterBtn.setAttribute('aria-pressed', goldOnly ? 'true' : 'false');
+    goldFilterBtn.classList.toggle('is-active', goldOnly);
 
     root.querySelectorAll<HTMLElement>('[data-shelf-tab]').forEach((b) => {
       const sel = b.dataset.shelfTab === storageTab;
@@ -313,20 +591,28 @@ export function createCoffeeShelfScreen(
           <img src="./art/roastery_bag.png" class="bt-shelf-empty__bag" alt="Specialty coffee roastery bag" width="120" height="120" decoding="async" />
           <div class="bt-shelf-empty__copy">
             <h2>Your Coffee Shelf is Ready</h2>
-            <p class="kp-hint">Add your first bag in 5 seconds. Type just the coffee name, snap a bag photo, or import your backup from Settings.</p>
+            <p class="kp-hint">Save bags you want to track for flavor notes and coffee spend, or use Quick 1-Cup on Brew anytime without saving a bag.</p>
             <button type="button" class="bt-btn bt-btn--terracotta" data-shelf-add-bag="1">
               ${renderUiIcon('addBag', { size: 18 })}
-              <span>+ Add Your First Coffee Bag</span>
+              <span>+ Add Coffee</span>
             </button>
           </div>
         </div>
       `;
+      renderManageSheet();
       return;
     }
 
     const q = searchQuery.trim().toLowerCase();
     const visible = latestCards.filter((item) => {
-      if (item.storageStatus !== storageTab) return false;
+      const effStatus = getEffectiveStatus(item);
+      if (goldOnly) {
+        if (!item.hasGoldLock) return false;
+      } else if (storageTab === 'active') {
+        if (effStatus !== 'active' && effStatus !== 'low') return false;
+      } else if (storageTab !== 'all' && effStatus !== storageTab) {
+        return false;
+      }
       if (flavorFilter !== 'all' && item.palette.familyId !== flavorFilter) return false;
       if (!q) return true;
       const hay = [
@@ -350,8 +636,8 @@ export function createCoffeeShelfScreen(
         storageTab === 'freezer'
           ? 'No frozen dose tubes in your Freezer Vault yet.'
           : storageTab === 'finished'
-            ? 'No finished bags archived yet.'
-            : 'No coffee bags match that filter.';
+            ? 'No All Out past coffees archived yet.'
+            : 'No coffees match that filter.';
       gridEl.innerHTML = `
         <div class="bt-shelf-empty bt-shelf-empty--compact">
           <img src="./art/beanjamin/mug.png" class="bt-bean-companion" alt="Beanjamin" width="68" height="68" decoding="async" />
@@ -359,125 +645,87 @@ export function createCoffeeShelfScreen(
             <strong>${escapeHtml(emptyLabel)}</strong>
             <p class="kp-hint">${
               storageTab === 'freezer'
-                ? 'Freeze peak-day bags right from any Active Shelf card to pause aging.'
-                : 'Clear search or switch storage tabs to see all saved bags.'
+                ? 'Freeze peak-day bags right from any bag menu to pause aging.'
+                : 'Clear search or tap All to see every saved coffee.'
             }</p>
             ${
-              flavorFilter !== 'all' || q
-                ? '<button type="button" class="bt-btn bt-btn--compact bt-btn--mist" data-shelf-clear-filters="1">Show All Bags</button>'
+              flavorFilter !== 'all' || q || goldOnly
+                ? '<button type="button" class="bt-btn bt-btn--compact bt-btn--mist" data-shelf-clear-filters="1">Show All Coffees</button>'
                 : ''
             }
           </div>
         </div>
       `;
+      renderManageSheet();
       return;
     }
 
     gridEl.innerHTML = visible
       .map((item) => {
         const { bag, palette } = item;
-        const notes = normalizeBagNotes(bag.bagNotes, bag.bagNotesRaw, 4);
-        const subtitle = formatCoffeeSubtitleMeta(bag);
-        const triesExpanded = expandedTriesIds.has(bag.id);
-        const gramsEditing = editingGramsIds.has(bag.id);
-        const freezeNextStatus: ShelfStorageStatus =
-          item.storageStatus === 'freezer' ? 'active' : 'freezer';
-        const freezeLabel = item.storageStatus === 'freezer' ? 'Thaw' : 'Freeze';
-        const finishNextStatus: ShelfStorageStatus =
-          item.storageStatus === 'finished' ? 'active' : 'finished';
-        const finishLabel = item.storageStatus === 'finished' ? 'Re-Open' : 'Finish';
+        const effStatus = getEffectiveStatus(item);
+        const roasterLine = bag.roaster?.trim() || bag.origin?.trim() || palette.label;
+        const costLabel =
+          item.costPerCupLabel ??
+          (typeof bag.price === 'number' && bag.price > 0 && item.initialWeightG >= 18
+            ? `$${((bag.price * 18) / item.initialWeightG).toFixed(2)}/cup`
+            : '');
+        const subMeta = [
+          typeof bag.price === 'number' && bag.price > 0 ? `$${bag.price.toFixed(0)} paid` : '',
+          costLabel,
+          item.bestStars !== null && item.bestStars > 0 ? `★ ${item.bestStars.toFixed(1)}` : '',
+        ]
+          .filter(Boolean)
+          .join(' · ');
 
         return `
           <article
-            class="bt-shelf-bag-card ${item.isActive ? 'is-active-bag' : ''}"
+            class="bt-shelf-bag-card bt-pouch ${item.isActive ? 'is-active-bag' : ''}"
             data-shelf-bag-id="${escapeHtml(bag.id)}"
             data-palette-id="${escapeHtml(palette.familyId)}"
             style="--bag-surface:${escapeHtml(palette.cardSurfaceHex)};--bag-spine:${escapeHtml(palette.spineAccentHex)};--bag-ink:${escapeHtml(palette.inkHex)};--bag-foil:${escapeHtml(palette.foilBadgeHex)};"
           >
-            <div class="bt-shelf-bag-card__spine" aria-hidden="true"></div>
-            <div class="bt-shelf-bag-card__body">
-              <div class="bt-shelf-bag-card__head">
-                <span class="bt-shelf-foil-stamp">${escapeHtml(palette.label)}</span>
-                <div class="bt-shelf-bag-card__flags bt-tnum">
-                  ${item.isActive ? '<span class="bt-shelf-status-tag bt-shelf-status-tag--active">ON BAR</span>' : ''}
-                  ${item.hasGoldLock ? `<span class="bt-shelf-status-tag bt-shelf-status-tag--gold">${renderUiIcon('starFilled', { size: 11 })} GOLD</span>` : ''}
-                </div>
-              </div>
+            <div class="bt-pouch-crimp" aria-hidden="true"></div>
+            <span class="bt-pouch-notch bt-pouch-notch--l" aria-hidden="true"></span>
+            <span class="bt-pouch-notch bt-pouch-notch--r" aria-hidden="true"></span>
 
+            <div class="bt-pouch-label-band">
+              <span class="bt-pouch-roaster">${escapeHtml(roasterLine)}</span>
+              <div class="bt-shelf-bag-card__flags bt-tnum">
+                ${effStatus === 'low' ? '<span class="bt-shelf-status-tag bt-shelf-status-tag--low">LOW</span>' : ''}
+                ${item.isActive ? '<span class="bt-shelf-status-tag bt-shelf-status-tag--active">BAR</span>' : ''}
+                ${item.hasGoldLock ? `<span class="bt-shelf-status-tag bt-shelf-status-tag--gold">${renderUiIcon('starFilled', { size: 10 })}</span>` : ''}
+                ${renderPouchWaxSealSvg(palette.foilBadgeHex, palette.spineAccentHex)}
+              </div>
+            </div>
+
+            <div class="bt-shelf-bag-card__body">
               <div class="bt-shelf-bag-card__title-block">
                 <h2 class="bt-shelf-bag-card__name">${escapeHtml(bag.name || 'Untitled Coffee')}</h2>
-                ${subtitle ? `<div class="bt-shelf-bag-card__meta bt-tnum">${escapeHtml(subtitle)}</div>` : ''}
+                <div class="bt-shelf-bag-card__meta bt-tnum">${escapeHtml(subMeta || statusBadgeLabel(effStatus))}</div>
               </div>
 
-              <p class="bt-shelf-bag-card__notes">
-                ${escapeHtml(notes.length > 0 ? notes.join(' · ') : palette.tastingMoodLine)}
-              </p>
-
-              <div class="bt-shelf-bag-card__freshness bt-tnum">
-                <span>${escapeHtml(item.freshnessBadge)}</span>
-                ${
-                  item.bestStars !== null && item.bestStars > 0
-                    ? `<span class="bt-shelf-bag-card__best">${renderUiIcon('starFilled', { size: 13 })} Best ${item.bestStars.toFixed(1)}</span>`
-                    : ''
-                }
-              </div>
-
-              <div class="bt-shelf-bag-card__gauge-row">
-                <div class="bt-shelf-bag-card__gauge-copy bt-tnum">
-                  <strong>${Math.round(item.remainingWeightG)}g / ${Math.round(item.initialWeightG)}g left</strong>
-                  <span>&middot; ~${item.estimatedCupsLeft} ${item.estimatedCupsLeft === 1 ? 'cup' : 'cups'}</span>
-                </div>
-                ${renderBagFillGaugeSvg({
-                  remainingG: item.remainingWeightG,
-                  initialG: item.initialWeightG,
-                  pct: item.remainingPct,
-                  spineHex: palette.spineAccentHex,
-                  inkHex: palette.inkHex,
-                  isFrozen: item.storageStatus === 'freezer',
-                })}
-                <div class="bt-shelf-gram-controls">
-                  ${
-                    item.storageStatus !== 'finished'
-                      ? `<button type="button" class="bt-shelf-micro-btn bt-tnum" data-shelf-deduct-g="${escapeHtml(bag.id)}" data-cur-g="${Math.round(item.remainingWeightG)}" title="Subtract one 18g dose">-18g</button>`
-                      : ''
-                  }
-                  <button type="button" class="bt-shelf-micro-btn" data-shelf-edit-g-toggle="${escapeHtml(bag.id)}" aria-expanded="${gramsEditing ? 'true' : 'false'}">${gramsEditing ? 'Done' : 'Set g'}</button>
-                  ${
-                    gramsEditing
-                      ? `<input type="number" class="kp-input bt-shelf-gram-input bt-tnum" min="0" max="5000" step="1" value="${Math.round(item.remainingWeightG)}" aria-label="Remaining grams for ${escapeHtml(bag.name)}" data-shelf-gram-input="${escapeHtml(bag.id)}" />`
-                      : ''
-                  }
-                </div>
+              <div class="bt-pouch-status-row" role="group" aria-label="Household stock status for ${escapeHtml(bag.name || 'coffee')}">
+                <button type="button" class="bt-pouch-status-btn" data-shelf-status="${escapeHtml(bag.id)}" data-next-status="active" aria-pressed="${effStatus === 'active' ? 'true' : 'false'}">Open</button>
+                <button type="button" class="bt-pouch-status-btn" data-shelf-status="${escapeHtml(bag.id)}" data-next-status="low" aria-pressed="${effStatus === 'low' ? 'true' : 'false'}">Low</button>
+                <button type="button" class="bt-pouch-status-btn" data-shelf-status="${escapeHtml(bag.id)}" data-next-status="finished" aria-pressed="${effStatus === 'finished' ? 'true' : 'false'}">Out</button>
               </div>
 
               <div class="bt-shelf-bag-card__actions">
                 <button type="button" class="bt-btn bt-btn--terracotta bt-btn--compact bt-shelf-brew-btn" data-shelf-brew-now="${escapeHtml(bag.id)}">
-                  ${renderUiIcon('brewer', { size: 16 })}
-                  <span>Brew Now</span>
+                  <span>Brew &rarr;</span>
                 </button>
-                <button type="button" class="bt-btn bt-btn--clay bt-btn--compact" data-shelf-setup="${escapeHtml(bag.id)}">Setup</button>
-                <button type="button" class="bt-btn bt-btn--mist bt-btn--compact" data-shelf-edit="${escapeHtml(bag.id)}">Edit</button>
-                <button type="button" class="bt-btn bt-btn--mist bt-btn--compact" data-shelf-status="${escapeHtml(bag.id)}" data-next-status="${freezeNextStatus}">
-                  ${renderUiIcon('freezerSnow', { size: 15 })}
-                  <span>${freezeLabel}</span>
+                <button type="button" class="bt-btn bt-btn--clay bt-btn--compact bt-shelf-manage-btn" data-shelf-manage="${escapeHtml(bag.id)}" aria-label="Manage ${escapeHtml(bag.name || 'coffee')}: status, tries, edit, freeze, or delete" title="Manage coffee">
+                  <span aria-hidden="true">&bull;&bull;&bull;</span>
                 </button>
-                <button type="button" class="bt-btn bt-btn--mist bt-btn--compact" data-shelf-status="${escapeHtml(bag.id)}" data-next-status="${finishNextStatus}">${finishLabel}</button>
-              </div>
-
-              <div class="bt-shelf-tries-wrap">
-                <button type="button" class="bt-shelf-tries-toggle" data-shelf-tries-toggle="${escapeHtml(bag.id)}" aria-expanded="${triesExpanded ? 'true' : 'false'}">
-                  <span class="bt-tnum">Tries &amp; Brew Diff (${item.brewCount})</span>
-                  ${renderUiIcon('chevronDown', { size: 15 })}
-                </button>
-                <div class="bt-shelf-tries-body ${triesExpanded ? '' : 'kp-hidden'}" data-shelf-tries-body="${escapeHtml(bag.id)}">
-                  ${triesExpanded ? renderTryDiffSheet(item) : ''}
-                </div>
               </div>
             </div>
           </article>
         `;
       })
       .join('');
+
+    renderManageSheet();
   };
 
   const onSearchInput = (): void => {
@@ -485,19 +733,38 @@ export function createCoffeeShelfScreen(
     renderGrid();
   };
 
-  const onGramCommit = (ev: Event): void => {
-    const target = ev.target as HTMLInputElement | null;
-    if (!target || !target.dataset.shelfGramInput) return;
-    const coffeeId = target.dataset.shelfGramInput;
-    const parsed = Number(target.value);
-    if (Number.isFinite(parsed) && parsed >= 0) {
-      actions.onSetBagRemainingGrams?.(coffeeId, Math.round(parsed));
+  const onKeyDown = (ev: KeyboardEvent): void => {
+    if (ev.key === 'Escape' && managingBagId !== null) {
+      ev.preventDefault();
+      managingBagId = null;
+      confirmDeleteId = null;
+      renderManageSheet();
     }
   };
 
   const onClick = (ev: Event): void => {
     const target = ev.target as HTMLElement | null;
     if (!target) return;
+
+    if (target.closest('[data-shelf-manage-close]')) {
+      managingBagId = null;
+      confirmDeleteId = null;
+      renderManageSheet();
+      return;
+    }
+
+    const manageBtn = target.closest<HTMLElement>('[data-shelf-manage]');
+    if (manageBtn?.dataset.shelfManage) {
+      const id = manageBtn.dataset.shelfManage;
+      managingBagId = id;
+      confirmDeleteId = null;
+      const item = latestCards.find((c) => c.bag.id === id || c.bag.coffeeId === id);
+      if (item && item.brewCount > 0) {
+        expandedTriesIds.add(id);
+      }
+      renderManageSheet();
+      return;
+    }
 
     if (target.closest('[data-shelf-add-bag]')) {
       if (actions.onStartEditCoffee) {
@@ -509,6 +776,7 @@ export function createCoffeeShelfScreen(
     }
 
     if (target.closest('[data-shelf-clear-filters]')) {
+      goldOnly = false;
       flavorFilter = 'all';
       searchQuery = '';
       searchInput.value = '';
@@ -516,10 +784,30 @@ export function createCoffeeShelfScreen(
       return;
     }
 
+    if (target.closest('[data-shelf-gold-only]')) {
+      goldOnly = !goldOnly;
+      renderGrid();
+      return;
+    }
+
     const tabBtn = target.closest<HTMLElement>('[data-shelf-tab]');
     if (tabBtn?.dataset.shelfTab) {
-      storageTab = tabBtn.dataset.shelfTab as ShelfStorageStatus;
+      goldOnly = false;
+      storageTab = tabBtn.dataset.shelfTab as ShelfFilterTab;
       renderGrid();
+      return;
+    }
+
+    const loadTryBtn = target.closest<HTMLElement>('[data-shelf-load-try]');
+    if (loadTryBtn?.dataset.shelfLoadTry) {
+      const tastingId = loadTryBtn.dataset.shelfLoadTry;
+      managingBagId = null;
+      renderManageSheet();
+      if (actions.onLoadHistoricalTryToBrew) {
+        actions.onLoadHistoricalTryToBrew(tastingId);
+      } else if (loadTryBtn.dataset.shelfLoadCoffee) {
+        actions.onSelectCoffee(loadTryBtn.dataset.shelfLoadCoffee, 'brew');
+      }
       return;
     }
 
@@ -533,6 +821,8 @@ export function createCoffeeShelfScreen(
     const brewBtn = target.closest<HTMLElement>('[data-shelf-brew-now]');
     if (brewBtn?.dataset.shelfBrewNow) {
       const id = brewBtn.dataset.shelfBrewNow;
+      managingBagId = null;
+      renderManageSheet();
       if (actions.onQuickRepeatBrewFromHome) {
         actions.onQuickRepeatBrewFromHome(id);
       } else {
@@ -541,8 +831,21 @@ export function createCoffeeShelfScreen(
       return;
     }
 
+    const bestMethodBtn = target.closest<HTMLElement>('[data-shelf-brew-method]');
+    if (bestMethodBtn?.dataset.shelfBrewMethod && bestMethodBtn.dataset.shelfBrewBag) {
+      const mId = bestMethodBtn.dataset.shelfBrewMethod as BrewMethodId;
+      const bId = bestMethodBtn.dataset.shelfBrewBag;
+      managingBagId = null;
+      renderManageSheet();
+      actions.onSelectMethod(mId);
+      actions.onSelectCoffee(bId, 'gear');
+      return;
+    }
+
     const setupBtn = target.closest<HTMLElement>('[data-shelf-setup]');
     if (setupBtn?.dataset.shelfSetup) {
+      managingBagId = null;
+      renderManageSheet();
       actions.onSelectCoffee(setupBtn.dataset.shelfSetup, 'gear');
       return;
     }
@@ -550,6 +853,8 @@ export function createCoffeeShelfScreen(
     const editBtn = target.closest<HTMLElement>('[data-shelf-edit]');
     if (editBtn?.dataset.shelfEdit && latestVm) {
       const id = editBtn.dataset.shelfEdit;
+      managingBagId = null;
+      renderManageSheet();
       const bag = latestVm.coffees.find((c) => c.id === id || c.coffeeId === id);
       if (bag) onEditCoffee(bag);
       return;
@@ -559,34 +864,27 @@ export function createCoffeeShelfScreen(
     if (statusBtn?.dataset.shelfStatus && statusBtn.dataset.nextStatus) {
       const id = statusBtn.dataset.shelfStatus;
       const next = statusBtn.dataset.nextStatus as ShelfStorageStatus;
+      localStatusOverrides.set(id, next);
       if (actions.onSetBagStorageStatus) {
         actions.onSetBagStorageStatus(id, next);
       } else if (next === 'finished' || storageTab === 'finished') {
         actions.onToggleBagFinished?.(id);
       }
-      return;
-    }
-
-    const deductBtn = target.closest<HTMLElement>('[data-shelf-deduct-g]');
-    if (deductBtn?.dataset.shelfDeductG) {
-      const id = deductBtn.dataset.shelfDeductG;
-      const cur = Number(deductBtn.dataset.curG ?? '0');
-      const nextG = Math.max(0, Math.round(cur - 18));
-      actions.onSetBagRemainingGrams?.(id, nextG);
-      return;
-    }
-
-    const editGToggle = target.closest<HTMLElement>('[data-shelf-edit-g-toggle]');
-    if (editGToggle?.dataset.shelfEditGToggle) {
-      const id = editGToggle.dataset.shelfEditGToggle;
-      if (editingGramsIds.has(id)) {
-        editingGramsIds.delete(id);
-      } else {
-        editingGramsIds.add(id);
-      }
       renderGrid();
-      if (editingGramsIds.has(id)) {
-        root.querySelector<HTMLInputElement>(`[data-shelf-gram-input="${CSS.escape(id)}"]`)?.focus();
+      return;
+    }
+
+    const deleteBtn = target.closest<HTMLElement>('[data-shelf-delete]');
+    if (deleteBtn?.dataset.shelfDelete) {
+      const id = deleteBtn.dataset.shelfDelete;
+      if (confirmDeleteId === id) {
+        confirmDeleteId = null;
+        managingBagId = null;
+        renderManageSheet();
+        actions.onDeleteCoffee?.(id);
+      } else {
+        confirmDeleteId = id;
+        renderManageSheet();
       }
       return;
     }
@@ -599,18 +897,24 @@ export function createCoffeeShelfScreen(
       } else {
         expandedTriesIds.add(id);
       }
-      renderGrid();
+      renderManageSheet();
     }
   };
 
   searchInput.addEventListener('input', onSearchInput);
-  root.addEventListener('change', onGramCommit);
   root.addEventListener('click', onClick);
+  window.addEventListener('keydown', onKeyDown);
 
   const update = (vm: UiViewModel): void => {
     latestVm = vm;
     latestCards =
       vm.shelfBags && vm.shelfBags.length > 0 ? vm.shelfBags : buildFallbackShelfCards(vm);
+    for (const card of latestCards) {
+      if (localStatusOverrides.get(card.bag.id) === card.storageStatus) {
+        localStatusOverrides.delete(card.bag.id);
+      }
+    }
+    renderSpendStrip(vm);
     renderGrid();
   };
 
@@ -619,8 +923,8 @@ export function createCoffeeShelfScreen(
     update,
     dispose(): void {
       searchInput.removeEventListener('input', onSearchInput);
-      root.removeEventListener('change', onGramCommit);
       root.removeEventListener('click', onClick);
+      window.removeEventListener('keydown', onKeyDown);
     },
   };
 }

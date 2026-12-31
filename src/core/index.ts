@@ -11,3 +11,6 @@ export * from './analytics';
 export * from './calculators';
 export * from './xbloom';
 export * from './learning';
+export * from './philips';
+export * from './advisor';
+export * from './shelf';

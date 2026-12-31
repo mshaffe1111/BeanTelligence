@@ -98,8 +98,8 @@ export function mountBeanTelligenceUI(
   topbar.className = 'bt-topbar';
   topbar.innerHTML = `
     <button type="button" class="bt-brand" data-brand-home="1" aria-label="BeanTelligence home">
-      <img class="bt-brand__avatar" src="./art/beanjamin/avatar.png" alt="Beanjamin" width="32" height="32" />
-      <span class="bt-brand__name">BeanTelligence</span>
+      <img class="bt-brand__logo" src="./art/beantelligence_logo.png" alt="BeanTelligence" width="112" height="42" />
+      <span class="kp-sr-only">BeanTelligence</span>
     </button>
 
     <div class="bt-topbar__actions">
@@ -201,6 +201,28 @@ export function mountBeanTelligenceUI(
       <div class="kp-ticket kp-ticket--cobalt bt-tnum" data-drawer-omni="1"></div>
     </div>
 
+    <div class="bt-drawer-section" id="bt-settings-ble-hub" data-drawer-ble-hub="1">
+      <span class="bt-drawer-section__title">Bluetooth &amp; Smart Gear</span>
+      <div class="bt-drawer-ble-well">
+        <p class="kp-hint bt-tnum" data-drawer-ble-status="1">Web Bluetooth · xBloom Studio · BLE Scale · DiFluid R2</p>
+        <div class="bt-drawer-ble-actions">
+          <button type="button" id="bt-settings-ble-xbloom" class="bt-btn bt-btn--compact bt-btn--clay" data-drawer-ble-xbloom="1">
+            ${renderUiIcon('bluetoothWave', { size: 16 })}
+            <span data-drawer-ble-xbloom-label="1">Connect xBloom Studio (BLE)</span>
+          </button>
+          <button type="button" id="bt-settings-ble-scale" class="bt-btn bt-btn--compact bt-btn--clay" data-drawer-ble-scale="1">
+            ${renderUiIcon('bluetoothWave', { size: 16 })}
+            <span data-drawer-ble-scale-label="1">Connect BLE Scale</span>
+          </button>
+          <button type="button" id="bt-settings-ble-difluid" class="bt-btn bt-btn--compact bt-btn--clay" data-drawer-ble-difluid="1">
+            ${renderUiIcon('refractometerPrism', { size: 16 })}
+            <span data-drawer-ble-difluid-label="1">Connect DiFluid R2</span>
+          </button>
+        </div>
+        <button type="button" class="bt-quiet-link" data-drawer-open-xbloom="1">Open xBloom Studio Cockpit &rarr;</button>
+      </div>
+    </div>
+
     <div class="bt-drawer-section">
       <span class="bt-drawer-section__title">Local backup vault</span>
       <div class="bt-drawer-vault-well">
@@ -247,6 +269,10 @@ export function mountBeanTelligenceUI(
   const settingsToggleBtn = topbar.querySelector('[data-open-settings]') as HTMLButtonElement;
   const drawerOmniSectionEl = drawer.querySelector('[data-drawer-omni-section]') as HTMLElement;
   const drawerOmniEl = drawer.querySelector('[data-drawer-omni]') as HTMLElement;
+  const drawerBleStatusEl = drawer.querySelector('[data-drawer-ble-status]') as HTMLElement;
+  const drawerBleXbloomLabelEl = drawer.querySelector('[data-drawer-ble-xbloom-label]') as HTMLElement;
+  const drawerBleScaleLabelEl = drawer.querySelector('[data-drawer-ble-scale-label]') as HTMLElement;
+  const drawerBleDifluidLabelEl = drawer.querySelector('[data-drawer-ble-difluid-label]') as HTMLElement;
   const vaultSummaryEl = drawer.querySelector('[data-vault-summary]') as HTMLElement;
   const drawerBuildEl = drawer.querySelector('[data-drawer-build]') as HTMLElement;
   const drawerUpdateStatusEl = drawer.querySelector('[data-drawer-update-status]') as HTMLElement;
@@ -354,6 +380,21 @@ export function mountBeanTelligenceUI(
       drawerUpdateStatusEl.classList.remove('kp-hidden');
     }
 
+    // BT-159: Live Bluetooth & Smart Gear hub status inside Settings & Vault
+    const hw = vm.hardware;
+    const xbConn = hw?.xbloomConnectionState === 'connected';
+    const scaleConn = Boolean(hw?.scaleConnected);
+    const refConn = Boolean(hw?.refractometerConnected);
+    const bleCap = hw?.webBluetoothSupported ? 'Web Bluetooth Ready' : 'Dry-Run / Browser BLE';
+    drawerBleStatusEl.textContent = `${bleCap} · xBloom: ${xbConn ? hw?.xbloomDeviceName || 'Connected' : 'Standby'} · Scale: ${scaleConn ? hw?.scaleDeviceName || 'Connected' : 'Standby'} · R2: ${refConn ? 'Connected' : 'Standby'}`;
+    drawerBleXbloomLabelEl.textContent = xbConn
+      ? 'Disconnect xBloom Studio (BLE)'
+      : 'Connect xBloom Studio (BLE)';
+    drawerBleScaleLabelEl.textContent = scaleConn ? 'BLE Scale Connected' : 'Connect BLE Scale';
+    drawerBleDifluidLabelEl.textContent = refConn
+      ? 'Read DiFluid R2 (Connected)'
+      : 'Connect DiFluid R2';
+
     // BT-069 / BT-101: Surface active DiFluid Omni optical calibration anchor in Settings drawer
     const omni = vm.omniCalibration;
     const opticalD50 = omni?.d50Um ?? vm.activeRecipe?.predictedOpticalD50Um;
@@ -422,6 +463,32 @@ export function mountBeanTelligenceUI(
 
     if (target.closest('[data-drawer-import]')) {
       triggerRestorePicker();
+      return;
+    }
+
+    if (target.closest('[data-drawer-ble-xbloom]')) {
+      if (latestVm.hardware?.xbloomConnectionState === 'connected') {
+        void actions.onDisconnectXBloomBle?.();
+      } else {
+        void actions.onConnectXBloomBle?.();
+      }
+      return;
+    }
+
+    if (target.closest('[data-drawer-ble-scale]')) {
+      void actions.onConnectBleScale?.();
+      return;
+    }
+
+    if (target.closest('[data-drawer-ble-difluid]')) {
+      void actions.onReadBleRefractometer?.(false);
+      return;
+    }
+
+    if (target.closest('[data-drawer-open-xbloom]')) {
+      setSettingsOpen(false, false);
+      actions.onSelectMethod('xbloom');
+      actions.onNavigate('gear');
       return;
     }
 

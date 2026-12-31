@@ -45,8 +45,8 @@ function makeCoffee(overrides: Partial<CoffeeBag> = {}): CoffeeBag {
 }
 
 describe('Universal Gear Catalog (25 Brewers, 14 Techniques, 29 Calibrated Grinders)', () => {
-  it('defines all 25 canonical brew methods with physically valid bounds', () => {
-    expect(BREW_METHOD_LIST).toHaveLength(25);
+  it('defines all 26 canonical brew methods with physically valid bounds', () => {
+    expect(BREW_METHOD_LIST).toHaveLength(26);
     for (const id of ALL_BREW_METHOD_IDS) {
       const m = BREW_METHODS[id];
       expect(m).toBeDefined();
@@ -113,11 +113,12 @@ describe('Universal Gear Catalog (25 Brewers, 14 Techniques, 29 Calibrated Grind
         expect(g.anchors[i]!.setting).toBeGreaterThan(g.anchors[i - 1]!.setting);
         expect(g.anchors[i]!.microns).toBeGreaterThan(g.anchors[i - 1]!.microns);
       }
-      // Mid-range round-trip sanity
-      const mapped = micronsToGrinderSetting(g.id, 660);
+      // Mid-range round-trip sanity (clamped within each grinder's calibrated micron range)
+      const probeUm = Math.min(g.maxUm, Math.max(g.minUm, 660));
+      const mapped = micronsToGrinderSetting(g.id, probeUm);
       expect(Number.isFinite(mapped.setting)).toBe(true);
       const backUm = grinderSettingToMicrons(g.id, mapped.setting);
-      expect(Math.abs(backUm - 660)).toBeLessThanOrEqual(75);
+      expect(Math.abs(backUm - probeUm)).toBeLessThanOrEqual(75);
     }
 
     // Alias lookup
@@ -206,7 +207,7 @@ describe('Peer-Reviewed Coffee Physics Engine Invariants', () => {
       }
     }
 
-    expect(seenFirstStepLabels.size).toBe(25);
+    expect(seenFirstStepLabels.size).toBe(26);
   });
 
   it('strictly separates Liang (2021) immersion total-water EY from Gagné percolation beverage-weight EY + brixToTds', () => {

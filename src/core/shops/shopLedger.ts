@@ -36,6 +36,7 @@ export const SHOP_DRINK_GROUPS: readonly ShopDrinkGroup[] = [
     drinks: [
       'Espresso',
       'Cortado',
+      'Piccolo',
       'Gibraltar',
       'Macchiato',
       'Flat White',
@@ -43,6 +44,7 @@ export const SHOP_DRINK_GROUPS: readonly ShopDrinkGroup[] = [
       'Latte',
       'Mocha',
       'Americano',
+      'Einspänner / Cream Top',
       'Affogato',
     ],
   },
@@ -755,7 +757,7 @@ export function drinkSupportsMilkAndShots(
   }
 
   const explicitMilkDrink =
-    /\b(?:latte|cortado|gibraltar|cappuccino|flat\s+white|macchiato|mocha|cold\s+brew|nitro|iced\s+coffee|shaken\s+espresso|matcha|chai|dirty\s+chai|breve|au\s+lait|con\s+leche|affogato|seasonal|signature|drip|americano|frappe)\b/.test(
+    /\b(?:latte|cortado|piccolo|einspanner|cream\s+top|gibraltar|cappuccino|flat\s+white|macchiato|mocha|cold\s+brew|nitro|iced\s+coffee|shaken\s+espresso|matcha|chai|dirty\s+chai|breve|au\s+lait|con\s+leche|affogato|seasonal|signature|drip|americano|frappe)\b/.test(
       norm,
     );
   const showMilk = explicitMilkDrink || !BLACK_ONLY_CAFE_DRINK_RE.test(norm);
@@ -763,7 +765,7 @@ export function drinkSupportsMilkAndShots(
   const isPlainTea =
     /\btea\b/.test(norm) && !/\b(?:chai|matcha|latte|dirty)\b/.test(norm);
   const showShots =
-    /\b(?:dirty\s+chai|espresso|cortado|gibraltar|macchiato|flat\s+white|cappuccino|latte|mocha|americano|affogato|breve|seasonal|signature|chai|matcha)\b/.test(
+    /\b(?:dirty\s+chai|espresso|cortado|piccolo|einspanner|cream\s+top|gibraltar|macchiato|flat\s+white|cappuccino|latte|mocha|americano|affogato|breve|seasonal|signature|chai|matcha)\b/.test(
       norm,
     ) ||
     (!NON_SHOT_CAFE_DRINK_RE.test(norm) && !isPlainTea);

@@ -1,4 +1,10 @@
-import { BREW_METHODS, getMethodWaterBounds, getWaterProfile } from "../core/index.ts";
+import {
+  BREW_METHODS,
+  DEFAULT_PHILIPS_5500_STATE,
+  getMethodWaterBounds,
+  getWaterProfile,
+  normalizePhilips5500MachineState,
+} from "../core/index.ts";
 import type {
   AiCoffeeParseResult,
   BrewMethodId,
@@ -10,9 +16,9 @@ import type {
   ExperienceLevel,
   HardwareConnectionState,
   HardwareDeviceDescriptor,
+  Philips5500MachineState,
   Pulse46Options,
   SavedWorkspaceSnapshot,
-  Scene3DState,
   SoundMode,
   TasteAnalyticsFilter,
   TempUnit,
@@ -20,15 +26,51 @@ import type {
   XBloomModelId,
   XBloomRecipeCard,
 } from "../core/index.ts";
-import type { BagPhotoScanResult, UiToastMessage } from "../ui/types.ts";
-import type { BrewTimerSnapshot } from "./brewTimer.ts";
+import type {
+  BagPhotoScanResult,
+  KalitaVariantId,
+  QuickBrewViewModel,
+  UiToastMessage,
+} from "../ui/types.ts";
+import type { BrewScene3DState, BrewTimerSnapshot } from "./brewTimer.ts";
 import type {
   XBloomMachinePhase,
   XBloomOrchestratorConnectionState,
 } from "./hardware/xbloomOrchestrator.ts";
 import type { PersistenceHealth } from "./persistence.ts";
 import type { AppRoute } from "./router.ts";
-import type { ActiveFilterMedium, PersistedSessionMeta } from "./workspaceController.ts";
+import { normalizeKalitaVariant } from "./workspaceController.ts";
+import type {
+  ActiveFilterMedium,
+  KettleHeatingMode,
+  PersistedSessionMeta,
+} from "./workspaceController.ts";
+
+export interface AppQuickBrewState extends QuickBrewViewModel {
+  readonly roaster?: string;
+  readonly name?: string;
+  readonly origin?: string;
+  readonly region?: string;
+  readonly elevationM?: number;
+  readonly roastDate?: string;
+  readonly varietal?: string;
+  readonly bagNotes?: readonly string[];
+  readonly halfCaf?: boolean;
+}
+
+export interface CompletedBrewSetupSnapshot {
+  readonly coffeeId: string | null;
+  readonly methodId: BrewMethodId;
+  readonly methodName: string;
+  readonly grindSetting: string;
+  readonly doseG: number;
+  readonly waterG: number;
+  readonly tempF: number;
+  readonly tempC: number;
+  readonly elapsedS: number;
+  readonly measuredWeightG: number | null;
+  readonly capturedAt: string;
+}
 
 export interface HardwareUiRuntimeState {
   readonly xbloomModel: XBloomModelId;
@@ -46,10 +88,13 @@ export interface HardwareUiRuntimeState {
   readonly xbloomLiveWeightG: number | null;
   readonly xbloomActivePourStep: number;
   readonly lastScannedNfcUid: string | null;
+  readonly pendingNfcUid: string | null;
+  readonly lastMachineScannedPodId: string | null;
   readonly diagnosticLog: readonly string[];
   readonly lastHardwareNotice: string | null;
   readonly scaleConnected: boolean;
   readonly scaleDryRunActive: boolean;
+  readonly scaleAutoStart: boolean;
   readonly scaleDeviceName: string;
   readonly liveScaleWeightG: number | null;
   readonly liveScaleFlowGps: number | null;
@@ -74,6 +119,7 @@ export interface AppState {
   readonly workspace: SavedWorkspaceSnapshot;
   readonly activeCoffeeId: string | null;
   readonly editingCoffeeId: string | null;
+  readonly quickBrew: AppQuickBrewState;
   readonly activeMethodId: BrewMethodId;
   readonly activeTechniqueId: BrewTechniqueId;
   readonly activeGrinderId: string;
@@ -86,6 +132,9 @@ export interface AppState {
   readonly manualRatio: number | null;
   readonly manualDoseG: number | null;
   readonly ratioLocked: boolean;
+  readonly kettleHeatingMode: KettleHeatingMode;
+  readonly kalitaVariant: KalitaVariantId;
+  readonly philipsMachine: Philips5500MachineState;
   readonly pulse46: Pulse46Options;
   readonly iceSharePct: number;
   readonly customPourPulses: readonly CustomPourPulseInput[] | null;
@@ -96,10 +145,12 @@ export interface AppState {
   readonly dialInAdvice: DialInAdvice | null;
   readonly nextRecipePreview: BrewRecipe | null;
   readonly stallRescueActive: boolean;
+  readonly previewStepIndex: number | null;
+  readonly lastCompletedBrewSetup: CompletedBrewSetupSnapshot | null;
   readonly lastBagPhotoScan: BagPhotoScanResult | null;
   readonly tasteAnalyticsFilter: TasteAnalyticsFilter;
   readonly timer: BrewTimerSnapshot;
-  readonly scene3d: Scene3DState;
+  readonly scene3d: BrewScene3DState;
   readonly stage3dBackend: string;
 }
 
@@ -141,6 +192,7 @@ export function createInitialAppState(params: {
   workspace: SavedWorkspaceSnapshot;
   timer: BrewTimerSnapshot;
   sessionMeta?: PersistedSessionMeta;
+  philipsMachine?: Philips5500MachineState;
   activeGrinderId?: string;
 }): AppState {
   const session = params.sessionMeta ?? {};
@@ -198,12 +250,15 @@ export function createInitialAppState(params: {
     params.workspace.prefs.gear.grinderKey ??
     "timemore-s3";
   const candidateStandalone =
-    session.lastStandaloneGrinderId && session.lastStandaloneGrinderId !== "xbloom-omni"
+    session.lastStandaloneGrinderId &&
+    session.lastStandaloneGrinderId !== "xbloom-omni" &&
+    session.lastStandaloneGrinderId !== "philips-5500-ceramic"
       ? session.lastStandaloneGrinderId
-      : activeGrinderId !== "xbloom-omni"
+      : activeGrinderId !== "xbloom-omni" && activeGrinderId !== "philips-5500-ceramic"
         ? activeGrinderId
         : params.workspace.prefs.gear.grinderKey &&
-            params.workspace.prefs.gear.grinderKey !== "xbloom-omni"
+            params.workspace.prefs.gear.grinderKey !== "xbloom-omni" &&
+            params.workspace.prefs.gear.grinderKey !== "philips-5500-ceramic"
           ? params.workspace.prefs.gear.grinderKey
           : "comandante-c40";
 
@@ -248,10 +303,13 @@ export function createInitialAppState(params: {
       xbloomLiveWeightG: null,
       xbloomActivePourStep: 0,
       lastScannedNfcUid: null,
+      pendingNfcUid: null,
+      lastMachineScannedPodId: null,
       diagnosticLog: [],
       lastHardwareNotice: null,
       scaleConnected: false,
       scaleDryRunActive: false,
+      scaleAutoStart: true,
       scaleDeviceName: "",
       liveScaleWeightG: null,
       liveScaleFlowGps: null,
@@ -262,6 +320,14 @@ export function createInitialAppState(params: {
     workspace: params.workspace,
     activeCoffeeId: firstCoffee?.id ?? null,
     editingCoffeeId: resolvedEditingCoffee?.id ?? null,
+    quickBrew: {
+      active: false,
+      label: "Quick Single-Dose Brew",
+      roastLevel: "medium_light",
+      process: "washed",
+      decaf: false,
+      elevationClass: "high",
+    },
     activeMethodId,
     activeTechniqueId,
     activeGrinderId,
@@ -274,6 +340,15 @@ export function createInitialAppState(params: {
     manualRatio: typeof session.manualRatio === "number" ? session.manualRatio : null,
     manualDoseG: typeof session.manualDoseG === "number" ? session.manualDoseG : null,
     ratioLocked: session.ratioLocked ?? true,
+    kettleHeatingMode: session.kettleHeatingMode ?? "pid",
+    kalitaVariant: normalizeKalitaVariant(
+      session.kalitaVariant ??
+        params.workspace.prefs.gear.rawExtra?.["kalitaVariant"] ??
+        (params.workspace.prefs.gear as { kalitaVariant?: unknown }).kalitaVariant,
+    ),
+    philipsMachine: params.philipsMachine
+      ? normalizePhilips5500MachineState(params.philipsMachine)
+      : { ...DEFAULT_PHILIPS_5500_STATE },
     pulse46: { balance: "balanced", strength: "medium" },
     iceSharePct: 40,
     customPourPulses: null,
@@ -284,6 +359,8 @@ export function createInitialAppState(params: {
     dialInAdvice: null,
     nextRecipePreview: null,
     stallRescueActive: false,
+    previewStepIndex: null,
+    lastCompletedBrewSetup: null,
     lastBagPhotoScan: null,
     tasteAnalyticsFilter: {},
     timer: params.timer,

@@ -26,8 +26,10 @@ import type {
   MakeAgainChoice,
   OmniParticleCalibration,
   PriceBagRecord,
+  ProcessMethod,
   Pulse46Options,
   QuickAreaRating,
+  RoastLevel,
   Scene3DState,
   ShopDrinkRecord,
   SoundMode,
@@ -62,6 +64,10 @@ export interface UiHardwareSnapshot {
   readonly xbloomLiveWeightG: number | null;
   readonly xbloomActivePourStep: number;
   readonly lastScannedNfcUid: string | null;
+  /** BT-185: Pending physical ISO-15693 xBloom NFC card UID waiting for bag linking. */
+  readonly pendingNfcUid?: string | null;
+  /** BT-185: Pod XID reported back over Bluetooth by the physical xBloom machine. */
+  readonly lastMachineScannedPodId?: string | null;
   readonly boundCardCount: number;
   readonly boundCards: readonly XBloomBoundCardEntry[];
   readonly builtinReferenceCards: readonly XBloomReferenceCardPreset[];
@@ -89,10 +95,33 @@ export type UiRoute =
   | 'dial-in'
   | 'shop'
   | 'lab';
-export type CameraPreset = 'bar' | 'pour' | 'scale' | 'beanjamin';
+export type CameraPreset = 'auto' | 'bar' | 'pour' | 'scale' | 'beanjamin';
 export type BarIntentFocus = 'neutral' | 'make' | 'shop';
 
-export type ShelfStorageStatus = 'active' | 'freezer' | 'finished';
+export type ShelfStorageStatus = 'active' | 'low' | 'freezer' | 'finished';
+
+export interface QuickBrewViewModel {
+  readonly active: boolean;
+  readonly label: string;
+  readonly roastLevel: RoastLevel;
+  readonly process: ProcessMethod;
+  readonly decaf: boolean;
+  readonly elevationClass?: 'low' | 'mid' | 'high' | 'very_high' | 'unknown';
+}
+
+export interface CoffeeSpendViewModel {
+  readonly currencySymbol: string;
+  readonly thisMonthBeansSpend: number;
+  readonly thisMonthCafeSpend: number;
+  readonly thisMonthTotalSpend: number;
+  readonly allTimeBeansSpend: number;
+  readonly allTimeCafeSpend: number;
+  readonly allTimeTotalSpend: number;
+  readonly pricedBagCount: number;
+  readonly cafeVisitCount: number;
+  readonly avgHomeCostPerCup: number | null;
+  readonly avgCafeDrinkCost: number | null;
+}
 
 export interface ShelfBagTryDiffEntry {
   readonly tryNumber: number;
@@ -108,6 +137,80 @@ export interface ShelfBagTryDiffEntry {
   readonly deltaFromPrevLabel?: string;
 }
 
+export type KettleHeatingMode = 'pid' | 'stovetop';
+
+export type KalitaVariantId =
+  | 'wave_185_steel'
+  | 'wave_155_steel'
+  | 'tsubame_185_steel'
+  | 'tsubame_185_copper'
+  | 'tsubame_155_copper'
+  | 'wave_185_ceramic'
+  | 'wave_155_ceramic'
+  | 'wave_185_glass'
+  | 'kalita_102_trapezoid';
+
+export interface BeanBrewerMatchItem {
+  readonly methodId: BrewMethodId;
+  readonly methodName: string;
+  readonly score?: number;
+  readonly reason: string;
+}
+
+export interface BeanBrewerMatchReport {
+  readonly bestOverall: BeanBrewerMatchItem;
+  readonly bestOwned?: BeanBrewerMatchItem | null;
+  readonly runnerUp?: BeanBrewerMatchItem | null;
+}
+
+export interface BeanRecipeProofItem {
+  readonly factor: string;
+  readonly effect: string;
+  readonly detail?: string;
+}
+
+export type Philips5500DrinkId =
+  | 'espresso'
+  | 'coffee'
+  | 'americano'
+  | 'cappuccino'
+  | 'latte_macchiato'
+  | 'flat_white'
+  | 'cafe_au_lait'
+  | 'caffe_latte'
+  | 'cortado'
+  | 'espresso_lungo'
+  | 'ristretto'
+  | 'italiano'
+  | 'iced_coffee'
+  | 'iced_americano'
+  | 'iced_latte'
+  | 'iced_cappuccino'
+  | 'iced_cafe_au_lait'
+  | 'iced_caffe_latte'
+  | 'iced_flat_white'
+  | 'travel_mug';
+
+export type Philips5500TempLevel = 'low' | 'medium' | 'high';
+
+export interface Philips5500MachineState {
+  drink: Philips5500DrinkId;
+  milkType: 'whole' | 'oat' | 'almond' | 'skim' | 'soy' | 'none';
+  hopperStep: number;
+  aromaStrength: 1 | 2 | 3 | 4 | 5;
+  coffeeBar: 1 | 2 | 3;
+  milkBar: 0 | 1 | 2 | 3;
+  waterBar: 0 | 1 | 2 | 3;
+  temp: Philips5500TempLevel;
+  extraShot: boolean;
+  twoX: boolean;
+  scoopMode: boolean;
+  iceG: number;
+  travelSizeMl: 240 | 360 | 470;
+  sasShotsRemaining: number;
+  aquaCleanCupsUsed: number;
+}
+
 export interface ShelfBagCardViewModel {
   readonly bag: CoffeeBag;
   readonly isActive: boolean;
@@ -119,6 +222,7 @@ export interface ShelfBagCardViewModel {
   readonly estimatedCupsLeft: number;
   readonly roastAgeDays: number | null;
   readonly freshnessBadge: string;
+  readonly costPerCupLabel?: string;
   readonly brewCount: number;
   readonly bestStars: number | null;
   readonly hasGoldLock: boolean;
@@ -244,6 +348,15 @@ export interface UiCuppingSubmission {
   measuredEyPct?: number;
   generalNotes: string;
   goToDialInAfter?: boolean;
+  /** BT-167: Optional inline brew setup overrides for brews made without the app timer. */
+  setupOverride?: {
+    brewMethod?: string;
+    grindSetting?: string;
+    doseG?: number;
+    waterG?: number;
+    tempF?: number;
+    brewTimeS?: number;
+  };
 }
 
 export interface KettleFillInfo {
@@ -255,6 +368,20 @@ export interface KettleFillInfo {
   readonly recommendedFillG: number;
   readonly withRinseFillG: number;
   readonly summary?: string;
+}
+
+export interface CompletedBrewSetupSnapshot {
+  readonly coffeeId: string | null;
+  readonly methodId: BrewMethodId;
+  readonly methodName: string;
+  readonly grindSetting: string;
+  readonly doseG: number;
+  readonly waterG: number;
+  readonly tempF: number;
+  readonly tempC: number;
+  readonly elapsedS: number;
+  readonly measuredWeightG: number | null;
+  readonly capturedAt: string;
 }
 
 export interface UiViewModel {
@@ -298,6 +425,10 @@ export interface UiViewModel {
   activeRecipe: BrewRecipe | null;
   scene3d: Scene3DState;
   timer: UiTimerState;
+  /** BT-176: Optional interactive 3D step motion preview index while timer is idle/paused. */
+  previewStepIndex?: number | null;
+  /** BT-181: Snapshot of the exact completed brew setup passed from #/brew -> Taste. */
+  lastCompletedBrewSetup?: CompletedBrewSetupSnapshot | null;
 
   aiGeneratedPrompt?: string;
   aiParseResult?: AiCoffeeParseResult | null;
@@ -317,6 +448,15 @@ export interface UiViewModel {
   stallRescueActive?: boolean;
   stallRescuePlan?: MidBrewStallRescuePlan | null;
   lastBagPhotoScan?: BagPhotoScanResult | null;
+  philipsMachine?: Philips5500MachineState;
+  kettleHeatingMode?: KettleHeatingMode;
+  kalitaVariant?: KalitaVariantId;
+  brewerMatchReport?: BeanBrewerMatchReport | null;
+  beanRecipeProof?: readonly BeanRecipeProofItem[];
+  /** BT-187: Ephemeral Quick 1-Cup (No Bag) brew session state. */
+  quickBrew?: QuickBrewViewModel;
+  /** BT-187: Unified Beans + Café Coffee Spend & True Cost-Per-Cup ledger. */
+  coffeeSpend?: CoffeeSpendViewModel;
   buildId?: string;
   updateStatusText?: string;
 }
@@ -342,6 +482,8 @@ export interface UiActions {
 
   onSelectMethod(methodId: BrewMethodId): void;
   onSelectFilterMedium?(filterMedium: FilterMedium | null): void;
+  onSelectKalitaVariant?(variantId: KalitaVariantId): void;
+  onOptimizeCustomBagForXBloom?(bag: CoffeeBag): void;
   onSelectTechnique(techniqueId: BrewTechniqueId): void;
   onSelectGrinder(grinderId: string): void;
   onSetTargetWater(waterG: number): void;
@@ -356,6 +498,7 @@ export interface UiActions {
   onTimerToggle(): void;
   onTimerNextStep(): void;
   onTimerReset(): void;
+  onSelectBrewPreviewStep?(stepIndex: number | null): void;
   onFinishBrewToCup(): void;
   onResetCamera?(): void;
   onSetCameraPreset?(preset: CameraPreset): void;
@@ -379,6 +522,10 @@ export interface UiActions {
   // Sprint 11 (v1.5.0) — Real xBloom NFC / Web Bluetooth GATT, BLE Scale & DiFluid R2 Refractometer
   onScanXBloomNfc?(): Promise<ParsedXBloomImport | null> | void;
   onImportXBloomPayload?(
+    rawInput: string,
+    switchToXbloom?: boolean,
+  ): ParsedXBloomImport | null | Promise<ParsedXBloomImport | null> | void;
+  onImportXBloomSharePayload?(
     rawInput: string,
     switchToXbloom?: boolean,
   ): ParsedXBloomImport | null | Promise<ParsedXBloomImport | null> | void;
@@ -416,6 +563,16 @@ export interface UiActions {
     mode: SaveTastingApplyMode,
   ): void;
   onLogUsualCafeOrder?(presetId: string): void;
+
+  // Sprint 14 (v2.1.0) — Philips 5500 LatteGo Cockpit, Historical Try Loader, Kettle Heating & BT-187/188 Quick Brew / Start Flow
+  onUpdatePhilipsMachine?(patch: Partial<Philips5500MachineState>): void;
+  onMatchPhilipsMachineToActiveBean?(): void;
+  onLoadHistoricalTryToBrew?(tastingId: string): void;
+  onSetKettleHeatingMode?(mode: KettleHeatingMode): void;
+  onToggleQuickBrewMode?(active: boolean): void;
+  onUpdateQuickBrew?(patch: Partial<Omit<QuickBrewViewModel, 'active'>>): void;
+  onStartNewCoffeeFlow?(): void;
+  onClearEntryDraft?(): void;
 }
 
 export interface UiShellController {

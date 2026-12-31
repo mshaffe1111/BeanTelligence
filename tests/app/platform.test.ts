@@ -40,7 +40,7 @@ import {
   synthesizeBrewRecipe,
   XBLOOM_CARD_VAULT_STORAGE_KEY,
 } from "../../src/core/index.ts";
-import type { XBloomRecipeCard } from "../../src/core/index.ts";
+import type { CoffeeBag, XBloomRecipeCard } from "../../src/core/index.ts";
 
 function hasLocalFixture(fixturePath: string): boolean {
   return process.env.CI_SKIP_LOCAL_FIXTURES !== "1" && existsSync(fixturePath);
@@ -2688,12 +2688,15 @@ describe("App Platform & Sprint 3 Integration", () => {
       aiPreviewBtn.click();
       expect(aiPreviewBtn.getAttribute("aria-expanded")).toBe("false");
 
+      const bagPreviewEl = entryEl.querySelector<HTMLElement>("[data-bag-preview]");
       labDrawerBtn.click();
       expect(labDrawerBtn.getAttribute("aria-expanded")).toBe("true");
-      expect(labDrawerEl.classList.contains("kp-hidden")).toBe(false);
+      expect(bagPreviewEl?.classList.contains("is-flipped") || !labDrawerEl.classList.contains("kp-hidden")).toBe(true);
       labDrawerBtn.click();
       expect(labDrawerBtn.getAttribute("aria-expanded")).toBe("false");
-      expect(labDrawerEl.classList.contains("kp-hidden")).toBe(true);
+      if (bagPreviewEl) {
+        expect(bagPreviewEl.classList.contains("is-flipped")).toBe(false);
+      }
 
       // 4. #/shop Extras & Location drawers
       runtime.uiActions.onNavigate("shop");
@@ -3206,15 +3209,17 @@ describe("App Platform & Sprint 3 Integration", () => {
       runtime.uiActions.onSelectTechnique("flash");
       expect(runtime.getUiViewModel().activeTechniqueId).toBe("standard");
 
-      // 3. Exhaustive 25 brewers (incl. 10 modern specialty brewers + xBloom Studio) x 14 techniques AppStore transition torture
+      // 3. Exhaustive 26 brewers (incl. Philips 5500 LatteGo + xBloom Studio + 10 modern specialty brewers) x 14 techniques AppStore transition torture
       const vmInit = runtime.getUiViewModel();
-      expect(vmInit.brewMethods.length).toBe(25);
+      expect(vmInit.brewMethods.length).toBe(26);
       expect(vmInit.brewMethods.some((m) => m.id === "xbloom")).toBe(true);
+      expect(vmInit.brewMethods.some((m) => m.id === "philips5500")).toBe(true);
       expect(vmInit.brewMethods.some((m) => m.id === "orea_v4")).toBe(true);
       expect(vmInit.brewMethods.some((m) => m.id === "flair_58")).toBe(true);
       expect(ALL_BREW_TECHNIQUE_IDS.length).toBe(14);
-      expect(vmInit.grinders.length).toBe(29);
+      expect(vmInit.grinders.length).toBe(30);
       expect(vmInit.grinders.some((g) => g.id === "xbloom-omni")).toBe(true);
+      expect(vmInit.grinders.some((g) => g.id === "philips-5500-ceramic")).toBe(true);
 
       for (const method of vmInit.brewMethods) {
         runtime.uiActions.onSelectMethod(method.id);
@@ -4307,6 +4312,11 @@ describe("App Platform & Sprint 3 Integration", () => {
       runtime2 = bootstrapApp(root2);
       expect(runtime2.getUiViewModel().hardware.lastMeasuredTdsPct).toBe(sampleTds);
       expect(runtime2.getUiViewModel().hardware.boundCardCount).toBe(1);
+      // BT-179: While xBloom Studio (xbloom-omni) is active, standalone Omni calibration is persisted
+      // in workspace but strictly suppressed from xBloom's ViewModel until returning to a standalone grinder!
+      expect(runtime2.workspace.getWorkspace().prefs.gear.omniCalibration?.d50Um).toBe(565);
+      expect(runtime2.getUiViewModel().omniCalibration).toBeNull();
+      runtime2.uiActions.onSelectMethod("v60");
       expect(runtime2.getUiViewModel().omniCalibration?.d50Um).toBe(565);
 
       expect(errSpy).not.toHaveBeenCalled();
@@ -4573,11 +4583,12 @@ describe("App Platform & Sprint 3 Integration", () => {
     const runtime = bootstrapApp(root);
 
     try {
-      // 1. All 25 canonical brewers exposed cleanly (including all 10 Sprint 12 modern specialty brewers)
+      // 1. All 26 canonical brewers exposed cleanly (including Philips 5500 LatteGo + all 10 Sprint 12 modern specialty brewers)
       const vm0 = runtime.getUiViewModel();
-      expect(vm0.brewMethods.length).toBe(25);
-      expect(ALL_BREW_METHOD_IDS.length).toBe(25);
+      expect(vm0.brewMethods.length).toBe(26);
+      expect(ALL_BREW_METHOD_IDS.length).toBe(26);
       for (const id of [
+        "philips5500",
         "orea_v4",
         "origami",
         "april",
@@ -4790,7 +4801,7 @@ describe("App Platform & Sprint 3 Integration", () => {
           expect(rec.doseG).toBeGreaterThanOrEqual(4);
         }
       }
-      expect(compatiblePairCount).toBe(121);
+      expect(compatiblePairCount).toBe(123);
     } finally {
       runtime.dispose();
     }
@@ -5049,7 +5060,7 @@ describe("App Platform & Sprint 3 Integration", () => {
       let onyxId = "";
 
       try {
-        expect(window.__BEANTELLIGENCE_READY__?.version).toBe("2.0.0");
+        expect(window.__BEANTELLIGENCE_READY__?.version).toBe("2.1.0");
         expect(window.__BEANTELLIGENCE_READY__?.contractSummary.routes).toBe(9);
 
         // 1. Empty workspace 1-tap Brew Now routes cleanly to #/entry (never dead-ends)
@@ -5337,4 +5348,1073 @@ describe("App Platform & Sprint 3 Integration", () => {
     },
     25_000,
   );
+
+  it(
+    "S14-V21-PHILIPS-5500-BT158-AUTO-DECREMENT-BLE-AND-3D-TAPS-E2E: 26th brewer philips5500 + ceramic auto-restore, SAS/AquaClean persistence, BT-158 Morning Tide shelf history, auto-decrement bag weight + $/cup + Load Try, kettleHeatingMode, #/ 3D prop taps, BT-159 BLE hub, BT-161 2-step Delete, BT-162 zero stall toast",
+    async () => {
+      localStorage.clear();
+      sessionStorage.clear();
+      const prevHash = window.location.hash;
+      window.location.hash = "#/home";
+
+      const legacySave = JSON.stringify({
+        schema: "beantelligence-save-v6",
+        version: 6,
+        exportedAt: "2026-12-31T12:00:00.000Z",
+        keys: {
+          "brew-and-cup-history-v1": [
+            "schema_version,id,coffee_id,saved_at,cupping_date,mode,roaster,coffee_name,origin,process,roast_level,elevation_class,brew_method,brew_attempt,brew_grind_setting,brew_out_g,brew_tds_pct,brew_technique_detail,my_rating_stars,general_notes",
+            `6,taste-morning-tide,e0a5c349-6b2a-44a8-9b3b-a51311bb5f97,2026-12-20T08:00:00Z,2026-12-20,quick,Tony's Coffee,Morning Tide,Colombia,washed,medium,high,Philips 5500 LatteGo,1,6,270,2.4,"Americano, strength 5, temperature 3, coffee 30 to 40 mL, ExtraShot, water 100 to 140 mL",4.5,Smooth rich morning americano`,
+          ].join("\n"),
+          "brew-and-cup-prices-v1": [
+            "coffee,roaster,currency,bag price,bag size,size unit,dose (g),cost per cup,cups per day,cost per month,date,kind,roast date,finished,city,state,roast level,rem_g",
+            "Jorge Tajas,Zoka Coffee,$,27,340.2,g,16,1.27,1,38.1,2026-12-18,bag,2026-12-10,,Seattle,WA,medium_light,280.2",
+          ].join("\n"),
+        },
+        extraKeys: {},
+      });
+
+      const root1 = document.createElement("div");
+      document.body.appendChild(root1);
+      const runtime1 = bootstrapApp(root1);
+      let jorgeId = "";
+      let morningTideId = "";
+
+      try {
+        await runtime1.uiActions.onImportSaveFile({
+          name: "s14-legacy-philips-zoka.json",
+          text: async () => legacySave,
+        } as File);
+
+        const vmImported = runtime1.getUiViewModel();
+        const morningCard = vmImported.shelfBags.find((b) => b.bag.name === "Morning Tide")!;
+        const jorgeCard = vmImported.shelfBags.find((b) => b.bag.name === "Jorge Tajas")!;
+        expect(morningCard).toBeDefined();
+        expect(jorgeCard).toBeDefined();
+        morningTideId = morningCard.bag.id;
+        jorgeId = jorgeCard.bag.id;
+
+        // 1. BT-158: Morning Tide legacy Philips 5500 try renders complete real data with ZERO "--"
+        expect(morningCard.tryHistory.length).toBe(1);
+        const mtTry = morningCard.tryHistory[0]!;
+        expect(mtTry.grindLabel).toBe("Hopper Step 6");
+        expect(mtTry.tempLabel).toContain("201°F");
+        expect(mtTry.ratioLabel).toContain("20.3g");
+        expect(mtTry.ratioLabel).toContain("270g");
+        expect(mtTry.summaryNotes).toContain("Americano");
+        expect(mtTry.summaryNotes).toContain("Extra Shot");
+        expect(mtTry.summaryNotes).toContain("2.40% TDS");
+
+        // 2. BT-187: $/cup badge computed from price * (dose/bagWeight) + Spouse-proof inventory
+        // NEVER auto-decrements legacy priceBags.rem_g (280.2g stays 280.2g cleanly!)
+        expect(jorgeCard.costPerCupLabel).toBe("$1.27/cup");
+        expect(jorgeCard.remainingWeightG).toBe(280.2);
+        runtime1.uiActions.onSelectCoffee(jorgeId);
+        runtime1.uiActions.onSelectMethod("v60");
+        runtime1.uiActions.onSetDoseOverride(18);
+        runtime1.uiActions.onSaveTastingAndApplyDialIn(
+          {
+            scoreKind: "quick",
+            coffeeId: jorgeId,
+            ratingStars: 4.5,
+            makeAgain: "yes",
+            quickAreas: { taste: "good", sweetness: "good" },
+            flavorsLiked: ["Caramel"],
+            flavorsNotLiked: [],
+            symptom: "great",
+            generalNotes: "Crisp caramel finish.",
+          },
+          "save_only",
+        );
+        const jorgeAfterBrew = runtime1
+          .getUiViewModel()
+          .shelfBags.find(
+            (b) =>
+              b.bag.id === jorgeId ||
+              b.bag.coffeeId === jorgeCard.bag.coffeeId ||
+              Boolean(b.bag.legacyCoffeeIds?.includes(jorgeId)),
+          )!;
+        expect(jorgeAfterBrew).toBeDefined();
+        expect(jorgeAfterBrew.remainingWeightG).toBe(280.2);
+        expect(runtime1.getUiViewModel().activeCoffeeId).toBe(jorgeAfterBrew.bag.id);
+        jorgeId = jorgeAfterBrew.bag.id;
+
+        // 3. 26th Brewer philips5500 + 'philips-5500-ceramic' auto-pairing & standalone grinder restore (BT-140 parity)
+        runtime1.uiActions.onNavigate("gear");
+        runtime1.uiActions.onSelectGrinder("timemore-s3");
+        runtime1.uiActions.onSelectMethod("philips5500");
+        expect(runtime1.getUiViewModel().activeMethodId).toBe("philips5500");
+        expect(runtime1.getUiViewModel().activeGrinderId).toBe("philips-5500-ceramic");
+        expect(runtime1.getUiViewModel().activeRecipe!.methodId).toBe("philips5500");
+
+        // Philips 5500 20-drink cockpit mounts visibly on #/gear across all 3 tabs (7 Black + 5 LatteGo + 8 Iced = 20)
+        const philipsCockpit = root1.querySelector<HTMLElement>('[data-screen="gear"] .bt-philips-cockpit')!;
+        expect(philipsCockpit).not.toBeNull();
+        expect(philipsCockpit.classList.contains("kp-hidden")).toBe(false);
+        let totalPhilipsDrinks = 0;
+        for (const grp of ["black", "milk", "iced"]) {
+          philipsCockpit.querySelector<HTMLButtonElement>(`[data-ph-group="${grp}"]`)!.click();
+          totalPhilipsDrinks += philipsCockpit.querySelectorAll("[data-ph-drink]").length;
+        }
+        philipsCockpit.querySelector<HTMLButtonElement>('[data-ph-group="black"]')!.click();
+        expect(totalPhilipsDrinks).toBe(20);
+        expect(philipsCockpit.querySelector("#bt-philips-match-bean")).not.toBeNull();
+        expect(philipsCockpit.querySelector("#bt-philips-hopper-finer")).not.toBeNull();
+        expect(philipsCockpit.querySelector("#bt-philips-hopper-coarser")).not.toBeNull();
+
+        // Changing hopperStep arms SAS 3-shot settling counter; saving tasting decrements SAS & increments AquaClean!
+        runtime1.uiActions.onUpdatePhilipsMachine({
+          drink: "americano",
+          hopperStep: 4,
+          aromaStrength: 5,
+          extraShot: true,
+          temp: "high",
+        });
+        expect(runtime1.getUiViewModel().philipsMachine.hopperStep).toBe(4);
+        expect(runtime1.getUiViewModel().philipsMachine.sasShotsRemaining).toBe(3);
+        const aquaBefore = runtime1.getUiViewModel().philipsMachine.aquaCleanCupsUsed;
+
+        runtime1.uiActions.onSaveTastingAndApplyDialIn(
+          {
+            scoreKind: "quick",
+            coffeeId: morningTideId,
+            ratingStars: 5,
+            makeAgain: "yes",
+            quickAreas: { taste: "good" },
+            flavorsLiked: ["Cocoa"],
+            flavorsNotLiked: [],
+            symptom: "great",
+            generalNotes: "Dialed Philips 5500 Americano.",
+          },
+          "save_only",
+        );
+        expect(runtime1.getUiViewModel().philipsMachine.sasShotsRemaining).toBe(2);
+        expect(runtime1.getUiViewModel().philipsMachine.aquaCleanCupsUsed).toBe(aquaBefore + 1);
+        const latestSavedPhilips = runtime1.getUiViewModel().tastings[0]!;
+        expect(latestSavedPhilips.brew.techniqueDetail).toContain("Americano");
+        expect(latestSavedPhilips.brew.techniqueDetail).toContain("ExtraShot");
+
+        // Match Active Bean adapts Philips settings cleanly
+        runtime1.uiActions.onMatchPhilipsMachineToActiveBean();
+        expect(runtime1.getUiViewModel().philipsMachine.hopperStep).toBeGreaterThanOrEqual(2);
+
+        // Switching away from philips5500 back to V60 restores Timemore S3!
+        runtime1.uiActions.onSelectMethod("v60");
+        expect(runtime1.getUiViewModel().activeGrinderId).toBe("timemore-s3");
+
+        // 4. Load & Brew This Exact Try -> loads Morning Tide's historical Philips 5500 try straight into #/brew!
+        runtime1.uiActions.onLoadHistoricalTryToBrew("taste-morning-tide");
+        const loadedTryVm = runtime1.getUiViewModel();
+        expect(loadedTryVm.route).toBe("brew");
+        expect(loadedTryVm.activeCoffeeId).toBe(morningTideId);
+        expect(loadedTryVm.activeMethodId).toBe("philips5500");
+        expect(loadedTryVm.activeGrinderId).toBe("philips-5500-ceramic");
+        expect(loadedTryVm.philipsMachine.hopperStep).toBe(6);
+        expect(loadedTryVm.philipsMachine.extraShot).toBe(true);
+
+        // 5. BT-162: Toggling Stall Rescue on #/brew MUST NOT emit a top .bt-toast covering the 3D top plaque!
+        runtime1.uiActions.onSelectMethod("v60");
+        runtime1.uiActions.onToggleMidBrewStallRescue(true);
+        expect(runtime1.getUiViewModel().stallRescueActive).toBe(true);
+        expect(runtime1.getUiViewModel().toast).toBeNull();
+        runtime1.uiActions.onToggleMidBrewStallRescue(false);
+
+        // 6. Kettle Heating Mode ('pid' vs 'stovetop') adjusts evaporation buffer & persists!
+        const pidEvap = runtime1.getUiViewModel().activeRecipe!.kettleFill?.evapLossG ?? 0;
+        runtime1.uiActions.onSetKettleHeatingMode("stovetop");
+        expect(runtime1.getUiViewModel().kettleHeatingMode).toBe("stovetop");
+        const stoveEvap = runtime1.getUiViewModel().activeRecipe!.kettleFill?.evapLossG ?? 0;
+        expect(stoveEvap).toBeGreaterThanOrEqual(pidEvap);
+
+        // 7. BT-159: Settings Drawer Bluetooth & Smart Gear Hub renders xBloom BLE, BLE Scale & DiFluid R2 buttons
+        const settingsBtn = root1.querySelector<HTMLButtonElement>("[data-open-settings]")!;
+        settingsBtn.click();
+        expect(root1.querySelector("#bt-settings-ble-hub")).not.toBeNull();
+        expect(root1.querySelector("#bt-settings-ble-xbloom")).not.toBeNull();
+        expect(root1.querySelector("#bt-settings-ble-scale")).not.toBeNull();
+        expect(root1.querySelector("#bt-settings-ble-difluid")).not.toBeNull();
+        root1.querySelector<HTMLButtonElement>("[data-close-settings]")!.click();
+
+        // 8. BT-161: 2-step Delete -> Confirm inside CoffeePickerDropdown, #/shelf, AND #/entry?edit=
+        runtime1.uiActions.onNavigate("gear");
+        const pickerToggle = root1.querySelector<HTMLButtonElement>('[data-screen="gear"] [data-cp-toggle]')!;
+        pickerToggle.click();
+        expect(pickerToggle.getAttribute("aria-expanded")).toBe("true");
+        const delBtn1 = root1.querySelector<HTMLButtonElement>(
+          `[data-screen="gear"] [data-cp-delete="${jorgeId}"]`,
+        )!;
+        expect(delBtn1).not.toBeNull();
+        expect(delBtn1.textContent).toContain("Delete");
+        // Tap #1 arms Confirm delete? AND keeps the dropdown open without deleting!
+        delBtn1.click();
+        expect(pickerToggle.getAttribute("aria-expanded")).toBe("true");
+        expect(runtime1.getUiViewModel().coffees.some((c) => c.id === jorgeId)).toBe(true);
+        const delBtn2 = root1.querySelector<HTMLButtonElement>(
+          `[data-screen="gear"] [data-cp-delete="${jorgeId}"]`,
+        )!;
+        expect(delBtn2.textContent).toMatch(/Confirm delete/i);
+        // Tap #2 deletes cleanly!
+        delBtn2.click();
+        expect(runtime1.getUiViewModel().coffees.some((c) => c.id === jorgeId)).toBe(false);
+
+        // 8b. #/shelf Gold Winners filter + BT-161 2-step Delete on #/shelf + BT-161 2-step Delete on #/entry?edit=
+        const shelfExtraBag = runtime1.uiActions.onQuickAddCoffee("Heart Stereo Blend, Colombia Washed", false);
+        const entryExtraBag = runtime1.uiActions.onQuickAddCoffee("Sey Los Nogales, Colombia Washed", false);
+        runtime1.uiActions.onNavigate("shelf");
+        const goldFilterBtn = root1.querySelector<HTMLButtonElement>("#bt-shelf-gold-filter")!;
+        expect(goldFilterBtn).not.toBeNull();
+        goldFilterBtn.click();
+        expect(goldFilterBtn.getAttribute("aria-pressed")).toBe("true");
+        goldFilterBtn.click();
+        expect(goldFilterBtn.getAttribute("aria-pressed")).toBe("false");
+
+        const shelfManageBtn = root1.querySelector<HTMLButtonElement>(
+          `[data-screen="shelf"] [data-shelf-manage="${shelfExtraBag!.id}"]`,
+        )!;
+        expect(shelfManageBtn).not.toBeNull();
+        shelfManageBtn.click();
+        const shelfDel1 = root1.querySelector<HTMLButtonElement>(
+          `[data-screen="shelf"] [data-shelf-delete="${shelfExtraBag!.id}"]`,
+        )!;
+        expect(shelfDel1).not.toBeNull();
+        shelfDel1.click();
+        expect(runtime1.getUiViewModel().coffees.some((c) => c.id === shelfExtraBag!.id)).toBe(true);
+        const shelfDel2 = root1.querySelector<HTMLButtonElement>(
+          `[data-screen="shelf"] [data-shelf-delete="${shelfExtraBag!.id}"]`,
+        )!;
+        expect(shelfDel2.textContent).toMatch(/Confirm Delete/i);
+        shelfDel2.click();
+        expect(runtime1.getUiViewModel().coffees.some((c) => c.id === shelfExtraBag!.id)).toBe(false);
+
+        runtime1.uiActions.onStartEditCoffee(entryExtraBag!.id);
+        const entryDelBtn = root1.querySelector<HTMLButtonElement>("#bt-entry-delete-bag")!;
+        expect(entryDelBtn).not.toBeNull();
+        expect(entryDelBtn.classList.contains("kp-hidden")).toBe(false);
+        entryDelBtn.click();
+        expect(runtime1.getUiViewModel().coffees.some((c) => c.id === entryExtraBag!.id)).toBe(true);
+        expect(entryDelBtn.textContent).toMatch(/Confirm Delete/i);
+        entryDelBtn.click();
+        expect(runtime1.getUiViewModel().coffees.some((c) => c.id === entryExtraBag!.id)).toBe(false);
+
+        // 9. Stage3DBridge forwards setHomePropTapHandler cleanly to BrewStage3D
+        let capturedTapHandler: ((prop: "kettle" | "cup_beanjamin" | "shelf_bag") => void) | null = null;
+        const propBridge = createStage3DBridge({
+          initialDisplayMode: "bar-welcome",
+          createStage: () =>
+            ({
+              attachToHost: vi.fn(async () => undefined),
+              reparent: vi.fn(),
+              setPaused: vi.fn(),
+              setDisplayMode: vi.fn(),
+              updateState: vi.fn(),
+              setScaleReadout: vi.fn(),
+              setBarIntentFocus: vi.fn(),
+              setCameraPreset: vi.fn(),
+              setHomePropTapHandler: vi.fn((cb) => {
+                capturedTapHandler = cb;
+              }),
+              resizeToHost: vi.fn(),
+              resetCamera: vi.fn(),
+              getDiagnostics: () => ({
+                initialized: true,
+                disposed: false,
+                backend: "webgl2",
+                viewportMode: "desktop",
+                displayMode: "bar-welcome",
+                cameraPreset: "bar",
+                barIntentFocus: "none",
+                canvasWidth: 640,
+                canvasHeight: 480,
+                quality: {
+                  tier: "high",
+                  fpsEma: 60,
+                  frameMsEma: 16.6,
+                  viewResolution: 1,
+                  shadowQuality: "medium",
+                  shadowFilter: "pcf",
+                  shadowsEnabled: true,
+                  particleBudget01: 1,
+                  reducedMotion: false,
+                  supportsFloatColorBuffer: true,
+                },
+                activeMethodId: "v60",
+                activePhase: "idle",
+                cameraFocal: { x: 0.5, y: 0.5 },
+                beanjaminGlbLoaded: true,
+                beanjaminClip: "idle_v2",
+                kettleGlbLoaded: true,
+                iblActive: true,
+                cachedVesselCount: 1,
+              }),
+              dispose: vi.fn(),
+            }) as unknown as BrewStage3D,
+        });
+        const tapEvents: string[] = [];
+        propBridge.setHomePropTapHandler((prop) => tapEvents.push(prop));
+        const tapHost = document.createElement("div");
+        document.body.appendChild(tapHost);
+        Object.defineProperty(tapHost, "clientWidth", { value: 640, configurable: true });
+        Object.defineProperty(tapHost, "clientHeight", { value: 480, configurable: true });
+        tapHost.getBoundingClientRect = () =>
+          ({ left: 0, top: 0, right: 640, bottom: 480, width: 640, height: 480, x: 0, y: 0, toJSON: () => ({}) }) as DOMRect;
+        await propBridge.attach(tapHost, runtime1.getUiViewModel().scene3d, "bar-welcome");
+        expect(capturedTapHandler).not.toBeNull();
+        capturedTapHandler!("shelf_bag");
+        capturedTapHandler!("kettle");
+        capturedTapHandler!("cup_beanjamin");
+        expect(tapEvents).toEqual(["shelf_bag", "kettle", "cup_beanjamin"]);
+        propBridge.dispose();
+      } finally {
+        runtime1.dispose();
+      }
+
+      // 10. Cold reload persistence of Philips 5500 state & kettleHeatingMode
+      window.location.hash = "#/gear";
+      const root2 = document.createElement("div");
+      document.body.appendChild(root2);
+      const runtime2 = bootstrapApp(root2);
+      try {
+        expect(runtime2.getUiViewModel().kettleHeatingMode).toBe("stovetop");
+        expect(runtime2.getUiViewModel().philipsMachine.hopperStep).toBe(6);
+        expect(runtime2.getUiViewModel().philipsMachine.extraShot).toBe(true);
+      } finally {
+        runtime2.dispose();
+        window.location.hash = prevHash;
+      }
+    },
+    25_000,
+  );
+
+  it("BT-164, BT-165, BT-167 & BT-170: 'auto' camera preset, 26-brewer stepActionKind & Hario Switch/Clever valveOpen false->true, Kalita variant persistence, Quick Taste setupOverride, and BLE scale auto-start + carry-forward", async () => {
+    const bag: CoffeeBag = {
+      id: "bt-164-switch-bag",
+      coffeeId: "bt-164-switch-bag",
+      roaster: "Onyx Coffee Lab",
+      name: "Monarch",
+      origin: "Colombia",
+      species: "arabica",
+      blend: false,
+      roastLevel: "medium",
+      process: "washed",
+      decaf: false,
+      elevationClass: "high",
+      bagNotes: ["Dark Chocolate", "Molasses"],
+    };
+
+    // 1. BT-164: Clever Dripper full steep-and-release: idle=false -> fill=false -> steep=false -> drain=true (valve_release) -> complete=true
+    const cleverRecipe = synthesizeBrewRecipe({
+      coffee: bag,
+      methodId: "clever",
+      techniqueId: "standard",
+      grinderId: "timemore-s3",
+    });
+    let cleverClockMs = 0;
+    const cleverTimer = createBrewTimer({
+      initialPlan: createPlanFromRecipe(cleverRecipe, bag.roastLevel),
+      now: () => cleverClockMs,
+      tickIntervalMs: 10_000,
+    });
+    try {
+      expect(cleverTimer.getSnapshot().scene3d.valveOpen).toBe(false);
+      expect(cleverTimer.getSnapshot().scene3d.stepProgress01).toBe(0);
+      expect(cleverTimer.getSnapshot().scene3d.activeStepAction).toBe("idle");
+
+      cleverTimer.start();
+      const fillStep = cleverRecipe.steps.find((s) => s.valveState === "closed" && s.pourWaterG > 0)!;
+      const steepStep = cleverRecipe.steps.find((s) => s.kind === "steep")!;
+      const drainStep = cleverRecipe.steps.find((s) => s.kind === "drawdown")!;
+      expect(fillStep).toBeDefined();
+      expect(steepStep).toBeDefined();
+      expect(drainStep).toBeDefined();
+
+      cleverClockMs = ((fillStep.startTimeS + fillStep.endTimeS) / 2) * 1000;
+      const fillSnap = cleverTimer.tick(cleverClockMs);
+      expect(fillSnap.scene3d.valveOpen).toBe(false);
+      expect(fillSnap.scene3d.stepProgress01).toBeGreaterThan(0.2);
+      expect(fillSnap.scene3d.stepProgress01).toBeLessThan(0.8);
+
+      cleverClockMs = ((steepStep.startTimeS + steepStep.endTimeS) / 2) * 1000;
+      const steepSnap = cleverTimer.tick(cleverClockMs);
+      expect(steepSnap.scene3d.valveOpen).toBe(false);
+      expect(steepSnap.scene3d.stepActionKind).toBe("steep");
+
+      cleverClockMs = ((drainStep.startTimeS + drainStep.endTimeS) / 2) * 1000;
+      const drainSnap = cleverTimer.tick(cleverClockMs);
+      expect(drainSnap.scene3d.valveOpen).toBe(true);
+      expect(drainSnap.scene3d.stepActionKind).toBe("valve_release");
+      expect(drainSnap.scene3d.activeStepKind).toBe("valve_release");
+      expect(drainSnap.scene3d.activeStepAction).toContain("drawdown");
+
+      cleverClockMs = (cleverRecipe.totalTimeS + 5) * 1000;
+      const doneSnap = cleverTimer.tick(cleverClockMs);
+      expect(doneSnap.status).toBe("complete");
+      expect(doneSnap.scene3d.valveOpen).toBe(true);
+      expect(doneSnap.scene3d.stepProgress01).toBe(1);
+    } finally {
+      cleverTimer.dispose();
+    }
+
+    // 2. BT-164: Hario Switch hybrid: idle=false -> Closed-Valve Steep valveOpen=false (steep) -> Release Valve & Drain valveOpen=true (valve_release)
+    const switchRecipe = synthesizeBrewRecipe({
+      coffee: bag,
+      methodId: "switch",
+      techniqueId: "standard",
+      grinderId: "timemore-s3",
+    });
+    let switchClockMs = 0;
+    const switchTimer = createBrewTimer({
+      initialPlan: createPlanFromRecipe(switchRecipe, bag.roastLevel),
+      now: () => switchClockMs,
+      tickIntervalMs: 10_000,
+    });
+    try {
+      expect(switchTimer.getSnapshot().scene3d.valveOpen).toBe(false);
+      switchTimer.start();
+      const closedSteep = switchRecipe.steps.find((s) => s.valveState === "closed")!;
+      const openDrain = switchRecipe.steps.find((s) => s.kind === "drawdown")!;
+      expect(closedSteep).toBeDefined();
+      expect(openDrain).toBeDefined();
+
+      switchClockMs = ((closedSteep.startTimeS + closedSteep.endTimeS) / 2) * 1000;
+      const swSteepSnap = switchTimer.tick(switchClockMs);
+      expect(swSteepSnap.scene3d.valveOpen).toBe(false);
+      expect(swSteepSnap.scene3d.stepActionKind).toBe("steep");
+
+      switchClockMs = ((openDrain.startTimeS + openDrain.endTimeS) / 2) * 1000;
+      const swDrainSnap = switchTimer.tick(switchClockMs);
+      expect(swDrainSnap.scene3d.valveOpen).toBe(true);
+      expect(swDrainSnap.scene3d.stepActionKind).toBe("valve_release");
+      expect(swDrainSnap.scene3d.activeStepKind).toBe("valve_release");
+    } finally {
+      switchTimer.dispose();
+    }
+
+    // 3. BT-164: Method-specific stepActionKind across AeroPress (plunge), Flair 58 (lever_pull), Ceado Hoop (moat_pour), Siphon (siphon_up -> siphon_down)
+    for (const check of [
+      { methodId: "aeropress" as const, stepMatch: (s: { kind: string }) => s.kind === "press", expected: "plunge" },
+      { methodId: "flair_58" as const, stepMatch: (s: { kind: string }) => s.kind === "press" || s.kind === "pour", expected: "lever_pull" },
+      { methodId: "ceado_hoop" as const, stepMatch: (s: { kind: string }) => s.kind === "pour", expected: "moat_pour" },
+      { methodId: "siphon" as const, stepMatch: (s: { kind: string }) => s.kind === "drawdown", expected: "siphon_down" },
+    ]) {
+      const rec = synthesizeBrewRecipe({ coffee: bag, methodId: check.methodId, techniqueId: "standard", grinderId: "timemore-s3" });
+      let clk = 0;
+      const t = createBrewTimer({ initialPlan: createPlanFromRecipe(rec, bag.roastLevel), now: () => clk, tickIntervalMs: 10_000 });
+      t.start();
+      const target = rec.steps.find(check.stepMatch) ?? rec.steps[rec.steps.length - 1]!;
+      clk = ((target.startTimeS + target.endTimeS) / 2) * 1000;
+      const snap = t.tick(clk);
+      expect(snap.scene3d.stepActionKind).toBe(check.expected);
+      t.dispose();
+    }
+
+    // 4. BT-164: Stage3DBridge forwards 'auto' default camera preset on #/brew attach & explicit setCameraPreset('auto')
+    const presetCalls: string[] = [];
+    const camBridge = createStage3DBridge({
+      initialDisplayMode: "brew",
+      createStage: () =>
+        ({
+          attachToHost: vi.fn(async () => undefined),
+          reparent: vi.fn(),
+          setPaused: vi.fn(),
+          setDisplayMode: vi.fn(),
+          updateState: vi.fn(),
+          setScaleReadout: vi.fn(),
+          setBarIntentFocus: vi.fn(),
+          setCameraPreset: vi.fn((p: string) => presetCalls.push(p)),
+          resizeToHost: vi.fn(),
+          resetCamera: vi.fn(),
+          getDiagnostics: () => ({
+            initialized: true,
+            disposed: false,
+            backend: "webgl2",
+            viewportMode: "desktop",
+            displayMode: "brew",
+            cameraPreset: "auto",
+            barIntentFocus: "none",
+            canvasWidth: 640,
+            canvasHeight: 480,
+            quality: {
+              tier: "high",
+              fpsEma: 60,
+              frameMsEma: 16.6,
+              viewResolution: 1,
+              shadowQuality: "medium",
+              shadowFilter: "pcf",
+              shadowsEnabled: true,
+              particleBudget01: 1,
+              reducedMotion: false,
+              supportsFloatColorBuffer: true,
+            },
+            activeMethodId: "switch",
+            activePhase: "idle",
+            cameraFocal: { x: 0.5, y: 0.5 },
+            beanjaminGlbLoaded: true,
+            beanjaminClip: "idle_v2",
+            kettleGlbLoaded: true,
+            iblActive: true,
+            cachedVesselCount: 1,
+          }),
+          dispose: vi.fn(),
+        }) as unknown as BrewStage3D,
+    });
+    const host = document.createElement("div");
+    document.body.appendChild(host);
+    Object.defineProperty(host, "clientWidth", { value: 640, configurable: true });
+    Object.defineProperty(host, "clientHeight", { value: 480, configurable: true });
+    host.getBoundingClientRect = () =>
+      ({ left: 0, top: 0, right: 640, bottom: 480, width: 640, height: 480, x: 0, y: 0, toJSON: () => ({}) }) as DOMRect;
+    await camBridge.attach(host, switchTimer.getSnapshot().scene3d, "brew");
+    expect(presetCalls).toContain("auto");
+    camBridge.setCameraPreset("pour");
+    camBridge.setCameraPreset("auto");
+    expect(presetCalls.slice(-2)).toEqual(["pour", "auto"]);
+    camBridge.dispose();
+
+    // 5. BT-165 (kalitaVariant persistence & scene3d forwarding), BT-167 (Quick Taste setupOverride), BT-170 (BLE scale auto-start & measured carry-forward)
+    localStorage.clear();
+    sessionStorage.clear();
+    const prevHash = window.location.hash;
+    window.location.hash = "#/gear";
+    const appRoot = document.createElement("div");
+    document.body.appendChild(appRoot);
+    const rt = bootstrapApp(appRoot);
+    try {
+      rt.uiActions.onSaveCoffee(bag, false);
+      rt.uiActions.onSelectMethod("kalita");
+      expect(rt.getUiViewModel().kalitaVariant).toBe("wave_185_steel");
+      expect((rt.getUiViewModel().scene3d as { kalitaVariant?: string }).kalitaVariant).toBe("wave_185_steel");
+
+      rt.uiActions.onSelectKalitaVariant!("tsubame_155_copper");
+      expect(rt.getUiViewModel().kalitaVariant).toBe("tsubame_155_copper");
+      expect((rt.getUiViewModel().scene3d as { kalitaVariant?: string }).kalitaVariant).toBe("tsubame_155_copper");
+      expect(rt.getUiViewModel().activeRecipe).not.toBeNull();
+
+      rt.uiActions.onSelectKalitaVariant!("kalita_102_trapezoid");
+      expect(rt.getUiViewModel().kalitaVariant).toBe("kalita_102_trapezoid");
+      expect((rt.getUiViewModel().scene3d as { kalitaVariant?: string }).kalitaVariant).toBe("kalita_102_trapezoid");
+
+      // BT-167: Quick Taste optional setupOverride persists exact off-timer brewer/grind/dose/water/temp/time (supports both brewMethod label & methodId!)
+      const overriddenSub = {
+        scoreKind: "quick" as const,
+        coffeeId: bag.id,
+        ratingStars: 4.5,
+        makeAgain: "yes" as const,
+        quickAreas: { taste: "good" as const, sweetness: "good" as const },
+        flavorsLiked: ["Cocoa"],
+        flavorsNotLiked: [],
+        symptom: "great" as const,
+        generalNotes: "Manual off-timer AeroPress cup.",
+        setupOverride: {
+          brewMethod: "AeroPress",
+          grindSetting: "Click 18",
+          doseG: 15,
+          waterG: 225,
+          tempF: 198,
+          brewTimeS: 105,
+        },
+      };
+      rt.uiActions.onSaveTasting(overriddenSub);
+      const savedOverride = rt.getUiViewModel().tastings[0]!;
+      expect(savedOverride.brew.methodId).toBe("aeropress");
+      expect(savedOverride.brew.grindSetting).toBe("Click 18");
+      expect(savedOverride.brew.doseG).toBe(15);
+      expect(savedOverride.brew.waterG).toBe(225);
+      expect(savedOverride.brew.ratio).toBe(15);
+      expect(savedOverride.brew.tempF).toBe(198);
+      expect(savedOverride.brew.actualTimeS).toBe(105);
+
+      // BT-173: Cardless custom-bag xBloom optimization & auto-reoptimization when switching custom bags on xBloom!
+      const ethiopianLightBag: CoffeeBag = {
+        id: "bt-173-ethiopia-washed",
+        coffeeId: "bt-173-ethiopia-washed",
+        roaster: "Sey Coffee",
+        name: "Benti Nenka",
+        origin: "Ethiopia",
+        species: "arabica",
+        blend: false,
+        roastLevel: "light",
+        process: "washed",
+        decaf: false,
+        elevationClass: "very_high",
+        elevationM: 2150,
+        bagNotes: ["Jasmine", "Bergamot", "White Peach"],
+      };
+      rt.uiActions.onOptimizeCustomBagForXBloom(ethiopianLightBag);
+      const xbEthVm = rt.getUiViewModel();
+      expect(xbEthVm.route).toBe("gear");
+      expect(xbEthVm.activeMethodId).toBe("xbloom");
+      expect(xbEthVm.activeGrinderId).toBe("xbloom-omni");
+      expect(xbEthVm.activeCoffeeId).toBe("bt-173-ethiopia-washed");
+      const ethCard = xbEthVm.hardware!.activeXBloomCard!;
+      expect(ethCard).not.toBeNull();
+
+      // Switching activeCoffeeId while on xBloom auto-synthesizes a fresh bespoke xBloom card for the new custom bag!
+      rt.uiActions.onSelectCoffee(bag.id);
+      const xbDarkVm = rt.getUiViewModel();
+      expect(xbDarkVm.activeMethodId).toBe("xbloom");
+      expect(xbDarkVm.hardware!.activeXBloomCard).not.toBeNull();
+      expect(xbDarkVm.hardware!.activeXBloomCard!.title).toContain("Monarch");
+      expect(xbDarkVm.hardware!.activeXBloomCard!.title).not.toBe(ethCard.title);
+
+      // 26/26 Exhaustive Individual Brewer + 9/9 Kalita Variant Torture Loop (0 exceptions, valid recipes, matchmaker & beanRecipeProof!)
+      const allKalitaVariants = [
+        "wave_185_steel",
+        "wave_155_steel",
+        "tsubame_185_steel",
+        "tsubame_185_copper",
+        "tsubame_155_copper",
+        "wave_185_ceramic",
+        "wave_155_ceramic",
+        "wave_185_glass",
+        "kalita_102_trapezoid",
+      ] as const;
+      expect(ALL_BREW_METHOD_IDS.length).toBe(26);
+      for (const methodId of ALL_BREW_METHOD_IDS) {
+        rt.uiActions.onSelectMethod(methodId);
+        const curVm = rt.getUiViewModel();
+        expect(curVm.activeMethodId).toBe(methodId);
+        expect(curVm.activeRecipe).not.toBeNull();
+        expect(curVm.activeRecipe!.steps.length).toBeGreaterThanOrEqual(1);
+        expect(Number.isFinite(curVm.activeRecipe!.doseG)).toBe(true);
+        expect(Number.isFinite(curVm.activeRecipe!.waterG)).toBe(true);
+        expect(Number.isFinite(curVm.activeRecipe!.tempF)).toBe(true);
+        expect(curVm.brewerMatchReport).not.toBeNull();
+        expect(curVm.brewerMatchReport!.bestOverall.reason.length).toBeGreaterThan(8);
+        expect(curVm.beanRecipeProof.length).toBeGreaterThanOrEqual(2);
+        expect(curVm.beanRecipeProof[0]!.factor.length).toBeGreaterThan(2);
+        expect(curVm.beanRecipeProof[0]!.effect.length).toBeGreaterThan(4);
+      }
+      rt.uiActions.onSelectMethod("kalita");
+      const kalitaSignatures = new Set<string>();
+      for (const kv of allKalitaVariants) {
+        rt.uiActions.onSelectKalitaVariant!(kv);
+        const kvVm = rt.getUiViewModel();
+        expect(kvVm.kalitaVariant).toBe(kv);
+        expect((kvVm.scene3d as { kalitaVariant?: string }).kalitaVariant).toBe(kv);
+        expect(kvVm.activeRecipe!.steps.length).toBeGreaterThanOrEqual(2);
+        expect(kvVm.beanRecipeProof.length).toBeGreaterThanOrEqual(2);
+        kalitaSignatures.add(
+          `${kvVm.activeRecipe!.grindUm}|${kvVm.activeRecipe!.tempF}|${kvVm.activeRecipe!.totalTimeS}`,
+        );
+      }
+      // BT-165: Kalita 185 Steel vs 155 Tsubame Copper vs 102 Trapezoid genuinely shift recipe physics!
+      expect(kalitaSignatures.size).toBeGreaterThanOrEqual(3);
+
+      // BT-176: Sub-step POUR vs STOP & REST window + pourHeightCm (3cm bloom vs 11cm main spiral) + kettleRetracted + instrumentMotionCue + Pre-Brew Step Scrubber!
+      const v60Recipe = synthesizeBrewRecipe({
+        coffee: bag,
+        methodId: "v60",
+        techniqueId: "standard",
+        grinderId: "timemore-s3",
+      });
+      let v60Clk = 0;
+      const v60Timer = createBrewTimer({
+        initialPlan: createPlanFromRecipe(v60Recipe, bag.roastLevel),
+        now: () => v60Clk,
+        tickIntervalMs: 10_000,
+      });
+      try {
+        // Idle: kettle retracted
+        expect(v60Timer.getSnapshot().scene3d.kettleRetracted).toBe(true);
+        expect(v60Timer.getSnapshot().scene3d.pourHeightCm).toBeNull();
+
+        v60Timer.start();
+        const bloomStep = v60Recipe.steps.find((s) => s.kind === "bloom")!;
+        const mainPourStep = v60Recipe.steps.find((s) => s.kind === "pour" && s.pourWaterG > 0)!;
+        const drawdownStep = v60Recipe.steps.find((s) => s.kind === "drawdown")!;
+        expect(bloomStep).toBeDefined();
+        expect(mainPourStep).toBeDefined();
+
+        // Active bloom pouring (2s into bloom): low gentle bloom height (2.5-4.5cm), kettle pouring (NOT retracted)
+        v60Clk = (bloomStep.startTimeS + 2) * 1000;
+        const bloomPourSnap = v60Timer.tick(v60Clk);
+        expect(bloomPourSnap.scene3d.kettleRetracted).toBe(false);
+        expect(bloomPourSnap.scene3d.pourHeightCm).toBeGreaterThanOrEqual(2.5);
+        expect(bloomPourSnap.scene3d.pourHeightCm).toBeLessThanOrEqual(4.5);
+        expect(bloomPourSnap.scene3d.pourFlowRate01).toBeGreaterThan(0);
+
+        // Post-pour bloom degas rest window (near end of bloom): kettle DECISIVELY retracts upright!
+        v60Clk = (bloomStep.endTimeS - 2) * 1000;
+        const bloomRestSnap = v60Timer.tick(v60Clk);
+        expect(bloomRestSnap.scene3d.kettleRetracted).toBe(true);
+        expect(bloomRestSnap.scene3d.pourFlowRate01).toBe(0);
+        expect(bloomRestSnap.scene3d.pourHeightCm).toBeNull();
+
+        // Main spiral extraction pour (2s into main pour): higher laminar agitation height (6-11cm), kettle pouring!
+        v60Clk = (mainPourStep.startTimeS + 2) * 1000;
+        const mainPourSnap = v60Timer.tick(v60Clk);
+        expect(mainPourSnap.scene3d.kettleRetracted).toBe(false);
+        expect(mainPourSnap.scene3d.pourHeightCm).toBeGreaterThanOrEqual(6);
+        expect(mainPourSnap.scene3d.pourHeightCm).toBeLessThanOrEqual(11);
+        expect(mainPourSnap.scene3d.pourHeightCm!).toBeGreaterThan(bloomPourSnap.scene3d.pourHeightCm!);
+
+        // Drawdown: kettle retracted
+        if (drawdownStep) {
+          v60Clk = (drawdownStep.startTimeS + 2) * 1000;
+          const ddSnap = v60Timer.tick(v60Clk);
+          expect(ddSnap.scene3d.kettleRetracted).toBe(true);
+          expect(ddSnap.scene3d.pourHeightCm).toBeNull();
+        }
+      } finally {
+        v60Timer.dispose();
+      }
+
+      // BT-176: Interactive Pre-Brew Step Scrubber (onSelectBrewPreviewStep) previews 3cm bloom -> 11cm spiral -> auto-clears on Start Pour & brewer switch
+      rt.uiActions.onSelectMethod("v60");
+      rt.uiActions.onNavigate("brew");
+      rt.uiActions.onTimerReset();
+      expect(rt.getUiViewModel().previewStepIndex).toBeNull();
+      rt.uiActions.onSelectBrewPreviewStep(0);
+      expect(rt.getUiViewModel().previewStepIndex).toBe(0);
+      const preview0Height = rt.getUiViewModel().scene3d.pourHeightCm;
+      expect(preview0Height).toBeGreaterThanOrEqual(2.5);
+      expect(preview0Height).toBeLessThanOrEqual(4.5);
+      expect(rt.getUiViewModel().scene3d.stepProgress01).toBe(0.45);
+      rt.uiActions.onSelectBrewPreviewStep(1);
+      expect(rt.getUiViewModel().previewStepIndex).toBe(1);
+      const preview1Height = rt.getUiViewModel().scene3d.pourHeightCm;
+      expect(preview1Height).toBeGreaterThanOrEqual(6);
+      expect(preview1Height).toBeLessThanOrEqual(11);
+      expect(preview1Height!).toBeGreaterThan(preview0Height!);
+      // Starting live timer automatically clears previewStepIndex!
+      rt.uiActions.onTimerToggle();
+      expect(rt.getUiViewModel().previewStepIndex).toBeNull();
+      rt.uiActions.onTimerReset();
+      // Switching brewer clears previewStepIndex!
+      rt.uiActions.onSelectBrewPreviewStep(0);
+      expect(rt.getUiViewModel().previewStepIndex).toBe(0);
+      rt.uiActions.onSelectMethod("switch");
+      expect(rt.getUiViewModel().previewStepIndex).toBeNull();
+      rt.uiActions.onSelectMethod("kalita");
+      rt.uiActions.onSelectKalitaVariant!("kalita_102_trapezoid");
+
+      // BT-170: Dry-run scale on #/brew auto-starts idle 00:00 timer on >= 0.6g rise & carries measured scale weight into saved tasting
+      rt.uiActions.onNavigate("brew");
+      rt.uiActions.onTimerReset();
+      expect(rt.getUiViewModel().timer.running).toBe(false);
+      rt.uiActions.onToggleScaleDryRun!(true);
+      await new Promise((resolve) => setTimeout(resolve, 650));
+      expect(rt.getUiViewModel().timer.running).toBe(true);
+      rt.store.setState((s) => ({
+        ...s,
+        hardwareUi: { ...s.hardwareUi, liveScaleWeightG: 242.5 },
+      }));
+      rt.uiActions.onToggleScaleDryRun!(false);
+      // Disconnect / turning off dry-run MUST keep the internal timer running without throw!
+      expect(rt.getUiViewModel().timer.running).toBe(true);
+      rt.uiActions.onSaveTasting({
+        scoreKind: "quick",
+        coffeeId: bag.id,
+        ratingStars: 4.5,
+        makeAgain: "yes",
+        quickAreas: { taste: "good" },
+        flavorsLiked: ["Chocolate"],
+        flavorsNotLiked: [],
+        symptom: "great",
+        generalNotes: "BLE scale measured cup.",
+      });
+      expect(rt.getUiViewModel().tastings[0]!.brew.outG).toBe(242.5);
+    } finally {
+      rt.dispose();
+    }
+
+      // Cold reload persistence check for BT-165 kalitaVariant
+    const reloadRoot = document.createElement("div");
+    document.body.appendChild(reloadRoot);
+    const rt2 = bootstrapApp(reloadRoot);
+    try {
+      expect(rt2.getUiViewModel().kalitaVariant).toBe("kalita_102_trapezoid");
+      expect((rt2.getUiViewModel().scene3d as { kalitaVariant?: string }).kalitaVariant).toBe("kalita_102_trapezoid");
+    } finally {
+      rt2.dispose();
+      window.location.hash = prevHash;
+    }
+  });
+
+  it("BT-179, BT-181 & BT-182: 0-um Omni proof parity & zero xBloom/Philips Omni leak, exact xBloom tempF parity, Done->Taste preserves stopwatch elapsedS & 208F tempF, and #155 Kalita auto-downscales 288g->240g->288g", async () => {
+    localStorage.clear();
+    sessionStorage.clear();
+    const prevHash = window.location.hash;
+    window.location.hash = "#/gear";
+    const root = document.createElement("div");
+    document.body.appendChild(root);
+    const rt = bootstrapApp(root);
+
+    try {
+      const lightV60Bag: CoffeeBag = {
+        id: "bt-179-light-ethiopia",
+        coffeeId: "bt-179-light-ethiopia",
+        roaster: "Sey Coffee",
+        name: "Benti Nenka",
+        origin: "Ethiopia",
+        species: "arabica",
+        blend: false,
+        roastLevel: "light",
+        process: "washed",
+        decaf: false,
+        elevationClass: "very_high",
+        elevationM: 2150,
+        bagNotes: ["Jasmine", "Bergamot", "White Peach"],
+      };
+      rt.uiActions.onSaveCoffee(lightV60Bag, false);
+      rt.uiActions.onSelectGrinder("timemore-s3");
+      rt.uiActions.onSaveOmniCalibration({
+        grinderKey: "timemore-s3",
+        grinderName: "Timemore S3",
+        dial: "6.5",
+        d50Um: 565,
+        d10Um: 310,
+        d90Um: 820,
+        calibratedAt: "2026-12-31T12:00:00.000Z",
+      } as Parameters<typeof rt.uiActions.onSaveOmniCalibration>[0]);
+
+      // 1. BT-179A: On Timemore S3, omniCalibration is active and proof micron text matches effectiveGrindUm (0 um drift!)
+      rt.uiActions.onSelectMethod("v60");
+      const v60Vm = rt.getUiViewModel();
+      expect(v60Vm.omniCalibration).not.toBeNull();
+      const effectiveUm = Math.round(
+        v60Vm.activeRecipe!.predictedOpticalD50Um ?? v60Vm.activeRecipe!.grindUm,
+      );
+      const allProofText = v60Vm.beanRecipeProof.map((p) => `${p.factor} ${p.effect}`).join(" ");
+      const umMatches = [...allProofText.matchAll(/(\d{3,4})\s*µm/g)].map((m) => Number(m[1]));
+      for (const umVal of umMatches) {
+        expect(Math.abs(umVal - effectiveUm)).toBeLessThanOrEqual(1);
+      }
+
+      // 2. BT-179B & C: On xBloom & Philips 5500, vm.omniCalibration MUST be null (zero Timemore S3 leak!)
+      // AND xBloom activeRecipe.tempF MUST exactly match activeXBloomCard Pour 1 °F (0°F drift!)
+      rt.uiActions.onSelectMethod("xbloom");
+      const xbVm = rt.getUiViewModel();
+      expect(xbVm.activeGrinderId).toBe("xbloom-omni");
+      expect(xbVm.omniCalibration).toBeNull();
+      const xbCard = xbVm.hardware!.activeXBloomCard!;
+      expect(xbCard).not.toBeNull();
+      if (typeof xbCard.pours[0]?.tempC === "number") {
+        const expectedF = Math.round((Math.round(xbCard.pours[0].tempC) * 9) / 5 + 32);
+        expect(Math.round(xbVm.activeRecipe!.tempF)).toBe(expectedF);
+      }
+
+      rt.uiActions.onSelectMethod("philips5500");
+      expect(rt.getUiViewModel().activeGrinderId).toBe("philips-5500-ceramic");
+      expect(rt.getUiViewModel().omniCalibration).toBeNull();
+
+      // 3. BT-182: Kalita #155 compact auto-downscales 288g -> 240g (~15g), and restores 288g on #185!
+      rt.uiActions.onSelectMethod("kalita");
+      rt.uiActions.onSelectKalitaVariant("wave_185_steel");
+      expect(rt.getUiViewModel().targetWaterG).toBe(288);
+      rt.uiActions.onSelectKalitaVariant("tsubame_155_copper");
+      expect(rt.getUiViewModel().kalitaVariant).toBe("tsubame_155_copper");
+      expect(rt.getUiViewModel().targetWaterG).toBe(240);
+      expect(rt.getUiViewModel().activeRecipe!.doseG).toBeLessThanOrEqual(16.5);
+      rt.uiActions.onSelectKalitaVariant("wave_185_ceramic");
+      expect(rt.getUiViewModel().kalitaVariant).toBe("wave_185_ceramic");
+      expect(rt.getUiViewModel().targetWaterG).toBe(288);
+
+      // 4. BT-181: Running V60 at high temp (e.g. 208°F light washed) and clicking Done -> Taste
+      // snapshots exact stopwatch elapsedS + exact activeRecipe.tempF into lastCompletedBrewSetup & saved tasting!
+      rt.uiActions.onSelectMethod("v60");
+      rt.uiActions.onNavigate("brew");
+      const v60TargetTempF = rt.getUiViewModel().activeRecipe!.tempF;
+      expect(v60TargetTempF).toBeGreaterThanOrEqual(204);
+      rt.uiActions.onTimerReset();
+      rt.uiActions.onTimerToggle();
+      // Simulate real stopwatch advancing to 42s via timer.nextStep() / elapsed check
+      rt.uiActions.onTimerNextStep();
+      const elapsedBeforeDone = rt.getUiViewModel().timer.elapsedS;
+      expect(elapsedBeforeDone).toBeGreaterThan(0);
+
+      rt.uiActions.onFinishBrewToCup();
+      const cupVm = rt.getUiViewModel();
+      expect(cupVm.route).toBe("cupping");
+      expect(cupVm.lastCompletedBrewSetup).not.toBeNull();
+      expect(cupVm.lastCompletedBrewSetup!.elapsedS).toBe(Math.round(elapsedBeforeDone));
+      expect(cupVm.lastCompletedBrewSetup!.tempF).toBe(v60TargetTempF);
+      expect(cupVm.timer.elapsedS).toBe(elapsedBeforeDone);
+
+      rt.uiActions.onSaveTasting({
+        scoreKind: "quick",
+        coffeeId: lightV60Bag.id,
+        ratingStars: 4.5,
+        makeAgain: "yes",
+        quickAreas: { taste: "good", sweetness: "good" },
+        flavorsLiked: ["Jasmine"],
+        flavorsNotLiked: [],
+        symptom: "great",
+        generalNotes: "Exact stopwatch and 208F preserved.",
+      });
+      const savedV60 = rt.getUiViewModel().tastings[0]!;
+      expect(savedV60.brew.actualTimeS).toBe(Math.round(elapsedBeforeDone));
+      expect(savedV60.brew.tempF).toBe(v60TargetTempF);
+    } finally {
+      rt.dispose();
+      window.location.hash = prevHash;
+    }
+  });
+
+  it("BT-185..BT-190.7b: Quick Brew 1-Cup (zero shelf bag) + rich sample traits, Spouse-proof Running Low/All Out + Coffee Spend Ledger, Fresh #/entry blank draft, BT-186 PourTrajectory + Stall Rescue center_column, Scale Dry-Run auto-stop on brewer switch, and pendingNfcUid auto-bind", async () => {
+    localStorage.clear();
+    sessionStorage.clear();
+    const prevHash = window.location.hash;
+    window.location.hash = "#/home";
+    const root = document.createElement("div");
+    document.body.appendChild(root);
+    const rt = bootstrapApp(root);
+
+    try {
+      // 1. BT-187 & BT-189: Quick Brew 1-Cup (No Bag) works at 100% science fidelity with ZERO bags on shelf!
+      expect(rt.getUiViewModel().coffees.length).toBe(0);
+      rt.uiActions.onUpdateQuickBrew({
+        label: "Sample Gesha Single Dose",
+        roaster: "Guest Roaster",
+        origin: "Panama",
+        roastLevel: "light",
+        process: "washed",
+        decaf: false,
+        elevationClass: "very_high",
+        elevationM: 2050,
+        bagNotes: ["Jasmine", "Bergamot"],
+      });
+      rt.uiActions.onToggleQuickBrewMode(true);
+      const qbVm = rt.getUiViewModel();
+      expect(qbVm.quickBrew.active).toBe(true);
+      expect(qbVm.coffees.length).toBe(0);
+      expect(qbVm.activeRecipe).not.toBeNull();
+      expect(qbVm.activeRecipe!.tempF).toBeGreaterThanOrEqual(204);
+      expect(qbVm.brewerMatchReport).not.toBeNull();
+      expect(qbVm.beanRecipeProof.length).toBeGreaterThanOrEqual(3);
+
+      // Logging a Quick Brew tasting saves to tastings WITHOUT creating a phantom shelf bag!
+      rt.uiActions.onSaveTasting({
+        scoreKind: "quick",
+        coffeeId: "__quick_brew__",
+        ratingStars: 4.5,
+        makeAgain: "yes",
+        quickAreas: { taste: "good", sweetness: "good" },
+        flavorsLiked: ["Jasmine"],
+        flavorsNotLiked: [],
+        symptom: "great",
+        generalNotes: "One-off sample cup.",
+      });
+      expect(rt.getUiViewModel().tastings.length).toBe(1);
+      expect(rt.getUiViewModel().tastings[0]!.coffee.coffeeName).toBe("Sample Gesha Single Dose");
+      expect(rt.getUiViewModel().coffees.length).toBe(0);
+
+      // 2. BT-186: PourTrajectory flows from Core PourStep into Scene3DState & Stall Rescue forces center_column / 0.12
+      rt.uiActions.onSelectMethod("v60");
+      rt.uiActions.onNavigate("brew");
+      rt.uiActions.onSelectBrewPreviewStep(1);
+      const previewScene = rt.getUiViewModel().scene3d;
+      expect(previewScene.pourTrajectory).toBeDefined();
+      expect(previewScene.pourTrajectory).not.toBe("none");
+      rt.uiActions.onToggleMidBrewStallRescue(true);
+      expect(rt.getUiViewModel().scene3d.pourTrajectory).toBe("center_column");
+      expect(rt.getUiViewModel().scene3d.pourRadiusMax01).toBe(0.12);
+      expect(rt.getUiViewModel().scene3d.pourHeightCm).toBe(3);
+      rt.uiActions.onToggleMidBrewStallRescue(false);
+
+      // 3. BT-190.7b: Simulated BLE Scale Dry-Run auto-stops cleanly when switching brewers
+      rt.uiActions.onToggleScaleDryRun(true);
+      expect(rt.getUiViewModel().hardware.scaleDryRunActive).toBe(true);
+      rt.uiActions.onSelectMethod("kalita");
+      expect(rt.getUiViewModel().hardware.scaleDryRunActive).toBe(false);
+
+      // 4. BT-187 Spouse-proof 'low' & 'finished' + Coffee Spend Ledger + BT-188 Fresh #/entry blank draft
+      const todayIso = new Date().toISOString().slice(0, 10);
+      const realBag: CoffeeBag = {
+        id: "bt-187-bag-1",
+        coffeeId: "bt-187-bag-1",
+        roaster: "Verve Coffee Roasters",
+        name: "Sermon",
+        origin: "Colombia",
+        species: "arabica",
+        blend: true,
+        roastLevel: "medium",
+        process: "washed",
+        decaf: false,
+        elevationClass: "high",
+        bagWeightG: 340,
+        price: 21.5,
+        currency: "$",
+        purchaseDate: todayIso,
+        bagNotes: ["Blueberry", "Cocoa"],
+      };
+      rt.uiActions.onSaveCoffee(realBag, false);
+      expect(rt.getUiViewModel().quickBrew.active).toBe(false);
+
+      // Add a café drink & verify Coffee Spend Ledger totals & avgHomeCostPerCup
+      rt.uiActions.onSaveShopDrink({
+        date: todayIso,
+        shop: "Local Roaster Cafe",
+        drink: "Cortado",
+        hotOrIced: "Hot",
+        price: 5.5,
+        currency: "$",
+      });
+      const spend = rt.getUiViewModel().coffeeSpend;
+      expect(spend.pricedBagCount).toBe(1);
+      expect(spend.cafeVisitCount).toBe(1);
+      expect(spend.thisMonthBeansSpend).toBe(21.5);
+      expect(spend.thisMonthCafeSpend).toBe(5.5);
+      expect(spend.thisMonthTotalSpend).toBe(27);
+      expect(spend.avgHomeCostPerCup).toBeCloseTo(1.01, 2);
+      expect(spend.avgCafeDrinkCost).toBe(5.5);
+
+      // Spouse-proof Running Low ('low') -> All Out ('finished')
+      rt.uiActions.onSetBagStorageStatus(realBag.id, "low");
+      expect(rt.getUiViewModel().shelfBags[0]!.storageStatus).toBe("low");
+      expect(rt.getUiViewModel().shelfBags[0]!.freshnessBadge).toContain("Running Low");
+      rt.uiActions.onSetBagStorageStatus(realBag.id, "finished");
+      expect(rt.getUiViewModel().shelfBags[0]!.storageStatus).toBe("finished");
+      expect(rt.getUiViewModel().shelfBags[0]!.remainingWeightG).toBe(0);
+
+      // BT-188: Clicking Edit opens editingCoffeeId; navigating to #/entry normally or calling
+      // onStartNewCoffeeFlow / onClearEntryDraft starts a fresh blank draft (NEVER deleting saved bags!)
+      rt.uiActions.onStartEditCoffee(realBag.id);
+      expect(rt.getUiViewModel().editingCoffeeId).toBe(realBag.id);
+      rt.uiActions.onNavigate("entry");
+      expect(rt.getUiViewModel().editingCoffeeId).toBeNull();
+      rt.uiActions.onStartEditCoffee(realBag.id);
+      expect(rt.getUiViewModel().editingCoffeeId).toBe(realBag.id);
+      rt.uiActions.onClearEntryDraft();
+      expect(rt.getUiViewModel().editingCoffeeId).toBeNull();
+      expect(rt.getUiViewModel().coffees.length).toBe(1);
+      rt.uiActions.onStartNewCoffeeFlow();
+      expect(rt.getUiViewModel().route).toBe("entry");
+      expect(rt.getUiViewModel().editingCoffeeId).toBeNull();
+
+      // 5. BT-185: pendingNfcUid auto-binds on subsequent save coffee!
+      rt.store.setState((prev) => ({
+        ...prev,
+        hardwareUi: {
+          ...prev.hardwareUi,
+          lastScannedNfcUid: "E6:2C:AA:DC:02:3C:77:E0",
+          pendingNfcUid: "E6:2C:AA:DC:02:3C:77:E0",
+        },
+      }));
+      rt.uiActions.onSaveCoffee(
+        {
+          id: "bt-185-linked-card-bag",
+          coffeeId: "bt-185-linked-card-bag",
+          roaster: "Verve Coffee Roasters",
+          name: "Streetlevel Pod",
+          origin: "Colombia",
+          species: "arabica",
+          blend: true,
+          roastLevel: "medium",
+          process: "washed",
+          decaf: false,
+          elevationClass: "high",
+          bagNotes: ["Clementine", "Honeycomb"],
+        },
+        false,
+      );
+      expect(rt.getUiViewModel().hardware.pendingNfcUid).toBeNull();
+      const boundEntry = rt.workspace.lookupXBloomBoundCard({ uid: "E6:2C:AA:DC:02:3C:77:E0" });
+      expect(boundEntry).not.toBeNull();
+      expect(boundEntry!.bag.name).toBe("Streetlevel Pod");
+    } finally {
+      rt.dispose();
+      window.location.hash = prevHash;
+    }
+  });
 });

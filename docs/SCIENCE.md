@@ -499,6 +499,43 @@ Every gravity dripper forms a parallel hydraulic network between the coffee bed 
 4. **Heartfelt Neighborhood Head-Barista Voice (`synthesizePalateInsights`, `learnPreferences`, `diagnoseBrew`, `BT-138`):**
    - Replaces cold database telemetry with encouraging, quantitative barista observations (`0` em-dashes, `100%` preservation of peer-reviewed physics diagnostics and 6-format lossless save compatibility).
 
+---
+
+## 14. Sprint 14 (`v2.1.0`) — Philips 5500 LatteGo Super-Automatic Physics (`BT-158`) & Stovetop Boil-Off Thermodynamics
+
+1. **26th Brewer (`philips5500`) & 30th Calibrated Grinder (`philips-5500-ceramic`) (`src/core/philips/philips5500.ts`):**
+   - **Evidence Tier:** `physics_model` (multi-puck + pure bypass mass balance; casein/plant-globulin acid feathering chemistry) + `craft_convention` (Philips EP5547/EP5544 12-step flat ceramic hopper, 5-bean Saeco Adapting System dosing, and AquaClean 625-cup filter cycle).
+   - **SAS Dosing & ExtraShot Mass Balance:** Models the 5 aroma-strength puck masses (`1 -> 7.0g`, `2 -> 8.2g`, `3 -> 9.3g`, `4 -> 10.4g`, `5 -> 11.5g`), the `+8.8g` (`~30 mL`) secondary Ristretto `ExtraShot` cycle (which raises beverage TDS without pushing a single puck into bitter late-stage over-extraction), and the `~8.5g` pre-ground bypass chute across all 20 official hot and iced drinks.
+   - **Hardware Interlock & SAS Settling:** Enforces the flat-ceramic burr adjustment rule (*turn internal hopper knob ONLY while actively grinding, 1 step at a time*) and tracks `sasShotsRemaining` (`3-5` self-calibration cycles after any hopper step change) plus `aquaCleanCupsUsed`.
+   - **Milk-Bean Protein/Acid Pairing (`computePhilips5500MilkPairingNote`):** Flags isoelectric feathering risk when high-acid light-roast lots (citric/malic/phosphoric acids in Kenya, Ethiopia, or citrus/berry profiles) meet low-buffer `'skim'`, `'almond'`, or `'soy'` milk at `'high'` temperature (`201°F`), recommending buffered Oat/Whole milk at Medium temp (`196°F`) or balanced `Cortado` / `Flat White` proportions.
+
+2. **`BT-158` Legacy `Philips 5500` Multi-Puck & Bypass History Parser (`parseLegacyPhilipsTechniqueDetail`):**
+   - Recovers true total dry coffee mass (`strength 5` = `11.5g` + `ExtraShot` = `+8.8g` -> `20.3g`), thermoblock temperature (`temperature 3` -> `201°F High`), and single-cycle machine dispense mass (`35 mL` espresso + `30 mL` ExtraShot + `120 mL` bypass = `185g`) from legacy `brew_technique_detail` strings so refractometer-logged Americanos (`2.4%` TDS) project at their physically honest `~21.9%` EY in `tasteAnalytics.ts` rather than naive `1:16 -> 36.0%` artifacts.
+
+3. **PID Hold vs. Stovetop Rolling-Boil Kettle Evaporation (`KettleHeatingMode` in `src/core/physics/brewEngine.ts`):**
+   - **Evidence Tier:** `physics_model` (Clausius-Clapeyron vapor pressure + unmetered boiling enthalpy loss).
+   - Distinguishes PID-regulated gooseneck kettles (`'electric_pid' | 'pid'`, soft landing below boiling with `[5, 32]g` hold steam loss) from open-burner `'stovetop'` kettles that overshoot into a vigorous rolling boil (`+14-18g` extra steam boil-off buffer).
+
+4. **All 9 Physical Kalita Drippers — Drain-Floor Hydrodynamics, Thermal Mass & `#102` Trapezoid Wedge (`BT-165` in `src/core/gear/kalitaVariants.ts`):**
+   - **Evidence Tier:** `physics_model` (Jonathan Gagné flat-bottom drain-hole paper blinding, wall specific-heat sink $c_p$, and Darcy bed-depth scaling).
+   - Differentiates all 9 real Kalita vessels across grind $\mu\text{m}$, kettle temperature $^{\circ}\text{F}$, drawdown duration, filter medium, and pour-step cues with zero placebo:
+     - **Stamped Steel (`wave_185_steel` `+35 µm`, `wave_155_steel` `+25 µm`):** Shallow flat floor allows hydrostatic slurry pressure to press wet wave paper over the 3 drain holes; coarsens grind and enforces calm inner-circle anti-sag pours (plus `#155` `>19.5g` overflow and `#185` `<15g` shallow-bed warnings).
+     - **Niigata Tsubame Raised-Floor (`tsubame_185_steel` `-30 µm`, `tsubame_185_copper` `-30 µm, -1°F`, `tsubame_155_copper` `-35 µm`):** Embossed drain standoffs lift wet wave paper clear of the 3 exit holes, unlocking `-30` to `-35 µm` finer grinds and `~18-22s` faster unclogged drawdowns.
+     - **Hasami Porcelain & Borosilicate Glass (`wave_185_ceramic` `-10 µm, +2°F`, `wave_155_ceramic` `-15 µm, +2°F`, `wave_185_glass` `-20 µm, +1°F`):** Molded internal ribs/rings prevent paper suction while compensating high porcelain/glass wall heat capacity with `+1` to `+2°F` kettle heat and boiling-rinse preheating.
+     - **Classic Sloped V-Wedge (`kalita_102_trapezoid` `+20 µm, +1.5°F`):** Uses folded `#102 Trapezoid Wedge Paper` (`'paper_cone'`, never flat wave paper) in a deeper Melitta-style 3-hole wedge bed with oval center-to-ridge pour steps.
+     - **Gold-Lock Relative Variant Adaptation & `#155` Single-Cup Capacity (`BT-182`):** Compact `#155` drippers default to `15g : 240g` (`#185` to `18g : 288g`), and switching Kalita variants on a Gold-locked bag applies the relative hydrodynamic delta against baseline `'wave_185_steel'` while enforcing `'paper_cone'` on `#102 Trapezoid`.
+
+5. **Bean-to-Brewer Physics Matchmaker, Causal Recipe Proof & Turkish Optical `D50` Floor (`BT-173`, `BT-174`, `BT-179` in `src/core/advisor/beanBrewerMatchmaker.ts` & `src/core/gear/grinders.ts`):**
+   - `predictOmniOpticalD50Um` enforces a strictly monotonic physical roasted-cell Turkish powder asymptote (`>= 75 µm` `D50` at `Dial 0.0`) with exact algebraic inversion in `invertOmniOpticalD50ToGrinderSetting`, while `buildBeanToRecipeProof` unifies displayed `effectiveGrindUm` (`D50 µm`) with the Grinder Dial tile and `Clever Dripper` defaults to `'paper_cone'` (`#4 Cone Paper`, `BT-183`).
+
+6. **Research-Backed `Dripper × Bean × Pulse-Stage` Pour Trajectory Matrix & Spouse-Proof Spend Ledger (`BT-186` in `src/core/physics/pourTrajectory.ts` & `BT-187` in `src/core/shelf/shelfSelectors.ts`):**
+   - **Evidence Tier:** `physics_model` (Jonathan Gagné Rayleigh-Plateau stream breakup height & sidewall fines migration) + `craft_convention` (Patrik Rolf April 30/70 circle-to-center, Shigeyoshi Nakatsuka CAFEC Deep 27 `0.48R -> 0.14R` vertical center column, Ceado Hoop `1.16R` annular outer moat, and NextLevel Pulsar `2.5 cm` dispersion screen).
+   - **Multi-Stage & Bean-Reactive Trajectories (`resolveStepPourTrajectory`):** Progresses clean washed/honey pours from `full_spiral` (`0.88R`, `4 mm` shy of bare paper ribs) through `modified_spiral` (`0.58R` inner two-thirds) into `center_column` (`0.15R`) on the final `1-2` pours to pull high wall grounds inward without sidewall bypass; automatically tightens and lowers pours on high-fines Ethiopian/fermented lots (`0.85R -> 0.52R -> 0.15R`), porous dark roasts (`0.72R @ 3 cm -> 0.15R @ 3 cm`), and fragile decaf (`3.5 cm` gentle trajectory).
+   - **Household-Proof Counter Status & True Spend (`computeBagCostPerCup`, `computeCoffeeSpendSummary`):** Supports `'low'` (`Running Low`) household override, computes home cost-per-cup strictly from purchased bag mass `price * (doseG / purchasedWeightG)` (never `price / loggedBrewCount`), and deduplicates `priceBags` against `coffees` with zero double-counting.
+   - `recommendBestBrewersForBag` ranks all 26 brewers (overall and across `ownedBrewers`) by micro-dose remnant depth (`<= 14.5g` boosting `cafec_deep_27`, `kalita` `#155`, `aeropress`), porous decaf micro-fines protection (`switch`, `nextlevel_pulsar`, `clever`, `xbloom` `60 RPM`), high-altitude washed floral clarity (`v60`, `origami`, `orea_v4`, `xbloom` `70 RPM`, `april`), fermented/natural/rested immersion forgiveness, and medium-dark chocolate crema/body (`kalita` Hasami, `philips5500`, `fellow_stagg_x`, `press`).
+   - `buildBeanToRecipeProof` emits 4 causal proof links (`thermal_density`, `process_fines` including cardless xBloom Omni Step + burr RPM, `age_bloom`, and `geometry_ratio`) tying the active bag's physical traits directly to the synthesized recipe numbers.
+
+
 
 
 

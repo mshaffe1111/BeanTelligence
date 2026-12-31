@@ -212,6 +212,19 @@ export function createXBloomCockpit(actions: UiActions): XBloomCockpitController
       </div>
     </div>
 
+    <div class="bt-xbloom-cardless-banner" id="bt-xbloom-cardless-banner" data-xb-cardless-banner="1">
+      <div class="bt-xbloom-cardless-banner__copy">
+        <span class="bt-lab-kicker">CUSTOM BEANS MODE &middot; CARDLESS AI ROASTMASTER</span>
+        <p class="bt-xbloom-cardless-banner__text bt-tnum" data-xb-cardless-text="1">
+          No xPod NFC card needed. Tuned directly for your active beans. Brew cardless via Connect xBloom Bluetooth (BLE) or dial these settings on your Studio.
+        </p>
+      </div>
+      <button type="button" id="bt-xbloom-reoptimize-bean" class="bt-btn bt-btn--compact bt-btn--terracotta" data-xb-reset-science="1">
+        ${renderUiIcon('reset', { size: 15 })}
+        <span>Re-Optimize for Active Bean</span>
+      </button>
+    </div>
+
     <div class="bt-xbloom-safety-note kp-hidden" data-xb-safety-note="1" role="status">
       Shaker Agitation Locked OFF for Third-Party Dripper
     </div>
@@ -324,6 +337,7 @@ export function createXBloomCockpit(actions: UiActions): XBloomCockpitController
   `;
 
   const reconcileEl = root.querySelector('[data-xb-reconcile]') as HTMLElement;
+  const cardlessTextEl = root.querySelector('[data-xb-cardless-text]') as HTMLElement;
   const safetyNoteEl = root.querySelector('[data-xb-safety-note]') as HTMLElement;
   const stepLabelEl = root.querySelector('[data-xb-step-label]') as HTMLElement;
   const grindStepInput = root.querySelector('#bt-xb-grind-step') as HTMLInputElement;
@@ -503,6 +517,17 @@ export function createXBloomCockpit(actions: UiActions): XBloomCockpitController
       ? `Omni Step ${card.grindSize ?? '--'} · ${card.rpm} RPM`
       : `Original Step ${card.grindSize ?? '--'}`;
     reconcileEl.textContent = `${stepPrefix} · ${card.doseG.toFixed(1)}g : ${card.totalWaterMl}mL (1:${card.ratio.toFixed(1)}) · Σ Pours ${sumMl}mL (${pct}%)`;
+    const activeBag = vm.coffees.find((c) => c.id === vm.activeCoffeeId || c.coffeeId === vm.activeCoffeeId);
+    const bagName = activeBag?.name?.trim() || 'your active coffee';
+    const firstTemp = card.pours[0]?.tempC;
+    const tempStr =
+      typeof firstTemp === 'number'
+        ? vm.tempUnit === 'F'
+          ? `${Math.round((firstTemp * 9) / 5 + 32)}°F`
+          : `${Math.round(firstTemp)}°C`
+        : String(firstTemp ?? '93°C');
+    const primaryPattern = formatPatternLabel(card.pours[Math.min(1, card.pours.length - 1)]?.pattern ?? 'spiral');
+    cardlessTextEl.textContent = `No xPod NFC card needed. Tuned directly for ${bagName}: ${isStudio ? `Omni Step ${card.grindSize ?? 46} (${card.rpm} RPM low-fines speed)` : `Step ${card.grindSize ?? 15}`} · ${tempStr} · ${card.pours.length}-Pour ${primaryPattern}. Brew cardless via Connect xBloom BLE or dial these settings on your Studio.`;
 
     // BT-139: NEVER destroy a focused <input>/<textarea> inside pourListEl with innerHTML!
     const activeEl = document.activeElement;

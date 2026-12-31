@@ -55,7 +55,21 @@ export async function checkForAppUpdate(
     if (nav && "serviceWorker" in nav && typeof nav.serviceWorker.getRegistrations === "function") {
       try {
         const regs = await nav.serviceWorker.getRegistrations();
-        await Promise.all(regs.map((reg) => reg.unregister().catch(() => false)));
+        await Promise.all(
+          regs.map(async (reg) => {
+            try {
+              if (typeof reg.update === "function") {
+                await reg.update().catch(() => undefined);
+              }
+              if (reg.waiting && typeof reg.waiting.postMessage === "function") {
+                reg.waiting.postMessage({ type: "SKIP_WAITING" });
+              }
+            } catch {
+              // Ignore SW update prompt errors in restricted contexts
+            }
+            return reg.unregister().catch(() => false);
+          }),
+        );
       } catch {
         // Ignore restricted SW contexts
       }

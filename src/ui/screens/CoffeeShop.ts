@@ -55,12 +55,14 @@ const SPECIALTY_DRINK_GROUPS: ReadonlyArray<{
       'Ristretto',
       'Lungo',
       'Cortado',
+      'Piccolo',
       'Gibraltar',
       'Macchiato',
       'Flat White',
       'Cappuccino',
       'Latte',
       'Spanish Latte',
+      'Einspänner / Cream Top',
       'Breve',
       'Mocha',
       'White Mocha',
@@ -103,6 +105,27 @@ const SPECIALTY_DRINK_GROUPS: ReadonlyArray<{
 ];
 
 const ALL_SPECIALTY_DRINKS: readonly string[] = SPECIALTY_DRINK_GROUPS.flatMap((g) => g.drinks);
+
+const TOP_10_POPULAR_DRINKS: ReadonlyArray<{
+  readonly name: string;
+  readonly subtitle: string;
+  readonly defaultHotOrIced: 'Hot' | 'Iced';
+  readonly defaultMilk: string;
+  readonly defaultFoam: string;
+}> = [
+  { name: 'Latte', subtitle: 'Silky milk & espresso', defaultHotOrIced: 'Hot', defaultMilk: 'Whole', defaultFoam: 'Regular' },
+  { name: 'Cappuccino', subtitle: 'Velvet foam dome', defaultHotOrIced: 'Hot', defaultMilk: 'Whole', defaultFoam: 'Extra Dry' },
+  { name: 'Cortado', subtitle: '1:1 espresso & milk', defaultHotOrIced: 'Hot', defaultMilk: 'Whole', defaultFoam: 'Light Foam' },
+  { name: 'Flat White', subtitle: 'Glossy microfoam', defaultHotOrIced: 'Hot', defaultMilk: 'Whole', defaultFoam: 'Light Foam' },
+  { name: 'Cold Brew', subtitle: 'Slow-steeped on ice', defaultHotOrIced: 'Iced', defaultMilk: 'Black / None', defaultFoam: 'No Foam' },
+  { name: 'Shaken Espresso', subtitle: 'Frothed over ice', defaultHotOrIced: 'Iced', defaultMilk: 'Oat', defaultFoam: 'Regular' },
+  { name: 'Pour-Over', subtitle: 'Clean filter carafe', defaultHotOrIced: 'Hot', defaultMilk: 'Black / None', defaultFoam: 'No Foam' },
+  { name: 'Americano', subtitle: 'Rich shot + hot water', defaultHotOrIced: 'Hot', defaultMilk: 'Black / None', defaultFoam: 'No Foam' },
+  { name: 'Espresso', subtitle: 'Double shot + crema', defaultHotOrIced: 'Hot', defaultMilk: 'Black / None', defaultFoam: 'No Foam' },
+  { name: 'Dirty Chai', subtitle: 'Spiced chai + shot', defaultHotOrIced: 'Hot', defaultMilk: 'Oat', defaultFoam: 'Regular' },
+];
+
+const TOP_10_DRINK_NAMES = new Set<string>(TOP_10_POPULAR_DRINKS.map((d) => d.name));
 
 const BLACK_DRINKS = new Set<string>([
   'Espresso',
@@ -303,19 +326,23 @@ const HOW_ORDERED_OPTIONS: readonly string[] = [
 ];
 
 function renderDrinkCupSvg(drink: string): string {
-  if (/^(Espresso|Ristretto|Lungo|Macchiato|Turkish|Affogato)/i.test(drink)) {
-    return '<span class="bt-size-chip-icon" aria-hidden="true"><svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M3 5.5h7.5v4.2a3.3 3.3 0 0 1-3.3 3.3h-.9A3.3 3.3 0 0 1 3 9.7V5.5z"/><path d="M10.5 6.8h1.7a1.3 1.3 0 0 1 0 2.6h-1.7"/></svg></span>';
+  if (/^(Matcha|Hojicha)/i.test(drink)) {
+    const fill = /Matcha/i.test(drink) ? '#4F8A5B' : '#9B6B3F';
+    return `<span class="bt-size-chip-icon" aria-hidden="true"><svg viewBox="0 0 18 18" width="16" height="16" fill="none"><path d="M3.5 5h11l-1.2 9.5a2 2 0 0 1-2 1.7H6.7a2 2 0 0 1-2-1.7L3.5 5z" fill="#F5EFE4" stroke="#183628" stroke-width="1.3"/><path d="M4.2 8.2h9.6l-.7 5.8a1.4 1.4 0 0 1-1.4 1.2H6.3a1.4 1.4 0 0 1-1.4-1.2l-.7-5.8z" fill="${fill}"/><path d="M4.5 6.8h9" stroke="#D49B38" stroke-width="1.3" stroke-linecap="round"/></svg></span>`;
   }
-  if (/^(Cortado|Gibraltar|Flat White|Cappuccino)/i.test(drink)) {
-    return '<span class="bt-size-chip-icon" aria-hidden="true"><svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M3.5 3.8h9l-1.3 9.2H4.8L3.5 3.8z"/><path d="M4.2 7.2h7.6"/></svg></span>';
+  if (/^(Espresso|Ristretto|Lungo|Macchiato|Turkish|Affogato)/i.test(drink)) {
+    return '<span class="bt-size-chip-icon" aria-hidden="true"><svg viewBox="0 0 18 18" width="16" height="16" fill="none"><path d="M3 6h8.5v4.8a3.7 3.7 0 0 1-3.7 3.7H6.7A3.7 3.7 0 0 1 3 10.8V6z" fill="#F5EFE4" stroke="#183628" stroke-width="1.3"/><path d="M3.8 8.4h6.9v2.3a2.9 2.9 0 0 1-2.9 2.9H6.7a2.9 2.9 0 0 1-2.9-2.9V8.4z" fill="#6E3519"/><path d="M3.8 8.2h6.9" stroke="#E5A93B" stroke-width="1.4"/><path d="M11.5 7.4h2a1.6 1.6 0 0 1 0 3.2h-2" stroke="#183628" stroke-width="1.3" stroke-linecap="round"/></svg></span>';
+  }
+  if (/^(Cortado|Piccolo|Gibraltar|Flat White|Cappuccino|Einsp)/i.test(drink)) {
+    return '<span class="bt-size-chip-icon" aria-hidden="true"><svg viewBox="0 0 18 18" width="16" height="16" fill="none"><path d="M4 4.2h10l-1.4 10.6a1.4 1.4 0 0 1-1.4 1.2H6.8a1.4 1.4 0 0 1-1.4-1.2L4 4.2z" fill="#FFF8EC" stroke="#183628" stroke-width="1.3"/><path d="M5 10.2h8l-.6 4.4a1 1 0 0 1-1 .8H6.6a1 1 0 0 1-1-.8L5 10.2z" fill="#7D4122"/><path d="M4.5 7.2h9l-.4 3h-8.2l-.4-3z" fill="#DFC39F"/><path d="M4.4 5.2h9.2" stroke="#C84620" stroke-width="1.2" stroke-linecap="round"/></svg></span>';
   }
   if (/^(Pour-Over|Iced Pour-Over|Drip|Batch Brew|Americano|Long Black)/i.test(drink)) {
-    return '<span class="bt-size-chip-icon" aria-hidden="true"><svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M3.2 3.2h9.6L9.5 8.2H6.5L3.2 3.2z"/><path d="M5.5 8.2h5l1.2 4.8H4.3L5.5 8.2z"/></svg></span>';
+    return '<span class="bt-size-chip-icon" aria-hidden="true"><svg viewBox="0 0 18 18" width="16" height="16" fill="none"><path d="M3.5 3.2h11L10.8 8.8H7.2L3.5 3.2z" fill="#F5EFE4" stroke="#183628" stroke-width="1.3" stroke-linejoin="round"/><path d="M6.6 8.8h4.8l1.4 5.8a1.2 1.2 0 0 1-1.2 1.4H6.4a1.2 1.2 0 0 1-1.2-1.4l1.4-5.8z" fill="#7B3E1F" stroke="#183628" stroke-width="1.3"/><path d="M6.5 11.4h5" stroke="#E5A93B" stroke-width="1.2" stroke-linecap="round"/></svg></span>';
   }
   if (/^(Cold Brew|Nitro|Shaken Espresso|Espresso Tonic|Vietnamese|Frapp)/i.test(drink)) {
-    return '<span class="bt-size-chip-icon" aria-hidden="true"><svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M4.5 4.2h7l-.9 9.3H5.4L4.5 4.2z"/><path d="M8.5 1.6v2.6"/></svg></span>';
+    return '<span class="bt-size-chip-icon" aria-hidden="true"><svg viewBox="0 0 18 18" width="16" height="16" fill="none"><path d="M4.8 4.4h8.4l-1 10.8a1.2 1.2 0 0 1-1.2 1.1H7a1.2 1.2 0 0 1-1.2-1.1l-1-10.8z" fill="#D5EAF2" stroke="#183628" stroke-width="1.3"/><path d="M5.4 9.2h7.2l-.6 6a.8.8 0 0 1-.8.7H6.8a.8.8 0 0 1-.8-.7l-.6-6z" fill="#6E3519"/><rect x="6.5" y="6" width="2.5" height="2.4" rx="0.5" fill="#FFFFFF" stroke="#1E3F54" stroke-width="0.9"/><rect x="9.6" y="6.8" width="2.2" height="2.2" rx="0.5" fill="#FFFFFF" stroke="#1E3F54" stroke-width="0.9"/><path d="M9.6 1.5l-1 3.2" stroke="#C84620" stroke-width="1.4" stroke-linecap="round"/></svg></span>';
   }
-  return '<span class="bt-size-chip-icon" aria-hidden="true"><svg viewBox="0 0 16 16" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.6"><path d="M2.8 4.2h8.2v6.4a2.8 2.8 0 0 1-2.8 2.8H5.6a2.8 2.8 0 0 1-2.8-2.8V4.2z"/><path d="M11 5.8h1.7a1.6 1.6 0 0 1 0 3.2H11"/></svg></span>';
+  return '<span class="bt-size-chip-icon" aria-hidden="true"><svg viewBox="0 0 18 18" width="16" height="16" fill="none"><path d="M3 5h9v6.6a3 3 0 0 1-3 3H6a3 3 0 0 1-3-3V5z" fill="#F5EFE4" stroke="#183628" stroke-width="1.3"/><path d="M3.7 8.4h7.6v3.1a2.3 2.3 0 0 1-2.3 2.3H6a2.3 2.3 0 0 1-2.3-2.3V8.4z" fill="#A66B43"/><path d="M3.7 6.8h7.6" stroke="#E5A93B" stroke-width="1.4"/><path d="M12 6.8h1.8a1.7 1.7 0 0 1 0 3.4H12" stroke="#183628" stroke-width="1.3" stroke-linecap="round"/></svg></span>';
 }
 
 function overallFromStars(stars: number): string {
@@ -406,6 +433,7 @@ export function createCoffeeShopScreen(actions: UiActions): ScreenController {
   let selectedFoam = 'Regular';
   let sugarFree = false;
   let selectedSweetnessLevel = 'Regular';
+  let syrupPumps = 0;
   let selectedSweeteners: string[] = [];
   let selectedFlavors: string[] = [];
   let extraShots = 0;
@@ -419,6 +447,7 @@ export function createCoffeeShopScreen(actions: UiActions): ScreenController {
   let isFavorite = false;
 
   let extrasOpen = false;
+  let browseAllDrinksOpen = false;
   let showAllCategoryDrinks = false;
   let showAllSizes = false;
   let blackExtrasExpanded = false;
@@ -476,15 +505,89 @@ export function createCoffeeShopScreen(actions: UiActions): ScreenController {
 
         <div class="bt-cafe-slip-form">
           <div class="kp-field">
+            <button type="button" id="bt-shop-meta-chip" class="bt-location-ribbon bt-shop-meta-chip" data-shop-loc-toggle="1" aria-expanded="false">
+              <span class="bt-location-ribbon__val bt-tnum" data-shop-loc-summary="1">Today &middot; Location optional</span>
+              <span class="bt-location-ribbon__cta" data-shop-loc-cta="1">Change &#9662;</span>
+            </button>
+          </div>
+
+          <div class="bt-form-grid kp-hidden" data-shop-loc-fields="1">
+            <div class="kp-field">
+              <label class="kp-label" for="bt-shop-date">Visit Date</label>
+              <input id="bt-shop-date" class="kp-input bt-tnum" type="date" value="${todayIsoDate()}" />
+            </div>
+            <div class="kp-field">
+              <label class="kp-label" for="bt-shop-city">City</label>
+              <input id="bt-shop-city" class="kp-input" type="text" placeholder="City" />
+            </div>
+            <div class="kp-field">
+              <label class="kp-label" for="bt-shop-region">State / Region</label>
+              <input id="bt-shop-region" class="kp-input" type="text" placeholder="State / Region" />
+            </div>
+            <div class="kp-field">
+              <label class="kp-label" for="bt-shop-country">Country</label>
+              <input id="bt-shop-country" class="kp-input" type="text" placeholder="Country" />
+            </div>
+          </div>
+
+          <div class="kp-field">
             <label class="kp-label" for="bt-shop-name">Coffee Shop *</label>
             <input id="bt-shop-name" class="kp-input" type="text" required list="bt-visited-shops-list" placeholder="e.g. Metric Coffee, Sey, Dayglow" autocomplete="off" />
             <datalist id="bt-visited-shops-list" data-shop-datalist="1"></datalist>
+            <div id="bt-shop-memory-strip" class="bt-shop-memory-strip kp-hidden" data-shop-memory-strip="1" aria-live="polite"></div>
+          </div>
+
+          <div class="kp-field">
+            <span class="kp-label">Drink Type</span>
+            <div class="bt-shop-drink-group" data-shop-drink-groups="1">
+              <div class="bt-shop-top10-grid" role="group" aria-label="Top 10 popular café drinks" data-shop-top10-grid="1">
+                ${TOP_10_POPULAR_DRINKS.map(
+                  (d, idx) => `
+                    <button type="button" class="bt-shop-drink-card" data-shop-drink="${escapeHtml(d.name)}" aria-pressed="${d.name === selectedDrink ? 'true' : 'false'}">
+                      <span class="bt-shop-drink-card__art" aria-hidden="true">${renderCafeDrinkCutawaySvg({
+                        drink: d.name,
+                        milk: d.defaultMilk,
+                        hotOrIced: d.defaultHotOrIced,
+                        foam: d.defaultFoam,
+                        extraShots: 0,
+                        size: 38,
+                        clipIdSuffix: `top10-${idx}`,
+                      })}</span>
+                      <span class="bt-shop-drink-card__copy">
+                        <strong class="bt-shop-drink-card__name">${escapeHtml(d.name)}</strong>
+                        <span class="bt-shop-drink-card__sub">${escapeHtml(d.subtitle)}</span>
+                      </span>
+                    </button>
+                  `,
+                ).join('')}
+              </div>
+
+              <button type="button" id="bt-shop-browse-all" class="bt-drawer-toggle bt-shop-browse-all-btn" data-shop-browse-all="1" aria-expanded="false">
+                <span>+ Browse All ${ALL_SPECIALTY_DRINKS.length} Drinks &amp; Search</span>
+                ${renderUiIcon('chevronDown', { size: 16 })}
+              </button>
+
+              <div class="bt-shop-all-drinks-drawer kp-hidden" data-shop-all-drinks-drawer="1">
+                <div class="bt-search-wrap">
+                  <span class="bt-search-wrap__icon">${renderUiIcon('search', { size: 17 })}</span>
+                  <label class="kp-sr-only" for="bt-shop-drink-filter">Filter drink types</label>
+                  <input id="bt-shop-drink-filter" class="kp-input" type="search" placeholder="Filter all ${ALL_SPECIALTY_DRINKS.length} drinks..." autocomplete="off" />
+                </div>
+                <div class="bt-sliding-track bt-sliding-track--full" role="group" aria-label="Drink category" data-drink-cat-track="1">
+                  <button type="button" class="bt-sliding-track__opt" data-shop-drink-cat="espresso" aria-pressed="true">Espresso &amp; Milk</button>
+                  <button type="button" class="bt-sliding-track__opt" data-shop-drink-cat="filter" aria-pressed="false">Filter &amp; Brewed</button>
+                  <button type="button" class="bt-sliding-track__opt" data-shop-drink-cat="cold" aria-pressed="false">Cold &amp; Specialty</button>
+                </div>
+                <div class="bt-shop-drink-grid" data-drink-cat-list="1"></div>
+                <div class="bt-shop-drink-grid kp-hidden" data-drink-filter-results="1"></div>
+              </div>
+            </div>
           </div>
 
           <div class="bt-shop-compact-2col">
             <div class="kp-field">
-              <span class="kp-label">Temperature</span>
-              <div class="bt-sliding-track bt-sliding-track--full" role="group" aria-label="Hot or iced">
+              <span class="kp-label">Iced or Hot</span>
+              <div class="bt-sliding-track bt-sliding-track--full" role="group" aria-label="Iced or hot">
                 <button type="button" class="bt-sliding-track__opt" data-shop-temp="Hot" aria-pressed="true">Hot</button>
                 <button type="button" class="bt-sliding-track__opt" data-shop-temp="Iced" aria-pressed="false">Iced</button>
               </div>
@@ -506,30 +609,12 @@ export function createCoffeeShopScreen(actions: UiActions): ScreenController {
           </div>
 
           <div class="kp-field" data-shop-servetemp-wrap="1">
-            <span class="kp-label">Serve Temp</span>
-            <div class="bt-sliding-track bt-sliding-track--full" role="group" aria-label="Serving temperature">
+            <span class="kp-label">Drink Warmth</span>
+            <div class="bt-sliding-track bt-sliding-track--full" role="group" aria-label="Drink warmth">
               ${SERVE_TEMP_OPTIONS.map(
                 (opt) =>
                   `<button type="button" class="bt-sliding-track__opt" data-shop-servetemp="${escapeHtml(opt)}" aria-pressed="${opt === selectedServeTemp ? 'true' : 'false'}">${escapeHtml(opt)}</button>`,
               ).join('')}
-            </div>
-          </div>
-
-          <div class="kp-field">
-            <span class="kp-label">Drink Type</span>
-            <div class="bt-shop-drink-group" data-shop-drink-groups="1">
-              <div class="bt-search-wrap">
-                <span class="bt-search-wrap__icon">${renderUiIcon('search', { size: 17 })}</span>
-                <label class="kp-sr-only" for="bt-shop-drink-filter">Filter drink types</label>
-                <input id="bt-shop-drink-filter" class="kp-input" type="search" placeholder="Filter ${ALL_SPECIALTY_DRINKS.length} drinks..." autocomplete="off" />
-              </div>
-              <div class="bt-sliding-track bt-sliding-track--full" role="group" aria-label="Drink category" data-drink-cat-track="1">
-                <button type="button" class="bt-sliding-track__opt" data-shop-drink-cat="espresso" aria-pressed="true">Espresso &amp; Milk</button>
-                <button type="button" class="bt-sliding-track__opt" data-shop-drink-cat="filter" aria-pressed="false">Filter &amp; Brewed</button>
-                <button type="button" class="bt-sliding-track__opt" data-shop-drink-cat="cold" aria-pressed="false">Cold &amp; Specialty</button>
-              </div>
-              <div class="bt-shop-drink-grid" data-drink-cat-list="1"></div>
-              <div class="bt-shop-drink-grid kp-hidden" data-drink-filter-results="1"></div>
             </div>
           </div>
 
@@ -622,35 +707,6 @@ export function createCoffeeShopScreen(actions: UiActions): ScreenController {
           </div>
         </div>
 
-        <div class="bt-form-grid bt-shop-top-meta">
-          <div class="kp-field">
-            <span class="kp-label">Location</span>
-            <button type="button" class="bt-location-ribbon" data-shop-loc-toggle="1" aria-expanded="false">
-              <span class="bt-location-ribbon__val" data-shop-loc-summary="1">Not set (optional)</span>
-              <span class="bt-location-ribbon__cta" data-shop-loc-cta="1">Set</span>
-            </button>
-          </div>
-          <div class="kp-field">
-            <label class="kp-label" for="bt-shop-date">Visit Date</label>
-            <input id="bt-shop-date" class="kp-input bt-tnum" type="date" value="${todayIsoDate()}" />
-          </div>
-        </div>
-
-        <div class="bt-form-grid kp-hidden" data-shop-loc-fields="1">
-          <div class="kp-field">
-            <label class="kp-label" for="bt-shop-city">City</label>
-            <input id="bt-shop-city" class="kp-input" type="text" placeholder="City" />
-          </div>
-          <div class="kp-field">
-            <label class="kp-label" for="bt-shop-region">State / Region</label>
-            <input id="bt-shop-region" class="kp-input" type="text" placeholder="State / Region" />
-          </div>
-          <div class="kp-field">
-            <label class="kp-label" for="bt-shop-country">Country</label>
-            <input id="bt-shop-country" class="kp-input" type="text" placeholder="Country" />
-          </div>
-        </div>
-
         <div class="kp-field">
           <span class="kp-label">Worth the price?</span>
           <div class="bt-sliding-track bt-sliding-track--full" role="group" aria-label="Worth the price">
@@ -711,7 +767,14 @@ export function createCoffeeShopScreen(actions: UiActions): ScreenController {
         </div>
 
         <div class="kp-field" data-shop-flavor-wrap="1">
-          <span class="kp-label">Flavors, Syrups &amp; Modifiers</span>
+          <div class="bt-row bt-row--between" style="gap:8px;align-items:center;">
+            <span class="kp-label">Flavors, Syrups &amp; Modifiers</span>
+            <div class="bt-shop-pump-stepper" role="group" aria-label="Syrup pumps (0 to 6)">
+              <button type="button" id="bt-shop-pumps-dec" class="bt-shop-pump-btn" data-shop-pump-delta="-1" aria-label="Decrease syrup pumps">&minus;</button>
+              <span class="bt-shop-pump-val bt-tnum" data-shop-pumps-val="1">0 pumps</span>
+              <button type="button" id="bt-shop-pumps-inc" class="bt-shop-pump-btn" data-shop-pump-delta="1" aria-label="Increase syrup pumps">+</button>
+            </div>
+          </div>
           <div class="bt-shop-drink-grid" role="group" aria-label="Flavors and modifiers">
             ${SPECIALTY_FLAVORS.map(
               (f) =>
@@ -803,6 +866,8 @@ export function createCoffeeShopScreen(actions: UiActions): ScreenController {
         <button type="button" class="bt-btn bt-btn--text kp-hidden" data-shop-cancel-edit="1">Cancel Edit</button>
         <button type="button" class="bt-btn bt-btn--text" data-shop-reset="1">Reset</button>
       </div>
+
+      <section id="bt-shop-recent-visits" class="bt-shop-recent-visits kp-hidden" data-shop-recent-visits="1" aria-label="Recent Café Visits"></section>
     </form>
 
     <div class="kp-panel bt-stack kp-hidden" data-shop-ledger-pane="1">
@@ -830,6 +895,8 @@ export function createCoffeeShopScreen(actions: UiActions): ScreenController {
   const beansDatalistEl = root.querySelector('[data-shop-beans-datalist]') as HTMLDataListElement;
 
   const shopNameEl = root.querySelector('#bt-shop-name') as HTMLInputElement;
+  const shopMemoryStripEl = root.querySelector('[data-shop-memory-strip]') as HTMLElement;
+  const recentVisitsEl = root.querySelector('[data-shop-recent-visits]') as HTMLElement;
   const menuNameEl = root.querySelector('#bt-shop-menu') as HTMLInputElement;
   const beansEl = root.querySelector('#bt-shop-beans') as HTMLInputElement;
   const cityEl = root.querySelector('#bt-shop-city') as HTMLInputElement;
@@ -837,6 +904,8 @@ export function createCoffeeShopScreen(actions: UiActions): ScreenController {
   const countryEl = root.querySelector('#bt-shop-country') as HTMLInputElement;
   const priceEl = root.querySelector('#bt-shop-price') as HTMLInputElement;
   const drinkFilterEl = root.querySelector('#bt-shop-drink-filter') as HTMLInputElement;
+  const browseAllDrinksBtn = root.querySelector('#bt-shop-browse-all') as HTMLButtonElement;
+  const allDrinksDrawerEl = root.querySelector('[data-shop-all-drinks-drawer]') as HTMLElement;
   const drinkCatTrackEl = root.querySelector('[data-drink-cat-track]') as HTMLElement;
   const drinkCatListEl = root.querySelector('[data-drink-cat-list]') as HTMLElement;
   const drinkFilterResultsEl = root.querySelector('[data-drink-filter-results]') as HTMLElement;
@@ -868,6 +937,7 @@ export function createCoffeeShopScreen(actions: UiActions): ScreenController {
   const locSummaryEl = root.querySelector('[data-shop-loc-summary]') as HTMLElement;
   const locCtaEl = root.querySelector('[data-shop-loc-cta]') as HTMLElement;
   const locFieldsEl = root.querySelector('[data-shop-loc-fields]') as HTMLElement;
+  const pumpsValEl = root.querySelector('[data-shop-pumps-val]') as HTMLElement;
   const ticketEl = root.querySelector('[data-cafe-ticket]') as HTMLElement;
   const ticketBandLabelEl = root.querySelector('[data-ticket-band-label]') as HTMLElement;
   const ticketPriceEl = root.querySelector('[data-ticket-price]') as HTMLElement;
@@ -904,11 +974,17 @@ export function createCoffeeShopScreen(actions: UiActions): ScreenController {
   };
 
   const syncLocationRibbon = (): void => {
-    const placeParts = [cityEl.value.trim(), regionEl.value.trim(), countryEl.value.trim()].filter(
-      Boolean,
-    );
-    locSummaryEl.textContent = placeParts.length > 0 ? placeParts.join(', ') : 'Not set (optional)';
-    locCtaEl.textContent = locationOpen ? 'Done' : placeParts.length > 0 ? 'Change' : 'Set';
+    const placeParts = [cityEl.value.trim(), regionEl.value.trim()].filter(Boolean);
+    const countryPart = placeParts.length === 0 ? countryEl.value.trim() : '';
+    const placeLabel = placeParts.length > 0 ? placeParts.join(', ') : countryPart || 'Set location';
+    const rawDate = dateEl.value.trim();
+    const dateLabel = !rawDate || rawDate === todayIsoDate() ? 'Today' : rawDate;
+    locSummaryEl.textContent = `${dateLabel} · ${placeLabel}`;
+    locCtaEl.textContent = locationOpen ? 'Done ▴' : 'Change ▾';
+  };
+
+  const syncSyrupPumpsUi = (): void => {
+    pumpsValEl.textContent = syrupPumps === 1 ? '1 pump' : `${syrupPumps} pumps`;
   };
 
   const syncDynamicModifiersUi = (): void => {
@@ -929,7 +1005,7 @@ export function createCoffeeShopScreen(actions: UiActions): ScreenController {
       b.setAttribute('aria-pressed', b.dataset.shopFrameShot === activeShotKey ? 'true' : 'false');
     });
     iceWrapEl.classList.toggle('kp-hidden', !isIced);
-    serveTempWrapEl.classList.toggle('kp-hidden', isIced);
+    serveTempWrapEl.classList.toggle('kp-hidden', isIced || COLD_DEFAULT_DRINKS.has(selectedDrink));
     blackCollapseEl.classList.toggle('kp-hidden', !blackCollapsed);
     milkWrapEl.classList.toggle('kp-hidden', blackCollapsed);
     flavorWrapEl.classList.toggle('kp-hidden', blackCollapsed);
@@ -987,6 +1063,7 @@ export function createCoffeeShopScreen(actions: UiActions): ScreenController {
     if (extraShots > 0) specs.push(`+${extraShots} Shot${extraShots > 1 ? 's' : ''}`);
     if (sugarFree) specs.push('Sugar-Free');
     if (selectedSweetnessLevel !== 'Regular') specs.push(selectedSweetnessLevel);
+    if (syrupPumps > 0) specs.push(syrupPumps === 1 ? '1 pump' : `${syrupPumps} pumps`);
     const customF = flavorCustomEl.value.trim();
     for (const fl of [...selectedFlavors, ...(customF ? [customF] : [])].slice(0, 3)) {
       specs.push(fl);
@@ -1017,6 +1094,8 @@ export function createCoffeeShopScreen(actions: UiActions): ScreenController {
       hotOrIced,
       foam: selectedFoam,
       extraShots,
+      size: 62,
+      clipIdSuffix: 'cafe-slip-hero',
     });
     shopBeanjaminEl.src =
       isFavorite || (ratingStars !== null && ratingStars >= 4.5)
@@ -1025,6 +1104,7 @@ export function createCoffeeShopScreen(actions: UiActions): ScreenController {
           ? './art/beanjamin/think.png'
           : './art/beanjamin/mug.png';
     syncLocationRibbon();
+    renderShopMemoryStrip();
   };
 
   const getAllDrinks = (): readonly ShopDrinkRecord[] =>
@@ -1127,7 +1207,106 @@ export function createCoffeeShopScreen(actions: UiActions): ScreenController {
       .join('');
   };
 
+  const renderShopMemoryStrip = (): void => {
+    const typed = shopNameEl.value.trim();
+    if (typed.length < 2) {
+      shopMemoryStripEl.classList.add('kp-hidden');
+      shopMemoryStripEl.innerHTML = '';
+      return;
+    }
+    const low = typed.toLowerCase();
+    const real = getAllDrinks().filter((d) => !isShopHomeRow(d) && d.shop?.trim());
+    const matches = real.filter((d) => {
+      const s = d.shop.trim().toLowerCase();
+      return s === low || s.includes(low) || low.includes(s);
+    });
+    if (matches.length === 0) {
+      shopMemoryStripEl.classList.add('kp-hidden');
+      shopMemoryStripEl.innerHTML = '';
+      return;
+    }
+    const canonicalShop = matches[0].shop.trim();
+    const latestFirst = [...matches].reverse().slice(0, 4);
+    shopMemoryStripEl.classList.remove('kp-hidden');
+    shopMemoryStripEl.innerHTML = `
+      <div class="bt-shop-memory-strip__head">
+        <strong>Your Past Visits at ${escapeHtml(canonicalShop)}</strong>
+        <span class="kp-hint bt-tnum">${matches.length} ${matches.length === 1 ? 'drink' : 'drinks'}</span>
+      </div>
+      <div class="bt-shop-memory-strip__list">
+        ${latestFirst
+          .map((d, i) => {
+            const ratingStr = readExtra(d, 'rating');
+            const ratingNum = ratingStr ? Number(ratingStr) : d.overall?.toLowerCase() === 'not good' ? 2 : 4;
+            const isSkip = (Number.isFinite(ratingNum) && ratingNum <= 2.5) || d.orderAgain?.toLowerCase() === 'no';
+            const milkBit =
+              d.milk && d.milk !== 'Black / None' && d.milk !== 'None / Black' ? `${d.milk} ` : '';
+            const priceBit =
+              typeof d.price === 'number' && Number.isFinite(d.price)
+                ? ` (${d.currency || '$'}${d.price.toFixed(2)})`
+                : '';
+            const label = `${d.hotOrIced === 'Iced' ? 'Iced ' : ''}${milkBit}${d.drink || 'Drink'}${priceBit}`;
+            const rowKey = getShopDrinkId(d, i);
+            return `
+              <div class="bt-shop-memory-row">
+                <span class="bt-shop-memory-row__info bt-tnum">
+                  <span class="bt-shop-memory-star">${ratingStr ? `&#9733; ${escapeHtml(ratingStr)}` : escapeHtml(d.overall || 'Logged')}</span>
+                  <span>${escapeHtml(label)}</span>
+                </span>
+                ${
+                  isSkip
+                    ? '<span class="bt-shop-memory-skip">Skip</span>'
+                    : `<button type="button" class="bt-shop-memory-prefill" data-shop-prefill-id="${escapeHtml(rowKey)}">Log Again</button>`
+                }
+              </div>
+            `;
+          })
+          .join('')}
+      </div>
+    `;
+  };
+
+  const renderRecentVisitsPreview = (): void => {
+    const real = getAllDrinks().filter((d) => !isShopHomeRow(d) && d.shop?.trim());
+    if (real.length === 0) {
+      recentVisitsEl.classList.add('kp-hidden');
+      recentVisitsEl.innerHTML = '';
+      return;
+    }
+    const recent = [...real].reverse().slice(0, 4);
+    recentVisitsEl.classList.remove('kp-hidden');
+    recentVisitsEl.innerHTML = `
+      <div class="bt-row bt-row--between" style="align-items:center;">
+        <strong>Recent Caf&eacute; Visits</strong>
+        <button type="button" class="bt-quiet-link" data-shop-mode="ledger">View All (${real.length}) &rarr;</button>
+      </div>
+      <div class="bt-shop-recent-list">
+        ${recent
+          .map((d, idx) => {
+            const ratingStr = readExtra(d, 'rating');
+            const priceBit =
+              typeof d.price === 'number' && Number.isFinite(d.price)
+                ? `${d.currency || '$'}${d.price.toFixed(2)}`
+                : '';
+            const rowKey = getShopDrinkId(d, idx);
+            return `
+              <div class="bt-shop-recent-row">
+                <div class="bt-shop-recent-row__copy">
+                  <strong>${escapeHtml(d.drink || 'Drink')}</strong>
+                  <span class="kp-hint bt-tnum">${escapeHtml([d.shop, priceBit, ratingStr ? `★ ${ratingStr}` : d.overall].filter(Boolean).join(' · '))}</span>
+                </div>
+                <button type="button" class="bt-btn bt-btn--compact bt-btn--clay" data-shop-prefill-id="${escapeHtml(rowKey)}">Log Again</button>
+              </div>
+            `;
+          })
+          .join('')}
+      </div>
+    `;
+  };
+
   const renderLedger = (): void => {
+    renderShopMemoryStrip();
+    renderRecentVisitsPreview();
     const all = getAllDrinks();
     const realDrinks = all.filter((d) => !isShopHomeRow(d));
     const shops = listVisitedShops(all);
@@ -1336,9 +1515,18 @@ export function createCoffeeShopScreen(actions: UiActions): ScreenController {
     renderDrinkFilterView();
   };
 
+  const syncBrowseAllDrinksUi = (): void => {
+    browseAllDrinksBtn.setAttribute('aria-expanded', browseAllDrinksOpen ? 'true' : 'false');
+    allDrinksDrawerEl.classList.toggle('kp-hidden', !browseAllDrinksOpen);
+  };
+
   const syncAllOptionButtons = (): void => {
     const matchedGroup = SPECIALTY_DRINK_GROUPS.find((g) => g.drinks.includes(selectedDrink));
     if (matchedGroup) activeDrinkCat = matchedGroup.cat;
+    if (!TOP_10_DRINK_NAMES.has(selectedDrink)) {
+      browseAllDrinksOpen = true;
+    }
+    syncBrowseAllDrinksUi();
     syncDrinkCategoryUi();
     root.querySelectorAll<HTMLElement>('[data-shop-drink]').forEach((b) => {
       b.setAttribute('aria-pressed', b.dataset.shopDrink === selectedDrink ? 'true' : 'false');
@@ -1532,7 +1720,15 @@ export function createCoffeeShopScreen(actions: UiActions): ScreenController {
             ? 3
             : 4;
 
-    const rawFlavors = (record.flavor || '')
+    const rawFlavorText = record.flavor || '';
+    const pumpMatch = rawFlavorText.match(/\((\d+)\s*pumps?\)/i) ?? rawFlavorText.match(/^(\d+)\s*pumps?$/i);
+    syrupPumps = pumpMatch ? Math.max(0, Math.min(6, Number(pumpMatch[1]))) : 0;
+    syncSyrupPumpsUi();
+    const cleanedFlavorText = rawFlavorText
+      .replace(/\(\d+\s*pumps?\)/gi, '')
+      .replace(/^\d+\s*pumps?$/gi, '')
+      .trim();
+    const rawFlavors = cleanedFlavorText
       .split(/[,;]+/)
       .map((s) => s.trim())
       .filter((s) => s && s.toLowerCase() !== 'none');
@@ -1604,6 +1800,8 @@ export function createCoffeeShopScreen(actions: UiActions): ScreenController {
     selectedFoam = 'Regular';
     sugarFree = false;
     selectedSweetnessLevel = 'Regular';
+    syrupPumps = 0;
+    syncSyrupPumpsUi();
     selectedSweeteners = [];
     selectedFlavors = [];
     extraShots = 0;
@@ -1661,7 +1859,14 @@ export function createCoffeeShopScreen(actions: UiActions): ScreenController {
     errorEl.classList.add('kp-hidden');
 
     const customFlavor = flavorCustomEl.value.trim();
-    const combinedFlavors = [...selectedFlavors, ...(customFlavor ? [customFlavor] : [])].join(', ');
+    const pumpSuffix = syrupPumps > 0 ? `${syrupPumps} ${syrupPumps === 1 ? 'pump' : 'pumps'}` : '';
+    const baseFlavorTokens = [...selectedFlavors, ...(customFlavor ? [customFlavor] : [])];
+    const combinedFlavors =
+      baseFlavorTokens.length > 0 && pumpSuffix
+        ? `${baseFlavorTokens.join(', ')} (${pumpSuffix})`
+        : baseFlavorTokens.length > 0
+          ? baseFlavorTokens.join(', ')
+          : pumpSuffix;
     const finalSize = resolvedSizeDisplay();
     const shouldSaveBalance = extrasOpen || balanceTouched;
 
@@ -1843,6 +2048,41 @@ export function createCoffeeShopScreen(actions: UiActions): ScreenController {
       return;
     }
 
+    const prefillBtn = target.closest<HTMLElement>('[data-shop-prefill-id]');
+    if (prefillBtn?.dataset.shopPrefillId) {
+      const targetId = prefillBtn.dataset.shopPrefillId;
+      const all = getAllDrinks().filter((d) => !isShopHomeRow(d));
+      const match =
+        all.find((d, i) => getShopDrinkId(d, i) === targetId) ??
+        [...all].reverse().find((d, i) => getShopDrinkId(d, i) === targetId);
+      if (match) {
+        shopNameEl.value = match.shop || '';
+        selectedDrink = match.drink || 'Latte';
+        hotOrIced = /iced/i.test(match.hotOrIced || '') ? 'Iced' : 'Hot';
+        if (match.milk) {
+          selectedMilk = match.milk;
+          milkDirty = true;
+        }
+        if (match.size && SPECIALTY_SIZES.includes(match.size)) {
+          selectedSize = match.size;
+          sizeDirty = true;
+        }
+        if (typeof match.price === 'number' && Number.isFinite(match.price)) {
+          priceEl.value = String(match.price);
+        }
+        syncAllOptionButtons();
+        formEl.scrollIntoView?.({ behavior: 'smooth', block: 'start' });
+      }
+      return;
+    }
+
+    if (target.closest('[data-shop-browse-all]')) {
+      browseAllDrinksOpen = !browseAllDrinksOpen;
+      syncBrowseAllDrinksUi();
+      if (browseAllDrinksOpen) drinkFilterEl.focus();
+      return;
+    }
+
     if (target.closest('[data-shop-more-drinks]')) {
       showAllCategoryDrinks = !showAllCategoryDrinks;
       renderDrinkFilterView();
@@ -1964,6 +2204,15 @@ export function createCoffeeShopScreen(actions: UiActions): ScreenController {
       root.querySelectorAll<HTMLElement>('[data-shop-milk]').forEach((b) => {
         b.setAttribute('aria-pressed', b.dataset.shopMilk === selectedMilk ? 'true' : 'false');
       });
+      syncTicketPreview();
+      return;
+    }
+
+    const pumpBtn = target.closest<HTMLElement>('[data-shop-pump-delta]');
+    if (pumpBtn?.dataset.shopPumpDelta) {
+      const delta = Number(pumpBtn.dataset.shopPumpDelta);
+      syrupPumps = Math.max(0, Math.min(6, syrupPumps + delta));
+      syncSyrupPumpsUi();
       syncTicketPreview();
       return;
     }
@@ -2249,6 +2498,7 @@ export function createCoffeeShopScreen(actions: UiActions): ScreenController {
   cityEl.addEventListener('input', onCityInput);
   regionEl.addEventListener('input', onRegionInput);
   countryEl.addEventListener('input', onCountryInput);
+  dateEl.addEventListener('change', onTicketTextInput);
   root.addEventListener('click', onClick);
   syncAllOptionButtons();
 

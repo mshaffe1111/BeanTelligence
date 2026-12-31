@@ -40,6 +40,33 @@ export const XBLOOM_NFC_CUP_TYPE = {
 export const XBLOOM_NFC_GRIND_OFFSET = 40;
 export const XBLOOM_NFC_GRINDER_OFF = 41; // 0x29 -> grindSize === 81 -> grinder disabled
 
+/** Verified Partner Roaster 3-letter XID prefixes for instant 100% offline roaster identification (`BT-185`). */
+const XBLOOM_ROASTER_PREFIX_MAP: Readonly<Record<string, string>> = {
+  VER: "Verve Coffee Roasters",
+  ONY: "Onyx Coffee Lab",
+  SEY: "SEY Coffee",
+  BLK: "Black & White Coffee Roasters",
+  BWC: "Black & White Coffee Roasters",
+  PRO: "Proud Mary",
+  MAN: "Manhattan Coffee Roasters",
+  INT: "Intelligentsia",
+  EQU: "Equator Coffees",
+  MET: "Metric Coffee",
+  HRT: "Heart Coffee Roasters",
+  GHW: "George Howell",
+  LMC: "La Marzocco",
+  XBL: "xBloom Originals",
+  XBM: "xBloom Originals",
+  SAU: "xBloom Partner Pod",
+  TEA: "xBloom Tea",
+};
+
+export function resolveXBloomRoasterFromXid(xid: string | null | undefined): string | undefined {
+  const clean = (xid ?? "").trim().toUpperCase();
+  if (clean.length < 3) return undefined;
+  return XBLOOM_ROASTER_PREFIX_MAP[clean.slice(0, 3)];
+}
+
 const CRC8_MAXIM_DOW_TABLE: readonly number[] = [
   0x00, 0x5e, 0xbc, 0xe2, 0x61, 0x3f, 0xdd, 0x83, 0xc2, 0x9c, 0x7e, 0x20, 0xa3, 0xfd, 0x1f, 0x41,
   0x9d, 0xc3, 0x21, 0x7f, 0xfc, 0xa2, 0x40, 0x1e, 0x5f, 0x01, 0xe3, 0xbd, 0x3e, 0x60, 0x82, 0xdc,
@@ -85,6 +112,7 @@ export interface XBloomDecodedCardResult {
   readonly shareUrl: string | null;
   readonly checksumValid: boolean | null;
   readonly rawHex?: string;
+  readonly ndefDebugSummary?: string;
   readonly xbloomProfile: XBloomRecipeProfile | null;
   readonly coffeeBagHint: Partial<CoffeeBag>;
   readonly boundCard?: XBloomBoundCardEntry;
@@ -138,6 +166,7 @@ export interface XBloomNfcController {
   fetchCloudRecipe(
     idOrXid: string,
     fetchImpl?: typeof fetch,
+    timeoutMs?: number,
   ): Promise<XBloomDecodedCardResult>;
   abortActiveScan(): void;
   dispose(): void;
@@ -354,6 +383,8 @@ export function encodeXBloomCardBytes(
 
 /**
  * Decodes physical xBloom ISO-15693 card binary payloads (with or without the 32-byte UID signature prefix).
+ * Matches `davidwmoss/XBRecipeWriterPlus` (`parseData`) with permissive flags and sliding byte offsets `0..16`
+ * so NDEF/TLV wrapper prefixes on `recordType: "unknown"` still decode cleanly (`BT-185`).
  */
 export function decodeXBloomCardBytes(
   rawBytes: Uint8Array,
@@ -365,10 +396,10 @@ export function decodeXBloomCardBytes(
     if (data.length < 44) return null;
     const cupByte = data[39]!;
     const cupLow = cupByte & 0x0f;
-    if (cupLow > 3) return null;
+    if (cupLow > 4) return null;
 
+    // BT-185: Do NOT reject low-bit flags in data[40] — matches XBRecipeWriterPlus `pourCount = pourLenByte >> 3`
     const pourLenByte = data[40]!;
-    if ((pourLenByte & 0x07) !== 0) return null;
     const pourCount = pourLenByte >> 3;
     if (pourCount < 1 || pourCount > 12) return null;
 
@@ -386,7 +417,7 @@ export function decodeXBloomCardBytes(
       ? 0
       : Math.max(1, Math.min(80, signedOffset + XBLOOM_NFC_GRIND_OFFSET));
     const ratio = data[42 + poursLen]!;
-    if (ratio < 1 || ratio > 40) return null;
+    if (ratio < 1 || ratio > 60) return null;
 
     const storedCrc = data[43 + poursLen]!;
     const computedCrc = crc8MaximDow(data.subarray(0, 43 + poursLen));
@@ -407,7 +438,8 @@ export function decodeXBloomCardBytes(
       const rpmByte = data[off + 6]!;
       const flowByte = data[off + 7]!;
 
-      if (vol === 0 || patByte > 2 || agByte > 3 || tempByte < 15 || tempByte > 105) {
+      // BT-185: Allow tempByte === 0 or <= 20 as "RT" (room temp) and <= 105
+      if (vol === 0 || patByte > 2 || agByte > 3 || tempByte > 105) {
         return null;
       }
 
@@ -422,7 +454,7 @@ export function decodeXBloomCardBytes(
       }
 
       const tempC: number | "RT" | "BP" =
-        tempByte <= 20 ? "RT" : tempByte >= 98 ? "BP" : tempByte;
+        tempByte === 0 || tempByte <= 20 ? "RT" : tempByte >= 98 ? "BP" : tempByte;
       const flowRateMls =
         flowByte >= 20 && flowByte <= 45 ? Number((flowByte / 10).toFixed(1)) : 3.0;
 
@@ -445,6 +477,7 @@ export function decodeXBloomCardBytes(
       );
     }
 
+    const inferredRoaster = resolveXBloomRoasterFromXid(xid);
     const xbloomProfile: XBloomRecipeProfile = {
       name: xid ? `xBloom Card ${xid}` : "xBloom NFC Card",
       model: "studio",
@@ -468,24 +501,44 @@ export function decodeXBloomCardBytes(
       checksumValid,
       rawHex: bytesToHex(rawBytes),
       xbloomProfile,
-      coffeeBagHint: xid
-        ? { name: `xBloom Pod ${xid}`, bagNotes: [`xBloom XID: ${xid}`], bagNotesRaw: `xBloom XID: ${xid}` }
-        : {},
+      coffeeBagHint: {
+        ...(inferredRoaster ? { roaster: inferredRoaster } : {}),
+        ...(xid
+          ? {
+              name: `xBloom Pod ${xid}`,
+              bagNotes: [`xBloom XID: ${xid}`],
+              bagNotesRaw: `xBloom XID: ${xid}`,
+            }
+          : {}),
+      },
       warnings,
     };
   };
 
-  if (opts?.hasSignature !== false) {
-    const withSig = tryDecode(rawBytes, true);
-    if (withSig) return withSig;
+  // BT-185: Sliding byte offset scan (0..16) preferring CRC-8 valid matches first,
+  // then falling back to the first structurally valid pour sequence.
+  let bestFallback: XBloomDecodedCardResult | null = null;
+  const maxSlide = Math.min(16, Math.max(0, rawBytes.length - 20));
+  for (let shift = 0; shift <= maxSlide; shift += 1) {
+    const slice = shift === 0 ? rawBytes : rawBytes.subarray(shift);
+    if (opts?.hasSignature !== false) {
+      const withSig = tryDecode(slice, true);
+      if (withSig) {
+        if (withSig.checksumValid) return withSig;
+        if (!bestFallback) bestFallback = withSig;
+      }
+    }
+    if (opts?.hasSignature !== true) {
+      const padded = new Uint8Array(32 + slice.length);
+      padded.set(slice, 32);
+      const withoutSig = tryDecode(padded, false);
+      if (withoutSig) {
+        if (withoutSig.checksumValid) return withoutSig;
+        if (!bestFallback) bestFallback = withoutSig;
+      }
+    }
   }
-  if (opts?.hasSignature !== true) {
-    const padded = new Uint8Array(32 + rawBytes.length);
-    padded.set(rawBytes, 32);
-    const withoutSig = tryDecode(padded, false);
-    if (withoutSig) return withoutSig;
-  }
-  return null;
+  return bestFallback;
 }
 
 /**
@@ -664,11 +717,23 @@ function parseRecipeJsonObject(
         pours,
       },
       coffeeBagHint: parseTitleIntoBagHint(title, {
-        roaster: podsVo?.roaster ? String(podsVo.roaster).trim() : undefined,
+        roaster: podsVo?.roaster
+          ? String(podsVo.roaster).trim()
+          : resolveXBloomRoasterFromXid(xid),
         origin: podsVo?.origin ? String(podsVo.origin).trim() : undefined,
         region: podsVo?.region ? String(podsVo.region).trim() : undefined,
         process: normalizeProcessHint(podsVo?.process),
         roastLevel: normalizeRoastHint(podsVo?.roastLevel ?? podsVo?.roast),
+        ...(rawSub
+          ? {
+              bagNotes: rawSub
+                .split(/[,/·•|]+/)
+                .map((s) => s.trim())
+                .filter(Boolean)
+                .slice(0, 6),
+              bagNotesRaw: rawSub,
+            }
+          : {}),
       }),
       warnings: [],
     };
@@ -1002,10 +1067,11 @@ export function parseXBloomSharePayload(
     if (bleBlob) return bleBlob;
   }
 
-  // 4. Standalone short XID token (e.g. "xid:A12B3" or "X12345")
-  const xidMatch = /^(?:xid\s*[:=]\s*)?([A-Za-z0-9]{4,7})$/i.exec(text);
+  // 4. Standalone short XID token (e.g. "xid:A12B3" or "VER001" or "SAU012")
+  const xidMatch = /^(?:xid\s*[:=]\s*)?([A-Za-z0-9]{2,8})$/i.exec(text);
   if (xidMatch) {
     const xid = xidMatch[1]!.toUpperCase();
+    const inferredRoaster = resolveXBloomRoasterFromXid(xid);
     return {
       ok: true,
       format: "xbloom-xid",
@@ -1016,6 +1082,7 @@ export function parseXBloomSharePayload(
       checksumValid: null,
       xbloomProfile: null,
       coffeeBagHint: {
+        ...(inferredRoaster ? { roaster: inferredRoaster } : {}),
         name: `xBloom Pod ${xid}`,
         bagNotes: [`xBloom XID: ${xid}`],
         bagNotesRaw: `xBloom XID: ${xid}`,
@@ -1145,12 +1212,42 @@ export function decodeNdefReadingEvent(
 
   const allRecords = flattenRecords(records);
 
+  // BT-185: Always capture complete record metadata + raw hex dump so zero bytes from
+  // physical ISO-15693 tags (`recordType: "unknown"` or 0 records) are ever hidden!
+  const recordTags: string[] = [];
+  const rawChunks: Uint8Array[] = [];
+  for (const rec of allRecords) {
+    const b = recordDataToU8(rec.data);
+    const rType = String(rec.recordType || "unknown").toLowerCase();
+    const mType = rec.mediaType ? `(${rec.mediaType})` : "";
+    recordTags.push(`${rType}${mType}:${b.length}B`);
+    if (b.length > 0) rawChunks.push(b);
+  }
+  const combinedRawLen = rawChunks.reduce((s, c) => s + c.length, 0);
+  const combinedRaw = new Uint8Array(combinedRawLen);
+  let rawOff = 0;
+  for (const c of rawChunks) {
+    combinedRaw.set(c, rawOff);
+    rawOff += c.length;
+  }
+  const capturedRawHex = combinedRawLen > 0 ? bytesToHex(combinedRaw) : "";
+  const ndefDebugSummary =
+    allRecords.length === 0
+      ? "records=0 (non-NDEF ISO-15693)"
+      : `records=${allRecords.length} [${recordTags.join(", ")}]`;
+
+  const attachDebug = (res: XBloomDecodedCardResult): XBloomDecodedCardResult => ({
+    ...res,
+    rawHex: res.rawHex ?? capturedRawHex,
+    ndefDebugSummary,
+  });
+
   const finalizeDecoded = (res: XBloomDecodedCardResult): XBloomDecodedCardResult => {
     if (!res.xbloomProfile) {
       const vaultHit = resolveVaultFallback(opts?.vaultLookup, { uid, xid: res.xid }, res);
-      if (vaultHit) return vaultHit;
+      if (vaultHit) return attachDebug(vaultHit);
     }
-    return res;
+    return attachDebug(res);
   };
 
   for (const record of allRecords) {
@@ -1176,7 +1273,7 @@ export function decodeNdefReadingEvent(
         mType.includes("xbloom")
       ) {
         const binFirst = decodeXBloomCardBytes(bytes, { uid });
-        if (binFirst) return binFirst;
+        if (binFirst) return attachDebug(binFirst);
         const text = new TextDecoder("utf-8").decode(bytes).trim();
         const res = parseXBloomSharePayload(text, uid);
         if (res.ok) return finalizeDecoded(res);
@@ -1185,7 +1282,11 @@ export function decodeNdefReadingEvent(
         if (res.ok) return finalizeDecoded(res);
       }
     } else {
-      // External types (e.g. "xbloom.com:recipe") or unknown binary payloads
+      // External types (e.g. "xbloom.com:recipe") or `recordType: "unknown"` raw ISO-15693 payloads
+      const binFirst = decodeXBloomCardBytes(bytes, { uid });
+      if (binFirst) return attachDebug(binFirst);
+      const blobFirst = decodeXBloomBleRecipeBlob(bytes, uid);
+      if (blobFirst) return attachDebug(blobFirst);
       const res = parseXBloomSharePayload(bytes, uid);
       if (res.ok) return finalizeDecoded(res);
     }
@@ -1194,12 +1295,12 @@ export function decodeNdefReadingEvent(
   // Offline UID vault resolution for bound physical ISO-15693 factory xBloom cards!
   const vaultMatch = resolveVaultFallback(opts?.vaultLookup, { uid });
   if (vaultMatch) {
-    return vaultMatch;
+    return attachDebug(vaultMatch);
   }
 
-  // Honest detection for unbound factory ISO-15693 xBloom cards that expose UID without NDEF records
-  if (uid && allRecords.length === 0) {
-    return {
+  // Honest detection for unbound factory ISO-15693 xBloom cards (0 records OR 0 readable payload bytes)
+  if (uid && (allRecords.length === 0 || combinedRawLen === 0)) {
+    return attachDebug({
       ok: false,
       format: "iso15693-raw-non-ndef",
       uid,
@@ -1213,11 +1314,11 @@ export function decodeNdefReadingEvent(
         `Physical NFC tag detected (UID ${uid}) with no NDEF records. Factory xBloom ISO-15693 cards store raw blocks outside browser Web NFC.`,
       ],
       fallbackHint:
-        "Paste an xBloom Share URL (share-h5.xbloom.com/?id=...), exported Recipe JSON, or raw card hex dump, or bind this physical card UID to your vault once for instant offline scans.",
-    };
+        "Tap this card on top of your connected xBloom machine, snap a photo of the card label, or paste an xBloom Share URL / XID to permanently link this UID.",
+    });
   }
 
-  return {
+  return attachDebug({
     ok: false,
     format: "unknown",
     uid,
@@ -1229,8 +1330,8 @@ export function decodeNdefReadingEvent(
     coffeeBagHint: {},
     warnings: ["Scanned NFC tag did not contain a recognized xBloom recipe payload."],
     fallbackHint:
-      "Paste an xBloom Share URL, Recipe JSON, or card hex dump into the manual import field.",
-  };
+      "Tap this card on top of your connected xBloom machine, snap a photo of the card label, or paste an xBloom Share URL / XID to link this card.",
+  });
 }
 
 /**
@@ -1317,11 +1418,13 @@ export async function scanXBloomNfcCard(
 
 /**
  * Fetches recipe details from the xBloom public share endpoint for an RSA share ID or short XID.
- * Injects `fetchImpl` cleanly for deterministic testing and degrades gracefully if browser CORS blocks.
+ * For `2..8` char alphanumeric XIDs (e.g. `VER001`, `SAU012`), queries `tRecipeDetailOfPods.thtml`
+ * with `adaptedModel: 2` (Studio) first and retries `adaptedModel: 1` (Original) if `recipeVo` is empty (`BT-185`).
  */
 export async function fetchXBloomCloudRecipe(
   idOrXid: string,
   fetchImpl: typeof fetch | undefined = globalThis.fetch,
+  timeoutMs = 0,
 ): Promise<XBloomDecodedCardResult> {
   const trimmed = idOrXid.trim();
   if (!trimmed || typeof fetchImpl !== "function") {
@@ -1339,65 +1442,90 @@ export async function fetchXBloomCloudRecipe(
     };
   }
 
-  const byXid = trimmed.length <= 7 && /^[A-Za-z0-9_-]+$/.test(trimmed);
+  const byXid = trimmed.length >= 2 && trimmed.length <= 8 && /^[A-Za-z0-9_-]+$/.test(trimmed);
   const endpoint = byXid
     ? "https://client-api.xbloom.com/tRecipeDetailOfPods.thtml"
     : "https://client-api.xbloom.com/RecipeDetail.html";
-  const body = byXid
-    ? {
-        interfaceVersion: 19700101,
-        skey: "testskey",
-        xid: trimmed,
-        languageType: 0,
-        adaptedModel: 1,
-        isRefreshScanTime: 1,
-        appVersion: "2.1.2",
+
+  const runFetchJson = async (payload: Record<string, unknown>): Promise<Record<string, unknown>> => {
+    const ctrl =
+      timeoutMs > 0 && typeof AbortController !== "undefined" ? new AbortController() : null;
+    const timerId = ctrl ? setTimeout(() => ctrl.abort(), timeoutMs) : null;
+    try {
+      const res = await fetchImpl(endpoint, {
+        method: "POST",
+        headers: {
+          accept: "application/json, text/plain, */*",
+          "content-type": "application/json",
+        },
+        body: JSON.stringify(payload),
+        ...(ctrl ? { signal: ctrl.signal } : {}),
+      });
+      if (!res.ok) {
+        throw new Error(`xBloom cloud endpoint returned HTTP ${res.status}`);
       }
-    : {
+      return (await res.json()) as Record<string, unknown>;
+    } finally {
+      if (timerId !== null) clearTimeout(timerId);
+    }
+  };
+
+  try {
+    if (byXid) {
+      for (const adaptedModel of [2, 1] as const) {
+        const json = await runFetchJson({
+          interfaceVersion: 19700101,
+          skey: "testskey",
+          xid: trimmed,
+          languageType: 0,
+          adaptedModel,
+          isRefreshScanTime: 1,
+          appVersion: "2.1.2",
+        });
+        const decoded = parseRecipeJsonObject(json, null);
+        if (decoded) {
+          return {
+            ...decoded,
+            xid: decoded.xid ?? trimmed.toUpperCase(),
+          };
+        }
+      }
+    } else {
+      const json = await runFetchJson({
         interfaceVersion: 19700101,
         skey: "testskey",
         tableIdOfRSA: trimmed,
-      };
-
-  try {
-    const res = await fetchImpl(endpoint, {
-      method: "POST",
-      headers: {
-        accept: "application/json, text/plain, */*",
-        "content-type": "application/json",
-      },
-      body: JSON.stringify(body),
-    });
-    if (!res.ok) {
-      throw new Error(`xBloom cloud endpoint returned HTTP ${res.status}`);
+      });
+      const decoded = parseRecipeJsonObject(json, null);
+      if (decoded) return decoded;
     }
-    const json = (await res.json()) as Record<string, unknown>;
-    const decoded = parseRecipeJsonObject(json, null);
-    if (decoded) return decoded;
+
+    const inferredRoaster = byXid ? resolveXBloomRoasterFromXid(trimmed) : undefined;
     return {
       ok: false,
       format: "xbloom-cloud-json",
       uid: null,
-      xid: byXid ? trimmed : null,
+      xid: byXid ? trimmed.toUpperCase() : null,
       shareId: byXid ? null : trimmed,
       shareUrl: null,
       checksumValid: null,
       xbloomProfile: null,
-      coffeeBagHint: {},
+      coffeeBagHint: inferredRoaster ? { roaster: inferredRoaster } : {},
       warnings: ["xBloom cloud response did not include a valid recipeVo payload."],
     };
   } catch (err) {
     const msg = err instanceof Error ? err.message : String(err);
+    const inferredRoaster = byXid ? resolveXBloomRoasterFromXid(trimmed) : undefined;
     return {
       ok: false,
       format: "xbloom-cloud-json",
       uid: null,
-      xid: byXid ? trimmed : null,
+      xid: byXid ? trimmed.toUpperCase() : null,
       shareId: byXid ? null : trimmed,
       shareUrl: null,
       checksumValid: null,
       xbloomProfile: null,
-      coffeeBagHint: {},
+      coffeeBagHint: inferredRoaster ? { roaster: inferredRoaster } : {},
       warnings: [`Cloud lookup unavailable (${msg}): paste exported recipe JSON or card hex instead.`],
     };
   }
@@ -1447,8 +1575,8 @@ export function createXBloomNfcController(opts?: {
     encodeCardBytes(profile, encodeOpts): Uint8Array {
       return encodeXBloomCardBytes(profile, encodeOpts);
     },
-    fetchCloudRecipe(idOrXid, fetchImpl): Promise<XBloomDecodedCardResult> {
-      return fetchXBloomCloudRecipe(idOrXid, fetchImpl);
+    fetchCloudRecipe(idOrXid, fetchImpl, timeoutMs): Promise<XBloomDecodedCardResult> {
+      return fetchXBloomCloudRecipe(idOrXid, fetchImpl, timeoutMs);
     },
     abortActiveScan(): void {
       activeAbort?.abort();

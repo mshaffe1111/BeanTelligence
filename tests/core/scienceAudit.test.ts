@@ -221,7 +221,8 @@ describe('Zero-Placebo Physics Audit — Every Essential Field Actively Drives A
       if (
         methodId !== 'cold' &&
         methodId !== 'espresso' &&
-        methodId !== 'flair_58'
+        methodId !== 'flair_58' &&
+        methodId !== 'philips5500'
       ) {
         expect(degas2d.bloomTimeS).toBeGreaterThan(prime18d.bloomTimeS);
         expect(prime18d.bloomTimeS).toBeGreaterThan(aged75d.bloomTimeS);
@@ -248,7 +249,11 @@ describe('Zero-Placebo Physics Audit — Every Essential Field Actively Drives A
       });
 
       expect(decaf.ratio).toBeLessThan(regular.ratio);
-      if (methodId === 'espresso' || methodId === 'flair_58') {
+      if (
+        methodId === 'espresso' ||
+        methodId === 'flair_58' ||
+        methodId === 'philips5500'
+      ) {
         expect(decaf.grindUm).toBeLessThan(regular.grindUm);
       } else {
         expect(decaf.grindUm).toBeGreaterThan(regular.grindUm);

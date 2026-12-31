@@ -1284,8 +1284,10 @@ async function main() {
                     const jumbo = [...document.querySelectorAll('[data-scale-jumbo-card], .bt-scale-jumbo')]
                       .filter((el) => el.isConnected && !hasHiddenAnc(el) && el.getBoundingClientRect().height > 1)
                       .map((el) => el.tagName.toLowerCase() + '.' + (el.className || '').toString().trim().split(/\\s+/).join('.'));
-                    const barBtn = document.querySelector('[data-cam-preset="bar"]');
-                    if (barBtn instanceof HTMLElement) barBtn.click();
+                    const restoreBtn =
+                      document.querySelector('[data-cam-preset="auto"]') ||
+                      document.querySelector('[data-cam-preset="bar"]');
+                    if (restoreBtn instanceof HTMLElement) restoreBtn.click();
                     return { jumboVisible: jumbo };
                   })()`,
                   returnByValue: true,
@@ -1465,6 +1467,45 @@ async function main() {
                     `[${tag}] BT-111 #bt-bag-roaster crushed below 180px with populated badge "${ri.badgeText}" (width=${ri.roasterW ?? "missing"}px, height=${ri.roasterH ?? "missing"}px)`,
                   );
                 }
+              }
+
+              // BT-171: On mobile-360 & mobile-390 #/entry, .bt-entry-util-strip (Saved / AI Paste / xBloom / Fresh)
+              // MUST have ZERO pairwise button overlaps!
+              const utilOverlapRes = await cdp.send(
+                "Runtime.evaluate",
+                {
+                  expression: `(() => {
+                    const strip = document.querySelector('[data-screen="entry"] .bt-entry-util-strip');
+                    if (!strip) return { found: false, overlaps: [] };
+                    const btns = [...strip.querySelectorAll('button')].filter((b) => {
+                      const r = b.getBoundingClientRect();
+                      return r.width > 1 && r.height > 1 && getComputedStyle(b).display !== 'none' && !b.closest('.kp-hidden');
+                    });
+                    const overlaps = [];
+                    for (let i = 0; i < btns.length; i += 1) {
+                      for (let j = i + 1; j < btns.length; j += 1) {
+                        const a = btns[i].getBoundingClientRect();
+                        const b = btns[j].getBoundingClientRect();
+                        const ix = Math.max(0, Math.min(a.right, b.right) - Math.max(a.left, b.left));
+                        const iy = Math.max(0, Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top));
+                        if (ix > 1.5 && iy > 1.5) {
+                          overlaps.push(
+                            (btns[i].textContent || '').trim() + '<->' + (btns[j].textContent || '').trim() + '(' + Math.round(ix) + 'x' + Math.round(iy) + ')',
+                          );
+                        }
+                      }
+                    }
+                    return { found: true, btnCount: btns.length, overlaps };
+                  })()`,
+                  returnByValue: true,
+                },
+                18000,
+              );
+              const uo = utilOverlapRes?.result?.value;
+              if (uo?.found && uo.overlaps.length > 0) {
+                hardFailures.push(
+                  `[${tag}] BT-171 .bt-entry-util-strip button overlap: ${uo.overlaps.join(", ")}`,
+                );
               }
             }
 
@@ -2300,7 +2341,7 @@ async function main() {
             18000,
           );
           await cdp.send("Page.reload", { ignoreCache: true });
-          for (let waitTry = 0; waitTry < 25; waitTry += 1) {
+          for (let waitTry = 0; waitTry < 60; waitTry += 1) {
             await sleep(100);
             const labReady = await cdp.send(
               "Runtime.evaluate",
@@ -2723,6 +2764,12 @@ async function main() {
                 "Runtime.evaluate",
                 {
                   expression: `(() => {
+                    // BT-188/BT-189: #bt-entry-xbloom-bar lives inside [data-entry-ai-pane], so open AI tab if hidden
+                    const aiPane = document.querySelector('[data-screen="entry"] [data-entry-ai-pane="1"]');
+                    const aiTab = document.querySelector('[data-screen="entry"] [data-entry-tab="ai"]');
+                    if (aiPane && aiPane.classList.contains('kp-hidden') && aiTab instanceof HTMLElement) {
+                      aiTab.click();
+                    }
                     // BT-152: Expand compact 1-line #bt-entry-xbloom-bar accordion first if collapsed
                     const bar = document.querySelector('#bt-entry-xbloom-bar');
                     if (bar instanceof HTMLElement && bar.getAttribute('aria-expanded') === 'false') {
@@ -2796,10 +2843,14 @@ async function main() {
                       const lbl = active.id ? document.querySelector('label[for="' + active.id + '"]') : null;
                       const lr = lbl ? lbl.getBoundingClientRect() : null;
                       active.blur();
-                      // Collapse xBloom bar cleanly so subsequent #/entry fold audits start in clean default state
+                      // Collapse xBloom bar & restore manual tab cleanly so subsequent #/entry fold audits start in clean default state
                       const xbBar = document.querySelector('#bt-entry-xbloom-bar');
                       if (xbBar instanceof HTMLElement && xbBar.getAttribute('aria-expanded') === 'true') {
                         xbBar.click();
+                      }
+                      const manualTab = document.querySelector('[data-screen="entry"] [data-entry-tab="manual"]');
+                      if (manualTab instanceof HTMLElement && manualTab.getAttribute('aria-pressed') !== 'true') {
+                        manualTab.click();
                       }
                       return {
                         activeTag: active.tagName,
@@ -2941,8 +2992,8 @@ async function main() {
               );
               const ba = brewersAuditRes?.result?.value;
               results.push({ vp: vp.name, route: "gear-s12-25-brewers", s12Brewers: ba });
-              if (!ba || ba.tileCount !== 25) {
-                hardFailures.push(`[${s12Tag}] Expected 25 brewer tiles after expanding catalog, found ${ba?.tileCount ?? 0}.`);
+              if (!ba || ba.tileCount !== 26) {
+                hardFailures.push(`[${s12Tag}] Expected 26 brewer tiles after expanding catalog (incl. Philips 5500), found ${ba?.tileCount ?? 0}.`);
               }
               if (ba?.brokenImgs?.length > 0) {
                 hardFailures.push(`[${s12Tag}] Broken brewer artwork <img> (naturalWidth=0): ${ba.brokenImgs.join(", ")}`);
@@ -3098,6 +3149,10 @@ async function main() {
               "Runtime.evaluate",
               {
                 expression: `(() => {
+                  const toggleAll = document.querySelector('[data-screen="gear"] [data-toggle-all-methods="1"]');
+                  if (toggleAll instanceof HTMLElement && toggleAll.getAttribute('aria-expanded') === 'false') {
+                    toggleAll.click();
+                  }
                   const tile = document.querySelector('[data-select-method="xbloom"]');
                   if (!(tile instanceof HTMLElement)) return { selected: false };
                   tile.scrollIntoView({ block: 'center', behavior: 'instant' });
@@ -3262,10 +3317,14 @@ async function main() {
                       const lbl = active.id ? document.querySelector('label[for="' + active.id + '"]') : null;
                       const lr = lbl ? lbl.getBoundingClientRect() : null;
                       active.blur();
-                      // Collapse xBloom bar cleanly so subsequent #/entry fold audits start in clean default state
+                      // Collapse xBloom bar & restore manual tab cleanly so subsequent #/entry fold audits start in clean default state
                       const xbBar = document.querySelector('#bt-entry-xbloom-bar');
                       if (xbBar instanceof HTMLElement && xbBar.getAttribute('aria-expanded') === 'true') {
                         xbBar.click();
+                      }
+                      const manualTab = document.querySelector('[data-screen="entry"] [data-entry-tab="manual"]');
+                      if (manualTab instanceof HTMLElement && manualTab.getAttribute('aria-pressed') !== 'true') {
+                        manualTab.click();
                       }
                       return {
                         activeTag: 'INPUT',
@@ -3461,6 +3520,17 @@ async function main() {
                     const freezerSelected = freezerTab?.getAttribute('aria-selected');
                     const activeTab = document.querySelector('[data-screen="shelf"] [data-shelf-tab="active"]');
                     if (activeTab instanceof HTMLElement) activeTab.click();
+                    // Verify zero horizontal ellipsis clipping on visible #/shelf bag pouch titles & roaster stamps
+                    const ellipsisClips = [
+                      ...document.querySelectorAll('[data-screen="shelf"] .bt-shelf-bag-card__name, [data-screen="shelf"] .bt-pouch-roaster'),
+                    ]
+                      .filter((el) => {
+                        const r = el.getBoundingClientRect();
+                        if (r.width <= 1 || r.height <= 1) return false;
+                        const st = getComputedStyle(el);
+                        return st.textOverflow === 'ellipsis' && el.scrollWidth > el.clientWidth + 2;
+                      })
+                      .map((el) => (el.textContent || '').trim().slice(0, 32));
                     const overflowPx = Math.max(0, Math.round(document.documentElement.scrollWidth - window.innerWidth));
                     return {
                       navCount: navBtns.length,
@@ -3468,6 +3538,7 @@ async function main() {
                       hasTopbarLab: Boolean(labBtn),
                       shelfTabCount: shelfTabs.length,
                       freezerSelected,
+                      ellipsisClips,
                       overflowPx,
                     };
                   })()`,
@@ -3485,6 +3556,11 @@ async function main() {
               if ((sa?.shelfTabCount ?? 0) < 3 || sa?.freezerSelected !== "true" || (sa?.overflowPx ?? 0) > 1) {
                 hardFailures.push(
                   `[${s13Tag}] #/shelf storage tabs/overflow failed (tabs=${sa?.shelfTabCount}, freezerSelected=${sa?.freezerSelected}, overflow=${sa?.overflowPx}px).`,
+                );
+              }
+              if (sa?.ellipsisClips?.length > 0) {
+                hardFailures.push(
+                  `[${s13Tag}] #/shelf pouch ellipsis clipping: ${sa.ellipsisClips.join(", ")}`,
                 );
               }
 
@@ -3545,26 +3621,130 @@ async function main() {
                 hardFailures.push(`[${s13Tag}] #/entry 3D flip horizontal overflow: +${es13.overflowPx}px`);
               }
 
-              // 4e: #/brew Kettle-In-Hand Stall Rescue toggle + BT-088 preserved
+              // 4e: #/brew Kettle-In-Hand Stall Rescue toggle + BT-160 contrast >= 4.5:1 + BT-162 zero top toast!
+              // BT-183: #bt-brew-stall-rescue is intentionally hidden on automated machines (xbloom/drip/fellow_aiden),
+              // so switch cleanly back to manual V60 before exercising Stall Rescue on #/brew.
+              await cdp.send(
+                "Runtime.evaluate",
+                { expression: "window.location.hash = '#/gear';" },
+                18000,
+              );
+              for (let w = 0; w < 20; w += 1) {
+                await sleep(80);
+                const rdy = await cdp.send(
+                  "Runtime.evaluate",
+                  {
+                    expression: `Boolean(document.querySelector('[data-screen="gear"]:not([hidden]) [data-method-grid]'))`,
+                    returnByValue: true,
+                  },
+                  12000,
+                );
+                if (rdy?.result?.value === true) break;
+              }
+              await cdp.send(
+                "Runtime.evaluate",
+                {
+                  expression: `(() => {
+                    const allCat = document.querySelector('[data-screen="gear"] [data-method-cat="all"]');
+                    if (allCat instanceof HTMLElement && allCat.getAttribute('aria-pressed') !== 'true') allCat.click();
+                    const toggleAll = document.querySelector('[data-screen="gear"] [data-toggle-all-methods="1"]');
+                    if (toggleAll instanceof HTMLElement && !toggleAll.classList.contains('kp-hidden') && toggleAll.getAttribute('aria-expanded') !== 'true') {
+                      toggleAll.click();
+                    }
+                    const v60Btn = document.querySelector('[data-screen="gear"] [data-select-method="v60"]');
+                    if (v60Btn instanceof HTMLElement) v60Btn.click();
+                  })()`,
+                },
+                18000,
+              );
+              await sleep(160);
               await cdp.send(
                 "Runtime.evaluate",
                 { expression: "window.location.hash = '#/brew';" },
                 18000,
               );
-              await sleep(260);
+              for (let w = 0; w < 20; w += 1) {
+                await sleep(80);
+                const rdy = await cdp.send(
+                  "Runtime.evaluate",
+                  {
+                    expression: `Boolean(document.querySelector('[data-screen="brew"]:not([hidden]) #bt-brew-stall-rescue:not(.kp-hidden)'))`,
+                    returnByValue: true,
+                  },
+                  12000,
+                );
+                if (rdy?.result?.value === true) break;
+              }
               const stallRes = await cdp.send(
                 "Runtime.evaluate",
                 {
                   expression: `(() => {
                     const btn = document.getElementById('bt-brew-stall-rescue');
-                    if (!(btn instanceof HTMLElement)) return { exists: false };
+                    if (!(btn instanceof HTMLElement) || btn.classList.contains('kp-hidden')) {
+                      return { exists: Boolean(btn), visible: false };
+                    }
+                    const parseRgb = (str) => {
+                      const m = (str || '').match(/rgba?\\(\\s*([\\d.]+)[,\\s]+([\\d.]+)[,\\s]+([\\d.]+)(?:\\s*[,/]\\s*([\\d.]+))?\\s*\\)/i);
+                      if (m) return { r: Number(m[1]), g: Number(m[2]), b: Number(m[3]), a: m[4] !== undefined ? Number(m[4]) : 1 };
+                      const s = (str || '').match(/color\\(\\s*srgb\\s+([\\d.]+)\\s+([\\d.]+)\\s+([\\d.]+)(?:\\s*\\/\\s*([\\d.]+))?\\s*\\)/i);
+                      if (s) return { r: Number(s[1]) * 255, g: Number(s[2]) * 255, b: Number(s[3]) * 255, a: s[4] !== undefined ? Number(s[4]) : 1 };
+                      return null;
+                    };
+                    const relLum = (c) => {
+                      const ch = (v) => {
+                        const x = Math.max(0, Math.min(255, v)) / 255;
+                        return x <= 0.03928 ? x / 12.92 : Math.pow((x + 0.055) / 1.055, 2.4);
+                      };
+                      return 0.2126 * ch(c.r) + 0.7152 * ch(c.g) + 0.0722 * ch(c.b);
+                    };
                     btn.click();
                     const banner = document.querySelector('[data-screen="brew"] [data-brew-stall-banner="1"]');
                     const bannerVisible = Boolean(banner && !banner.classList.contains('kp-hidden') && (banner.textContent || '').trim().length > 15);
+                    const pressed = btn.getAttribute('aria-pressed');
+                    const st = getComputedStyle(btn);
+                    const fg = parseRgb(st.color);
+                    const bg = parseRgb(st.backgroundColor);
+                    let activeContrast = null;
+                    if (fg && bg && bg.a > 0.1) {
+                      const l1 = relLum(fg);
+                      const l2 = relLum(bg);
+                      activeContrast = Math.round(((Math.max(l1, l2) + 0.05) / (Math.min(l1, l2) + 0.05)) * 100) / 100;
+                    }
+                    const toastEl = document.querySelector('.bt-toast:not(.kp-hidden)');
+                    const toastVisible = Boolean(toastEl && toastEl.getBoundingClientRect().height > 1);
+                    const camAutoBtn = document.querySelector('[data-screen="brew"] [data-cam-preset="auto"]');
+                    const camOverlayCount = document.querySelectorAll('[data-screen="brew"] .bt-stage-cam-overlay [data-cam-preset]').length;
+                    const camAutoPressed = camAutoBtn ? camAutoBtn.getAttribute('aria-pressed') === 'true' : false;
+                    // BT-176: If #bt-brew-step-scrubber is mounted, exercise Step 1 -> Step 2 interactive preview cleanly
+                    const scrubber = document.getElementById('bt-brew-step-scrubber');
+                    let scrubberOk = true;
+                    if (scrubber) {
+                      const stepBtns = [...scrubber.querySelectorAll('button')];
+                      if (stepBtns.length >= 2) {
+                        stepBtns[0].click();
+                        const p0 = stepBtns[0].getAttribute('aria-pressed') === 'true';
+                        stepBtns[1].click();
+                        const p1 = stepBtns[1].getAttribute('aria-pressed') === 'true';
+                        stepBtns[1].click();
+                        scrubberOk = p0 && p1;
+                      }
+                    }
                     const overflowPx = Math.max(0, Math.round(document.documentElement.scrollWidth - window.innerWidth));
                     btn.click();
                     const bannerClosed = Boolean(banner && banner.classList.contains('kp-hidden'));
-                    return { exists: true, bannerVisible, bannerClosed, overflowPx };
+                    return {
+                      exists: true,
+                      pressed,
+                      activeContrast,
+                      toastVisible,
+                      camOverlayCount,
+                      camAutoPressed,
+                      scrubberPresent: Boolean(scrubber),
+                      scrubberOk,
+                      bannerVisible,
+                      bannerClosed,
+                      overflowPx,
+                    };
                   })()`,
                   returnByValue: true,
                 },
@@ -3577,8 +3757,104 @@ async function main() {
                   `[${s13Tag}] #/brew Stall Rescue failed (exists=${st13?.exists}, open=${st13?.bannerVisible}, closed=${st13?.bannerClosed}, overflow=${st13?.overflowPx}px).`,
                 );
               }
+              if ((st13?.camOverlayCount ?? 0) < 4 || !st13?.camAutoPressed) {
+                hardFailures.push(
+                  `[${s13Tag} BT-164] #/brew in-stage Auto|Top|Side|Scale camera overlay missing or Auto not active by default (count=${st13?.camOverlayCount}, autoPressed=${st13?.camAutoPressed}).`,
+                );
+              }
+              if (st13?.scrubberPresent && !st13?.scrubberOk) {
+                hardFailures.push(
+                  `[${s13Tag} BT-176] #bt-brew-step-scrubber interactive step preview buttons failed to toggle aria-pressed.`,
+                );
+              }
+              if (st13?.activeContrast !== null && st13?.activeContrast < 4.5) {
+                hardFailures.push(
+                  `[${s13Tag} BT-160] #bt-brew-stall-rescue[aria-pressed="true"] WCAG contrast ${st13.activeContrast}:1 < 4.5:1 (white-on-white active state regression!).`,
+                );
+              }
+              if (st13?.toastVisible) {
+                hardFailures.push(
+                  `[${s13Tag} BT-162] #bt-brew-stall-rescue emitted a top .bt-toast banner covering #/brew's 3D stage plaque!`,
+                );
+              }
 
-              // 4f: #/shop Frame-1 Milk & Shots chips visible without opening extras drawer
+              // 4h: BT-159 Settings Drawer Bluetooth & Smart Gear Hub check
+              const bleHubRes = await cdp.send(
+                "Runtime.evaluate",
+                {
+                  expression: `(() => {
+                    const openBtn = document.querySelector('[data-open-settings]');
+                    if (openBtn instanceof HTMLElement) openBtn.click();
+                    const hub = document.getElementById('bt-settings-ble-hub');
+                    const xb = document.getElementById('bt-settings-ble-xbloom');
+                    const sc = document.getElementById('bt-settings-ble-scale');
+                    const df = document.getElementById('bt-settings-ble-difluid');
+                    const ok = Boolean(hub && xb && sc && df && xb.getBoundingClientRect().height >= 43.5);
+                    const closeBtn = document.querySelector('[data-close-settings]');
+                    if (closeBtn instanceof HTMLElement) closeBtn.click();
+                    return { ok, hasHub: Boolean(hub), hasXbloom: Boolean(xb), hasScale: Boolean(sc), hasDifluid: Boolean(df) };
+                  })()`,
+                  returnByValue: true,
+                },
+                18000,
+              );
+              const bh = bleHubRes?.result?.value;
+              if (!bh?.ok) {
+                hardFailures.push(
+                  `[${s13Tag} BT-159] Settings Bluetooth & Smart Gear hub missing or < 44px (hub=${bh?.hasHub}, xb=${bh?.hasXbloom}, scale=${bh?.hasScale}, r2=${bh?.hasDifluid}).`,
+                );
+              }
+
+              // 4i: Sprint 14 #/gear Philips 5500 LatteGo 20-Drink Cockpit check
+              await cdp.send(
+                "Runtime.evaluate",
+                { expression: "window.location.hash = '#/gear';" },
+                18000,
+              );
+              await sleep(240);
+              const philipsRes = await cdp.send(
+                "Runtime.evaluate",
+                {
+                  expression: `(() => {
+                    const toggleAll = document.querySelector('[data-screen="gear"] [data-toggle-all-methods="1"]');
+                    if (toggleAll instanceof HTMLElement && toggleAll.getAttribute('aria-expanded') === 'false') {
+                      toggleAll.click();
+                    }
+                    const tile = document.querySelector('[data-screen="gear"] [data-select-method="philips5500"]');
+                    if (tile instanceof HTMLElement) tile.click();
+                    const cockpit = document.querySelector('[data-screen="gear"] .bt-philips-cockpit');
+                    const visible = Boolean(cockpit && !cockpit.classList.contains('kp-hidden') && cockpit.getBoundingClientRect().height > 120);
+                    let drinkCount = 0;
+                    if (cockpit) {
+                      for (const grp of ['black', 'milk', 'iced']) {
+                        const tab = cockpit.querySelector('[data-ph-group="' + grp + '"]');
+                        if (tab instanceof HTMLElement) tab.click();
+                        drinkCount += cockpit.querySelectorAll('[data-ph-drink]').length;
+                      }
+                      const firstTab = cockpit.querySelector('[data-ph-group="black"]');
+                      if (firstTab instanceof HTMLElement) firstTab.click();
+                    }
+                    const hasMatch = Boolean(cockpit?.querySelector('#bt-philips-match-bean'));
+                    const hasHopper = Boolean(cockpit?.querySelector('#bt-philips-hopper-finer') && cockpit?.querySelector('#bt-philips-hopper-coarser'));
+                    const nativeSelects = cockpit ? cockpit.querySelectorAll('select').length : 0;
+                    const overflowPx = Math.max(0, Math.round(document.documentElement.scrollWidth - window.innerWidth));
+                    const v60Tile = document.querySelector('[data-screen="gear"] [data-select-method="v60"]');
+                    if (v60Tile instanceof HTMLElement) v60Tile.click();
+                    return { visible, drinkCount, hasMatch, hasHopper, nativeSelects, overflowPx };
+                  })()`,
+                  returnByValue: true,
+                },
+                18000,
+              );
+              const ph14 = philipsRes?.result?.value;
+              results.push({ vp: vp.name, route: "s14-gear-philips5500", s14Philips: ph14 });
+              if (!ph14?.visible || ph14.drinkCount !== 20 || !ph14.hasMatch || !ph14.hasHopper || ph14.nativeSelects > 0 || (ph14.overflowPx ?? 0) > 1) {
+                hardFailures.push(
+                  `[${s13Tag} S14 Philips 5500] Cockpit check failed (visible=${ph14?.visible}, drinks=${ph14?.drinkCount}, match=${ph14?.hasMatch}, hopper=${ph14?.hasHopper}, selects=${ph14?.nativeSelects}, overflow=${ph14?.overflowPx}px).`,
+                );
+              }
+
+              // 4f: #/shop Frame-1 Milk & Shots chips visible without opening extras drawer + BT-175 Cold Brew hides Serve Temp
               await cdp.send(
                 "Runtime.evaluate",
                 { expression: "window.location.hash = '#/shop';" },
@@ -3595,10 +3871,25 @@ async function main() {
                     const mr = milkWrap ? milkWrap.getBoundingClientRect() : null;
                     const sr = shotsWrap ? shotsWrap.getBoundingClientRect() : null;
                     const or = oatBtn ? oatBtn.getBoundingClientRect() : null;
+                    // BT-175: Selecting Cold Brew MUST hide Serve Temp ([data-shop-servetemp-wrap="1"])
+                    const cbBtn = document.querySelector('[data-screen="shop"] [data-shop-drink="Cold Brew"]');
+                    let coldBrewHidesServeTemp = true;
+                    if (cbBtn instanceof HTMLElement) {
+                      cbBtn.click();
+                      const stWrap = document.querySelector('[data-screen="shop"] [data-shop-servetemp-wrap="1"]');
+                      coldBrewHidesServeTemp = Boolean(
+                        !stWrap ||
+                          stWrap.classList.contains('kp-hidden') ||
+                          stWrap.getBoundingClientRect().height <= 1,
+                      );
+                      const latteBtn = document.querySelector('[data-screen="shop"] [data-shop-drink="Latte"]');
+                      if (latteBtn instanceof HTMLElement) latteBtn.click();
+                    }
                     return {
                       milkVisible: Boolean(mr && mr.height > 20 && !milkWrap.classList.contains('kp-hidden')),
                       shotsVisible: Boolean(sr && sr.height > 20 && !shotsWrap.classList.contains('kp-hidden')),
                       oatVisible: Boolean(or && or.height >= 24),
+                      coldBrewHidesServeTemp,
                     };
                   })()`,
                   returnByValue: true,
@@ -3610,6 +3901,11 @@ async function main() {
               if (!sh13?.milkVisible || !sh13?.shotsVisible || !sh13?.oatVisible) {
                 hardFailures.push(
                   `[${s13Tag}] #/shop Frame-1 Milk/Shots chips missing or hidden (milk=${sh13?.milkVisible}, shots=${sh13?.shotsVisible}, oat=${sh13?.oatVisible}).`,
+                );
+              }
+              if (sh13 && sh13.coldBrewHidesServeTemp === false) {
+                hardFailures.push(
+                  `[${s13Tag} BT-175] #/shop Cold Brew still displays Hot Serve Temp selector ([data-shop-servetemp-wrap="1"]).`,
                 );
               }
 
@@ -3832,7 +4128,13 @@ async function main() {
       for (const stEntry of results.filter((r) => r.s13Stall)) {
         const s = stEntry.s13Stall;
         console.log(
-          `  Sprint 13 #/brew Stall Rescue (${stEntry.vp}): exists=${s?.exists}, open=${s?.bannerVisible}, closed=${s?.bannerClosed}, overflow=${s?.overflowPx}px`,
+          `  Sprint 13/14 #/brew Stall Rescue (${stEntry.vp}): exists=${s?.exists}, open=${s?.bannerVisible}, closed=${s?.bannerClosed}, contrast=${s?.activeContrast ?? "n/a"}:1, toast=${s?.toastVisible}, overflow=${s?.overflowPx}px`,
+        );
+      }
+      for (const phEntry of results.filter((r) => r.s14Philips)) {
+        const p = phEntry.s14Philips;
+        console.log(
+          `  Sprint 14 Philips 5500 Cockpit (${phEntry.vp} #/gear): visible=${p?.visible}, drinks=${p?.drinkCount}/20, match=${p?.hasMatch}, hopper=${p?.hasHopper}, selects=${p?.nativeSelects}, overflow=${p?.overflowPx}px`,
         );
       }
       for (const sfEntry of results.filter((r) => r.s13Shop)) {

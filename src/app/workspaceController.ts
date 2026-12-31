@@ -17,9 +17,12 @@ import {
   HISTORY_CANONICAL_COLUMNS,
   importSaveData,
   isShopHomeRow,
+  KALITA_VARIANTS,
   lookupXBloomCardByUidOrXid,
+  normalizePhilips5500MachineState,
   parseCoffeeAiResponse,
   parseXBloomCardVaultJson,
+  PHILIPS_5500_STORAGE_KEY,
   PRICES_CANONICAL_COLUMNS,
   removeXBloomBoundCard as removeXBloomBoundCardFromVault,
   serializeXBloomCardVaultJson,
@@ -40,6 +43,7 @@ import type {
   DialInSymptomId,
   FilterMedium,
   OmniParticleCalibration,
+  Philips5500MachineState,
   SavedWorkspaceSnapshot,
   ShopDrinkModifierFields,
   TasteAnalyticsFilter,
@@ -49,7 +53,11 @@ import type {
   WorkspaceTasteAnalytics,
   XBloomBoundCardEntry,
 } from "../core/index.ts";
-import type { ShopDrinkInput as UiShopDrinkInput, ShopHomePlace } from "../ui/types.ts";
+import type {
+  KalitaVariantId,
+  ShopDrinkInput as UiShopDrinkInput,
+  ShopHomePlace,
+} from "../ui/types.ts";
 import type { PersistenceAdapter } from "./persistence.ts";
 import type { ShelfBagMetaOverride, ShelfStorageStatus } from "./shelfSelectors.ts";
 
@@ -59,6 +67,23 @@ type BagOverrideEntry = Partial<CoffeeBag> & ShelfBagMetaOverride;
 
 /** Supported filter paper / mesh media including fast-flow cone papers (`paper_fast`). */
 export type ActiveFilterMedium = FilterMedium | "paper_fast";
+
+export type KettleHeatingMode = "pid" | "stovetop";
+
+function normalizeKettleHeatingMode(raw: unknown): KettleHeatingMode {
+  return raw === "stovetop" ? "stovetop" : "pid";
+}
+
+const VALID_KALITA_VARIANTS: ReadonlySet<KalitaVariantId> = new Set(
+  KALITA_VARIANTS.map((spec) => spec.id),
+);
+
+export function normalizeKalitaVariant(raw: unknown): KalitaVariantId {
+  if (typeof raw === "string" && VALID_KALITA_VARIANTS.has(raw as KalitaVariantId)) {
+    return raw as KalitaVariantId;
+  }
+  return "wave_185_steel";
+}
 
 export interface PersistedDialInOverride {
   readonly symptom: DialInSymptomId;
@@ -80,6 +105,8 @@ export interface PersistedSessionMeta {
   readonly manualRatio?: number | null;
   readonly manualDoseG?: number | null;
   readonly ratioLocked?: boolean;
+  readonly kettleHeatingMode?: KettleHeatingMode;
+  readonly kalitaVariant?: KalitaVariantId;
   readonly dialInOverrides?: Record<string, PersistedDialInOverride>;
 }
 
@@ -147,6 +174,8 @@ export interface WorkspaceController {
   setBagStorageStatus(coffeeId: string, status: ShelfStorageStatus): SavedWorkspaceSnapshot;
   setBagRemainingGrams(coffeeId: string, remainingG: number | null): SavedWorkspaceSnapshot;
   getBagShelfOverrides(): Readonly<Record<string, ShelfBagMetaOverride>>;
+  getPersistedPhilips5500State(): Philips5500MachineState;
+  setPersistedPhilips5500State(state: Philips5500MachineState | null): SavedWorkspaceSnapshot;
   deleteCoffeeBag(coffeeId: string): SavedWorkspaceSnapshot;
   addTastingRecord(record: TastingRecord): SavedWorkspaceSnapshot;
   lockGoldForCoffee(coffeeId: string, fallbackRecord?: TastingRecord): SavedWorkspaceSnapshot;
@@ -189,6 +218,7 @@ const UNBREWED_SHELF_EXTRA_KEY = "beantelligence-unbrewed-shelf-v2";
 const BAG_OVERRIDES_EXTRA_KEY = "beantelligence-bag-overrides-v1";
 const DELETED_BAGS_EXTRA_KEY = "beantelligence-deleted-bags-v1";
 const SESSION_META_EXTRA_KEY = "beantelligence-session-v1";
+const PHILIPS_5500_EXTRA_KEY = PHILIPS_5500_STORAGE_KEY;
 
 function createEmptyWorkspace(): SavedWorkspaceSnapshot {
   return {
@@ -307,6 +337,8 @@ function parseSessionMetaFromExtra(extraKeys: Record<string, string | null>): Pe
       manualRatio?: number | null;
       manualDoseG?: number | null;
       ratioLocked?: boolean;
+      kettleHeatingMode?: KettleHeatingMode;
+      kalitaVariant?: KalitaVariantId;
       dialInOverrides?: Record<string, PersistedDialInOverride>;
     } = {};
 
@@ -342,6 +374,12 @@ function parseSessionMetaFromExtra(extraKeys: Record<string, string | null>): Pe
     }
     if (typeof rec.ratioLocked === "boolean") {
       out.ratioLocked = rec.ratioLocked;
+    }
+    if (rec.kettleHeatingMode === "pid" || rec.kettleHeatingMode === "electric_pid" || rec.kettleHeatingMode === "stovetop") {
+      out.kettleHeatingMode = normalizeKettleHeatingMode(rec.kettleHeatingMode);
+    }
+    if (typeof rec.kalitaVariant === "string" && VALID_KALITA_VARIANTS.has(rec.kalitaVariant as KalitaVariantId)) {
+      out.kalitaVariant = normalizeKalitaVariant(rec.kalitaVariant);
     }
     if (rec.dialInOverrides && typeof rec.dialInOverrides === "object" && !Array.isArray(rec.dialInOverrides)) {
       out.dialInOverrides = rec.dialInOverrides as Record<string, PersistedDialInOverride>;
@@ -395,8 +433,11 @@ function mergeShelfWithUnbrewed(
   overrides: Record<string, BagOverrideEntry> = {},
   deletedIds: ReadonlySet<string> = new Set(),
 ): { coffees: CoffeeBag[]; unbrewed: CoffeeBag[] } {
+  // BT-187: Exclude ephemeral Quick Brew (No Bag / 1-Cup Single Dose) tastings from
+  // synthesizing a phantom shelf bag while keeping them losslessly in tasting history!
+  const shelfTastings = tastings.filter((t) => t.coffeeId !== "__quick_brew__");
   const rebuiltRaw = applyBagOverridesAndDeletes(
-    buildCoffeeShelf([...tastings], [...priceBags]),
+    buildCoffeeShelf(shelfTastings, [...priceBags]),
     overrides,
     deletedIds,
   );
@@ -618,6 +659,7 @@ export function createWorkspaceController(persistence: PersistenceAdapter): Work
         next.targetWaterG === undefined &&
         next.manualRatio == null &&
         next.manualDoseG == null &&
+        !next.kettleHeatingMode &&
         (!next.dialInOverrides || Object.keys(next.dialInOverrides).length === 0);
       workspace = {
         ...workspace,
@@ -1099,6 +1141,73 @@ export function createWorkspaceController(persistence: PersistenceAdapter): Work
       }
       return out;
     },
+    getPersistedPhilips5500State(): Philips5500MachineState {
+      const coerceLegacy = (obj: Record<string, unknown>): Philips5500MachineState => {
+        const mapped: Record<string, unknown> = { ...obj };
+        if (mapped["sasShotsRemaining"] === undefined) {
+          const legacySas = mapped["sasShotsLeft"] ?? mapped["sasRemaining"];
+          if (legacySas !== undefined) mapped["sasShotsRemaining"] = legacySas;
+        }
+        return normalizePhilips5500MachineState(mapped);
+      };
+
+      const rawExtra =
+        workspace.preservedExtraKeys[PHILIPS_5500_EXTRA_KEY] ??
+        workspace.preservedKeys[PHILIPS_5500_EXTRA_KEY];
+      if (rawExtra) {
+        try {
+          const parsed = JSON.parse(rawExtra);
+          if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+            return coerceLegacy(parsed as Record<string, unknown>);
+          }
+        } catch {
+          // fall through to legacy save inspection
+        }
+      }
+      // Legacy v5/v6 save hydration: inspect prefs.rawPrefs.philipsProfiles or latest philips5500 tasting setupJson.machine
+      const rawPrefs = workspace.prefs.rawPrefs;
+      const legacyProfiles = rawPrefs?.["philipsProfiles"] ?? rawPrefs?.["philips5500"];
+      if (legacyProfiles && typeof legacyProfiles === "object" && !Array.isArray(legacyProfiles)) {
+        const rec = legacyProfiles as Record<string, unknown>;
+        if (
+          typeof rec["drink"] === "string" ||
+          typeof rec["hopperStep"] === "number" ||
+          typeof rec["ceramicStep"] === "number"
+        ) {
+          return coerceLegacy(rec);
+        }
+        const firstNested = Object.values(rec).find(
+          (v) => v && typeof v === "object" && !Array.isArray(v),
+        );
+        if (firstNested) {
+          return coerceLegacy(firstNested as Record<string, unknown>);
+        }
+      }
+      const latestPhilipsTasting = workspace.tastings.find(
+        (t) => t.brew.methodId === "philips5500" && t.setupJson && typeof t.setupJson["machine"] === "object",
+      );
+      if (latestPhilipsTasting?.setupJson?.["machine"]) {
+        return coerceLegacy(latestPhilipsTasting.setupJson["machine"] as Record<string, unknown>);
+      }
+      return normalizePhilips5500MachineState(null);
+    },
+    setPersistedPhilips5500State(state: Philips5500MachineState | null): SavedWorkspaceSnapshot {
+      const now = new Date().toISOString();
+      const normalized = state ? normalizePhilips5500MachineState(state) : null;
+      workspace = {
+        ...workspace,
+        exportedAt: now,
+        preservedExtraKeys: syncJsonExtraKey(
+          workspace.preservedExtraKeys,
+          PHILIPS_5500_EXTRA_KEY,
+          normalized,
+          normalized === null,
+        ),
+      };
+      persistCurrent();
+      emit();
+      return workspace;
+    },
     deleteCoffeeBag(coffeeId: string): SavedWorkspaceSnapshot {
       const now = new Date().toISOString();
       const target = workspace.coffees.find((c) => matchesBagId(c, coffeeId));
@@ -1206,10 +1315,35 @@ export function createWorkspaceController(persistence: PersistenceAdapter): Work
         }
       }
 
+      // BT-187: Spouse-proof inventory — NEVER auto-decrement remainingG or legacy priceBags.rem_g
+      // on brew completion (keep legacy rem_g 100% lossless and let the user toggle Running Low / All Out!).
+      const brewedBag = workspace.coffees.find((c) => matchesBagId(c, record.coffeeId));
+      const nextPriceBags = workspace.priceBags;
+      if (brewedBag) {
+        const curOverride = overrides[brewedBag.coffeeId] ?? overrides[brewedBag.id];
+        // Preserve previous price-only bag ID in legacyCoffeeIds when a bag graduates on first tasting
+        if (brewedBag.id !== brewedBag.coffeeId) {
+          const existingOverride = overrides[brewedBag.coffeeId] ?? curOverride;
+          const mergedLegacy = Array.from(
+            new Set([
+              ...(existingOverride?.legacyCoffeeIds ?? brewedBag.legacyCoffeeIds ?? []),
+              brewedBag.id,
+              brewedBag.coffeeId,
+            ]),
+          );
+          overrides[brewedBag.coffeeId] = {
+            ...existingOverride,
+            legacyCoffeeIds: mergedLegacy,
+            updatedAt: now,
+          };
+          overridesChanged = true;
+        }
+      }
+
       const { coffees, unbrewed } = mergeShelfWithUnbrewed(
         existingUnbrewed,
         tastings,
-        workspace.priceBags,
+        nextPriceBags,
         overrides,
         deletedIds,
       );
@@ -1227,11 +1361,12 @@ export function createWorkspaceController(persistence: PersistenceAdapter): Work
         exportedAt: now,
         coffees,
         tastings,
+        priceBags: nextPriceBags,
         preservedExtraKeys: nextExtra,
         counts: computeWorkspaceCounts({
           coffeesCount: coffees.length,
           tastings,
-          priceBags: workspace.priceBags,
+          priceBags: nextPriceBags,
           shopDrinks: workspace.shopDrinks,
           historyHeaders: workspace.historyHeaders,
           pricesHeaders: workspace.pricesHeaders,

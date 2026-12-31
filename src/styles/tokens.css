@@ -17,11 +17,11 @@
 /* Fonts loaded cleanly in index.html (Fraunces SOFT+WONK + Plus Jakarta Sans) */
 
 :root {
-  /* ---- 60% Warm Sunlit Cotton-Cream & Crisp Porcelain Cards ---- */
-  --surface-canvas: #f6f3ec;       /* Warm sunlit cream — 0px seam with 3D clear 0xf6f3ec! */
-  --surface-card: #ffffff;         /* Crisp porcelain elevated card */
+  /* ---- 60% Warm Morning Linen & Bone Porcelain Cards (BT-163 Hospitality Palette) ---- */
+  --surface-canvas: #f7f2e8;       /* Warm morning linen — zero cold sage/mint cast */
+  --surface-card: #fffdf8;         /* Warm bone porcelain elevated card */
   --surface-ticket: #fff8e7;       /* Warm butter-cream tear-off café order slip */
-  --surface-hover: #f3f8f5;        /* Soft sunlit botanical hover lift */
+  --surface-hover: #fbf6ec;        /* Soft sunlit oat hover lift */
 
   /* ---- Tactile Matte 3D Button & Chassis Bottom Lips (Zero Flat SaaS Rectangles!) ---- */
   --lip-hero: #8e2f12;
@@ -29,48 +29,48 @@
   --lip-slate: #102634;
   --lip-support: #113a25;
   --lip-gold: #96640a;
-  --lip-clay: #bdd0c5;
+  --lip-clay: #d6c5ad;
 
-  /* ---- 30% Structural Color: Botanical Forest Chrome & Lush Sage Wells ---- */
+  /* ---- 30% Structural Color: Botanical Forest Chrome & Steamed-Oat Cream Wells ---- */
   --surface-forest-bar: #183628;   /* Deep Botanical Forest — Topbar & Sticky Recipe Dock */
   --surface-forest-nav: #1b3b2b;   /* Deep Botanical Forest — Bottom Tab Bar & Left Rail */
   --surface-forest-band: #1f4734;  /* Botanical Forest — Editorial Recipe & Section Bands */
   --surface-espresso-bar: var(--surface-forest-bar);
   --surface-chrome: var(--surface-forest-nav);
-  --surface-well: #e6efe9;         /* Lush Botanical Sage-Mint well (replaces dead grey!) */
-  --surface-well-deep: #d5e5db;    /* Pressed sage well & precision slider rail */
+  --surface-well: #efe7d8;         /* Warm steamed-oat cream well (replaces cold hospital mint!) */
+  --surface-well-deep: #e3d7c3;    /* Warm toasted-almond pressed well & precision slider rail */
   --surface-iced-band: #1e3f54;    /* Deep Midnight Slate-Teal — Café & Iced header (11.1:1 w/ #fff) */
 
-  /* ---- Deep Botanical Forest-Charcoal Ink Ramp (WCAG AAA/AA Verified) ---- */
-  --ink-primary: #16281f;          /* 15.3:1 on #fff, 13.8:1 on #f6f3ec */
-  --ink-secondary: #3d5247;        /* 7.7:1 on #fff, 6.9:1 on #f6f3ec */
-  --ink-muted: #51665b;            /* 5.8:1 on #fff, 5.2:1 on #f6f3ec, 4.9:1 on #e6efe9 */
+  /* ---- Warm Roasted Espresso & Hazelnut Ink Ramp (WCAG AAA/AA Verified) ---- */
+  --ink-primary: #211610;          /* 15.6:1 on #fffdf8, 14.1:1 on #f7f2e8 */
+  --ink-secondary: #4c382c;        /* 9.1:1 on #fffdf8, 8.2:1 on #f7f2e8 */
+  --ink-muted: #695142;            /* 6.3:1 on #fffdf8, 5.7:1 on #f7f2e8, 5.2:1 on #efe7d8 */
   --ink-white: #ffffff;
-  --ink-on-forest: #f6f3ec;
-  --ink-on-forest-muted: #bdd6c7;  /* 8.3:1 AAA on #183628 / #1b3b2b */
+  --ink-on-forest: #f7f2e8;
+  --ink-on-forest-muted: #d2e0d5;  /* 9.4:1 AAA on #183628 / #1b3b2b */
 
-  /* ---- Quiet Botanical Hairlines & Ambient Elevation Shadows ---- */
-  --hairline: rgba(22, 40, 31, 0.085);
-  --hairline-strong: rgba(22, 40, 31, 0.16);
+  /* ---- Warm Espresso Hairlines & Ambient Elevation Shadows ---- */
+  --hairline: rgba(38, 22, 12, 0.09);
+  --hairline-strong: rgba(38, 22, 12, 0.17);
   --shadow-card:
-    0 0 0 1px rgba(22, 40, 31, 0.065),
-    0 2px 6px rgba(22, 40, 31, 0.045),
-    0 10px 26px rgba(22, 40, 31, 0.06);
+    0 0 0 1px rgba(38, 22, 12, 0.07),
+    0 2px 6px rgba(38, 22, 12, 0.045),
+    0 10px 26px rgba(38, 22, 12, 0.065);
   --shadow-card-hover:
-    0 0 0 1px rgba(22, 40, 31, 0.10),
-    0 4px 12px rgba(22, 40, 31, 0.065),
-    0 14px 32px rgba(22, 40, 31, 0.085);
+    0 0 0 1px rgba(38, 22, 12, 0.11),
+    0 4px 12px rgba(38, 22, 12, 0.065),
+    0 14px 32px rgba(38, 22, 12, 0.09);
   --shadow-soft:
-    0 0 0 1px rgba(22, 40, 31, 0.065),
-    0 2px 8px rgba(22, 40, 31, 0.045);
+    0 0 0 1px rgba(38, 22, 12, 0.07),
+    0 2px 8px rgba(38, 22, 12, 0.045);
   --shadow-thumb:
-    0 1px 2px rgba(22, 40, 31, 0.10),
-    0 3px 8px rgba(22, 40, 31, 0.08);
+    0 1px 2px rgba(38, 22, 12, 0.10),
+    0 3px 8px rgba(38, 22, 12, 0.08);
   --shadow-float:
-    0 0 0 1px rgba(22, 40, 31, 0.08),
-    0 14px 38px rgba(22, 40, 31, 0.16);
-  --shadow-drawer: -12px 0 38px rgba(22, 40, 31, 0.18);
-  --shadow-inset-well: inset 0 1px 2px rgba(22, 40, 31, 0.06);
+    0 0 0 1px rgba(38, 22, 12, 0.085),
+    0 14px 38px rgba(38, 22, 12, 0.16);
+  --shadow-drawer: -12px 0 38px rgba(38, 22, 12, 0.18);
+  --shadow-inset-well: inset 0 1px 2px rgba(38, 22, 12, 0.06);
 
   /* ---- 10% VIBRANT FOCAL ACCENTS (3 Literal Accent Washes <= 4 Cap!) ---- */
   /* 1. Hero Focal Accent: Vibrant Persimmon-Terracotta */
@@ -114,7 +114,7 @@
   --roast-3: #7c4321;  /* Medium Chestnut (Agtron ~45-55) */
   --roast-4: #4e2a16;  /* Med-Dark Espresso Walnut (Agtron ~35-40) */
   --roast-5: #2b170e;  /* Dark French Cocoa (Agtron ~25-30) */
-  --roast-off: #d5e5db;
+  --roast-off: #e3d7c3;
 
   /* ---- Clean Compatibility Aliases (All Var References!) ---- */
   --surface-bone: var(--surface-card);

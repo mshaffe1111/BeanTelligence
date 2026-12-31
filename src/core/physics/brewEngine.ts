@@ -31,7 +31,9 @@ import type {
   ExperienceLevel,
   FilterMedium,
   ImmersionEyBasis,
+  KalitaVariantId,
   KettleFillPrediction,
+  KettleHeatingMode,
   LegacyRecordMethodId,
   MidBrewStallRescuePlan,
   OmniParticleCalibration,
@@ -56,6 +58,7 @@ import {
   parseGrinderSettingLabel,
   predictOmniOpticalD50Um,
 } from '../gear/grinders';
+import { getKalitaVariantSpec } from '../gear/kalitaVariants';
 import { getBrewMethod, isSupportedBrewMethodId } from '../gear/methods';
 import {
   BREW_TECHNIQUES,
@@ -65,6 +68,7 @@ import {
   classifyElevationMeters,
   normalizeCoffeeIdentityKey,
 } from '../storage/schema';
+import { attachRecipePourTrajectories } from './pourTrajectory';
 
 // ---------------------------------------------------------------------------
 // 1. Water Chemistry Profiles (Hendon / Colonna-Dashwood GH & KH Buffering)
@@ -186,6 +190,7 @@ function getMethodMinTempF(methodId: BrewMethodId): number {
     case 'turkish':
       return 186;
     case 'flair_58':
+    case 'philips5500':
       return 185;
     default:
       return 185;
@@ -625,7 +630,10 @@ export function computeExtractionYield(
   const waterG = Math.max(1, Number.isFinite(input.waterG) ? input.waterG : method.defaultWaterG);
   const tdsPct = Math.max(0, Number.isFinite(input.tdsPct) ? input.tdsPct : 0);
 
-  const isEspresso = safeMethodId === 'espresso' || safeMethodId === 'flair_58';
+  const isEspresso =
+    safeMethodId === 'espresso' ||
+    safeMethodId === 'flair_58' ||
+    safeMethodId === 'philips5500';
   const expectedBeverageOutG = isEspresso
     ? Number((input.beverageOutG ?? waterG).toFixed(1))
     : Number(
@@ -792,6 +800,7 @@ export function computeCo2Freshness(
 interface StepBuildParams {
   methodId: BrewMethodId;
   techniqueId: BrewTechniqueId;
+  kalitaVariant?: KalitaVariantId;
   doseG: number;
   waterG: number;
   hotWaterG: number;
@@ -847,14 +856,23 @@ function buildPrepTip(p: StepBuildParams): string {
     if (p.methodId === 'fellow_aiden') {
       return `Rinse basket paper, load ${wG(p.iceG)}g ice into the Aiden thermal carafe, fill tank past ${wG(p.hotWaterG + 60)} mL, and dose ${dG(p.doseG)}g.`;
     }
+    if (p.methodId === 'kalita' && p.kalitaVariant) {
+      const kv = getKalitaVariantSpec(p.kalitaVariant);
+      return `${kv.preheatCue} Then load ${wG(p.iceG)}g ice into the server and dose ${dG(p.doseG)}g grounds.`;
+    }
     return `Rinse your paper filter hot and discard rinse first, then load ${wG(p.iceG)}g ice into the server and dose ${dG(p.doseG)}g grounds.`;
   }
 
   switch (p.methodId) {
     case 'v60':
       return `Rinse cone paper with hot water and discard rinse before leveling ${dG(p.doseG)}g grounds in the cone.`;
-    case 'kalita':
+    case 'kalita': {
+      if (p.kalitaVariant) {
+        const kv = getKalitaVariantSpec(p.kalitaVariant);
+        return `${kv.preheatCue} Level ${dG(p.doseG)}g grounds.`;
+      }
       return `Rinse wave paper lightly down the center without flattening pleats, discard rinse, and level ${dG(p.doseG)}g grounds.`;
+    }
     case 'chemex':
       return `Align the 3-ply fold over the front spout air vent, rinse well with boiling water, discard rinse, and dose ${dG(p.doseG)}g.`;
     case 'switch':
@@ -909,6 +927,8 @@ function buildPrepTip(p: StepBuildParams): string {
       const heatLed = isDenseLight ? 'High (95°C / 3 LEDs)' : isPorousOrFermented ? 'Low (85°C / 1 LED)' : 'Medium (90°C / 2 LEDs)';
       return `Preheat Flair 58 brew cylinder on ${heatLed}, WDT and tamp ${dG(p.doseG)}g in your 58mm basket, and warm your puck screen.`;
     }
+    case 'philips5500':
+      return `Check the Philips 5500 AquaClean water tank and bean hopper; turn the internal 12-step ceramic dial ONLY while actively grinding (1 step at a time, allow 3-5 SAS shots to settle).`;
   }
 }
 
@@ -945,7 +965,15 @@ export function computeKettleFillPrediction(params: {
   altitudeBoilCapF: number;
   totalTimeS: number;
   filterMedium: FilterMedium;
+  heatingMode?: KettleHeatingMode;
 }): KettleFillPrediction | null {
+  const normalizedHeatingMode: KettleHeatingMode =
+    params.heatingMode === 'stovetop'
+      ? 'stovetop'
+      : params.heatingMode === 'pid'
+        ? 'pid'
+        : 'electric_pid';
+
   if (params.methodId === 'xbloom') {
     const pourWaterG = r1(Math.max(0, params.hotWaterG));
     const minReservoirMl = Math.max(
@@ -954,6 +982,7 @@ export function computeKettleFillPrediction(params: {
     );
     return {
       applicable: false,
+      heatingMode: normalizedHeatingMode,
       pourWaterG,
       evapLossG: 0,
       pourBufferG: 0,
@@ -968,6 +997,7 @@ export function computeKettleFillPrediction(params: {
     const minTankMl = Math.max(300, Math.ceil((pourWaterG + 60) / 10) * 10);
     return {
       applicable: false,
+      heatingMode: normalizedHeatingMode,
       pourWaterG,
       evapLossG: 0,
       pourBufferG: 0,
@@ -982,6 +1012,7 @@ export function computeKettleFillPrediction(params: {
     const chamberFillG = Math.max(95, Math.ceil((targetYieldG + 55) / 5) * 5);
     return {
       applicable: false,
+      heatingMode: normalizedHeatingMode,
       pourWaterG: targetYieldG,
       evapLossG: 0,
       pourBufferG: 0,
@@ -989,6 +1020,24 @@ export function computeKettleFillPrediction(params: {
       recommendedFillG: chamberFillG,
       withRinseFillG: chamberFillG,
       summary: `Flair 58 uses its active 85/90/95°C heated cylinder (no gooseneck pour-over needed); boil ~${chamberFillG}g water to top off the brew head cleanly.`,
+    };
+  }
+  if (params.methodId === 'philips5500') {
+    const targetYieldG = r1(Math.max(0, params.hotWaterG));
+    const minTankMl = Math.max(
+      300,
+      Math.ceil((targetYieldG + 80) / 10) * 10,
+    );
+    return {
+      applicable: false,
+      heatingMode: normalizedHeatingMode,
+      pourWaterG: targetYieldG,
+      evapLossG: 0,
+      pourBufferG: 0,
+      filterRinseG: 0,
+      recommendedFillG: minTankMl,
+      withRinseFillG: minTankMl,
+      summary: `Philips 5500 LatteGo heats water inline via its AquaClean reservoir (no gooseneck kettle needed); keep at least ${minTankMl} mL in the tank.`,
     };
   }
   if (!KETTLE_POURED_METHODS.has(params.methodId) || params.hotWaterG <= 0) {
@@ -1023,9 +1072,15 @@ export function computeKettleFillPrediction(params: {
   const holdBonusG = isStagedPour
     ? clamp((params.totalTimeS - 60) * 0.022, 1.2, 4.5)
     : 0;
-  const evapLossG = Math.round(
+  const pidEvapG = Math.round(
     clamp((3.5 + 15.5 * Math.pow(pSatRatio, 2.6)) * massScale + holdBonusG, 5, 32),
   );
+  // Stovetop kettles overshoot into an unmetered rolling boil (+14..18g vigorous steam boil-off)
+  const stovetopExtraG =
+    normalizedHeatingMode === 'stovetop'
+      ? Math.round(clamp(14 + 4 * pSatRatio, 14, 18))
+      : 0;
+  const evapLossG = pidEvapG + stovetopExtraG;
 
   // Gagné (The Physics of Filter Coffee, Ch. 4): draining a gooseneck kettle below ~40–50g
   // drops water thermal mass 8–12°F and breaks laminar spout pressure head.
@@ -1049,13 +1104,18 @@ export function computeKettleFillPrediction(params: {
     pourWaterG + evapLossG + pourBufferG + filterRinseG,
   );
 
+  const steamModeLabel =
+    normalizedHeatingMode === 'stovetop'
+      ? 'stovetop rolling-boil steam loss'
+      : 'PID steam boil-off';
   const summary =
     filterRinseG > 0
-      ? `Fill kettle to ~${withRinseFillG}g (${recommendedFillG}g if pre-rinsed separately): covers ${pourWaterG}g pour + ~${evapLossG}g steam boil-off + ${pourBufferG}g thermal/spout buffer + ${filterRinseG}g paper rinse.`
-      : `Fill kettle to ~${recommendedFillG}g: covers ${pourWaterG}g pour + ~${evapLossG}g steam boil-off + ${pourBufferG}g thermal heel buffer.`;
+      ? `Fill kettle to ~${withRinseFillG}g (${recommendedFillG}g if pre-rinsed separately): covers ${pourWaterG}g pour + ~${evapLossG}g ${steamModeLabel} + ${pourBufferG}g thermal/spout buffer + ${filterRinseG}g paper rinse.`
+      : `Fill kettle to ~${recommendedFillG}g: covers ${pourWaterG}g pour + ~${evapLossG}g ${steamModeLabel} + ${pourBufferG}g thermal heel buffer.`;
 
   return {
     applicable: true,
+    heatingMode: normalizedHeatingMode,
     pourWaterG,
     evapLossG,
     pourBufferG,
@@ -1065,6 +1125,9 @@ export function computeKettleFillPrediction(params: {
     summary,
   };
 }
+
+/** Alias of `computeKettleFillPrediction` supporting `KettleHeatingMode` (`'electric_pid' | 'pid' | 'stovetop'`). */
+export const computeKettleFill = computeKettleFillPrediction;
 
 /**
  * Reconcile positive raw pour shares into exact integer grams (>= 1g when total >= N)
@@ -1142,6 +1205,7 @@ function buildPourSteps(p: StepBuildParams): PourStep[] {
     p.methodId !== 'phin' &&
     p.methodId !== 'espresso' &&
     p.methodId !== 'flair_58' &&
+    p.methodId !== 'philips5500' &&
     p.methodId !== 'siphon' &&
     p.methodId !== 'cold';
   let timeOffset = 0;
@@ -2046,11 +2110,27 @@ function buildPourSteps(p: StepBuildParams): PourStep[] {
       break;
     }
 
-    // 2. KALITA WAVE — Flat-bottom 3-hole restricted-flow dripper (minimal bypass, shallow-head pulse pours prevent 3-hole stalling!)
+    // 2. KALITA FAMILY — All 8 Wave 155/185 models + Kalita 102 3-Hole Trapezoid Wedge (`BT-165`)
     case 'kalita': {
+      const kv = p.kalitaVariant ? getKalitaVariantSpec(p.kalitaVariant) : null;
+      const isTrapezoid102 = kv?.id === 'kalita_102_trapezoid';
+      const isCompact155 = kv?.sizeClass === '155';
+      const isTsubame = kv?.drainGeometry === 'tsubame_raised_3hole';
+      const isCeramic = kv?.brewerMaterial === 'ceramic' && !isTrapezoid102;
+      const isGlass = kv?.brewerMaterial === 'glass';
+      const has155OverflowRisk =
+        kv?.overflowWarningAboveDoseG !== null &&
+        kv?.overflowWarningAboveDoseG !== undefined &&
+        p.doseG > kv.overflowWarningAboveDoseG;
+      const has185ShallowBed =
+        kv?.shallowBedWarningBelowDoseG !== null &&
+        kv?.shallowBedWarningBelowDoseG !== undefined &&
+        p.doseG < kv.shallowBedWarningBelowDoseG;
+
       const rawB = Math.min(p.bloomWaterG, hotTotalG * 0.3);
       const rawRem = Math.max(1, hotTotalG - rawB);
-      const pulseCount = hotTotalG >= 400 ? 4 : 3;
+      const pulseCount =
+        has155OverflowRisk || hotTotalG >= 400 ? 4 : 3;
       const { poursG, cumulativeG } = reconcileIntegerPours(
         [rawB, ...Array.from({ length: pulseCount }, () => rawRem / pulseCount)],
         hotTotalG,
@@ -2060,62 +2140,146 @@ function buildPourSteps(p: StepBuildParams): PourStep[] {
       const activeSpan = Math.max(75, Math.round((p.totalTimeS - t1) * 0.72));
       const pulseDur = Math.max(20, Math.round(activeSpan / pulseCount));
 
+      if (isTrapezoid102) {
+        push({
+          kind: 'bloom',
+          label: '#102 Trapezoid Wedge Bloom',
+          instruction: isFlashIced
+            ? `Pour ${bWater}g along the center ridge of your folded #102 trapezoid wedge paper over ${dG(p.doseG)}g grounds to bloom.`
+            : `Pour ${bWater}g in a gentle oval along the V-wedge center of your folded #102 trapezoid paper over ${dG(p.doseG)}g grounds.`,
+          startTimeS: 0,
+          endTimeS: t1,
+          pourWaterG: bWater,
+          cumulativeWaterG: cumulativeG[0]!,
+          flowRateGps: r1(bWater / 10),
+          agitationCue:
+            'Oval center-to-ridge wet inside folded #102 wedge paper',
+        });
+
+        let t = t1;
+        for (let k = 1; k <= pulseCount; k++) {
+          const amt = poursG[k]!;
+          const cum = cumulativeG[k]!;
+          push({
+            kind: 'pour',
+            label: `#102 Wedge Oval Pour ${k}/${pulseCount}`,
+            instruction:
+              k === pulseCount
+                ? `Pour final ${amt}g in calm oval strokes along the V-wedge to ${cum}g, keeping slurry 1.5 cm below the #102 rim.`
+                : `Pour ${amt}g from center outward in oval strokes along the #102 trapezoid wedge to ${cum}g before the next pulse.`,
+            startTimeS: t,
+            endTimeS: t + pulseDur,
+            pourWaterG: amt,
+            cumulativeWaterG: cum,
+            flowRateGps: r1(amt / Math.max(10, Math.round(pulseDur * 0.55))),
+            agitationCue:
+              'Calm oval strokes along #102 trapezoid V-wedge (~4 g/s)',
+          });
+          t += pulseDur;
+        }
+
+        push({
+          kind: 'drawdown',
+          label: '3-Hole Trapezoid Wedge Drawdown',
+          instruction:
+            'Hands off the Kalita 102 and let the sloped V-wedge drain smoothly through its 3 bottom holes for classic rounded body.',
+          startTimeS: t,
+          endTimeS: Math.max(t + 25, p.totalTimeS),
+          pourWaterG: 0,
+          cumulativeWaterG: hotTotalG,
+          agitationCue: 'Natural 3-hole trapezoid wedge settle',
+        });
+        break;
+      }
+
+      const bloomLabel = isTsubame
+        ? `Tsubame #${kv!.sizeClass} Raised-Floor Bloom`
+        : isCeramic
+          ? `Hasami #${kv!.sizeClass} Porcelain Bloom`
+          : isGlass
+            ? 'Wave #185 Glass Rib Bloom'
+            : isCompact155
+              ? 'Wave #155 Compact Flat-Bed Bloom'
+              : kv
+                ? 'Wave #185 Stamped Anti-Sag Bloom'
+                : 'Wave Flat-Bed Bloom';
+
+      const paperRef = isCompact155 ? '#155 compact wave filter' : kv ? '#185 wave filter' : 'wave filter';
       push({
         kind: 'bloom',
-        label: 'Wave Flat-Bed Bloom',
+        label: bloomLabel,
         instruction: isFlashIced
-          ? `Pour ${bWater}g in tight center circles over ${dG(p.doseG)}g grounds in your pre-rinsed wave filter to bloom.`
-          : `Pour ${bWater}g in nickel-sized center circles over ${dG(p.doseG)}g grounds without flattening the wave pleats.`,
+          ? `Pour ${bWater}g in tight center circles over ${dG(p.doseG)}g grounds in your pre-rinsed ${paperRef} to bloom.`
+          : `Pour ${bWater}g in ${isCompact155 || has185ShallowBed ? 'coin-sized' : 'nickel-sized'} center circles over ${dG(p.doseG)}g grounds in your ${paperRef} without flattening pleats.`,
         startTimeS: 0,
         endTimeS: t1,
         pourWaterG: bWater,
         cumulativeWaterG: cumulativeG[0]!,
         flowRateGps: r1(bWater / 10),
         agitationCue:
-          p.agitationLevel === 'gentle'
-            ? 'Low center pour to protect 3 drain holes from fines'
-            : 'Gentle nickel-sized spiral + light tap to level flat bed',
+          kv?.proneToPaperSag || p.agitationLevel === 'gentle'
+            ? 'Low inner-circle pour so wet wave paper never seals the 3 drain holes'
+            : isTsubame
+              ? 'Even spiral wet over embossed Tsubame drain ridges'
+              : 'Gentle nickel-sized spiral + light tap to level flat bed',
       });
 
       let t = t1;
       for (let k = 1; k <= pulseCount; k++) {
         const amt = poursG[k]!;
         const cum = cumulativeG[k]!;
+        const batchGuardNote = has155OverflowRisk
+          ? ' Keep slurry low below the compact #155 rim so foam never overflows.'
+          : has185ShallowBed
+            ? ' Stay tight in the center of the wide #185 floor to keep the shallow bed even.'
+            : '';
         push({
           kind: 'pour',
-          label: `Shallow Pulse ${k}/${pulseCount}`,
+          label: isTsubame
+            ? `Tsubame Brisk Pulse ${k}/${pulseCount}`
+            : isCompact155
+              ? `#155 Solo Pulse ${k}/${pulseCount}`
+              : `Shallow Pulse ${k}/${pulseCount}`,
           instruction:
             k === pulseCount
-              ? `Pour final ${amt}g in center circles to ${cum}g, keeping water shallow (~1–1.5 cm) so 3 bottom holes flow free.`
-              : `Pour ${amt}g in calm center circles to ${cum}g, keeping slurry shallow (~1.5 cm) before the next pulse.`,
+              ? `Pour final ${amt}g in center circles to ${cum}g, keeping water shallow (~1–1.5 cm) so 3 bottom holes flow free.${batchGuardNote}`
+              : `Pour ${amt}g in calm center circles to ${cum}g, keeping slurry shallow (~1.5 cm) before the next pulse.${batchGuardNote}`,
           startTimeS: t,
           endTimeS: t + pulseDur,
           pourWaterG: amt,
           cumulativeWaterG: cum,
           flowRateGps: r1(amt / Math.max(10, Math.round(pulseDur * 0.55))),
           agitationCue:
-            p.agitationLevel === 'gentle'
+            kv?.proneToPaperSag || p.agitationLevel === 'gentle'
               ? 'Low-height center pour (~4 g/s), avoid compressing wet paper over 3 holes'
-              : p.agitationLevel === 'active'
-                ? 'Steady shallow spiral (~5 g/s) maintaining flat-bed thermal stability'
-                : 'Nickel-sized center circles (~4–5 g/s), never flood wave rim',
+              : isTsubame
+                ? 'Steady concentric circles (~5 g/s); embossed Tsubame floor vents freely'
+                : p.agitationLevel === 'active'
+                  ? 'Steady shallow spiral (~5 g/s) maintaining flat-bed thermal stability'
+                  : 'Nickel-sized center circles (~4–5 g/s), never flood wave rim',
         });
         t += pulseDur;
       }
 
       push({
         kind: 'drawdown',
-        label: 'Flat-Bed Level Drawdown',
+        label: isTsubame
+          ? 'Tsubame Unclogged Drawdown'
+          : isCeramic
+            ? 'Hasami Porcelain Flat Drawdown'
+            : 'Flat-Bed Level Drawdown',
         instruction:
-          p.agitationLevel === 'gentle'
-            ? 'Skip swirling so fines never pack over the 3 exit holes, and let the flat bed drain smooth.'
-            : 'Give a tiny wiggle only if grounds cling to pleats, then let the 3-hole base drain flat.',
+          kv?.proneToPaperSag || p.agitationLevel === 'gentle'
+            ? 'Skip swirling so fines and wet paper never seal the 3 stamped exit holes, and let the flat bed drain smooth.'
+            : isTsubame
+              ? 'Let the embossed Tsubame drain ridges finish pulling the flat bed dry ~18s faster with crisp sweetness.'
+              : 'Give a tiny wiggle only if grounds cling to pleats, then let the 3-hole base drain flat.',
         startTimeS: t,
         endTimeS: Math.max(t + 25, p.totalTimeS),
         pourWaterG: 0,
         cumulativeWaterG: hotTotalG,
         agitationCue:
-          p.agitationLevel === 'gentle'
+          kv?.proneToPaperSag || p.agitationLevel === 'gentle'
             ? 'No swirl, prevents 3-hole stalling'
             : 'Minimal gentle settle to protect flat-bed permeability',
       });
@@ -2237,11 +2401,11 @@ function buildPourSteps(p: StepBuildParams): PourStep[] {
       push({
         kind: 'steep',
         label: isPorousOrFermented
-          ? `Closed-Valve Thermal-Decline Steep (${steepDur}s)`
-          : `Closed-Valve Immersion Steep (${steepDur}s)`,
+          ? `Close Switch & Thermal-Decline Steep (${steepDur}s)`
+          : `Close Switch & Immersion Steep (${steepDur}s)`,
         instruction: isPorousOrFermented
-          ? `Flip switch UP (closed), cool kettle ~20°F (Kasuya ~${kasuyaCoolF}°F), pour ${steepPour}g to ${c3}g, and steep ${steepDur}s.`
-          : `Flip switch UP (closed), pour the remaining ${steepPour}g to ${c3}g, and steep ${steepDur}s for round sweetness.`,
+          ? `Flip switch UP (closed), cool kettle ~20°F (Kasuya ~${kasuyaCoolF}°F), pour ${steepPour}g to ${c3}g, and steep closed ${steepDur}s.`
+          : `Flip switch UP (closed), pour the remaining ${steepPour}g gently to ${c3}g to submerge the crust, and steep closed ${steepDur}s.`,
         startTimeS: t2,
         endTimeS: t3,
         pourWaterG: steepPour,
@@ -2249,18 +2413,16 @@ function buildPourSteps(p: StepBuildParams): PourStep[] {
         valveState: 'closed',
         agitationCue:
           p.agitationLevel === 'gentle'
-            ? 'No stir, submerge crust gently with water stream'
-            : p.agitationLevel === 'active'
-              ? '3 brisk figure-8 stirs to maximize immersion extraction'
-              : 'One calm stir to submerge top crust',
+            ? 'Closed-valve calm rest, submerge crust gently with water stream'
+            : 'Closed-valve full immersion rest so sweetness extracts evenly',
       });
       push({
         kind: 'drawdown',
-        label: 'Release Valve & Drain',
+        label: 'Click Switch & Drain',
         instruction:
           p.agitationLevel === 'gentle'
-            ? 'Flip switch DOWN (open) and let the brew drain calmly without swirling.'
-            : 'Flip switch DOWN (open), swirl once gently to level the bed, and let it drain.',
+            ? 'Click switch DOWN (open) and let the brew drain calmly without swirling.'
+            : 'Click switch DOWN (open), swirl once gently to level the bed, and let it drain.',
         startTimeS: t3,
         endTimeS: Math.max(t3 + 45, p.totalTimeS),
         pourWaterG: 0,
@@ -3231,12 +3393,55 @@ function buildPourSteps(p: StepBuildParams): PourStep[] {
       });
       break;
     }
+
+    // 26. PHILIPS 5500 LATTEGO — 12-step internal flat ceramic grinder + SAS dosing + pressurized brew group
+    case 'philips5500': {
+      const cycleDur = Math.max(30, Math.min(55, p.totalTimeS));
+      const rawPre = Math.min(4, Math.max(1, yieldTotalG * 0.1));
+      const { poursG, cumulativeG } = reconcileIntegerPours(
+        [rawPre, Math.max(1, yieldTotalG - rawPre)],
+        yieldTotalG,
+      );
+      const [preG, pullG] = poursG as [number, number];
+      const [c1, c2] = cumulativeG as [number, number];
+      push({
+        kind: 'prep',
+        label: 'Philips 5500 Thermal Rinse & Cup Prep',
+        instruction: `Let Philips 5500 finish its hot startup rinse into a catch cup, then center your mug beneath the dual spouts.`,
+        startTimeS: 0,
+        endTimeS: 6,
+        pourWaterG: 0,
+        cumulativeWaterG: 0,
+      });
+      push({
+        kind: 'bloom',
+        label: '12-Step Ceramic Grind & SAS Pre-Wet',
+        instruction: `Flat ceramic burrs grind ~${dG(p.doseG)}g (turn hopper dial ONLY while grinding!) and SAS pre-wets ${preG}g.`,
+        startTimeS: 6,
+        endTimeS: 15,
+        pourWaterG: preG,
+        cumulativeWaterG: c1,
+      });
+      push({
+        kind: 'press',
+        label: `Pressurized Brew Group Pull (${c2}g Out)`,
+        instruction: `Thermoblock extracts ${pullG}g more at ~${Math.round(p.tempF)}°F to finish cleanly at ${c2}g crema-crowned yield.`,
+        startTimeS: 15,
+        endTimeS: Math.max(24, cycleDur),
+        pourWaterG: pullG,
+        cumulativeWaterG: c2,
+        flowRateGps: r1(c2 / Math.max(12, cycleDur - 15)),
+      });
+      break;
+    }
   }
   }
 
   // Iced After chilling step
   const isEspressoStepMode =
-    p.methodId === 'espresso' || p.methodId === 'flair_58';
+    p.methodId === 'espresso' ||
+    p.methodId === 'flair_58' ||
+    p.methodId === 'philips5500';
   if (p.techniqueId === 'iceafter' && iceTotalG > 0) {
     const lastEnd = steps[steps.length - 1]?.endTimeS ?? p.totalTimeS;
     const totalWithIceG = Math.round(p.waterG);
@@ -3336,7 +3541,10 @@ export function synthesizeBrewRecipe(request: BrewRecipeRequest): BrewRecipe {
   }
 
   const isCold = methodId === 'cold';
-  const isEspresso = methodId === 'espresso' || methodId === 'flair_58';
+  const isEspresso =
+    methodId === 'espresso' ||
+    methodId === 'flair_58' ||
+    methodId === 'philips5500';
   const isGravityFilter =
     method.extractionPhysics === 'percolation' ||
     method.extractionPhysics === 'hybrid';
@@ -3345,9 +3553,19 @@ export function synthesizeBrewRecipe(request: BrewRecipeRequest): BrewRecipe {
     methodId === 'clever' ||
     methodId === 'nextlevel_pulsar';
 
-  // Active filtration medium (Gagné Darcy permeability & LRR physics)
+  const activeKalitaSpec =
+    methodId === 'kalita' && request.kalitaVariant
+      ? getKalitaVariantSpec(request.kalitaVariant)
+      : null;
+
+  // Active filtration medium (Gagné Darcy permeability & LRR physics; BT-182: Kalita 102 forces #102 trapezoid cone paper over flat wave!)
   const effectiveFilterMedium: FilterMedium =
-    request.filterMedium ?? method.filterMedium;
+    activeKalitaSpec?.id === 'kalita_102_trapezoid' &&
+    (!request.filterMedium || request.filterMedium === 'paper_flat')
+      ? 'paper_cone'
+      : (request.filterMedium ??
+        activeKalitaSpec?.nativeFilterMedium ??
+        method.filterMedium);
   const isPaperFilter =
     effectiveFilterMedium === 'paper_fast' ||
     effectiveFilterMedium === 'paper_cone' ||
@@ -4410,6 +4628,7 @@ export function synthesizeBrewRecipe(request: BrewRecipeRequest): BrewRecipe {
     });
   } else if (
     effectiveFilterMedium !== method.filterMedium &&
+    (request.filterMedium !== undefined || activeKalitaSpec === null) &&
     (isGravityFilter || methodId === 'press')
   ) {
     const nativeSpec = FILTER_PERMEABILITY_SPECS[method.filterMedium];
@@ -4440,10 +4659,58 @@ export function synthesizeBrewRecipe(request: BrewRecipeRequest): BrewRecipe {
     }
   }
 
-  // --- FACTOR 7C: Brewer Material, Preheating & Batch Thermal-Mass Thermodynamics (Gagné Ch. 4 & Scott Rao) ---
+  // --- FACTOR 7C: Brewer Material, Kalita 9-Variant Hydrodynamics (`BT-165`), & Preheating Thermodynamics ---
   let materialThermalCompF = 0;
   let materialSlurryDropExtraF = 0;
-  if (!isCold && !isEspresso) {
+  if (activeKalitaSpec) {
+    grindUm += activeKalitaSpec.grindDeltaUm;
+    if (!isCold) {
+      tempF += activeKalitaSpec.tempDeltaF;
+      materialSlurryDropExtraF += activeKalitaSpec.slurryThermalDeltaF;
+    }
+    extraDrawdownTimeS += activeKalitaSpec.drawdownDeltaS;
+    techniqueOrGeometryEyShift += activeKalitaSpec.eyShiftPct;
+    if (activeKalitaSpec.proneToPaperSag) {
+      needsGentleAgitation = true;
+    }
+    if (
+      !isCold &&
+      request.preheat === 'none' &&
+      (activeKalitaSpec.brewerMaterial === 'ceramic' ||
+        activeKalitaSpec.brewerMaterial === 'glass')
+    ) {
+      const coldPenaltyF =
+        activeKalitaSpec.brewerMaterial === 'ceramic' ? 2.0 : 1.5;
+      tempF += coldPenaltyF;
+      materialSlurryDropExtraF += 3.0;
+      warnings.push(
+        `Unpreheated ${activeKalitaSpec.shortLabel} absorbs heavy bloom heat: bumped kettle +${coldPenaltyF}°F (a boiling filter rinse is strongly recommended).`,
+      );
+    }
+    const kvDeltas: string[] = [
+      `${activeKalitaSpec.grindDeltaUm >= 0 ? '+' : ''}${activeKalitaSpec.grindDeltaUm} µm`,
+    ];
+    if (activeKalitaSpec.tempDeltaF !== 0 && !isCold) {
+      kvDeltas.push(
+        `${activeKalitaSpec.tempDeltaF > 0 ? '+' : ''}${activeKalitaSpec.tempDeltaF}°F`,
+      );
+    }
+    if (activeKalitaSpec.drawdownDeltaS !== 0) {
+      kvDeltas.push(
+        `${activeKalitaSpec.drawdownDeltaS > 0 ? '+' : ''}${activeKalitaSpec.drawdownDeltaS}s`,
+      );
+    }
+    kvDeltas.push(activeKalitaSpec.paperLabel);
+    reasons.push({
+      factor: `Kalita Dripper Geometry (${activeKalitaSpec.name})`,
+      summary: activeKalitaSpec.physicsNote,
+      detail: activeKalitaSpec.scienceWhy,
+      deltaSummary: kvDeltas.join(', '),
+      evidenceTier: activeKalitaSpec.evidenceTier,
+      citation:
+        'Jonathan Gagné (The Physics of Filter Coffee) & Kalita Tsubame / Hasami / #102 hydrodynamics',
+    });
+  } else if (!isCold && !isEspresso) {
     const mat = request.brewerMaterial;
     const pre = request.preheat;
     if (mat === 'ceramic') {
@@ -4863,7 +5130,7 @@ export function synthesizeBrewRecipe(request: BrewRecipeRequest): BrewRecipe {
               Number.isFinite(request.targetDoseG) &&
               request.targetDoseG > 0
             ? request.targetDoseG * prelimRatio
-            : method.defaultWaterG;
+            : (activeKalitaSpec?.defaultWaterG ?? method.defaultWaterG);
     const prelimMaxDose =
       techniqueId === 'aeropress_prismo'
         ? 24
@@ -4874,7 +5141,8 @@ export function synthesizeBrewRecipe(request: BrewRecipeRequest): BrewRecipe {
       request.targetDoseG > 0
         ? clamp(request.targetDoseG, 4, 250)
         : clamp(prelimWaterG / prelimRatio, 4, prelimMaxDose);
-    const doseDeltaG = prelimDoseG - method.defaultDoseG;
+    const doseDeltaG =
+      prelimDoseG - (activeKalitaSpec?.defaultDoseG ?? method.defaultDoseG);
     if (methodId === 'cafec_deep_27') {
       // Ultra-narrow 27° cone already builds a tall column on 6–10g micro-doses (never over-fine 6g!),
       // while 11–15g extra-tall columns coarsen +6 µm/g to preserve brisk drawdown.
@@ -5018,28 +5286,56 @@ export function synthesizeBrewRecipe(request: BrewRecipeRequest): BrewRecipe {
     const goldLock: TastingRecord | undefined = sameCoffeeMethod.find(
       (t) => t.dialIn.locked,
     );
+    // BT-182: Relative physical delta between active Kalita variant and baseline Wave 185 Stamped Steel,
+    // so switching Kalita variants ALWAYS adapts grind, temp, time, and filter even on Gold-locked Kalita bags!
+    const baselineKalita185 = getKalitaVariantSpec('wave_185_steel');
+    const relKalitaGrindUm = activeKalitaSpec
+      ? activeKalitaSpec.grindDeltaUm - baselineKalita185.grindDeltaUm
+      : 0;
+    const relKalitaTempF = activeKalitaSpec
+      ? Number(
+          (activeKalitaSpec.tempDeltaF - baselineKalita185.tempDeltaF).toFixed(
+            1,
+          ),
+        )
+      : 0;
 
     if (goldLock) {
       const origTemp = tempF;
       const origGrind = grindUm;
       const origRatio = ratio;
-      if (goldLock.brew.tempF !== undefined && !isCold) tempF = goldLock.brew.tempF;
+      if (goldLock.brew.tempF !== undefined && !isCold) {
+        tempF = Number((goldLock.brew.tempF + relKalitaTempF).toFixed(1));
+      }
 
-      // BT-060: Honor exact saved `grindSetting` (e.g. "Dial 5.5" -> 55 clicks) on matching grinder!
+      // BT-060 & BT-182: Honor exact saved `grindSetting` on baseline brewer/variant, while applying
+      // non-baseline Kalita variant hydrodynamic grind shifts (`relKalitaGrindUm !== 0`) cleanly!
       const parsedGoldSetting = isSameGrinderLog(goldLock.brew.grinderName)
         ? parseGrinderSettingLabel(request.grinderId, goldLock.brew.grindSetting)
         : null;
       if (parsedGoldSetting !== null) {
-        lockedGrinderSetting = parsedGoldSetting;
-        grindUm =
-          goldLock.brew.grindTargetUm ??
-          grinderSettingToMicrons(
-            request.grinderId,
-            parsedGoldSetting,
-            request.grinderCalibration,
-          );
+        const goldBaseUm =
+          relKalitaGrindUm !== 0
+            ? grinderSettingToMicrons(
+                request.grinderId,
+                parsedGoldSetting,
+                request.grinderCalibration,
+              )
+            : (goldLock.brew.grindTargetUm ??
+              grinderSettingToMicrons(
+                request.grinderId,
+                parsedGoldSetting,
+                request.grinderCalibration,
+              ));
+        if (relKalitaGrindUm === 0) {
+          lockedGrinderSetting = parsedGoldSetting;
+          grindUm = goldBaseUm;
+        } else {
+          lockedGrinderSetting = null;
+          grindUm = goldBaseUm + relKalitaGrindUm;
+        }
       } else if (goldLock.brew.grindTargetUm !== undefined) {
-        grindUm = goldLock.brew.grindTargetUm;
+        grindUm = goldLock.brew.grindTargetUm + relKalitaGrindUm;
       }
 
       if (goldLock.brew.ratio !== undefined && !hasExplicitRatio) {
@@ -5052,7 +5348,10 @@ export function synthesizeBrewRecipe(request: BrewRecipeRequest): BrewRecipe {
         tempDeltaF: Number((tempF - origTemp).toFixed(1)),
         grindDeltaUm: Math.round(grindUm - origGrind),
         ratioDelta: Number((ratio - origRatio).toFixed(2)),
-        summary: 'Replaying your locked Gold Cup recipe for this exact coffee & brewer.',
+        summary:
+          activeKalitaSpec && (relKalitaGrindUm !== 0 || relKalitaTempF !== 0)
+            ? `Replaying your locked Gold Cup recipe adapted for ${activeKalitaSpec.shortLabel}.`
+            : 'Replaying your locked Gold Cup recipe for this exact coffee & brewer.',
         confidence01: 1.0,
       };
       reasons.push({
@@ -5072,15 +5371,20 @@ export function synthesizeBrewRecipe(request: BrewRecipeRequest): BrewRecipe {
         const parsedPrevSetting = isSameGrinderLog(latest.brew.grinderName)
           ? parseGrinderSettingLabel(request.grinderId, latest.brew.grindSetting)
           : null;
-        const baseTemp = latest.brew.tempF ?? tempF;
+        const baseTemp =
+          latest.brew.tempF !== undefined
+            ? latest.brew.tempF + relKalitaTempF
+            : tempF;
         const baseGrind =
           parsedPrevSetting !== null
             ? grinderSettingToMicrons(
                 request.grinderId,
                 parsedPrevSetting,
                 request.grinderCalibration,
-              )
-            : (latest.brew.grindTargetUm ?? grindUm);
+              ) + relKalitaGrindUm
+            : latest.brew.grindTargetUm !== undefined
+              ? latest.brew.grindTargetUm + relKalitaGrindUm
+              : grindUm;
         const baseRatio = latest.brew.ratio ?? ratio;
 
         if (!isCold) tempF = baseTemp + d.tempDeltaF;
@@ -5088,7 +5392,11 @@ export function synthesizeBrewRecipe(request: BrewRecipeRequest): BrewRecipe {
         if (!hasExplicitRatio) ratio = baseRatio + d.ratioDelta;
         totalTimeS = Math.max(20, totalTimeS + d.timeDeltaS);
 
-        if (parsedPrevSetting !== null && d.grindDeltaUm !== 0) {
+        if (
+          parsedPrevSetting !== null &&
+          d.grindDeltaUm !== 0 &&
+          relKalitaGrindUm === 0
+        ) {
           dialAnchorSetting = parsedPrevSetting;
           dialGrindDirection = d.grindDeltaUm > 0 ? 1 : -1;
         }
@@ -5146,13 +5454,18 @@ export function synthesizeBrewRecipe(request: BrewRecipeRequest): BrewRecipe {
           const w = isFiveStar ? 0.85 : 0.75;
 
           if (bestWinner.brew.tempF !== undefined && !isCold) {
-            tempF = Number((tempF * (1 - w) + bestWinner.brew.tempF * w).toFixed(1));
+            tempF = Number(
+              (
+                tempF * (1 - w) +
+                (bestWinner.brew.tempF + relKalitaTempF) * w
+              ).toFixed(1),
+            );
           }
 
           const parsedWinSetting = isSameGrinderLog(bestWinner.brew.grinderName)
             ? parseGrinderSettingLabel(request.grinderId, bestWinner.brew.grindSetting)
             : null;
-          const winnerGrindUm =
+          const rawWinnerGrindUm =
             parsedWinSetting !== null
               ? grinderSettingToMicrons(
                   request.grinderId,
@@ -5160,6 +5473,10 @@ export function synthesizeBrewRecipe(request: BrewRecipeRequest): BrewRecipe {
                   request.grinderCalibration,
                 )
               : bestWinner.brew.grindTargetUm;
+          const winnerGrindUm =
+            rawWinnerGrindUm !== undefined
+              ? rawWinnerGrindUm + relKalitaGrindUm
+              : undefined;
           if (winnerGrindUm !== undefined) {
             grindUm = Math.round(grindUm * (1 - w) + winnerGrindUm * w);
           }
@@ -5253,7 +5570,13 @@ export function synthesizeBrewRecipe(request: BrewRecipeRequest): BrewRecipe {
   // Compare against sea-level-clamped target so low altitudes (e.g. 820 ft, boil=210.6°F) NEVER falsely show "(Alt)" at 210°F!
   // xBloom Studio's proportional inline heater regulates numbered steps up to 95°C (203°F); Flair 58 cylinder regulates up to ~96°C (205°F).
   const seaLevelCeilingF =
-    methodId === 'xbloom' ? 203 : methodId === 'flair_58' ? 205 : 210;
+    methodId === 'xbloom'
+      ? 203
+      : methodId === 'philips5500'
+        ? 204
+        : methodId === 'flair_58'
+          ? 205
+          : 210;
   const seaLevelTargetTempF = isCold
     ? clamp(Math.round(tempF), 38, 75)
     : Number(clamp(tempF, 175, seaLevelCeilingF).toFixed(1));
@@ -5306,12 +5629,13 @@ export function synthesizeBrewRecipe(request: BrewRecipeRequest): BrewRecipe {
     const minDose = isEspresso ? 7 : 4;
     const maxDose = isEspresso ? 32 : 250;
     const minWater = isEspresso ? 18 : 15;
-    const maxWater = isEspresso ? 90 : 3000;
+    const maxWater =
+      methodId === 'philips5500' ? 360 : isEspresso ? 90 : 3000;
     doseG = r1(clamp(request.targetDoseG!, minDose, maxDose));
     const clampedWater = r1(clamp(request.targetWaterG!, minWater, maxWater));
-    if (isEspresso && request.targetWaterG! > 90) {
+    if (isEspresso && request.targetWaterG! > maxWater) {
       warnings.push(
-        `Espresso target yield capped from ${Math.round(request.targetWaterG!)}g to ${clampedWater}g (realistic espresso range: 18–90g out).`,
+        `Espresso target yield capped from ${Math.round(request.targetWaterG!)}g to ${clampedWater}g (realistic ${method.shortName} range: ${minWater}-${maxWater}g out).`,
       );
     }
     const rawPairRatio = clampedWater / doseG;
@@ -5356,7 +5680,7 @@ export function synthesizeBrewRecipe(request: BrewRecipeRequest): BrewRecipe {
   } else {
     const requestedWater = hasValidTargetWater
       ? request.targetWaterG!
-      : method.defaultWaterG;
+      : (activeKalitaSpec?.defaultWaterG ?? method.defaultWaterG);
     if (isEspresso) {
       const minYield = method.minWaterG ?? 18;
       const maxYield = method.maxWaterG ?? 90;
@@ -5391,6 +5715,24 @@ export function synthesizeBrewRecipe(request: BrewRecipeRequest): BrewRecipe {
 
   const iceG = iceShare > 0 ? r1(waterG * iceShare) : 0;
   const hotWaterG = r1(Math.max(0.5, waterG - iceG));
+
+  if (activeKalitaSpec) {
+    if (
+      activeKalitaSpec.overflowWarningAboveDoseG !== null &&
+      doseG > activeKalitaSpec.overflowWarningAboveDoseG
+    ) {
+      warnings.push(
+        `${activeKalitaSpec.name} basket holds ${activeKalitaSpec.recommendedDoseRangeG[0]}-${activeKalitaSpec.recommendedDoseRangeG[1]}g comfortably (${doseG}g requested); split into smaller center pulses below the #${activeKalitaSpec.sizeClass} rim or step up to a 185 dripper to prevent overflow.`,
+      );
+    } else if (
+      activeKalitaSpec.shallowBedWarningBelowDoseG !== null &&
+      doseG < activeKalitaSpec.shallowBedWarningBelowDoseG
+    ) {
+      warnings.push(
+        `Shallow #${activeKalitaSpec.sizeClass} bed (${doseG}g in ${activeKalitaSpec.shortLabel}, ideal ${activeKalitaSpec.recommendedDoseRangeG[0]}-${activeKalitaSpec.recommendedDoseRangeG[1]}g): keep pours tight in the center or use a compact 155 basket so water does not channel shallow.`,
+      );
+    }
+  }
   const isLightRoast =
     coffee.roastLevel === 'light' || coffee.roastLevel === 'medium_light';
   const effectiveBloomMult = isLightRoast
@@ -5603,7 +5945,8 @@ export function synthesizeBrewRecipe(request: BrewRecipeRequest): BrewRecipe {
       const grindShotS = Math.round(
         clamp((method.defaultGrindUm - grindUm) * 0.12, -5, 5),
       );
-      const maxStdShot = methodId === 'flair_58' ? 40 : 33;
+      const maxStdShot =
+        methodId === 'philips5500' ? 55 : methodId === 'flair_58' ? 40 : 33;
       totalTimeS = Math.round(clamp(totalTimeS + grindShotS, 24, maxStdShot));
     }
   } else if (isCold) {
@@ -5808,6 +6151,7 @@ export function synthesizeBrewRecipe(request: BrewRecipeRequest): BrewRecipe {
   const stepParams: StepBuildParams = {
     methodId,
     techniqueId,
+    ...(activeKalitaSpec ? { kalitaVariant: activeKalitaSpec.id } : {}),
     doseG,
     waterG,
     hotWaterG,
@@ -5824,7 +6168,12 @@ export function synthesizeBrewRecipe(request: BrewRecipeRequest): BrewRecipe {
     decaf: coffee.decaf,
   };
   const prepTip = buildPrepTip(stepParams);
-  const steps = buildPourSteps(stepParams);
+  const steps = attachRecipePourTrajectories(buildPourSteps(stepParams), {
+    methodId,
+    techniqueId,
+    kalitaVariant: activeKalitaSpec?.id,
+    coffee,
+  });
 
   const finalStepEnd = steps[steps.length - 1]?.endTimeS ?? totalTimeS;
   const resolvedTotalTimeS = Math.max(totalTimeS, finalStepEnd);
@@ -5835,11 +6184,17 @@ export function synthesizeBrewRecipe(request: BrewRecipeRequest): BrewRecipe {
     altitudeBoilCapF,
     totalTimeS: resolvedTotalTimeS,
     filterMedium: effectiveFilterMedium,
+    heatingMode: request.kettleHeatingMode,
   });
+
+  const scienceWhy = activeKalitaSpec
+    ? `${activeKalitaSpec.scienceWhy} Dialed to ${mappedGrind.label} (${grindMicronLabel}) at ${tempF}°F for 1:${ratio} (${doseG}g / ${waterG}g) targeting ${eyResult.eyPct}% EY.`
+    : `${method.name} (${techniqueId}) dialed to ${mappedGrind.label} (${grindMicronLabel}) at ${tempF}°F for 1:${ratio} (${doseG}g / ${waterG}g) targeting ${eyResult.eyPct}% EY and ${predictedTdsPct}% TDS.`;
 
   return {
     methodId,
     techniqueId,
+    ...(activeKalitaSpec ? { kalitaVariant: activeKalitaSpec.id } : {}),
     doseG,
     waterG,
     hotWaterG,
@@ -5881,11 +6236,16 @@ export function synthesizeBrewRecipe(request: BrewRecipeRequest): BrewRecipe {
     effectiveFilterMedium,
     agitationLevel,
     flavorGoalSummary: flavorGoal.summary,
+    scienceWhy,
     reasons,
     adaptedFromHistory,
     warnings,
   };
 }
+
+/** Alias of `BrewRecipeRequest` & `synthesizeBrewRecipe` for advisor/variant callers (`BT-165`). */
+export type BrewRecipeInput = BrewRecipeRequest;
+export const computeBrewRecipe = synthesizeBrewRecipe;
 
 export interface RecipeDialInDeltaInput {
   readonly grindDeltaUm: number;
@@ -5933,9 +6293,11 @@ export function applyRecipeDialInDeltas(
   const seaLevelCeilingF =
     recipe.methodId === 'xbloom'
       ? 203
-      : recipe.methodId === 'flair_58'
-        ? 205
-        : 210;
+      : recipe.methodId === 'philips5500'
+        ? 204
+        : recipe.methodId === 'flair_58'
+          ? 205
+          : 210;
   const nextTempF = isCold
     ? clamp(Math.round(recipe.tempF), 38, 75)
     : Number(
@@ -5989,6 +6351,7 @@ export function applyRecipeDialInDeltas(
     altitudeBoilCapF: recipe.altitudeBoilCapF,
     totalTimeS: nextTotalTimeS,
     filterMedium: recipe.effectiveFilterMedium,
+    heatingMode: recipe.kettleFill?.heatingMode,
   });
 
   const nextOpticalD50Um =
@@ -6042,14 +6405,17 @@ export function applyCustomPourPulses(
   const method = getBrewMethod(baseRecipe.methodId);
   const isCold = baseRecipe.methodId === 'cold';
   const isEspresso =
-    baseRecipe.methodId === 'espresso' || baseRecipe.methodId === 'flair_58';
+    baseRecipe.methodId === 'espresso' ||
+    baseRecipe.methodId === 'flair_58' ||
+    baseRecipe.methodId === 'philips5500';
   const maxAllowedC = isCold
     ? 25
     : Number(
         Math.min(
           baseRecipe.methodId === 'xbloom'
             ? 95
-            : baseRecipe.methodId === 'flair_58'
+            : baseRecipe.methodId === 'philips5500' ||
+                baseRecipe.methodId === 'flair_58'
               ? 96
               : 99,
           baseRecipe.altitudeBoilCapC - 0.3,
@@ -6294,7 +6660,12 @@ export function applyCustomPourPulses(
           ? 'strong'
           : 'concentrated';
 
-  const firstWaterStep = steps.find((s) => s.pourWaterG > 0);
+  const decoratedSteps = attachRecipePourTrajectories(steps, {
+    methodId: baseRecipe.methodId,
+    techniqueId: baseRecipe.techniqueId,
+    kalitaVariant: baseRecipe.kalitaVariant,
+  });
+  const firstWaterStep = decoratedSteps.find((s) => s.pourWaterG > 0);
   const nextKettleFill = computeKettleFillPrediction({
     methodId: baseRecipe.methodId,
     hotWaterG: nextHotWaterG,
@@ -6302,6 +6673,7 @@ export function applyCustomPourPulses(
     altitudeBoilCapF: baseRecipe.altitudeBoilCapF,
     totalTimeS: nextTotalTimeS,
     filterMedium: baseRecipe.effectiveFilterMedium,
+    heatingMode: baseRecipe.kettleFill?.heatingMode,
   });
 
   const customReason: RecipeReason = {
@@ -6337,7 +6709,7 @@ export function applyCustomPourPulses(
       ? Math.max(0, firstWaterStep.endTimeS - firstWaterStep.startTimeS)
       : 0,
     totalTimeS: nextTotalTimeS,
-    steps,
+    steps: decoratedSteps,
     predictedTdsPct: clampedTdsPct,
     predictedEyPct: eyRes.eyPct,
     predictedEyBeveragePct: eyRes.eyBeveragePct,
@@ -6413,7 +6785,11 @@ export interface ControlChartData {
 
 function chartRegimeForMethod(
   methodId: BrewMethodId,
+  recipeRatio = 3.2,
 ): 'filter' | 'concentrate' | 'espresso' {
+  if (methodId === 'philips5500') {
+    return recipeRatio > 4.5 ? 'concentrate' : 'espresso';
+  }
   if (methodId === 'espresso' || methodId === 'flair_58') return 'espresso';
   if (
     methodId === 'moka' ||
@@ -6468,7 +6844,7 @@ export function buildControlChartData(
   coffee?: Pick<CoffeeBag, 'coffeeId' | 'legacyCoffeeIds' | 'roaster' | 'name'>,
 ): ControlChartData {
   const method = getBrewMethod(recipe.methodId);
-  const regime = chartRegimeForMethod(recipe.methodId);
+  const regime = chartRegimeForMethod(recipe.methodId, recipe.ratio);
 
   // Extract matching historical points for this coffee in the same strength regime
   const idSet = new Set<string>();
@@ -7035,6 +7411,7 @@ export function buildRecipeCoaching(
       recipe.methodId !== 'phin' &&
       recipe.methodId !== 'espresso' &&
       recipe.methodId !== 'flair_58' &&
+      recipe.methodId !== 'philips5500' &&
       recipe.methodId !== 'siphon' &&
       recipe.methodId !== 'cold';
     const textureCue = recipe.grindTextureAnalogy
@@ -7042,7 +7419,11 @@ export function buildRecipeCoaching(
       : '';
     let quickTip: string;
     if (recipe.co2FreshnessStage === 'peak_degas' && recipe.co2FreshnessDays !== null) {
-      if (recipe.methodId === 'espresso' || recipe.methodId === 'flair_58') {
+      if (
+        recipe.methodId === 'espresso' ||
+        recipe.methodId === 'flair_58' ||
+        recipe.methodId === 'philips5500'
+      ) {
         quickTip = `These beans are only ${recipe.co2FreshnessDays} days off roast; fresh gas makes espresso extra foamy, so resting them a few more days helps sweeten the shot.`;
       } else if (isCold || recipe.bloomTimeS <= 0) {
         quickTip = `These beans are super fresh (${recipe.co2FreshnessDays} days off roast): stir the grounds well in the first minute so trapped bubbles escape cleanly.`;
@@ -7061,6 +7442,8 @@ export function buildRecipeCoaching(
       quickTip = `Set ${recipe.grinderName} to ${recipe.grinderSettingLabel}${textureCue}, tamp level, and stop the shot right at ${recipe.expectedYieldG}g in the cup.`;
     } else if (recipe.methodId === 'flair_58') {
       quickTip = `Preheat your Flair 58 cylinder, set ${recipe.grinderName} to ${recipe.grinderSettingLabel}${textureCue}, pre-infuse gently at 2 bar, and pull smoothly to ${recipe.expectedYieldG}g.`;
+    } else if (recipe.methodId === 'philips5500') {
+      quickTip = `Use ${recipe.grinderSettingLabel} (turn internal ceramic knob ONLY while grinding, 1 step at a time, and give SAS 3-5 shots to settle) and brew cleanly to ~${recipe.expectedYieldG}g.`;
     } else if (recipe.methodId === 'moka') {
       quickTip = `Set ${recipe.grinderName} to ${recipe.grinderSettingLabel}${textureCue}, fill the base with warm water below the valve, level grounds loosely, and pull off heat before sputtering.`;
     } else if (recipe.methodId === 'turkish') {
@@ -7257,7 +7640,9 @@ export function buildMidBrewStallRescuePlan(
 
   const isCold = recipe.methodId === 'cold';
   const isEspresso =
-    recipe.methodId === 'espresso' || recipe.methodId === 'flair_58';
+    recipe.methodId === 'espresso' ||
+    recipe.methodId === 'flair_58' ||
+    recipe.methodId === 'philips5500';
   const isValved =
     recipe.methodId === 'switch' ||
     recipe.methodId === 'clever' ||
@@ -7348,6 +7733,14 @@ export function buildMidBrewStallRescuePlan(
       'Ease the walnut lever down to ~4-5 bar immediately instead of forcing 9 bar into a tight puck.',
       'Hold steady gentle lever pressure as drops coalesce into a slow syrupy stream.',
       `Pull your cup out cleanly by ${cutoffClockLabel} (even if a few grams short) before dry astringency extracts.`,
+    ];
+  } else if (recipe.methodId === 'philips5500') {
+    headline = 'Philips 5500 Choked Puck Rescue: Stop Early & Step Hopper Coarser While Grinding';
+    immediateAction = `Tap Stop by ${cutoffClockLabel} if the spouts only drip, rinse the removable brew group in lukewarm tap water, and turn the internal ceramic hopper knob 1 step coarser ONLY WHILE GRINDING on your next shot (allow 3-5 SAS shots to settle).`;
+    immediateActions = [
+      `Tap Stop on the Philips 5500 touchscreen by ${cutoffClockLabel} rather than forcing bitter drops through a locked puck.`,
+      'On your very next shot, turn the internal ceramic hopper dial 1 step coarser ONLY while the burrs are actively spinning (never while idle).',
+      'Allow 3-5 Saeco Adapting System (SAS) shots to settle, or lower Aroma Strength by 1 bean if oily dark beans compacted the chamber.',
     ];
   } else if (recipe.methodId === 'espresso') {
     headline = 'Choked Shot Rescue: Hold Gentle Flow & Cut Clean';
@@ -7470,6 +7863,12 @@ export function buildMidBrewStallRescuePlan(
         ...step,
         instruction: `Pour ${step.pourWaterG}g slowly dead-center to ${step.cumulativeWaterG}g total, staying off the walls with zero swirling.`,
         agitationCue: 'Calm low-height center stream (~3 g/s), zero swirl',
+        pourTrajectory: 'center_column' as const,
+        pourRadiusMax01: 0.15,
+        pourHeightCm: 2.5,
+        pourTrajectoryLabel: 'Stall Rescue Center · 2.5 cm',
+        pourTrajectoryWhy:
+          'Low dead-center stream stops migrating fines from packing into paper sidewalls during a slow drawdown.',
         ...(isValved ? { valveState: 'open' as const } : {}),
       };
     }

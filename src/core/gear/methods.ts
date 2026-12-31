@@ -242,7 +242,8 @@ export const BREW_METHODS: Record<BrewMethodId, BrewMethodRichInfo> = {
     grindRangeUm: [470, 800],
     defaultBrewTimeS: 205,
     retentionRatio: 2.0,
-    filterMedium: 'paper_flat',
+    filterMedium: 'paper_cone',
+    supportedFilters: ['paper_cone', 'paper_fast', 'paper_thick'],
     targetTdsRangePct: [1.3, 1.55],
     targetEyRangePct: [19.0, 22.0],
     vesselGeometryKey: 'clever_dripper',
@@ -1223,6 +1224,68 @@ export const BREW_METHODS: Record<BrewMethodId, BrewMethodRichInfo> = {
     cons: ['Requires separate boiling water fill (~90 mL) and espresso-capable grinder'],
     gearNeeded: ['Flair 58 / 58+ lever press', '58mm tamper, WDT & puck screen', 'Boiling kettle water', '0.1g shot scale'],
   },
+
+  philips5500: {
+    id: 'philips5500',
+    name: 'Philips 5500 LatteGo',
+    shortName: 'Philips 5500',
+    legacyDisplayNames: [
+      'Philips 5500 LatteGo',
+      'Philips 5500',
+      'LatteGo 5500',
+      'philips5500',
+    ],
+    category: 'pressure',
+    extractionPhysics: 'pressure',
+    supportsTechniques: ['standard', 'iceafter'],
+    defaultRatio: 3.2,
+    minRatio: 1.8,
+    maxRatio: 16.5,
+    defaultDoseG: 11,
+    defaultWaterG: 35,
+    minDoseG: 7,
+    maxDoseG: 23,
+    minWaterG: 25,
+    maxWaterG: 360,
+    usesGooseneckKettle: false,
+    supportsIcedFlashBrew: false,
+    supportsPulse46: false,
+    supportedFilters: ['pressurized_basket'],
+    defaultTempF: 199,
+    defaultGrindUm: 365,
+    grindRangeUm: [250, 580],
+    defaultBrewTimeS: 38,
+    retentionRatio: 1.8,
+    filterMedium: 'pressurized_basket',
+    targetTdsRangePct: [5.5, 9.5],
+    targetEyRangePct: [18.5, 22.5],
+    vesselGeometryKey: 'philips5500',
+    description:
+      'Bean-to-cup super-automatic with 12-step internal flat ceramic burrs, Saeco Adapting System (SAS) dosing, 20 hot & iced drinks, and 2-piece cyclonic LatteGo milk frother.',
+    scienceNote:
+      'Aroma Strength 1-5 doses ~7.0-11.5g per puck (+~8.8g Ristretto ExtraShot) while SAS self-tunes grind time over 3-5 shots; turn the internal hopper dial ONLY while actively grinding.',
+    thermalLossF: 1.0,
+    cupPresets: [
+      { label: 'Espresso (35g out)', waterG: 35 },
+      { label: 'Double / ExtraShot (65g)', waterG: 65 },
+      { label: 'Lungo / Coffee (115g)', waterG: 115 },
+      { label: 'Americano (175g)', waterG: 175 },
+    ],
+    character: 'Effortless 1-touch crema-topped espresso, crisp bypass Americanos, and silky LatteGo microfoam.',
+    pros: [
+      '20 hot & iced 1-touch drinks with 15-second rinse LatteGo frother',
+      '12-step flat ceramic burrs + ExtraShot Ristretto booster without bitter over-pull',
+      '4 user profiles + AquaClean filter tracking',
+    ],
+    cons: [
+      'Hopper grind ring must ONLY be turned 1 step at a time while burrs are spinning (3-5 SAS shots to settle)',
+    ],
+    gearNeeded: [
+      'Philips 5500 Series LatteGo machine',
+      'AquaClean water filter',
+      'Whole specialty beans (avoid heavy surface-oiled dark roasts)',
+    ],
+  },
 };
 
 export const BREW_METHOD_LIST: readonly BrewMethodRichInfo[] =
@@ -1292,6 +1355,20 @@ export function getMethodWaterBounds(methodId: BrewMethodId): MethodWaterBounds 
           { grams: 40, label: '40g Classic 1:2.2' },
           { grams: 47, label: '47g Blooming' },
           { grams: 50, label: '50g Turbo' },
+        ],
+      };
+    case 'philips5500':
+      return {
+        minG: 25,
+        maxG: 360,
+        stepG: 5,
+        defaultG: 35,
+        label: 'Philips 5500 Drink Output (mL / g)',
+        presets: [
+          { grams: 35, label: '35g Espresso' },
+          { grams: 65, label: '65g +ExtraShot' },
+          { grams: 120, label: '120g Coffee / Lungo' },
+          { grams: 185, label: '185g Americano' },
         ],
       };
     case 'cafec_deep_27':

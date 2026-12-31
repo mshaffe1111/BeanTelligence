@@ -3,13 +3,12 @@ import {
   ALL_BREW_TECHNIQUE_IDS,
   ALL_DIAL_IN_SYMPTOM_IDS,
 } from "../core/index.ts";
-import type { Scene3DState } from "../core/index.ts";
 import { mountBeanTelligenceUI } from "../ui/index.ts";
 import type { UiShellController } from "../ui/types.ts";
 import { BEANJAMIN_VOICE_CLIPS, createAudioCueController } from "./audio.ts";
 import type { AudioCueController } from "./audio.ts";
 import { createBrewTimer, createDefaultBrewPlan } from "./brewTimer.ts";
-import type { BrewTimerController } from "./brewTimer.ts";
+import type { BrewScene3DState, BrewTimerController } from "./brewTimer.ts";
 import { createBleHardwareSeam } from "./hardware/bleAdapter.ts";
 import type { AppHardwarePort } from "./hardware/bleAdapter.ts";
 import { createXBloomOrchestrator } from "./hardware/xbloomOrchestrator.ts";
@@ -322,17 +321,45 @@ export function bootstrapApp(rootEl: HTMLElement): AppRuntime {
       workspace: initialWorkspace,
       timer: timer.getSnapshot(),
       sessionMeta: initialSessionMeta,
+      philipsMachine: workspace.getPersistedPhilips5500State(),
     }),
   );
 
   let disposed = false;
   let uiShell: UiShellController | null = null;
 
+  let xbloomRef: XBloomOrchestrator | null = null;
+  let lastGpuDiagLine = "";
+
   const stage3d = createStage3DBridge({
     initialDisplayMode: router.current() === "brew" ? "brew" : "bar-welcome",
     onBackendReady: (label) => {
       if (!disposed) {
         store.setState({ stage3dBackend: label });
+      }
+    },
+    onDiagnosticsReady: (diag) => {
+      if (disposed) return;
+      const ext = diag as typeof diag & {
+        readonly gpuRenderer?: string;
+        readonly materialMode?: string;
+        readonly depthBits?: number;
+        readonly pixelProbePassed?: boolean | null;
+      };
+      const line = [
+        `backend=${diag.backend}`,
+        `tier=${diag.quality.tier}`,
+        `renderer=${ext.gpuRenderer ?? "webgl2"}`,
+        `material=${ext.materialMode ?? "pbr"}`,
+        `depth=${ext.depthBits ?? "auto"}bit`,
+        `ibl=${diag.iblActive}`,
+        `beanjaminGlb=${diag.beanjaminGlbLoaded}`,
+        `kettleGlb=${diag.kettleGlbLoaded}`,
+        ...(ext.pixelProbePassed !== undefined ? [`pixelProbe=${ext.pixelProbePassed}`] : []),
+      ].join(" ");
+      if (line !== lastGpuDiagLine) {
+        lastGpuDiagLine = line;
+        xbloomRef?.recordExternalDiagnostic("3D:gpu", line);
       }
     },
   });
@@ -343,11 +370,23 @@ export function bootstrapApp(rootEl: HTMLElement): AppRuntime {
     workspace,
     stage3d,
   });
+  xbloomRef = xbloom;
+  if (lastGpuDiagLine) {
+    xbloom.recordExternalDiagnostic("3D:gpu", lastGpuDiagLine);
+  }
 
-  const enrichScene3d = (base: Scene3DState, st: Readonly<AppState>): Scene3DState => ({
+  const enrichScene3d = (base: BrewScene3DState, st: Readonly<AppState>): BrewScene3DState => ({
     ...base,
     activeBagAccentHex: st.scene3d.activeBagAccentHex ?? null,
     stallRescueActive: st.stallRescueActive,
+    kalitaVariant: st.kalitaVariant,
+    ...(st.stallRescueActive && base.pourHeightCm
+      ? {
+          pourHeightCm: 3,
+          pourTrajectory: "center_column" as const,
+          pourRadiusMax01: 0.12,
+        }
+      : {}),
   });
 
   const syncSharedStageToRoute = (route = store.getState().route): void => {
@@ -380,6 +419,8 @@ export function bootstrapApp(rootEl: HTMLElement): AppRuntime {
           brewScreen.hidden = false;
         }
         void brewMount.getBoundingClientRect();
+        // BT-164: Entering #/brew fresh always resets 3D camera to 'auto' Auto-Director mode
+        stage3d.setCameraPreset("auto");
         void stage3d.attach(brewMount, enrichScene3d(state.scene3d, state), "brew");
         stage3d.setScaleReadout(state.timer.liveTargetWaterG, state.timer.elapsedS);
       }
@@ -401,6 +442,26 @@ export function bootstrapApp(rootEl: HTMLElement): AppRuntime {
     audio,
     hardware,
     xbloom,
+  });
+
+  // Sprint 14: Interactive #/ Home 3D Prop Taps (Kettle -> Brew Now, Coffee Bag -> Shelf, Beanjamin/Cup -> Barista Tip)
+  stage3d.setHomePropTapHandler((prop) => {
+    if (disposed) return;
+    if (prop === "kettle") {
+      if (store.getState().workspace.coffees.length === 0) {
+        actionsBundle.actions.onNavigate("gear");
+      } else {
+        actionsBundle.actions.onQuickRepeatBrewFromHome();
+      }
+      return;
+    }
+    if (prop === "shelf_bag") {
+      actionsBundle.actions.onNavigate("shelf");
+      return;
+    }
+    if (prop === "cup_beanjamin") {
+      actionsBundle.showBaristaTip();
+    }
   });
 
   // Compute initial tailored coffee science recipe immediately
@@ -525,6 +586,7 @@ export function bootstrapApp(rootEl: HTMLElement): AppRuntime {
 
   const unsubScaleReading = hardware.onScaleReading((reading) => {
     if (disposed) return;
+    const prevState = store.getState();
     store.setState((prev) => ({
       ...prev,
       hardwareUi: {
@@ -536,7 +598,22 @@ export function bootstrapApp(rootEl: HTMLElement): AppRuntime {
             : prev.hardwareUi.liveScaleFlowGps,
       },
     }));
-    stage3d.setScaleReadout(reading.weightG, store.getState().timer.elapsedS);
+    stage3d.setScaleReadout(reading.weightG, prevState.timer.elapsedS);
+
+    // BT-170: Wet-handed BLE Scale Auto-Start on first pour (>= 0.6g rise from idle 00:00)
+    const curAfter = store.getState();
+    if (
+      curAfter.hardwareUi.scaleAutoStart &&
+      (curAfter.hardwareUi.scaleConnected || curAfter.hardwareUi.scaleDryRunActive) &&
+      curAfter.timer.status === "idle" &&
+      curAfter.timer.elapsedS === 0 &&
+      reading.weightG >= 0.6
+    ) {
+      actionsBundle.actions.onTimerToggle();
+      store.setState({
+        statusMessage: `Scale detected first pour (${reading.weightG.toFixed(1)}g) — brew timer auto-started.`,
+      });
+    }
   });
 
   const unsubXBloomOrch = xbloom.subscribe((xb) => {
@@ -555,10 +632,19 @@ export function bootstrapApp(rootEl: HTMLElement): AppRuntime {
         xbloomLiveWeightG: xb.liveWeightG,
         xbloomActivePourStep: xb.activePourStep,
         lastScannedNfcUid: xb.lastScannedUid ?? prev.hardwareUi.lastScannedNfcUid,
+        lastMachineScannedPodId:
+          xb.lastMachineScannedPodId ?? prev.hardwareUi.lastMachineScannedPodId,
         diagnosticLog: xb.diagnosticLog,
         ...(xb.connectionState === "connected" ? { xbloomDryRunActive: false } : {}),
       },
     }));
+  });
+
+  // BT-185: Bi-directional machine-top NFC card scan (FFE2 cmd 40501 `scannedPodId`)
+  // hydrates #/entry + #/gear + #/brew AND auto-binds any pending physical UID!
+  const unsubXBloomMachinePod = xbloom.onMachinePodScanned((podId) => {
+    if (disposed) return;
+    void actionsBundle.handleMachinePodScanned(podId);
   });
 
   const unsubTimer = timer.subscribe((timerSnap) => {
@@ -613,7 +699,7 @@ export function bootstrapApp(rootEl: HTMLElement): AppRuntime {
 
   if (globalThis.window) {
     globalThis.window.__BEANTELLIGENCE_READY__ = {
-      version: "2.0.0",
+      version: "2.1.0",
       buildId: getCurrentBuildId(),
       mountedAt: new Date().toISOString(),
       qaSandbox: persistence.isSandboxed(),
@@ -647,6 +733,7 @@ export function bootstrapApp(rootEl: HTMLElement): AppRuntime {
       unsubHardware();
       unsubScaleReading();
       unsubXBloomOrch();
+      unsubXBloomMachinePod();
       unsubTimer();
       unsubWorkspace();
       detachKeyboardGuard();

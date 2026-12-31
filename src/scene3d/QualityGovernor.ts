@@ -65,6 +65,29 @@ export interface QualityGovernorOptions {
   cooldownMs?: number;
 }
 
+/** Probed hardware & driver telemetry used to select PowerVR/mobile-safe 3D shaders (`BT-191`). */
+export interface GpuHardwareInfo {
+  readonly gpuRenderer: string;
+  readonly gpuVendor: string;
+  readonly depthBits: number;
+  readonly hasDepthBuffer: boolean;
+  readonly isMobileDevice: boolean;
+  readonly isPowerVrOrMobileGpu: boolean;
+  readonly urlForceMobileShader: boolean;
+  readonly shouldUseMobileStudioShader: boolean;
+}
+
+const POWERVR_OR_MOBILE_GPU_RE = /PowerVR|Imagination|IMG\b|Rogue|BXS|DXT|Tensor/i;
+
+function isUrlForceMobileShader(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    return new URLSearchParams(window.location.search).get('mobileShader') === '1';
+  } catch {
+    return false;
+  }
+}
+
 /**
  * Safely detects the active PixiJS v8 graphics backend (`webgpu` vs `webgl2`).
  */
@@ -77,6 +100,91 @@ export function detectRendererBackend(renderer: Renderer): RendererBackend {
     return 'webgl2';
   }
   return 'unknown';
+}
+
+/**
+ * Probes `UNMASKED_RENDERER_WEBGL` / `UNMASKED_VENDOR_WEBGL`, `gl.DEPTH_BITS`,
+ * mobile UA/pointer heuristics, PowerVR/Tensor GPU strings, and `?mobileShader=1` (`BT-191`).
+ */
+export function probeGpuHardwareInfo(renderer: Renderer): GpuHardwareInfo {
+  const isMobileDevice = isLikelyMobileDevice();
+  const urlForceMobileShader = isUrlForceMobileShader();
+  const backend = detectRendererBackend(renderer);
+
+  if (backend === 'webgpu') {
+    return {
+      gpuRenderer: 'WebGPU',
+      gpuVendor: 'WebGPU',
+      depthBits: 24,
+      hasDepthBuffer: true,
+      isMobileDevice,
+      isPowerVrOrMobileGpu: false,
+      urlForceMobileShader,
+      shouldUseMobileStudioShader: isMobileDevice || urlForceMobileShader,
+    };
+  }
+
+  let gpuRenderer = 'unknown';
+  let gpuVendor = 'unknown';
+  let depthBits = 0;
+  let hasDepthBuffer = true;
+
+  const maybeGl = (renderer as unknown as {
+    gl?: WebGL2RenderingContext | WebGLRenderingContext;
+  }).gl;
+
+  if (maybeGl) {
+    try {
+      const dbg = maybeGl.getExtension('WEBGL_debug_renderer_info');
+      if (dbg) {
+        const unmaskedRenderer = maybeGl.getParameter(dbg.UNMASKED_RENDERER_WEBGL);
+        const unmaskedVendor = maybeGl.getParameter(dbg.UNMASKED_VENDOR_WEBGL);
+        if (typeof unmaskedRenderer === 'string' && unmaskedRenderer.trim()) {
+          gpuRenderer = unmaskedRenderer.trim();
+        }
+        if (typeof unmaskedVendor === 'string' && unmaskedVendor.trim()) {
+          gpuVendor = unmaskedVendor.trim();
+        }
+      }
+      if (gpuRenderer === 'unknown') {
+        const fallbackRenderer = maybeGl.getParameter(maybeGl.RENDERER);
+        if (typeof fallbackRenderer === 'string' && fallbackRenderer.trim()) {
+          gpuRenderer = fallbackRenderer.trim();
+        }
+      }
+      if (gpuVendor === 'unknown') {
+        const fallbackVendor = maybeGl.getParameter(maybeGl.VENDOR);
+        if (typeof fallbackVendor === 'string' && fallbackVendor.trim()) {
+          gpuVendor = fallbackVendor.trim();
+        }
+      }
+      const rawDepthBits = maybeGl.getParameter(maybeGl.DEPTH_BITS);
+      if (typeof rawDepthBits === 'number' && Number.isFinite(rawDepthBits)) {
+        depthBits = rawDepthBits;
+      }
+      const attrs = maybeGl.getContextAttributes?.();
+      if (attrs && attrs.depth === false) {
+        hasDepthBuffer = false;
+      }
+    } catch {
+      // Keep safe defaults if driver blocks parameter query
+    }
+  }
+
+  const isPowerVrOrMobileGpu = POWERVR_OR_MOBILE_GPU_RE.test(gpuRenderer);
+  const shouldUseMobileStudioShader =
+    isMobileDevice || isPowerVrOrMobileGpu || urlForceMobileShader;
+
+  return {
+    gpuRenderer,
+    gpuVendor,
+    depthBits,
+    hasDepthBuffer,
+    isMobileDevice,
+    isPowerVrOrMobileGpu,
+    urlForceMobileShader,
+    shouldUseMobileStudioShader,
+  };
 }
 
 /**
@@ -108,7 +216,7 @@ function isLikelyMobileDevice(): boolean {
     typeof window.matchMedia === 'function' &&
     window.matchMedia('(pointer: coarse)').matches;
   const narrowScreen = Math.min(window.innerWidth, window.innerHeight) <= 540;
-  const uaMobile = /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent);
+  const uaMobile = /Android|Pixel|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent);
   return coarsePointer || (narrowScreen && uaMobile) || uaMobile;
 }
 
@@ -121,6 +229,7 @@ export class QualityGovernor {
   private _elapsedSinceChangeMs = 0;
   private _sampleCount = 0;
   private _supportsFloatColorBuffer = false;
+  private _forceDisableShadowsAndIbl = false;
   private _osReducedMotion = false;
   private _stateReducedMotion = false;
   private _mediaQuery: MediaQueryList | null = null;
@@ -131,6 +240,7 @@ export class QualityGovernor {
 
   constructor(options: QualityGovernorOptions = {}) {
     this._isMobile = isLikelyMobileDevice();
+    this._forceDisableShadowsAndIbl = this._isMobile || isUrlForceMobileShader();
     this._cooldownMs = options.cooldownMs ?? 2500;
     this._stateReducedMotion = Boolean(options.reducedMotion);
 
@@ -210,10 +320,21 @@ export class QualityGovernor {
     renderer: Renderer,
     view: View3D,
     keyLight: DirectionalLight | null,
+    gpuInfo?: GpuHardwareInfo,
   ): void {
     this._boundView = view;
     this._boundKeyLight = keyLight;
-    this._supportsFloatColorBuffer = probeWebGLColorBufferFloat(renderer);
+
+    const probed = gpuInfo ?? probeGpuHardwareInfo(renderer);
+    if (probed.shouldUseMobileStudioShader) {
+      // BT-191: NEVER enable `sampler2DArrayShadow` shadow passes or `rg11b10ufloat` float-IBL FBOs
+      // on Android/iOS/Mobile/PowerVR/Tensor GPUs or `?mobileShader=1`!
+      this._forceDisableShadowsAndIbl = true;
+    }
+
+    this._supportsFloatColorBuffer = this._forceDisableShadowsAndIbl
+      ? false
+      : probeWebGLColorBufferFloat(renderer);
 
     // On WebGPU desktop, allow starting on high/ultra smoothly; on WebGL2 mobile stay conservative.
     const backend = detectRendererBackend(renderer);
@@ -221,6 +342,15 @@ export class QualityGovernor {
       this._tier = 'high';
     }
     this._applyTier(this._tier);
+  }
+
+  /** Permanently disables shadow maps and float IBL when runtime Pixel Self-Test trips fallback (`BT-191`). */
+  forceMobileSafeMode(): void {
+    this._forceDisableShadowsAndIbl = true;
+    this._supportsFloatColorBuffer = false;
+    if (this._boundKeyLight && !this._boundKeyLight.destroyed) {
+      this._boundKeyLight.castShadow = false;
+    }
   }
 
   /**
@@ -266,6 +396,7 @@ export class QualityGovernor {
   /** Read-only snapshot for diagnostics and HUD telemetry. */
   getSnapshot(): QualitySnapshot {
     const profile = TIER_PROFILES[this._tier];
+    const shadowsEnabled = this._forceDisableShadowsAndIbl ? false : profile.shadowsEnabled;
     return {
       tier: this._tier,
       fpsEma: Math.round((1000 / Math.max(1, this._frameMsEma)) * 10) / 10,
@@ -273,7 +404,7 @@ export class QualityGovernor {
       viewResolution: this._currentResolution,
       shadowQuality: profile.shadowQuality,
       shadowFilter: this._shadowFilter,
-      shadowsEnabled: profile.shadowsEnabled,
+      shadowsEnabled,
       particleBudget01: this.particleBudget01,
       reducedMotion: this.reducedMotion,
       supportsFloatColorBuffer: this._supportsFloatColorBuffer,
@@ -309,7 +440,9 @@ export class QualityGovernor {
       this._boundView.shadowQuality = profile.shadowQuality;
     }
     if (this._boundKeyLight && !this._boundKeyLight.destroyed) {
-      this._boundKeyLight.castShadow = profile.shadowsEnabled;
+      this._boundKeyLight.castShadow = this._forceDisableShadowsAndIbl
+        ? false
+        : profile.shadowsEnabled;
     }
   }
 }

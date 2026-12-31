@@ -242,13 +242,13 @@ export function createFlavorWheel(options: {
         const isLeftHalf = nMid > 180;
         const rot = isLeftHalf ? nMid + 90 : nMid - 90;
         const shortText = SHORT_WHEEL_LABELS[note] ?? note;
-        const labelColor = isPicked ? fam.textOnFill : '#1D1612';
+        const labelColor = isPicked ? fam.textOnFill : '#16281F';
 
         // BT-084: Outer radial slivers stay visual on mobile (sub-note picking happens via >=44px chips below!)
         parts.push(
           `<g class="bt-wheel-wedge bt-wheel-outer-wedge" data-wheel-note="${escapeHtml(note)}" data-wheel-parent="${escapeHtml(fam.id)}" aria-hidden="true">` +
             `<path d="${outerPath}" fill="${fill}" stroke="#FFFFFF" stroke-width="1.5"/>` +
-            `<text x="${tx.toFixed(1)}" y="${(ty + 2.8).toFixed(1)}" text-anchor="middle" transform="rotate(${rot.toFixed(1)} ${tx.toFixed(1)} ${ty.toFixed(1)})" fill="${labelColor}" font-size="8.2" font-weight="${isPicked ? '700' : '600'}" font-family="Plus Jakarta Sans, sans-serif">${escapeHtml(shortText)}</text>` +
+            `<text x="${tx.toFixed(1)}" y="${(ty + 3).toFixed(1)}" text-anchor="middle" transform="rotate(${rot.toFixed(1)} ${tx.toFixed(1)} ${ty.toFixed(1)})" fill="${labelColor}" font-size="9.2" font-weight="${isPicked ? '700' : '600'}" font-family="Plus Jakarta Sans, sans-serif">${escapeHtml(shortText)}</text>` +
             `<title>${escapeHtml(note)}</title>` +
             `</g>`,
         );

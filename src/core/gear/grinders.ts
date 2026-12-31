@@ -568,6 +568,37 @@ export const GRINDER_PROFILES: readonly GrinderProfile[] = [
     notes: '48mm conical electric grinder on xBloom Studio with 80 electronic steps (~18.75 um/step) and 60-120 RPM variable motor speed.',
   },
   {
+    id: 'philips-5500-ceramic',
+    name: 'Philips 5500 12-Step Flat Ceramic',
+    brand: 'Philips',
+    aliases: [
+      'philips 5500',
+      'philips 5500 ceramic',
+      'philips lattego grinder',
+      'lattego ceramic',
+      'hopper step',
+    ],
+    burrType: 'built_in',
+    scaleUnit: 'step',
+    minSetting: 1,
+    maxSetting: 12,
+    stepSize: 1,
+    umPerStep: 30,
+    minUm: 250,
+    maxUm: 580,
+    anchors: [
+      { setting: 1, microns: 250, label: 'Finest Ristretto / Light Espresso' },
+      { setting: 3, microns: 310, label: 'Fine Light-Medium Espresso' },
+      { setting: 5, microns: 370, label: 'Balanced Espresso & LatteGo' },
+      { setting: 7, microns: 430, label: 'Medium-Dark Espresso / Americano' },
+      { setting: 9, microns: 490, label: 'Caffe Crema / Black Coffee' },
+      { setting: 12, microns: 580, label: 'Coarsest Long Coffee / Travel Mug' },
+    ],
+    finesFactor: 1.02,
+    settingTemplate: 'Hopper Step {v}',
+    notes: 'Internal 12-step 100% flat ceramic burrs inside the Philips 5500 LatteGo hopper (~30 µm/step from 250 to 580 µm). Turn knob ONLY while actively grinding, 1 step at a time, and allow 3-5 SAS shots to settle.',
+  },
+  {
     id: 'kinu-m47',
     name: 'Kinu M47',
     brand: 'Kinu',
@@ -1196,8 +1227,11 @@ export function predictOmniOpticalD50Um(
   const zeroRef = grinder.minSetting === 0 ? 0 : Math.max(0, grinder.minSetting - 1);
 
   const denom = Math.max(0.5, sRef - zeroRef);
-  const numer = Math.max(0.25, sCur - zeroRef);
-  return Math.round(clamp(omni.d50Um * (numer / denom), 5, 1600));
+  const numer = Math.max(0, sCur - zeroRef);
+  const rawD50 = omni.d50Um * (numer / denom);
+  // BT-179: Physical Turkish roasted-cell floor (>= 75 µm D50 at Dial 0.0, strictly monotonic across all clicks)
+  const physicalD50 = rawD50 < 115 ? 75 + (rawD50 / 115) * 40 : rawD50;
+  return Math.round(clamp(physicalD50, 75, 1600));
 }
 
 /**
@@ -1228,8 +1262,12 @@ export function invertOmniOpticalD50ToGrinderSetting(
   const zeroRef =
     grinder.minSetting === 0 ? 0 : Math.max(0, grinder.minSetting - 1);
   const denom = Math.max(0.5, sRef - zeroRef);
-  const safeD50 = Number.isFinite(targetD50Um) ? Math.max(5, targetD50Um) : 565;
-  const rawContinuous = zeroRef + denom * (safeD50 / omni.d50Um);
+  const safeD50 = Number.isFinite(targetD50Um)
+    ? Math.max(75, targetD50Um)
+    : 565;
+  const unflooredD50 =
+    safeD50 < 115 ? ((safeD50 - 75) / 40) * 115 : safeD50;
+  const rawContinuous = zeroRef + denom * (unflooredD50 / omni.d50Um);
 
   if (isDetent) {
     const snapped = continuousToDetent(

@@ -21,9 +21,13 @@ import {
   Mesh3D,
   Model3D,
   PlaneGeometry,
+  TorusGeometry,
 } from '@pixi/3d';
 import type { Scene3DSource } from '@pixi/3d';
 import { Assets, Texture } from 'pixi.js';
+import { createLatheGeometry } from '../geometry/lathe.ts';
+import type { MobileStudioMaterialRegistry } from '../materials/mobileStudioMaterial.ts';
+import { SUNLIT_PALETTE } from '../sceneTypes.ts';
 import type { BarIntentFocus, Scene3DPhase } from '../sceneTypes.ts';
 
 export interface BeanjaminV2UpdateParams {
@@ -52,9 +56,11 @@ export interface BeanjaminV2UpdateParams {
   readonly activeBrewerX?: number;
   /** Smoothly hides figurine during tight macro Scale / Solo Pour close-ups so he is never half-sliced at edge (`S7-M4-3D-POLISH`). */
   readonly hideForMacro?: boolean;
+  /** Active `#/` Front Door live pour-over progress (`[0..1]`, `BT-177`): drives attentive pour lean & proud bloom-admire nod! */
+  readonly welcomePour01?: number;
 }
 
-const FRONT_DOOR_HEIGHT = 1.04;
+const FRONT_DOOR_HEIGHT = 1.22;
 const BREW_STUDIO_HEIGHT = 0.92;
 
 let cachedV2Source: Scene3DSource | null = null;
@@ -89,6 +95,71 @@ export function loadBeanjaminV2Asset(url = resolveBeanjaminV2Url()): Promise<Sce
   return cachedV2Promise;
 }
 
+/** Crisp 256×256 Canvas2D BeanTelligence brushed-brass & terracotta apron badge face (`BT-177`). */
+function createApronEmblemTexture(): Texture | null {
+  if (typeof document === 'undefined') return null;
+  const S = 256;
+  const canvas = document.createElement('canvas');
+  canvas.width = S;
+  canvas.height = S;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return null;
+
+  const c = S * 0.5;
+  ctx.clearRect(0, 0, S, S);
+
+  // Warm deep forest-espresso enamel medallion base
+  const bg = ctx.createRadialGradient(c, c * 0.84, 14, c, c, c * 0.94);
+  bg.addColorStop(0, '#2a4a3b');
+  bg.addColorStop(0.7, '#193126');
+  bg.addColorStop(1, '#11221a');
+  ctx.beginPath();
+  ctx.arc(c, c, c * 0.92, 0, Math.PI * 2);
+  ctx.fillStyle = bg;
+  ctx.fill();
+
+  // Inner antique-brass filigree border
+  ctx.strokeStyle = '#e6b85c';
+  ctx.lineWidth = 10;
+  ctx.beginPath();
+  ctx.arc(c, c, c * 0.82, 0, Math.PI * 2);
+  ctx.stroke();
+
+  // Terracotta coffee-cherry accent dot arc
+  ctx.strokeStyle = '#d95b2e';
+  ctx.lineWidth = 5;
+  ctx.beginPath();
+  ctx.arc(c, c, c * 0.72, 0, Math.PI * 2);
+  ctx.stroke();
+
+  // Stylized golden V60 dripper + roasted coffee bean icon in center
+  ctx.fillStyle = '#f8d382';
+  ctx.beginPath();
+  ctx.moveTo(c - 44, c - 40);
+  ctx.lineTo(c + 44, c - 40);
+  ctx.lineTo(c + 14, c + 12);
+  ctx.lineTo(c - 14, c + 12);
+  ctx.closePath();
+  ctx.fill();
+
+  // Crisp terracotta V60 center crease + handle loop
+  ctx.strokeStyle = '#193126';
+  ctx.lineWidth = 6;
+  ctx.beginPath();
+  ctx.moveTo(c - 18, c - 36);
+  ctx.lineTo(c + 2, c + 8);
+  ctx.stroke();
+
+  // Bold `"BT"` roastery monogram below cone
+  ctx.fillStyle = '#fff5de';
+  ctx.font = '800 54px Georgia, serif';
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText('BT', c, c + 48);
+
+  return Texture.from(canvas);
+}
+
 /** Soft warm umber radial AO contact shadow disc grounding Beanjamin's feet onto oak. */
 function createFigurineShadowTexture(): Texture | null {
   if (typeof document === 'undefined') return null;
@@ -120,6 +191,10 @@ export class BeanjaminV2Rig {
   private _shadowMat: FlatMaterial | null = null;
   private _shadowTex: Texture | null = null;
   private _shadowMesh: Mesh3D | null = null;
+  private _apronBadgeGroup: Container3D | null = null;
+  private _badgeGeos: Array<{ destroy(destroyBuffers?: boolean): void }> = [];
+  private _badgeMats: Array<{ destroy(): void }> = [];
+  private _badgeTex: Texture | null = null;
 
   private _loaded = false;
   private _disposed = false;
@@ -135,6 +210,7 @@ export class BeanjaminV2Rig {
   private _coachLeanPulse = 0;
   private _baseModelScale = 1;
   private _lastIsBrewMode = false;
+  private _mobileRegistry: MobileStudioMaterialRegistry | null = null;
 
   constructor(parent: Container3D, onTap?: () => void) {
     this._onTap = onTap;
@@ -179,6 +255,14 @@ export class BeanjaminV2Rig {
   /** Whether `beanjamin_v2.glb` has loaded and mounted cleanly. */
   get isLoaded(): boolean {
     return this._loaded;
+  }
+
+  /** Binds the PowerVR/mobile-safe material registry so sync & async GLB mounts stay 100% `FlatMaterial` (`BT-191`). */
+  setMaterialRegistry(registry: MobileStudioMaterialRegistry | null): void {
+    this._mobileRegistry = registry;
+    if (registry && !this._disposed) {
+      registry.convertSubtree(this.root, true);
+    }
   }
 
   /** Non-blocking load of `public/models/beanjamin_v2.glb` (zero primitive fallback!). */
@@ -284,39 +368,46 @@ export class BeanjaminV2Rig {
     const isCelebrating = p.isBrewMode && !isPausedState && !isStallCoach && (p.phase === 'complete' || p.phase === 'cupping');
     const ptrX = Math.max(-1, Math.min(1, p.pointerNormX ?? 0));
     const ptrY = Math.max(-1, Math.min(1, p.pointerNormY ?? 0));
+    const welcomePour01 = !p.isBrewMode ? Math.max(0, Math.min(1, p.welcomePour01 ?? 0)) : 0;
     const brewerDirYaw = p.isBrewMode
       ? Math.max(-0.26, Math.min(0.28, Math.atan2((p.activeBrewerX ?? 0) - p.anchorX, 0.55 - p.anchorZ) * 0.28))
       : 0;
     const targetGazeYaw = p.reducedMotion
       ? isStallCoach
         ? brewerDirYaw * 0.8
-        : 0
+        : -welcomePour01 * 0.14
       : isStallCoach
         ? brewerDirYaw + ptrX * 0.03
         : isActiveBrew
           ? brewerDirYaw + ptrX * 0.05
-          : this._focusLean * 0.18 + ptrX * 0.16;
+          : -welcomePour01 * 0.16 + this._focusLean * 0.10 + ptrX * 0.12;
     const targetGazePitch = p.reducedMotion
       ? isStallCoach
         ? 0.08
-        : 0
+        : welcomePour01 * 0.06
       : isPausedState
         ? 0.055
         : isStallCoach
           ? 0.075
           : isActiveBrew
             ? 0.045
-            : ptrY * 0.07;
+            : welcomePour01 * 0.075 + ptrY * 0.06;
     this._gazeYaw += (targetGazeYaw - this._gazeYaw) * springK;
     this._gazePitch += (targetGazePitch - this._gazePitch) * springK;
 
-    // 4. Dual-harmonic organic breathing + aperiodic curious head-tilt impulse (every ~6.4s!)
-    const breathSpeed = isPausedState ? 1.25 : isStallCoach ? 1.45 : isActiveBrew ? 3.2 : 1.85;
+    // 4. Dual-harmonic organic breathing + proud bloom-admire nod when pausing between `#/` pours (`BT-177`)!
+    const breathSpeed = isPausedState ? 1.25 : isStallCoach ? 1.45 : isActiveBrew ? 3.2 : 1.95;
     const breathWave = p.reducedMotion
       ? 0
       : Math.sin(p.timeSec * breathSpeed) * 0.78 +
         Math.sin(p.timeSec * breathSpeed * 2.0 + 0.6) * 0.22;
     const swayWave = p.reducedMotion ? 0 : Math.sin(p.timeSec * 1.38);
+    // Warm proud barista double-nod when pausing to admire the V60 bloom (`welcomePour01 < 0.22`)!
+    const admireBloomNod =
+      !p.isBrewMode && !p.reducedMotion && welcomePour01 < 0.22
+        ? Math.sin(p.timeSec * 4.4) * 0.058 * (1 - welcomePour01 / 0.22)
+        : 0;
+    const pourAttentiveTiltZ = !p.isBrewMode ? welcomePour01 * 0.075 : 0;
 
     // Deterministic aperiodic curious head-tilt pulse (`~0.95s` duration every `6.4s`, silent during pause/coach/celebrate)
     const tiltCycle = p.timeSec % 6.4;
@@ -399,16 +490,17 @@ export class BeanjaminV2Rig {
       this._shadowMat.alpha = Math.max(0.32, 0.85 - hopY * 2.2) * appearEase;
     }
 
-    const rotY = p.baseRotY + this._gazeYaw + swayWave * (0.04 * (1 - this._stallCoach01 * 0.5)) + curiousPulse * 0.06 * curiousDir;
+    const rotY = p.baseRotY + this._gazeYaw + swayWave * (0.035 * (1 - this._stallCoach01 * 0.5)) + curiousPulse * 0.05 * curiousDir;
     const tiltZ =
-      swayWave * (isActiveBrew ? 0.055 * (1 - this._stallCoach01 * 0.7) : 0.022) -
-      this._focusLean * 0.042 -
+      swayWave * (isActiveBrew ? 0.055 * (1 - this._stallCoach01 * 0.7) : 0.018) +
+      pourAttentiveTiltZ -
+      this._focusLean * 0.035 -
       (isActiveBrew ? 0.036 * (1 - this._stallCoach01) : 0) +
       this._pauseTilt * 0.135 +
       coachSupportTiltZ +
-      curiousPulse * 0.11 * curiousDir +
+      curiousPulse * 0.09 * curiousDir +
       impulseWiggleZ;
-    this._bodyPivot.rotation.set(this._gazePitch + coachNodPitch, rotY, tiltZ);
+    this._bodyPivot.rotation.set(this._gazePitch + coachNodPitch + admireBloomNod, rotY, tiltZ);
   }
 
   dispose(): void {
@@ -431,6 +523,18 @@ export class BeanjaminV2Rig {
     this._shadowMat = null;
     this._shadowTex = null;
     this._shadowMesh = null;
+
+    if (this._apronBadgeGroup && !this._apronBadgeGroup.destroyed) {
+      this._apronBadgeGroup.destroy({ children: true });
+      this._apronBadgeGroup = null;
+    }
+    for (const g of this._badgeGeos) g.destroy(true);
+    for (const m of this._badgeMats) m.destroy();
+    this._badgeGeos.length = 0;
+    this._badgeMats.length = 0;
+    this._badgeTex?.destroy(true);
+    this._badgeTex = null;
+    this._mobileRegistry = null;
   }
 
   private _attachSource(source: Scene3DSource): void {
@@ -476,15 +580,33 @@ export class BeanjaminV2Rig {
     };
     this._clonedMats = clones;
 
+    let tapDownX = 0;
+    let tapDownY = 0;
+    let tapDownMs = 0;
     model.traverse((node) => {
       if (node instanceof Mesh3D) {
         node.castShadow = true;
         node.receiveShadow = true;
         node.eventMode = 'static';
         node.cursor = 'pointer';
-        node.on('pointertap', () => {
-          this.triggerJoyHop();
-          this._onTap?.();
+        node.on('pointerdown', (e) => {
+          if (e.button !== 0) return;
+          tapDownX = e.global.x;
+          tapDownY = e.global.y;
+          tapDownMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
+        });
+        node.on('pointerup', (e) => {
+          // On `#/` Front Door (`!_lastIsBrewMode`), `BrewStage3D`'s unified `< 8px` prop tap
+          // resolver handles `'cup_beanjamin'` so taps never double-fire or misfire on orbit drags.
+          if (!this._lastIsBrewMode || e.button !== 0) return;
+          const nowMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
+          if (
+            Math.hypot(e.global.x - tapDownX, e.global.y - tapDownY) < 8 &&
+            nowMs - tapDownMs < 450
+          ) {
+            this.triggerJoyHop();
+            this._onTap?.();
+          }
         });
       }
     });
@@ -494,6 +616,93 @@ export class BeanjaminV2Rig {
     this._loaded = true;
     this._appear01 = this._lastIsBrewMode ? 1 : 0.01;
     this.root.visible = true;
+
+    // Sculpted Brushed-Brass & Forest-Enamel BeanTelligence Roastery Emblem Badge pinned flush on Beanjamin's cream apron bib (`BT-177`)!
+    if (!this._apronBadgeGroup) {
+      const frontSurfaceZ = (bounds.max.z - center.z) * s;
+      const badgeGroup = new Container3D({
+        label: 'beanjaminApronCrestBadge',
+        position: {
+          x: 0.0,
+          y: FRONT_DOOR_HEIGHT * 0.34,
+          z: Math.max(0.32, frontSurfaceZ * 0.88 + 0.034),
+        },
+        rotation: { x: -0.08, y: 0, z: 0 },
+        scale: { x: 1.18, y: 1.18, z: 1.18 },
+        parent: this._bodyPivot,
+      });
+      this._apronBadgeGroup = badgeGroup;
+
+      const rimGeo = new TorusGeometry({
+        radius: 0.072,
+        tube: 0.012,
+        radialSegments: 10,
+        tubularSegments: 32,
+      });
+      const backDiscGeo = createLatheGeometry({
+        points: [
+          { r: 0, y: -0.008 },
+          { r: 0.072, y: -0.008 },
+          { r: 0.072, y: 0.008 },
+          { r: 0, y: 0.008 },
+        ],
+        radialSegments: 28,
+      });
+      const brassMat = new Material3D({
+        baseColor: SUNLIT_PALETTE.brushedBrass,
+        metallic: 0.92,
+        roughness: 0.24,
+      });
+      const enamelBackMat = new Material3D({
+        baseColor: 0x193126,
+        roughness: 0.42,
+        metallic: 0.08,
+      });
+      this._badgeGeos.push(rimGeo, backDiscGeo);
+      this._badgeMats.push(brassMat, enamelBackMat);
+
+      new Mesh3D({
+        label: 'beanjaminApronBadgeBrassRim',
+        geometry: rimGeo,
+        material: brassMat,
+        rotation: { x: Math.PI / 2, y: 0, z: 0 },
+        castShadow: false,
+        parent: badgeGroup,
+      });
+      new Mesh3D({
+        label: 'beanjaminApronBadgeBack',
+        geometry: backDiscGeo,
+        material: enamelBackMat,
+        rotation: { x: Math.PI / 2, y: 0, z: 0 },
+        castShadow: false,
+        parent: badgeGroup,
+      });
+
+      const badgeTex = createApronEmblemTexture();
+      if (badgeTex) {
+        this._badgeTex = badgeTex;
+        const faceGeo = new PlaneGeometry({ width: 0.132, height: 0.132, flipV: true });
+        const faceMat = new FlatMaterial({
+          baseColorTexture: badgeTex,
+          alphaMode: 'blend',
+          fog: false,
+        });
+        this._badgeGeos.push(faceGeo);
+        this._badgeMats.push(faceMat);
+        new Mesh3D({
+          label: 'beanjaminApronBadgeFace',
+          geometry: faceGeo,
+          material: faceMat,
+          position: { x: 0, y: 0, z: 0.011 },
+          castShadow: false,
+          receiveShadow: false,
+          parent: badgeGroup,
+        });
+      }
+    }
+    if (this._mobileRegistry) {
+      this._mobileRegistry.convertSubtree(this.root, true);
+    }
     void this._baseModelScale;
   }
 }

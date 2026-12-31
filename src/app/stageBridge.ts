@@ -13,31 +13,43 @@ type Stage3DOptionsWithWebGL = BrewStage3DOptions & {
 };
 
 export type { BarIntentFocus, XBloomReadoutTelemetry };
-export type StageCameraPreset = "bar" | "pour" | "scale" | "beanjamin";
+export type StageCameraPreset = "auto" | "bar" | "pour" | "scale" | "beanjamin";
 export type SharedStageMode = "bar-welcome" | "brew";
+export type HomePropTapTarget = "kettle" | "cup_beanjamin" | "shelf_bag";
+
+type StageWithHomePropTap = BrewStage3D & {
+  setHomePropTapHandler?: (handler: ((prop: HomePropTapTarget) => void) | null) => void;
+};
 
 export interface Stage3DBridgeOptions {
   readonly initialDisplayMode?: SharedStageMode;
   readonly allowWheelZoom?: boolean;
   readonly onBackendReady?: (label: string) => void;
+  /** BT-191: Callback receiving live BrewStageDiagnostics once the 3D stage initializes. */
+  readonly onDiagnosticsReady?: (diag: BrewStageDiagnostics) => void;
   /** Optional stage factory seam for deterministic lifecycle testing. */
   readonly createStage?: (opts: Stage3DOptionsWithWebGL) => BrewStage3D;
 }
 
+type StageInputState = Omit<Scene3DState, "pourHeightCm"> & {
+  readonly pourHeightCm?: number | null;
+};
+
 export interface Stage3DBridge {
   attach(
     host: HTMLElement,
-    initialState: Scene3DState,
+    initialState: StageInputState,
     mode?: SharedStageMode,
   ): Promise<{ ok: boolean; error?: string }>;
   /** Pauses the single persistent WebGL2 context on non-3D SPA routes WITHOUT destroying it (BT-066). */
   detachToSleep(): void;
-  updateState(partial: Partial<Scene3DState>): void;
+  updateState(partial: Partial<StageInputState>): void;
   setDisplayMode(mode: StageDisplayMode): void;
   setBarIntentFocus(intent: BarIntentFocus): void;
   setScaleReadout(grams: number, elapsedS: number): void;
   setXBloomReadout(readout: Partial<XBloomReadoutTelemetry> | null): void;
   setCameraPreset(preset: StageCameraPreset): void;
+  setHomePropTapHandler(handler: ((prop: HomePropTapTarget) => void) | null): void;
   resizeToHost(): void;
   resetCamera(): void;
   getDiagnostics(): BrewStageDiagnostics | null;
@@ -126,10 +138,12 @@ export function createStage3DBridge(options: Stage3DBridgeOptions = {}): Stage3D
   let activeHostObserver: ResizeObserver | null = null;
   let pendingHost: HTMLElement | null = null;
   let observedCanvas: HTMLCanvasElement | null = null;
-  let latestState: Scene3DState | null = null;
+  let latestState: StageInputState | null = null;
   let latestScale = { grams: 0, elapsedS: 0 };
   let latestXBloomReadout: Partial<XBloomReadoutTelemetry> | null = null;
   let latestIntent: BarIntentFocus = "neutral";
+  let latestBrewCameraPreset: StageCameraPreset = "auto";
+  let latestHomePropTapHandler: ((prop: HomePropTapTarget) => void) | null = null;
   let activeMode: SharedStageMode = options.initialDisplayMode ?? "bar-welcome";
   let retryAttempt = 0;
   let contextLost = false;
@@ -394,7 +408,7 @@ export function createStage3DBridge(options: Stage3DBridgeOptions = {}): Stage3D
     targetStage: BrewStage3D,
     host: HTMLElement,
     mode: SharedStageMode,
-    state: Scene3DState | null,
+    state: StageInputState | null,
   ): Promise<boolean> => {
     if (!isStageHealthy(targetStage)) {
       return false;
@@ -413,19 +427,25 @@ export function createStage3DBridge(options: Stage3DBridgeOptions = {}): Stage3D
       targetStage.setDisplayMode(mode);
       targetStage.reparent(host);
       if (state) {
-        targetStage.updateState(state);
+        targetStage.updateState(state as Parameters<BrewStage3D["updateState"]>[0]);
       }
       targetStage.setScaleReadout(latestScale.grams, latestScale.elapsedS);
       if (latestXBloomReadout) {
         targetStage.setXBloomReadout?.(latestXBloomReadout);
       }
       targetStage.setBarIntentFocus(latestIntent);
+      (targetStage as StageWithHomePropTap).setHomePropTapHandler?.(latestHomePropTapHandler);
       bindCanvasContextListeners(host);
       startActiveHostObserver(host);
       if (hasUsableDimensions(host)) {
         targetStage.resizeToHost();
       }
       targetStage.setDisplayMode(mode);
+      if (mode === "brew") {
+        targetStage.setCameraPreset(
+          latestBrewCameraPreset as Parameters<BrewStage3D["setCameraPreset"]>[0],
+        );
+      }
       schedulePostAttachResize();
 
       const diag = targetStage.getDiagnostics();
@@ -482,7 +502,11 @@ export function createStage3DBridge(options: Stage3DBridgeOptions = {}): Stage3D
         host.dataset.stageStatus = "initializing";
         delete host.dataset.stageError;
         await Promise.race([
-          nextStage.attachToHost(host, mode, latestState ?? undefined),
+          nextStage.attachToHost(
+            host,
+            mode,
+            (latestState ?? undefined) as Parameters<BrewStage3D["attachToHost"]>[2],
+          ),
           new Promise<never>((_, reject) => {
             watchdogHandle = setTimeout(() => {
               reject(new Error(`3D stage initialization timed out after ${INIT_WATCHDOG_MS}ms`));
@@ -519,10 +543,16 @@ export function createStage3DBridge(options: Stage3DBridgeOptions = {}): Stage3D
               stage.setXBloomReadout?.(latestXBloomReadout);
             }
             stage.setBarIntentFocus(latestIntent);
+            (stage as StageWithHomePropTap).setHomePropTapHandler?.(latestHomePropTapHandler);
             bindCanvasContextListeners(host);
             startActiveHostObserver(host);
             if (hasUsableDimensions(host)) {
               stage.resizeToHost();
+            }
+            if (activeMode === "brew") {
+              stage.setCameraPreset(
+                latestBrewCameraPreset as Parameters<BrewStage3D["setCameraPreset"]>[0],
+              );
             }
             schedulePostAttachResize();
           }
@@ -535,6 +565,7 @@ export function createStage3DBridge(options: Stage3DBridgeOptions = {}): Stage3D
         activeHost.dataset.stageBackend = diag.backend;
         delete activeHost.dataset.stageError;
         options.onBackendReady?.(`${diag.backend} (${diag.quality.tier})`);
+        options.onDiagnosticsReady?.(diag);
         return { ok: true };
       } catch (error) {
         if (watchdogHandle !== null) {
@@ -585,7 +616,7 @@ export function createStage3DBridge(options: Stage3DBridgeOptions = {}): Stage3D
   return {
     async attach(
       host: HTMLElement,
-      initialState: Scene3DState,
+      initialState: StageInputState,
       mode?: SharedStageMode,
     ): Promise<{ ok: boolean; error?: string }> {
       if (disposed) return { ok: false, error: "Stage3DBridge already disposed" };
@@ -627,11 +658,11 @@ export function createStage3DBridge(options: Stage3DBridgeOptions = {}): Stage3D
       // BT-066: Pause rendering on non-3D routes WITHOUT destroying the single persistent WebGL2 context!
       stage?.setPaused?.(true);
     },
-    updateState(partial: Partial<Scene3DState>): void {
+    updateState(partial: Partial<StageInputState>): void {
       if (latestState) {
         latestState = { ...latestState, ...partial };
       }
-      stage?.updateState(partial);
+      stage?.updateState(partial as Parameters<BrewStage3D["updateState"]>[0]);
     },
     setDisplayMode(mode: StageDisplayMode): void {
       if (mode === "bar-welcome" || mode === "brew") {
@@ -658,8 +689,15 @@ export function createStage3DBridge(options: Stage3DBridgeOptions = {}): Stage3D
       stage?.setXBloomReadout?.(readout);
     },
     setCameraPreset(preset: StageCameraPreset): void {
+      latestBrewCameraPreset = preset;
       if (!stage) return;
       stage.setCameraPreset(preset as Parameters<BrewStage3D["setCameraPreset"]>[0]);
+    },
+    setHomePropTapHandler(handler: ((prop: HomePropTapTarget) => void) | null): void {
+      latestHomePropTapHandler = handler;
+      if (stage) {
+        (stage as StageWithHomePropTap).setHomePropTapHandler?.(handler);
+      }
     },
     resizeToHost(): void {
       syncAwakeResize();
@@ -683,9 +721,11 @@ export function createStage3DBridge(options: Stage3DBridgeOptions = {}): Stage3D
       // BT-056: Delegate GPU/WebGL context disposal strictly to BrewStage3D.dispose();
       // never call getContext("webgl2") on a destroyed canvas during pagehide!
       if (stage) {
+        (stage as StageWithHomePropTap).setHomePropTapHandler?.(null);
         stage.dispose();
         stage = null;
       }
+      latestHomePropTapHandler = null;
       pendingHost = null;
     },
   };

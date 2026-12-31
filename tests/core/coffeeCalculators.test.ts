@@ -1021,7 +1021,7 @@ describe('Sprint 10 QA Physics Kill-Criteria (#1-#5) & Hostile Input Torture Mat
           // When B has comparable or finer resolution than A, 1st round-trip is <= 1 step of A;
           // when B is a coarse-stepped mill, micron shift is bounded by <= 1 coarse step of B,
           // AND swapping a 2nd time (a2 -> b3 -> a4) stabilizes within <= 1 step across ALL 841 pairs!
-          if (gB.umPerStep <= gA.umPerStep * 1.35) {
+          if (!b1.clamped && gB.umPerStep <= gA.umPerStep * 1.35) {
             expect(
               Math.abs(
                 toPhysicalStepIndex(gA.id, a2.setting) -

@@ -39,7 +39,7 @@ export type EvidenceTier =
   | 'craft_convention';
 
 // ---------------------------------------------------------------------------
-// 2. Universal Gear: 25 Brew Methods, 14 Techniques, 29 Calibrated Grinders
+// 2. Universal Gear: 26 Brew Methods, 14 Techniques, 30 Calibrated Grinders
 // ---------------------------------------------------------------------------
 
 export const ALL_BREW_METHOD_IDS = [
@@ -68,6 +68,7 @@ export const ALL_BREW_METHOD_IDS = [
   'ceado_hoop',
   'fellow_aiden',
   'flair_58',
+  'philips5500',
 ] as const;
 
 export type BrewMethodId = (typeof ALL_BREW_METHOD_IDS)[number];
@@ -403,6 +404,18 @@ export type PourPhaseKind =
   | 'ice'
   | 'finish';
 
+export const ALL_POUR_TRAJECTORY_KINDS = [
+  'full_spiral',
+  'modified_spiral',
+  'circle_to_center',
+  'center_column',
+  'outer_moat',
+  'dispersion_screen',
+  'none',
+] as const;
+
+export type PourTrajectoryKind = (typeof ALL_POUR_TRAJECTORY_KINDS)[number];
+
 export interface PourStep {
   index: number;
   kind: PourPhaseKind;
@@ -418,6 +431,16 @@ export interface PourStep {
   agitationCue?: string;
   valveState?: 'open' | 'closed';
   isIceStep?: boolean;
+  /** Research-backed dripper x bean x pulse-stage pour trajectory (`BT-186`). */
+  pourTrajectory?: PourTrajectoryKind;
+  /** Normalized outer trajectory radius [0..1.25] relative to coffee bed radius R (`BT-186`). */
+  pourRadiusMax01?: number;
+  /** Recommended gooseneck spout height above slurry/bed in cm (`2.5..11`, `BT-186`). */
+  pourHeightCm?: number;
+  /** Crisp human UI badge for this step's pour trajectory (`BT-186`). */
+  pourTrajectoryLabel?: string;
+  /** Plain-English fluid-dynamics explanation citing Gagné / Rolf / CAFEC physics (`BT-186`). */
+  pourTrajectoryWhy?: string;
 }
 
 export interface BrewAdaptationSummary {
@@ -469,6 +492,10 @@ export interface BrewRecipeRequest {
   /** Explicit ISO date (YYYY-MM-DD) for deterministic CO2 degassing math. */
   brewDate?: string;
   pulse46?: Pulse46Options;
+  /** Optional kettle heat-source mode ('electric_pid' gentle hold vs 'stovetop' vigorous rolling boil-off). */
+  kettleHeatingMode?: KettleHeatingMode;
+  /** Optional physical Kalita dripper model/material variant (`BT-165`) when `methodId === 'kalita'`. */
+  kalitaVariant?: KalitaVariantId;
   /** Prior tastings for closed-loop per-coffee dial-in + conservative cross-coffee adaptation. */
   history?: TastingRecord[];
   experienceLevel?: ExperienceLevel;
@@ -482,8 +509,12 @@ export type Co2FreshnessStage =
   | 'aged'
   | 'unknown';
 
+export type KettleHeatingMode = 'electric_pid' | 'pid' | 'stovetop';
+
 export interface KettleFillPrediction {
   readonly applicable: boolean;
+  /** Kettle heating mode ('electric_pid' low hold evaporation vs 'stovetop' vigorous boil-off). */
+  readonly heatingMode?: KettleHeatingMode;
   /** Actual hot water poured from kettle (g; e.g. 288g, or 172.8g on Flash Iced). */
   readonly pourWaterG: number;
   /** Vapor-pressure steam boil-off during kettle heat-up & active pour hold (g). */
@@ -560,6 +591,10 @@ export interface BrewRecipe {
   agitationLevel: AgitationLevel;
   /** Honest summary of extraction-order flavor goal derived from bag tasting notes (or neutral baseline). */
   flavorGoalSummary: string;
+  /** Active physical Kalita model/material variant (`BT-165`) when `methodId === 'kalita'` and variant physics are engaged. */
+  kalitaVariant?: KalitaVariantId;
+  /** Concise causal physics rationale summarizing why the brewer/variant & bean parameters were chosen. */
+  scienceWhy?: string;
   reasons: RecipeReason[];
   adaptedFromHistory: BrewAdaptationSummary;
   warnings: string[];
@@ -883,6 +918,8 @@ export interface PriceBagRecord {
   currency: string;
   bagPrice?: number;
   bagSize?: number;
+  /** Optional normalized bag weight in grams for shelf/spend selectors. */
+  bagWeightG?: number;
   sizeUnit: string;
   doseG?: number;
   costPerCup?: number;
@@ -1087,6 +1124,24 @@ export interface Scene3DState {
   activeBagAccentHex?: string | null;
   /** True when user toggles `#bt-brew-stall-rescue` on `#/brew`, shifting Beanjamin into a calm coach nod. */
   stallRescueActive?: boolean;
+  /** Progress [0..1] within the currently active PourStep (drives plungers, levers, valve drains — `BT-164`). */
+  stepProgress01?: number;
+  /** For valve/steep-and-release brewers (Switch, Clever, Pulsar): false while steeping closed, true when releasing/draining (`BT-164`). */
+  valveOpen?: boolean;
+  /** Normalized step action token ('bloom' | 'spiral_pour' | 'center_pour' | 'moat_pour' | 'steep' | 'valve_release' | 'plunge' | 'lever_pull' | 'siphon_up' | 'siphon_down' | 'swirl' | 'drawdown' | 'machine_milk' | 'machine_espresso' — `BT-164`). */
+  stepActionKind?: string;
+  /** Active Kalita model/material variant when `methodId === 'kalita'` (`BT-165`). */
+  kalitaVariant?: KalitaVariantId;
+  /** Active gooseneck stream pour trajectory across the coffee bed (`BT-186`). */
+  pourTrajectory?: PourTrajectoryKind;
+  /** Normalized outer trajectory radius [0..1.25] relative to coffee bed radius R (`BT-186`). */
+  pourRadiusMax01?: number;
+  /** Active gooseneck spout pour height above the coffee bed in cm (`BT-186`). */
+  pourHeightCm?: number | null;
+  /** Short human UI/3D badge for the active pour trajectory (`BT-186`). */
+  pourTrajectoryLabel?: string;
+  /** Plain-English fluid-dynamics explanation for the active pour trajectory (`BT-186`). */
+  pourTrajectoryWhy?: string;
 }
 
 // ---------------------------------------------------------------------------
@@ -1534,4 +1589,265 @@ export interface UsualCafeOrderPreset {
   readonly favorite: boolean;
   /** Full 26-column + `rawExtra` template preserved for lossless 1-tap repeat logging. */
   readonly template: Partial<ShopDrinkRecord>;
+}
+
+// ---------------------------------------------------------------------------
+// 12. Sprint 14 Philips 5500 LatteGo Super-Automatic Contracts (`BT-158`)
+// ---------------------------------------------------------------------------
+
+export const ALL_PHILIPS_5500_DRINK_IDS = [
+  'espresso',
+  'coffee',
+  'americano',
+  'cappuccino',
+  'latte_macchiato',
+  'flat_white',
+  'cafe_au_lait',
+  'caffe_latte',
+  'cortado',
+  'espresso_lungo',
+  'ristretto',
+  'italiano',
+  'iced_coffee',
+  'iced_americano',
+  'iced_latte',
+  'iced_cappuccino',
+  'iced_cafe_au_lait',
+  'iced_caffe_latte',
+  'iced_flat_white',
+  'travel_mug',
+] as const;
+
+export type Philips5500DrinkId = (typeof ALL_PHILIPS_5500_DRINK_IDS)[number];
+
+export type Philips5500TempLevel = 'low' | 'medium' | 'high';
+
+export type Philips5500MilkType =
+  | 'whole'
+  | 'oat'
+  | 'almond'
+  | 'skim'
+  | 'soy'
+  | 'none';
+
+export interface Philips5500MachineState {
+  drink: Philips5500DrinkId;
+  milkType: Philips5500MilkType;
+  /** Internal 12-step flat ceramic hopper setting (1 = finest ~250 µm .. 12 = coarsest ~580 µm). */
+  hopperStep: number;
+  /** 1..5 bean aroma strength (~7.0g, 8.2g, 9.3g, 10.4g, 11.5g SAS dry coffee puck). */
+  aromaStrength: 1 | 2 | 3 | 4 | 5;
+  /** 1..3 front-panel coffee length bars. */
+  coffeeBar: 1 | 2 | 3;
+  /** 0..3 LatteGo cyclonic milk foam length bars. */
+  milkBar: 0 | 1 | 2 | 3;
+  /** 0..3 hot bypass water length bars (Americano / Italiano / Iced Americano). */
+  waterBar: 0 | 1 | 2 | 3;
+  /** Thermoblock brew temperature: low (~190°F), medium (~196°F), high (~201°F). */
+  temp: Philips5500TempLevel;
+  /** +~8.8g Ristretto booster puck (~30 mL) without over-extracting primary puck. */
+  extraShot: boolean;
+  /** 2x twin-cup sequential grind & brew cycle (supported on black short/medium drinks). */
+  twoX: boolean;
+  /** Pre-ground bypass doser chute (~8.5g single level scoop; disables ExtraShot & 2x). */
+  scoopMode: boolean;
+  /** Serving glass ice mass (g, e.g. 120..180g) for Philips 5500 Iced drinks. */
+  iceG: number;
+  /** Target thermal tumbler size in mL for Travel Mug programs. */
+  travelSizeMl: 240 | 360 | 470;
+  /** 0..5 Saeco Adapting System (SAS) self-calibration shots remaining after a hopper step change. */
+  sasShotsRemaining: number;
+  /** 0..625+ cups tracked on the active AquaClean water filter cartridge (~5,000 cups / 8 filters). */
+  aquaCleanCupsUsed: number;
+  /** Optional milk-bean chemistry pairing note when brewing high-acid light roasts with milk. */
+  milkPairingNote?: string;
+}
+
+export interface Philips5500DrinkSpec {
+  readonly id: Philips5500DrinkId;
+  readonly name: string;
+  readonly shortName: string;
+  readonly category: 'black' | 'milk' | 'iced' | 'travel';
+  readonly isIced: boolean;
+  readonly usesMilk: boolean;
+  readonly usesHotWaterBypass: boolean;
+  /** True when LatteGo froths milk into the cup BEFORE coffee (e.g. Flat White, Latte Macchiato). */
+  readonly milkFirst: boolean;
+  readonly supportsTwoX: boolean;
+  readonly supportsExtraShot: boolean;
+  /** Dispensed coffee/espresso volume (mL) for front-panel coffeeBar 1, 2, 3. */
+  readonly coffeeMlBars: readonly [number, number, number];
+  /** Dispensed LatteGo cyclonic milk volume (mL) for milkBar 1, 2, 3 (or null for black drinks). */
+  readonly milkMlBars: readonly [number, number, number] | null;
+  /** Dispensed hot bypass water volume (mL) for waterBar 1, 2, 3 (or null when no bypass). */
+  readonly waterMlBars: readonly [number, number, number] | null;
+  readonly defaultAromaStrength: 1 | 2 | 3 | 4 | 5;
+  readonly defaultCoffeeBar: 1 | 2 | 3;
+  readonly defaultMilkBar: 0 | 1 | 2 | 3;
+  readonly defaultWaterBar: 0 | 1 | 2 | 3;
+  readonly defaultIceG: number;
+  readonly description: string;
+}
+
+export interface ParsedLegacyPhilipsDetail {
+  readonly matched: boolean;
+  readonly drinkId: Philips5500DrinkId;
+  readonly drinkLabel: string;
+  readonly aromaStrength: 1 | 2 | 3 | 4 | 5;
+  readonly extraShot: boolean;
+  readonly twoX: boolean;
+  readonly scoopMode: boolean;
+  readonly tempLevel: Philips5500TempLevel;
+  readonly tempF: number;
+  readonly tempC: number;
+  readonly tempLabel: string;
+  readonly hopperStep: number;
+  readonly hopperStepExplicit: boolean;
+  readonly grindLabel: string;
+  readonly grindUm: number;
+  readonly puckDoseG: number;
+  readonly extraShotDoseG: number;
+  /** Total dry coffee mass (g) across primary puck + ExtraShot (+ 2x if active). */
+  readonly doseG: number;
+  readonly coffeeMlRange?: readonly [number, number];
+  readonly coffeeMl: number;
+  readonly extraShotMl: number;
+  readonly waterBypassMlRange?: readonly [number, number];
+  readonly waterBypassMl: number;
+  readonly milkMlRange?: readonly [number, number];
+  readonly milkMl: number;
+  /** Single-cycle coffee + ExtraShot + bypass water mass (g) dispensed by the machine. */
+  readonly machineLiquidG: number;
+  /** Logged `outG` when available, otherwise `machineLiquidG + milkMl`. */
+  readonly effectiveBeverageOutG: number;
+  /** Effective beverage-to-dry-coffee ratio (`effectiveBeverageOutG / doseG`). */
+  readonly ratio: number;
+  /** Physically bounded super-auto Extraction Yield % when `measuredTdsPct` is provided. */
+  readonly estimatedEyPct?: number;
+  /** Rich human summary for `#/shelf` Tries & Diffs (e.g. `"Americano (5 Beans + Extra Shot · ~20.3g → 270g)"`). */
+  readonly summaryLabel: string;
+  /** Full 1-line `#/shelf` try diff summary with Hopper Step, drink, temp, and optional TDS%. */
+  readonly compactTrySummary: string;
+}
+
+// ---------------------------------------------------------------------------
+// 13. Sprint 14 Kalita 9-Variant Hydrodynamics & Bean-Brewer Matchmaker (`BT-165`, `BT-173`, `BT-174`)
+// ---------------------------------------------------------------------------
+
+export const ALL_KALITA_VARIANT_IDS = [
+  'wave_185_steel',
+  'wave_155_steel',
+  'tsubame_185_steel',
+  'tsubame_185_copper',
+  'tsubame_155_copper',
+  'wave_185_ceramic',
+  'wave_155_ceramic',
+  'wave_185_glass',
+  'kalita_102_trapezoid',
+] as const;
+
+export type KalitaVariantId = (typeof ALL_KALITA_VARIANT_IDS)[number];
+
+export type KalitaSizeClass = '185' | '155' | '102';
+
+export type KalitaDrainGeometry =
+  | 'flat_stamped_3hole'
+  | 'tsubame_raised_3hole'
+  | 'molded_rib_3hole'
+  | 'trapezoid_wedge_3hole';
+
+export type KalitaPaperType = 'wave_185' | 'wave_155' | 'trapezoid_102';
+
+export interface KalitaVariantSpec {
+  readonly id: KalitaVariantId;
+  readonly name: string;
+  readonly shortLabel: string;
+  readonly tag: string;
+  readonly sizeClass: KalitaSizeClass;
+  readonly brewerMaterial: BrewerMaterial;
+  readonly drainGeometry: KalitaDrainGeometry;
+  readonly paperType: KalitaPaperType;
+  readonly paperLabel: string;
+  readonly nativeFilterMedium: FilterMedium;
+  readonly defaultDoseG: number;
+  readonly defaultWaterG: number;
+  readonly recommendedDoseRangeG: readonly [number, number];
+  /** Single-cup overflow warning threshold (g) for 155 / 102 baskets, or null. */
+  readonly overflowWarningAboveDoseG: number | null;
+  /** Shallow flat-bed warning threshold (g) for wide 185 floors, or null. */
+  readonly shallowBedWarningBelowDoseG: number | null;
+  /** Hydrodynamic grind shift (µm) relative to base Kalita reference. */
+  readonly grindDeltaUm: number;
+  /** Kettle temperature compensation (°F) for dripper thermal mass / conductivity. */
+  readonly tempDeltaF: number;
+  /** Extra slurry thermal drop (°F) into dripper walls/air relative to base Kalita. */
+  readonly slurryThermalDeltaF: number;
+  /** Intrinsic drawdown time shift (s) from floor drain geometry & bed aspect ratio. */
+  readonly drawdownDeltaS: number;
+  /** Extraction yield uniformity / flow efficiency shift (% EY). */
+  readonly eyShiftPct: number;
+  /** True when flat stamped floor risks wet wave paper sagging/sealing the 3 drain holes. */
+  readonly proneToPaperSag: boolean;
+  readonly preheatCue: string;
+  readonly pourPatternCue: string;
+  readonly physicsNote: string;
+  readonly scienceWhy: string;
+  readonly evidenceTier: EvidenceTier;
+}
+
+export interface BrewerMatchCandidate {
+  readonly methodId: BrewMethodId;
+  readonly methodName: string;
+  readonly score: number;
+  readonly badge: string;
+  readonly headlineReason: string;
+  readonly recommendedKalitaVariant?: KalitaVariantId;
+  readonly isOwned: boolean;
+}
+
+export interface BeanBrewerMatchReport {
+  readonly bagDisplayName: string;
+  readonly bestOwned: BrewerMatchCandidate | null;
+  readonly runnerUpOwned: BrewerMatchCandidate | null;
+  readonly bestOverall: BrewerMatchCandidate;
+  readonly topCandidates: readonly BrewerMatchCandidate[];
+}
+
+export interface BeanRecipeProofItem {
+  readonly id:
+    | 'thermal_density'
+    | 'process_fines'
+    | 'age_bloom'
+    | 'geometry_ratio';
+  readonly factorLabel: string;
+  readonly recipeEffect: string;
+}
+
+// ---------------------------------------------------------------------------
+// 14. Sprint 14 Household Counter Status & True Coffee Spend Ledger (`BT-187`)
+// ---------------------------------------------------------------------------
+
+export const ALL_SHELF_STORAGE_STATUSES = [
+  'active',
+  'low',
+  'freezer',
+  'finished',
+] as const;
+
+export type ShelfStorageStatus = (typeof ALL_SHELF_STORAGE_STATUSES)[number];
+
+export interface CoffeeSpendSummary {
+  readonly currencySymbol: string;
+  readonly thisMonthBeansSpend: number;
+  readonly thisMonthCafeSpend: number;
+  readonly thisMonthTotalSpend: number;
+  readonly activeMonthKey?: string;
+  readonly activeMonthLabel?: string;
+  readonly allTimeBeansSpend: number;
+  readonly allTimeCafeSpend: number;
+  readonly allTimeTotalSpend: number;
+  readonly pricedBagCount: number;
+  readonly cafeVisitCount: number;
+  readonly avgHomeCostPerCup: number | null;
+  readonly avgCafeDrinkCost: number | null;
 }

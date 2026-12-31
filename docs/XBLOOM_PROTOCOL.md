@@ -15,9 +15,13 @@ It covers both **xBloom Studio (J15)** and **xBloom Original (J20/TBDx)** brewer
 
 | Characteristic | Vendor UUID (Studio / J15) | SIG Short Alias (Original / Bridge) | Properties | Role |
 | :--- | :--- | :--- | :--- | :--- |
-| `FFE1` | `0000ffe1-3c17-d293-8e48-14fe2e4da212` | `0000ffe1-0000-1000-8000-00805f9b34fb` | Write Without Response, Write | Primary command channel (Host -> Brewer) |
-| `FFE2` | `0000ffe2-3c17-d293-8e48-14fe2e4da212` | `0000ffe2-0000-1000-8000-00805f9b34fb` | Notify | Telemetry & command ACK notifications (Brewer -> Host) |
-| `FFE3` | `0000ffe3-3c17-d293-8e48-14fe2e4da212` | `0000ffe3-0000-1000-8000-00805f9b34fb` | Read, Write Without Response, Write, Notify | Auxiliary status / ATT bearer liveness read probe |
+| `FFE1` | `0000ffe1-3c17-d293-8e48-14fe2e4da212` | `0000ffe1-0000-1000-8000-00805f9b34fb` | Write Without Response (`ATT 0x52` ONLY) | Primary command channel (Host -> Brewer; rejects `ATT 0x12`) |
+| `FFE2` | `0000ffe2-3c17-d293-8e48-14fe2e4da212` | `0000ffe2-0000-1000-8000-00805f9b34fb` | Notify | Telemetry, ACK, knob readback (`8105..8109`), & machine-top NFC scan (`40501`) |
+| `FFE3` | `0000ffe3-3c17-d293-8e48-14fe2e4da212` | `0000ffe3-0000-1000-8000-00805f9b34fb` | Auxiliary (NOT readable) | Reserved by firmware — NEVER issue `gatt.read(0xFFE3)` |
+
+### Targeted Single-Service Discovery First (`BT-184`)
+
+After `gatt.connect()` completes, wait **`350 ms`** universally (Windows WinRT, Android, macOS) so LL connection parameters & MTU settle. Then call `server.getPrimaryService(PRIMARY_SVC)` (`0000e0ff-3c17-d293-8e48-14fe2e4da212`) FIRST and resolve its characteristics (`FFE1`, `FFE2`). If `FFE1` is found on `PRIMARY_SVC`, return immediately **without** calling `server.getPrimaryServices()` or probing the other 10 UUIDs — avoiding the 15-request GATT discovery storm that wedges `FFE2` CCCD on `XBLOOM` Studio units. Only fall back to `SHORT_FFE0_SVC` -> full optional service enumeration if `PRIMARY_SVC` is absent.
 
 ### Optional Service Discovery List
 
@@ -135,7 +139,12 @@ Device notifications use `58 02 07 [cmd u16le] [totalLen u32le] [status 0xC1|0xC
 | `20501` / `10507` | Live Scale Weight | `float32 LE` at `payload[0..3]` (grams, ~100 ms interval) |
 | `40523` | Dispensed Water | `float32 LE` at `payload[0..3]` in microliters (`uL / 1000 = mL`) |
 | `40510` | Active Pour Index | `uint32 LE` at `payload[0..3]` (0-indexed pour step) |
-| `8023` | Machine Activity | `uint32 LE`: `1=home`, `2=grinder`, `3=brewer`, `4/5=scale`, `29=idle`, `30/31=armed/paused`, `34=grinding`, `16/35=pouring`, `36=done` |
+| `40501` | Machine-Top NFC Pod Scan (`NOTIFY_PODS`) | Null-padded ASCII `XID` (`e.g. VER001`, `SAU012`) pushed immediately when a physical card/xPod is tapped on top of the xBloom machine |
+| `8105` | Live Grind Size Knob | `uint32 LE` (`1..80`) |
+| `8106` | Live Burr RPM Knob | `uint32 LE` (`60..120`) |
+| `8108` | Live Temp Knob | `uint32 LE` (`39..96` °C, or `103..204` °F converted via `round((r - 32) / 1.8)`) |
+| `8109` | Live Ratio Knob | `float32 LE` (`5.0..25.0`) |
+| `8023` | Machine Activity (`payload[0]`) | `0x01=home/idle`, `0x02=grinder`, `0x03=brewer`, `0x04/05=scale`, `0x0C=no_water`, `0x0F=no_beans`, `0x10/0x23/0x3B=pouring`, `0x1D=idle`, `0x1E=armed`, `0x1F=paused/armed`, `0x22=grinding`, `0x24=done`, `0x41=auto/done` |
 | `40521` | Machine Info | ASCII `serial[0..12]`, `hwModel[13..18]`, `fwVersion[19..28]`, `waterEnough=payload[33] !== 0`, `grindSizeCurrent=payload[37]-30`, `mode=(payload[51..54]=='91327856'?'auto':'pro')` |
 | `40522` | Water Low Alert | `payload[0] === 0` -> `no_water` error |
 | `40517` | Hopper Empty | `no_beans` error |
@@ -160,16 +169,17 @@ When `payload.length >= 16`, `rawErr = (payload[12] << 16) | (payload[13] << 8) 
 
 ---
 
-## 5. Android Edge / Web Bluetooth Transport Hardening
+## 5. Cross-Platform Web Bluetooth Transport Hardening (`BT-184`)
 
-1. **Serialized GATT Operation Mutex (`createGattOpQueue`):** Every GATT read, write, and CCCD subscription runs strictly sequentially with inter-op spacing (`40 ms` default) and bounded timeouts so Chromium never throws `GATT operation already in progress`.
-2. **3-Attempt Connect Retry:** Transient GATT drops or empty service lists retry up to 3 times (`0 ms`, `550 ms`, `1100 ms`).
-3. **10s Android Notify Timeout & `FFE2` CCCD Un-Wedge:** If `startNotifications()` on `FFE2` times out (which leaves Chromium's native C++ GATT state wedged), the client performs one clean disconnect/reconnect cooldown without `startNotifications`, warms `FFE1`, and operates in paced write mode.
-4. **Strict `<= 20 B` Standalone ATT `0x52` Chunking:** Every frame longer than 20 bytes (`8102` is 24 B; `8001`/`8004` are 47+ B) is sliced into standalone `ArrayBuffer`-backed `Uint8Array` chunks (`byteOffset === 0`, `byteLength <= 20`) sent via `writeValueWithoutResponse` (ATT `0x52`), preventing silent truncation on un-negotiated 23-byte ATT MTU links.
-5. **`0xFFE3` ATT Bearer Probe & Honest Fallback:** If `writeValueWithoutResponse` hangs, the client probes a readable `0xFFE3` (or `0xFFE2` / `0x2A26`) characteristic and tests `writeValueWithResponse` (ATT `0x12`) on `FFE1`:
-   - If `writeWithResponse` succeeds -> switches to `with-response`.
-   - If ATT read succeeds or the brewer rejects `0x12` fast over the air -> ATT radio is alive (OEM Bluetooth stack suppressing `WRITE_TYPE_NO_RESPONSE` completion callbacks) -> switches to `blind-no-response`.
-   - If both probe steps time out -> ATT bearer is blocked by another app or OS pairing dialog -> disconnects cleanly with `gatt_att_blocked`.
+1. **Serialized GATT Operation Mutex (`createGattOpQueue`):** Every GATT write and CCCD subscription runs strictly sequentially with inter-op spacing (`40 ms` default) and bounded timeouts so Chromium never throws `GATT operation already in progress`.
+2. **Universal `350 ms` Post-Connect Settle + Targeted `0xE0FF` Discovery:** Waits `350 ms` after `gatt.connect()` (and after any `resetConnection()`) across Windows WinRT, Android, and macOS, then resolves `PRIMARY_SVC` (`0xE0FF`) directly without hammering `getPrimaryServices()`.
+3. **Clean `FFE2` Subscribe + Retry-Once + Paced Fallback (Zero Suicide Probes):**
+   - Waits `150 ms` post-discovery, calls `startNotifications(FFE2)` (`6000 ms` timeout), and settles `300 ms` on success.
+   - If attempt 1 times out, performs ONE clean `resetConnection(700 ms)` + targeted `PRIMARY_SVC` re-discovery and retries `startNotifications(FFE2)` once (`4000 ms`).
+   - If attempt 2 still fails, performs one clean `resetConnection(600 ms)` + targeted re-discovery and runs in `notifyMode: "paced"` over `FFE1` (`without-response`).
+   - **NEVER** calls `gatt.read(0xFFE3)` (not readable; drops the link) and **NEVER** sends `writeValueWithResponse` (`ATT 0x12`) to `0xFFE1` (rejected by firmware).
+4. **Verified `0xA4` (`8100`) -> `0x56` (`8022`) Session Handshake & `1200 ms` Pre-Push Settle:** Sends `8100` (`[185, 1]`) via `ATT 0x52`, waits `400 ms`, then sends `8022` (`BACK_TO_HOME`) so the machine exits its post-connect transitional state and emits `40521`/`8023`. `pushRecipe()` ensures `>= 1200 ms` elapsed after `8022` before arming `8102 -> 8104 -> 8001/8004`.
+5. **Strict `<= 20 B` Standalone ATT `0x52` Chunking:** Every frame longer than 20 bytes (`8102` is 24 B; `8001`/`8004` are 47+ B) is sliced into standalone `ArrayBuffer`-backed `Uint8Array` chunks (`byteOffset === 0`, `byteLength <= 20`) sent via `writeValueWithoutResponse` (`ATT 0x52`).
 
 ---
 
@@ -202,7 +212,8 @@ Byte 43+8P     CRC-8/MAXIM-DOW checksum over bytes [0 .. 42+8P] (poly 0x31 refle
 
 - On **Android Chrome**, `window.NDEFReader` reads NDEF-formatted tags (`url`, `text`, `mime`, `external`, `absolute-url`, `smart-poster`) and exposes `event.serialNumber` (tag UID).
 - Browser Web NFC does **not** expose raw ISO-15693 `NfcV` block transceive commands (`0x20`/`0x23`) for non-NDEF factory cards.
-- `src/app/hardware/xbloomNfc.ts` handles **all** cases honestly:
-  1. Decodes NDEF `url`, `text`, `mime` (`application/json`, `application/vnd.xbloom*`, `application/octet-stream`), `external`, and embedded raw xBloom card bytes directly from `NDEFReader` `reading` events.
-  2. When a non-NDEF factory ISO-15693 card fires an empty NDEF message with a `serialNumber`, extracts the UID, reports `format: 'iso15693-raw-non-ndef'`, and directs the user to paste the xBloom Share URL, Recipe JSON, or raw card hex dump.
-  3. Provides `parseXBloomSharePayload(input)` for **iOS Safari, Desktop, and Android** covering xBloom share links (`https://share-h5.xbloom.com/?id=...`, `xbloom.com`, `xbloom://`), cloud `recipeVo` JSON, `XBRecipeWriterPlus` JSON, plain JSON recipes, raw physical NFC card hex dumps (CRC-8 verified), raw BLE recipe blob hex, and standalone XID codes.
+- `src/app/hardware/xbloomNfc.ts` & `src/app/viewModelBuilder.ts` handle **all** cases cleanly (`BT-185`):
+  1. Logs full `[NFC:hex]` record metadata + raw bytes for every scan (`url`, `text`, `mime`, `external`, `unknown`, or `0`-record ISO-15693).
+  2. Uses permissive `XBRecipeWriterPlus` decoding (allowing low-bit flags in `data[40]`, `cupLow <= 4`, `tempByte === 0 -> "RT"`, `ratio 1..60`, and sliding offsets `0..16` across leading NDEF/TLV wrappers), built-in Partner Roaster 3-letter XID Prefix resolution (`VER`, `ONY`, `SEY`, `BLK`, `SAU`, etc.), and `tRecipeDetailOfPods.thtml` (`adaptedModel: 2 -> 1`) cloud metadata enrichment.
+  3. On a first-time unbound physical ISO-15693 tag (such as `UID E6:2C:AA:DC:02:3C:77:E0` returning `recordType: "unknown"` / `0B`), switches `activeMethodId` to `'xbloom'`, sets `pendingNfcUid`, and permanently binds that physical UID into `beantelligence-xbloom-cards-v1` the instant the user taps the card on top of their connected xBloom (`FFE2` `cmd 40501` bi-directional readback), snaps a card label photo, imports an XID/Share URL, or saves the coffee on `#/entry`.
+  4. Provides `parseXBloomSharePayload(input)` for **iOS Safari, Desktop, and Android** covering xBloom share links (`https://share-h5.xbloom.com/?id=...`), cloud `recipeVo` JSON, `XBRecipeWriterPlus` JSON, plain JSON recipes, raw physical NFC card hex dumps, raw BLE recipe blob hex, and `2..8` char XID codes.

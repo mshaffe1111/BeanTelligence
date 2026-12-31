@@ -16,6 +16,7 @@
 
 import {
   Container3D,
+  CubeGeometry,
   FlatMaterial,
   Material3D,
   Mesh3D,
@@ -45,7 +46,28 @@ export type ModernSpecialtyMethodId =
   | 'nextlevel_pulsar'
   | 'ceado_hoop'
   | 'fellow_aiden'
-  | 'flair_58';
+  | 'flair_58'
+  | 'philips5500';
+
+/** Bespoke zero-clip camera AABBs for Philips 5500 LatteGo (`Pour` touchscreen + spouts / `Scale` Close-Up LatteGo + layered glass). */
+export const PHILIPS_5500_CAMERA_BOUNDS = {
+  pour: {
+    minX: -0.92,
+    maxX: 0.88,
+    minY: 0.84,
+    maxY: 2.34,
+    minZ: -0.45,
+    maxZ: 0.88,
+  },
+  scale: {
+    minX: -0.84,
+    maxX: 0.72,
+    minY: 0.04,
+    maxY: 2.16,
+    minZ: 0.14,
+    maxZ: 0.88,
+  },
+} as const;
 
 /** Bespoke zero-clip camera AABBs for Fellow Aiden (`Bar` / `Pour` / `Scale` circular TFT macro). */
 export const FELLOW_AIDEN_CAMERA_BOUNDS = {
@@ -1483,35 +1505,51 @@ function buildNextLevelPulsar(): VesselRig {
     beanjaminAnchor: { x: -1.44, z: 0.34, rotY: 0.38 },
     update(p) {
       const hasBrew = p.phase !== 'idle' && p.phase !== 'prep' && p.waterLevel01 > 0.005;
-      // Educational valve choreography: CLOSED (0 rad horizontal) in idle/prep/bloom/steep -> OPEN (PI/2 vertical) in pour/drawdown!
-      const isValveOpen = p.phase === 'pour' || p.phase === 'drawdown' || p.phase === 'complete';
+      // Authentic NextLevel Pulsar valve choreography (`BT-164`):
+      // Horizontal (`0 rad` CLOSED) holds full sealed water column while server stays 0% EMPTY!
+      // Vertical (`PI/2` OPEN) releases amber stream draining water column synchronously into rising server!
+      const isValveOpen =
+        typeof p.valveOpen === 'boolean'
+          ? p.valveOpen
+          : p.activeStepKind === 'valve_release' || p.activeStepKind === 'drawdown'
+            ? true
+            : p.activeStepKind === 'steep_closed' || p.activeStepKind === 'bloom'
+              ? false
+              : p.phase === 'drawdown' || p.phase === 'complete' || p.phase === 'cupping';
       const targetAngle = isValveOpen ? Math.PI * 0.5 : 0;
-      valveAngle += (targetAngle - valveAngle) * (p.reducedMotion ? 1 : 0.16);
+      valveAngle += (targetAngle - valveAngle) * (p.reducedMotion ? 1 : 0.20);
       valvePivot.rotation.x = valveAngle;
 
       const isPouring = (p.phase === 'bloom' || p.phase === 'pour') && p.pourFlow01 > 0.06;
       showerGroup.visible = isPouring;
       if (isPouring && !p.reducedMotion) {
-        const s = 0.88 + 0.20 * Math.sin(p.timeSec * 18);
-        showerGroup.scale.set(1, 1, 1);
         showerJetMat.alpha = 0.62 + 0.24 * Math.abs(Math.sin(p.timeSec * 12));
-        void s;
       }
 
-      const isDripping = isValveOpen && (p.phase === 'pour' || p.phase === 'drawdown');
-      server.updateLiquid(hasBrew && isValveOpen, p.waterLevel01, p.progress01, isDripping, p.timeSec, p.reducedMotion);
+      const drain01 = !isValveOpen
+        ? 0
+        : p.phase === 'complete' || p.phase === 'cupping'
+          ? 1
+          : typeof p.stepProgress01 === 'number'
+            ? Math.max(0.06, Math.min(1, p.stepProgress01))
+            : Math.max(0.14, Math.min(1, p.waterLevel01));
+
+      const isDripping = hasBrew && isValveOpen && drain01 < 0.96;
+      server.updateLiquid(hasBrew && isValveOpen && drain01 > 0.02, drain01, p.progress01, isDripping, p.timeSec, p.reducedMotion);
 
       slurryMesh.visible = hasBrew;
-      waterColMesh.visible = hasBrew && p.phase !== 'complete';
+      const colFrac = !hasBrew
+        ? 0
+        : !isValveOpen
+          ? Math.max(0.32, Math.min(0.92, p.waterLevel01 * 0.9 + p.bloom01 * 0.14))
+          : Math.max(0.08, 0.88 * (1 - drain01));
+      waterColMesh.visible = hasBrew && colFrac > 0.10;
       if (hasBrew) {
         slurryMat.baseColor = computeBedColor(p.roastLevel, 0.35 + p.progress01 * 0.65);
-        const colFrac = p.phase === 'bloom' || p.phase === 'steep'
-          ? 0.45 + p.bloom01 * 0.35
-          : Math.max(0.18, 0.82 - p.progress01 * 0.55 + p.pourFlow01 * 0.25);
-        waterColMesh.scale.set(1, Math.min(1, Math.max(0.15, colFrac)), 1);
+        waterColMesh.scale.set(1, colFrac, 1);
         updateDeformableSlurryDisc(slurry, {
           timeSec: p.timeSec,
-          bloom01: p.bloom01,
+          bloom01: !isValveOpen ? Math.max(0.35, p.bloom01) : 0.12,
           pourFlow01: isPouring ? 0.5 : 0,
           pourX: 0,
           pourZ: 0,
@@ -2561,9 +2599,13 @@ function buildFlair58(cremaBit: ShaderBit): VesselRig {
       } else if (p.phase === 'bloom') {
         targetLeverRad = 0.46; // Pre-infusion hold (~3 bar)
         targetBar = 3;
-      } else if (p.phase === 'pour' || p.phase === 'drawdown') {
-        // Smooth physical lever press down (`+0.46 -> -0.10`) with declining 9 bar -> 6 bar lever profile!
-        const pressT = Math.max(0, Math.min(1, p.progress01));
+      } else if (
+        p.activeStepKind === 'lever_pull' ||
+        p.phase === 'pour' ||
+        p.phase === 'drawdown'
+      ) {
+        // Smooth physical lever press down (`+0.46 -> -0.10`) synced to `stepProgress01` (`BT-164`)!
+        const pressT = Math.max(0, Math.min(1, p.stepProgress01 ?? p.progress01));
         targetLeverRad = 0.46 * (1 - pressT) - 0.10 * pressT;
         targetBar = pressT < 0.2 ? 3 + (pressT / 0.2) * 6 : 9 - ((pressT - 0.2) / 0.8) * 3;
       }
@@ -2605,7 +2647,829 @@ function buildFlair58(cremaBit: ShaderBit): VesselRig {
   };
 }
 
-/** Factory creating any of the 10 sculpted modern specialty brewer rigs (`BT-128`). */
+// ---------------------------------------------------------------------------
+// 11. Philips 5500 LatteGo — Matte-Obsidian & Dark-Titanium Super-Auto + 5-Drink
+//     Touchscreen + Crystal Cyclonic LatteGo Milk Carafe + 3-Layer Cappuccino Glass
+// ---------------------------------------------------------------------------
+function buildPhilips5500(espressoCremaBit: ShaderBit): VesselRig {
+  const bag = new LocalResourceBag();
+  const root = new Container3D({ label: 'vessel_philips5500' });
+
+  const obsidianMat = bag.trackMat(
+    new Material3D({
+      baseColor: 0x1e2124,
+      roughness: 0.62,
+      metallic: 0.08,
+      ior: 1.38,
+      specular: { factor: 0.22, color: 0xe6e0d8 },
+    }),
+  );
+  const darkTitaniumMat = bag.trackMat(
+    new Material3D({
+      baseColor: 0x8f887d,
+      metallic: 0.74,
+      roughness: 0.30,
+      anisotropy: { strength: 0.50, rotation: 0 },
+    }),
+  );
+  const champagneTrimMat = bag.trackMat(
+    new Material3D({
+      baseColor: 0xbbaea0,
+      metallic: 0.82,
+      roughness: 0.26,
+      anisotropy: { strength: 0.45, rotation: 0 },
+    }),
+  );
+  const brushedSteelMat = bag.trackMat(
+    new Material3D({
+      baseColor: 0xc8ccd0,
+      metallic: 0.90,
+      roughness: 0.22,
+      anisotropy: { strength: 0.56, rotation: 0 },
+    }),
+  );
+  const darkSlotMat = bag.trackMat(
+    new Material3D({
+      baseColor: 0x111315,
+      roughness: 0.86,
+      metallic: 0.05,
+    }),
+  );
+  const smokedHopperMat = bag.trackMat(
+    new Material3D({
+      baseColor: 0x2b2927,
+      roughness: 0.14,
+      metallic: 0.06,
+      alphaMode: 'blend',
+      alpha: 0.58,
+      clearcoat: { factor: 0.72, roughness: 0.10 },
+    }),
+  );
+  const smokedTankMat = bag.trackMat(
+    new Material3D({
+      baseColor: 0x3b4043,
+      roughness: 0.08,
+      metallic: 0.06,
+      alphaMode: 'blend',
+      alpha: 0.34,
+      clearcoat: { factor: 0.85, roughness: 0.06 },
+    }),
+  );
+  const aquaCleanMat = bag.trackMat(
+    new Material3D({
+      baseColor: 0xe6ecea,
+      roughness: 0.72,
+      metallic: 0,
+      specular: { factor: 0.18 },
+    }),
+  );
+  const clearCarafeGlassMat = bag.trackMat(
+    new Material3D({
+      baseColor: 0xc8dada,
+      roughness: 0.03,
+      metallic: 0.08,
+      ior: 1.48,
+      alphaMode: 'blend',
+      alpha: 0.20,
+      clearcoat: { factor: 1.0, roughness: 0.02 },
+      specular: { factor: 0.96, color: 0xffffff },
+      doubleSided: true,
+    }),
+  );
+  const milkMat = bag.trackMat(
+    new Material3D({
+      baseColor: 0xf6f1e6,
+      roughness: 0.30,
+      metallic: 0,
+      ior: 1.35,
+      specular: { factor: 0.26, color: 0xffffff },
+    }),
+  );
+  const steamedMilkMat = bag.trackMat(
+    new Material3D({
+      baseColor: 0xefe4d0,
+      roughness: 0.34,
+      metallic: 0,
+      specular: { factor: 0.22, color: 0xfff8ef },
+    }),
+  );
+  const microfoamMat = bag.trackMat(
+    new Material3D({
+      baseColor: 0xfbf7ef,
+      roughness: 0.42,
+      metallic: 0,
+      specular: { factor: 0.20, color: 0xffffff },
+    }),
+  );
+  const espressoLayerMat = bag.trackMat(
+    new Material3D({
+      baseColor: 0x5c260b,
+      roughness: 0.18,
+      clearcoat: { factor: 0.45, roughness: 0.14 },
+    }),
+  );
+  const espressoStreamMat = bag.trackMat(
+    new Material3D({
+      baseColor: 0x4b1d07,
+      roughness: 0.12,
+      clearcoat: { factor: 0.85, roughness: 0.06 },
+      emissive: { color: 0x3b1504, strength: 0.22 },
+    }),
+  );
+  const cremaMat = bag.trackMat(
+    new Material3D({
+      baseColor: 0x9b5a28,
+      roughness: 0.24,
+      clearcoat: { factor: 0.42, roughness: 0.14 },
+      extraBits: [espressoCremaBit],
+    }),
+  );
+
+  // 1. Matte-obsidian base chassis + chamfered slotted brushed-stainless drip tray (`y = 0 .. 0.16`)
+  const baseChassisGeo = bag.trackGeo(
+    createLatheGeometry({
+      points: [
+        { r: 0, y: 0 },
+        { r: 0.64, y: 0 },
+        { r: 0.66, y: 0.04 },
+        { r: 0.66, y: 0.14 },
+        { r: 0.63, y: 0.16 },
+        { r: 0, y: 0.16 },
+      ],
+      radialSegments: 64,
+      modulateRadius: (theta, _v, _y, baseR) => squircleRadius(theta, baseR, 7.5),
+    }),
+  );
+  new Mesh3D({
+    label: 'philips5500BaseChassis',
+    geometry: baseChassisGeo,
+    material: obsidianMat,
+    position: { x: 0, y: 0, z: 0.04 },
+    scale: { x: 1.0, y: 1.0, z: 1.18 },
+    castShadow: true,
+    receiveShadow: true,
+    parent: root,
+  });
+
+  // Brushed stainless-steel drip tray deck & 6 recessed dark drainage slots (`z = 0.24 .. 0.78`)
+  const dripDeckGeo = bag.trackGeo(new CubeGeometry({ width: 1.16, height: 0.036, depth: 0.56 }));
+  new Mesh3D({
+    label: 'philips5500StainlessDripTray',
+    geometry: dripDeckGeo,
+    material: brushedSteelMat,
+    position: { x: 0, y: 0.148, z: 0.48 },
+    castShadow: false,
+    receiveShadow: true,
+    parent: root,
+  });
+  const dripRimGeo = bag.trackGeo(
+    createTubeAlongCurveGeometry({
+      path: [
+        { x: -0.57, y: 0.164, z: 0.75 },
+        { x: 0.57, y: 0.164, z: 0.75 },
+      ],
+      radius: 0.014,
+      radialSegments: 10,
+    }),
+  );
+  new Mesh3D({ label: 'philips5500DripFrontEdge', geometry: dripRimGeo, material: champagneTrimMat, parent: root });
+
+  const slotGeo = bag.trackGeo(new CubeGeometry({ width: 0.88, height: 0.008, depth: 0.022 }));
+  for (let i = 0; i < 6; i++) {
+    new Mesh3D({
+      label: `philips5500DripSlot_${i}`,
+      geometry: slotGeo,
+      material: darkSlotMat,
+      position: { x: 0, y: 0.168, z: 0.28 + i * 0.075 },
+      parent: root,
+    });
+  }
+
+  // 2. Main Rear Matte-Obsidian Super-Auto Tower (`y = 0.12 .. 2.08`, `z = -0.64 .. +0.24`)
+  const towerGeo = bag.trackGeo(
+    createLatheGeometry({
+      points: [
+        { r: 0, y: 0.12 },
+        { r: 0.62, y: 0.12 },
+        { r: 0.63, y: 0.22 },
+        { r: 0.63, y: 1.98 },
+        { r: 0.60, y: 2.08 },
+        { r: 0, y: 2.08 },
+      ],
+      radialSegments: 64,
+      modulateRadius: (theta, _v, _y, baseR) => squircleRadius(theta, baseR, 8.0),
+    }),
+  );
+  new Mesh3D({
+    label: 'philips5500MainTower',
+    geometry: towerGeo,
+    material: obsidianMat,
+    position: { x: 0, y: 0, z: -0.22 },
+    scale: { x: 1.0, y: 1.0, z: 0.78 },
+    castShadow: true,
+    receiveShadow: true,
+    parent: root,
+  });
+
+  // Warm brushed dark-titanium recessed front splashback panel behind cup & spouts!
+  const splashGeo = bag.trackGeo(new CubeGeometry({ width: 1.08, height: 1.44, depth: 0.04 }));
+  new Mesh3D({
+    label: 'philips5500TitaniumSplashback',
+    geometry: splashGeo,
+    material: darkTitaniumMat,
+    position: { x: 0, y: 0.88, z: 0.265 },
+    receiveShadow: true,
+    parent: root,
+  });
+
+  // Flush smoked right-side 1.8L water tank + internal white AquaClean filter cartridge (`philips5500.png`!)
+  const tankGeo = bag.trackGeo(new CubeGeometry({ width: 0.14, height: 1.32, depth: 0.76 }));
+  const tankMesh = new Mesh3D({
+    label: 'philips5500SmokedWaterTank',
+    geometry: tankGeo,
+    material: smokedTankMat,
+    position: { x: 0.59, y: 0.84, z: -0.20 },
+    parent: root,
+  });
+  tankMesh.renderOrder = 6;
+  const aquaFilterGeo = bag.trackGeo(
+    createLatheGeometry({
+      points: [
+        { r: 0, y: 0.28 },
+        { r: 0.045, y: 0.28 },
+        { r: 0.048, y: 0.96 },
+        { r: 0, y: 0.96 },
+      ],
+      radialSegments: 16,
+    }),
+  );
+  new Mesh3D({
+    label: 'philips5500AquaCleanFilter',
+    geometry: aquaFilterGeo,
+    material: aquaCleanMat,
+    position: { x: 0.58, y: 0, z: -0.22 },
+    parent: root,
+  });
+
+  // Smoked dark rear bean-hopper lid crowning top of tower (`y = 2.08 .. 2.24`)
+  const hopperGeo = bag.trackGeo(
+    createLatheGeometry({
+      points: [
+        { r: 0, y: 2.08 },
+        { r: 0.46, y: 2.08 },
+        { r: 0.47, y: 2.20 },
+        { r: 0.44, y: 2.24 },
+        { r: 0, y: 2.24 },
+      ],
+      radialSegments: 48,
+      modulateRadius: (theta, _v, _y, baseR) => squircleRadius(theta, baseR, 6.5),
+    }),
+  );
+  new Mesh3D({
+    label: 'philips5500BeanHopperLid',
+    geometry: hopperGeo,
+    material: smokedHopperMat,
+    position: { x: 0.04, y: 0, z: -0.28 },
+    scale: { x: 1.0, y: 1.0, z: 0.72 },
+    castShadow: true,
+    parent: root,
+  });
+
+  // 3. Cantilevered Forehead Console + Champagne-Titanium Bezel + Live 512x184 5-Drink Touchscreen (`y = 1.62 .. 2.12`)
+  const consoleGroup = new Container3D({
+    label: 'philips5500TouchscreenConsole',
+    position: { x: 0, y: 1.88, z: 0.44 },
+    rotation: { x: -0.22, y: 0, z: 0 },
+    parent: root,
+  });
+  const consoleHousingGeo = bag.trackGeo(new CubeGeometry({ width: 1.24, height: 0.46, depth: 0.36 }));
+  new Mesh3D({
+    label: 'philips5500ConsoleHousing',
+    geometry: consoleHousingGeo,
+    material: obsidianMat,
+    position: { x: 0, y: 0, z: -0.14 },
+    castShadow: true,
+    receiveShadow: true,
+    parent: consoleGroup,
+  });
+  const bezelTrimGeo = bag.trackGeo(new CubeGeometry({ width: 1.22, height: 0.44, depth: 0.04 }));
+  new Mesh3D({
+    label: 'philips5500ConsoleChampagneBezel',
+    geometry: bezelTrimGeo,
+    material: champagneTrimMat,
+    position: { x: 0, y: 0, z: 0.036 },
+    castShadow: false,
+    receiveShadow: true,
+    parent: consoleGroup,
+  });
+
+  // Live 512x184 string-diff cached 5-Drink Forehead Touchscreen (`flipV: true`, matching `philips5500.png`!)
+  let uiCanvas: HTMLCanvasElement | null = null;
+  let uiCtx: CanvasRenderingContext2D | null = null;
+  let uiTex: Texture | null = null;
+  let lastUiKey = '';
+  let lastPhaseSeen: string = 'idle';
+
+  const redrawTouchscreen = (phase: string, progress01: number): void => {
+    if (!uiCtx || !uiTex) return;
+    const activeIcon = phase === 'bloom' ? 1 : phase === 'pour' || phase === 'drawdown' ? 2 : 2;
+    const pctStep = Math.round(progress01 * 10);
+    const key = `${phase}|${activeIcon}|${pctStep}`;
+    if (key === lastUiKey) return;
+    lastUiKey = key;
+    lastPhaseSeen = phase;
+
+    const W = 512;
+    const H = 184;
+    uiCtx.clearRect(0, 0, W, H);
+
+    // Deep glossy black touchscreen background w/ warm radial drink spotlight glow
+    uiCtx.fillStyle = '#090b0c';
+    uiCtx.fillRect(0, 0, W, H);
+    const glow = uiCtx.createRadialGradient(W * 0.5, H * 0.44, 16, W * 0.5, H * 0.44, 220);
+    glow.addColorStop(0, 'rgba(210, 152, 92, 0.24)');
+    glow.addColorStop(1, 'rgba(9, 11, 12, 0)');
+    uiCtx.fillStyle = glow;
+    uiCtx.fillRect(0, 0, W, H);
+
+    // Subtle glass hairline frame
+    uiCtx.strokeStyle = 'rgba(206, 192, 174, 0.34)';
+    uiCtx.lineWidth = 4;
+    uiCtx.strokeRect(4, 4, W - 8, H - 8);
+
+    // Draw the 5 iconic illuminated Philips 5500 drink icons (`Espresso | Cappuccino | Latte Macchiato | Flat White | Americano`)
+    const xs = [72, 164, 256, 348, 440];
+    const isActiveBrew = phase !== 'idle';
+    for (let i = 0; i < 5; i++) {
+      const cx = xs[i];
+      const cy = 76;
+      const selected = isActiveBrew && i === activeIcon;
+      if (selected) {
+        uiCtx.strokeStyle = '#f2b868';
+        uiCtx.lineWidth = 3;
+        uiCtx.fillStyle = 'rgba(242, 184, 104, 0.14)';
+        uiCtx.beginPath();
+        uiCtx.roundRect(cx - 34, 22, 68, 98, 12);
+        uiCtx.fill();
+        uiCtx.stroke();
+      }
+      if (i === 0) {
+        // Espresso demitasse
+        uiCtx.fillStyle = '#4a1d08';
+        uiCtx.fillRect(cx - 14, cy - 4, 28, 22);
+        uiCtx.fillStyle = '#c8823c';
+        uiCtx.fillRect(cx - 14, cy - 10, 28, 6);
+        uiCtx.strokeStyle = 'rgba(235, 240, 242, 0.8)';
+        uiCtx.lineWidth = 2.5;
+        uiCtx.strokeRect(cx - 15, cy - 14, 30, 34);
+      } else if (i === 1) {
+        // Cappuccino cup
+        uiCtx.fillStyle = '#8b4e24';
+        uiCtx.fillRect(cx - 18, cy - 6, 36, 24);
+        uiCtx.fillStyle = '#f7f1e6';
+        uiCtx.fillRect(cx - 18, cy - 18, 36, 12);
+        uiCtx.strokeStyle = 'rgba(240, 240, 240, 0.85)';
+        uiCtx.lineWidth = 2.5;
+        uiCtx.strokeRect(cx - 19, cy - 20, 38, 40);
+      } else if (i === 2) {
+        // Tall 3-layer Latte Macchiato glass (center hero icon!)
+        uiCtx.fillStyle = '#f1e7d5';
+        uiCtx.fillRect(cx - 15, cy + 4, 30, 22);
+        uiCtx.fillStyle = '#7c3d18';
+        uiCtx.fillRect(cx - 15, cy - 12, 30, 16);
+        uiCtx.fillStyle = '#fcf9f2';
+        uiCtx.fillRect(cx - 15, cy - 28, 30, 16);
+        uiCtx.strokeStyle = 'rgba(242, 246, 248, 0.9)';
+        uiCtx.lineWidth = 2.5;
+        uiCtx.strokeRect(cx - 16, cy - 30, 32, 58);
+      } else if (i === 3) {
+        // Flat White / Café au Lait layered glass
+        uiCtx.fillStyle = '#d4b490';
+        uiCtx.fillRect(cx - 16, cy - 4, 32, 24);
+        uiCtx.fillStyle = '#f7f2e8';
+        uiCtx.fillRect(cx - 16, cy - 18, 32, 14);
+        uiCtx.strokeStyle = 'rgba(235, 240, 242, 0.82)';
+        uiCtx.lineWidth = 2.5;
+        uiCtx.strokeRect(cx - 17, cy - 20, 34, 42);
+      } else {
+        // Tall Black Americano mug
+        uiCtx.fillStyle = '#291005';
+        uiCtx.fillRect(cx - 15, cy - 16, 30, 38);
+        uiCtx.fillStyle = '#9a5824';
+        uiCtx.fillRect(cx - 15, cy - 22, 30, 6);
+        uiCtx.strokeStyle = 'rgba(235, 240, 242, 0.82)';
+        uiCtx.lineWidth = 2.5;
+        uiCtx.strokeRect(cx - 16, cy - 24, 32, 48);
+      }
+    }
+
+    // Bottom status bar: Aroma Strength bean dots + live brew phase telemetry
+    const statusLabel =
+      phase === 'idle'
+        ? 'LATTEGO 5500 · READY'
+        : phase === 'prep'
+          ? 'PRE-WARM RINSE · SAS'
+          : phase === 'bloom'
+            ? 'LATTEGO CYCLONIC FROTH'
+            : phase === 'pour'
+              ? 'BREWING ESPRESSO · 9 BAR'
+              : phase === 'drawdown'
+                ? 'LAYERING SILKY CREMA'
+                : 'DRINK READY · ENJOY!';
+
+    uiCtx.fillStyle = isActiveBrew ? '#ffd898' : '#b8d6c8';
+    uiCtx.font = '700 22px Plus Jakarta Sans, system-ui, sans-serif';
+    uiCtx.textAlign = 'left';
+    uiCtx.textBaseline = 'middle';
+    uiCtx.fillText(statusLabel, 26, 152);
+
+    // 5 Aroma Strength bean pips on right
+    for (let b = 0; b < 5; b++) {
+      uiCtx.fillStyle = b < 4 ? '#f2b868' : 'rgba(255,255,255,0.22)';
+      uiCtx.beginPath();
+      uiCtx.arc(410 + b * 18, 152, 5.5, 0, Math.PI * 2);
+      uiCtx.fill();
+    }
+
+    uiTex.source.update();
+  };
+
+  if (typeof document !== 'undefined') {
+    uiCanvas = document.createElement('canvas');
+    uiCanvas.width = 512;
+    uiCanvas.height = 184;
+    uiCtx = uiCanvas.getContext('2d');
+    if (uiCtx) {
+      uiTex = bag.trackTex(Texture.from(uiCanvas), uiCanvas);
+      redrawTouchscreen('idle', 0);
+      const screenGeo = bag.trackGeo(new PlaneGeometry({ width: 1.14, height: 0.39, flipV: true }));
+      const screenMat = bag.trackMat(new FlatMaterial({ baseColorTexture: uiTex, fog: false }));
+      new Mesh3D({
+        label: 'philips5500TouchscreenDisplay',
+        geometry: screenGeo,
+        material: screenMat,
+        position: { x: 0, y: 0, z: 0.060 },
+        parent: consoleGroup,
+      });
+    }
+  }
+
+  // 4. Height-Adjustable Brushed-Chrome Dual Coffee Spout Head (`x = -0.02, y = 1.06..1.58, z = 0.44`)
+  const spoutBlockGeo = bag.trackGeo(new CubeGeometry({ width: 0.28, height: 0.44, depth: 0.24 }));
+  new Mesh3D({
+    label: 'philips5500ChromeSpoutBlock',
+    geometry: spoutBlockGeo,
+    material: darkTitaniumMat,
+    position: { x: -0.02, y: 1.38, z: 0.40 },
+    castShadow: true,
+    parent: root,
+  });
+  const spoutCapGeo = bag.trackGeo(new CubeGeometry({ width: 0.24, height: 0.40, depth: 0.04 }));
+  new Mesh3D({
+    label: 'philips5500SpoutChromeFront',
+    geometry: spoutCapGeo,
+    material: brushedSteelMat,
+    position: { x: -0.02, y: 1.38, z: 0.51 },
+    parent: root,
+  });
+  const nozzleGeo = bag.trackGeo(
+    createLatheGeometry({
+      points: [
+        { r: 0.018, y: 1.05 },
+        { r: 0.022, y: 1.16 },
+        { r: 0.026, y: 1.18 },
+      ],
+      radialSegments: 14,
+    }),
+  );
+  new Mesh3D({ label: 'philips5500SpoutLeft', geometry: nozzleGeo, material: brushedSteelMat, position: { x: -0.075, y: 0, z: 0.45 }, parent: root });
+  new Mesh3D({ label: 'philips5500SpoutRight', geometry: nozzleGeo, material: brushedSteelMat, position: { x: 0.035, y: 0, z: 0.45 }, parent: root });
+
+  // 5. Iconic Front-Left Crystal-Clear `LatteGo` Cyclonic Milk Carafe (`x = -0.45, y = 0.44..1.38, z = 0.46`)
+  const latteGoGroup = new Container3D({
+    label: 'philips5500LatteGoCarafeGroup',
+    position: { x: -0.46, y: 0, z: 0.46 },
+    parent: root,
+  });
+  const latteGoBodyGeo = bag.trackGeo(
+    createLatheGeometry({
+      points: [
+        { r: 0, y: 0.44 },
+        { r: 0.16, y: 0.44 },
+        { r: 0.18, y: 0.49 },
+        { r: 0.225, y: 1.18 },
+        { r: 0.235, y: 1.24 },
+      ],
+      radialSegments: 44,
+      wallThickness: 0.022,
+      floorThickness: 0.032,
+      modulateRadius: (theta, _v, _y, baseR) => squircleRadius(theta, baseR, 4.2),
+    }),
+  );
+  const latteGoGlassMesh = new Mesh3D({
+    label: 'philips5500LatteGoClearChamber',
+    geometry: latteGoBodyGeo,
+    material: clearCarafeGlassMat,
+    parent: latteGoGroup,
+  });
+  latteGoGlassMesh.renderOrder = 6;
+
+  // Chilled creamy white milk standing cleanly inside the crystal LatteGo carafe!
+  const carafeMilkGeo = bag.trackGeo(
+    createLatheGeometry({
+      points: [
+        { r: 0, y: 0 },
+        { r: 0.155, y: 0 },
+        { r: 0.196, y: 0.50 },
+        { r: 0, y: 0.50 },
+      ],
+      radialSegments: 40,
+      modulateRadius: (theta, _v, _y, baseR) => squircleRadius(theta, baseR, 4.2),
+    }),
+  );
+  const carafeMilkMesh = new Mesh3D({
+    label: 'philips5500LatteGoMilkFill',
+    geometry: carafeMilkGeo,
+    material: milkMat,
+    position: { x: 0, y: 0.475, z: 0 },
+    parent: latteGoGroup,
+  });
+  carafeMilkMesh.renderOrder = 4;
+
+  // Matte-charcoal LatteGo snap-on cyclonic froth lid + diagonal front froth spout aiming over glass cup!
+  const latteGoLidGeo = bag.trackGeo(
+    createLatheGeometry({
+      points: [
+        { r: 0, y: 1.22 },
+        { r: 0.245, y: 1.22 },
+        { r: 0.248, y: 1.32 },
+        { r: 0.21, y: 1.37 },
+        { r: 0, y: 1.38 },
+      ],
+      radialSegments: 40,
+      modulateRadius: (theta, _v, _y, baseR) => squircleRadius(theta, baseR, 4.2),
+    }),
+  );
+  new Mesh3D({
+    label: 'philips5500LatteGoLid',
+    geometry: latteGoLidGeo,
+    material: obsidianMat,
+    castShadow: true,
+    parent: latteGoGroup,
+  });
+  const frothNozzleGeo = bag.trackGeo(
+    createTubeAlongCurveGeometry({
+      path: [
+        { x: 0.16, y: 1.24, z: 0.04 },
+        { x: 0.30, y: 1.15, z: 0.05 },
+        { x: 0.38, y: 1.07, z: 0.04 },
+      ],
+      radius: (t) => 0.046 - t * 0.012,
+      radialSegments: 14,
+    }),
+  );
+  new Mesh3D({
+    label: 'philips5500LatteGoFrothNozzle',
+    geometry: frothNozzleGeo,
+    material: obsidianMat,
+    castShadow: true,
+    parent: latteGoGroup,
+  });
+
+  // 6. Double-Walled Borosilicate Cappuccino Glass Cup (`x = -0.02, y = 0.16..0.86, z = 0.46`)
+  const cupGroup = new Container3D({
+    label: 'philips5500DoubleWallGlassGroup',
+    position: { x: -0.02, y: 0.165, z: 0.46 },
+    parent: root,
+  });
+  const outerGlassGeo = bag.trackGeo(
+    createLatheGeometry({
+      points: [
+        { r: 0, y: 0 },
+        { r: 0.165, y: 0 },
+        { r: 0.215, y: 0.14 },
+        { r: 0.245, y: 0.62 },
+        { r: 0.255, y: 0.69 },
+      ],
+      radialSegments: 44,
+      wallThickness: 0.024,
+      floorThickness: 0.042,
+    }),
+  );
+  const cupGlassMesh = new Mesh3D({
+    label: 'philips5500DoubleWallGlass',
+    geometry: outerGlassGeo,
+    material: clearCarafeGlassMat,
+    parent: cupGroup,
+  });
+  cupGlassMesh.renderOrder = 6;
+
+  // Dynamic 3-layer cappuccino fill strictly hidden at `0.0g IDLE/PREP` (`BT-054`!)
+  // Sized with authentic double-walled borosilicate air-gap clearance so zero inner-glass Z-fighting occurs!
+  const milkLayerGeo = bag.trackGeo(
+    createLatheGeometry({
+      points: [
+        { r: 0, y: 0 },
+        { r: 0.144, y: 0 },
+        { r: 0.172, y: 0.24 },
+        { r: 0, y: 0.24 },
+      ],
+      radialSegments: 36,
+    }),
+  );
+  const milkLayerMesh = new Mesh3D({
+    label: 'philips5500CupSteamedMilk',
+    geometry: milkLayerGeo,
+    material: steamedMilkMat,
+    position: { x: 0, y: 0.045, z: 0 },
+    visible: false,
+    parent: cupGroup,
+  });
+  milkLayerMesh.renderOrder = 4;
+
+  const espressoLayerGeo = bag.trackGeo(
+    createLatheGeometry({
+      points: [
+        { r: 0, y: 0 },
+        { r: 0.172, y: 0 },
+        { r: 0.188, y: 0.20 },
+        { r: 0, y: 0.20 },
+      ],
+      radialSegments: 36,
+    }),
+  );
+  const espressoLayerMesh = new Mesh3D({
+    label: 'philips5500CupEspressoBand',
+    geometry: espressoLayerGeo,
+    material: espressoLayerMat,
+    position: { x: 0, y: 0.28, z: 0 },
+    visible: false,
+    parent: cupGroup,
+  });
+  espressoLayerMesh.renderOrder = 4;
+
+  const foamCapGeo = bag.trackGeo(
+    createLatheGeometry({
+      points: [
+        { r: 0, y: 0 },
+        { r: 0.188, y: 0 },
+        { r: 0.194, y: 0.11 },
+        { r: 0.165, y: 0.155 },
+        { r: 0, y: 0.168 },
+      ],
+      radialSegments: 36,
+    }),
+  );
+  const foamCapMesh = new Mesh3D({
+    label: 'philips5500CupMicrofoamDome',
+    geometry: foamCapGeo,
+    material: microfoamMat,
+    position: { x: 0, y: 0.46, z: 0 },
+    visible: false,
+    parent: cupGroup,
+  });
+  foamCapMesh.renderOrder = 5;
+
+  const cremaKissGeo = bag.trackGeo(
+    createLatheGeometry({
+      points: [
+        { r: 0, y: 0 },
+        { r: 0.094, y: 0 },
+        { r: 0.094, y: 0.016 },
+        { r: 0.055, y: 0.022 },
+        { r: 0, y: 0.024 },
+      ],
+      radialSegments: 28,
+    }),
+  );
+  const cremaKissMesh = new Mesh3D({
+    label: 'philips5500CupCremaKiss',
+    geometry: cremaKissGeo,
+    material: cremaMat,
+    position: { x: 0, y: 0.632, z: 0 },
+    visible: false,
+    parent: cupGroup,
+  });
+  cremaKissMesh.renderOrder = 5;
+
+  // Dynamic twin chrome-spout espresso streams + silky LatteGo milk froth stream!
+  const streamGeo = bag.trackGeo(
+    createTubeAlongCurveGeometry({
+      path: [
+        { x: 0, y: 1.06, z: 0 },
+        { x: 0, y: 0.46, z: 0 },
+      ],
+      radius: 0.011,
+      radialSegments: 10,
+    }),
+  );
+  const espStreamL = new Mesh3D({
+    label: 'philips5500EspressoStreamL',
+    geometry: streamGeo,
+    material: espressoStreamMat,
+    position: { x: -0.075, y: 0, z: 0.45 },
+    visible: false,
+    parent: root,
+  });
+  const espStreamR = new Mesh3D({
+    label: 'philips5500EspressoStreamR',
+    geometry: streamGeo,
+    material: espressoStreamMat,
+    position: { x: 0.035, y: 0, z: 0.45 },
+    visible: false,
+    parent: root,
+  });
+  const frothStreamGeo = bag.trackGeo(
+    createTubeAlongCurveGeometry({
+      path: [
+        { x: -0.09, y: 1.07, z: 0.49 },
+        { x: -0.04, y: 0.88, z: 0.47 },
+        { x: -0.02, y: 0.48, z: 0.46 },
+      ],
+      radius: 0.018,
+      radialSegments: 10,
+    }),
+  );
+  const frothStreamMesh = new Mesh3D({
+    label: 'philips5500MilkFrothStream',
+    geometry: frothStreamGeo,
+    material: microfoamMat,
+    visible: false,
+    parent: root,
+  });
+  espStreamL.renderOrder = 5;
+  espStreamR.renderOrder = 5;
+  frothStreamMesh.renderOrder = 5;
+
+  return {
+    methodId: 'philips5500',
+    root,
+    pourTargetLocal: { x: -0.02, y: 0.84, z: 0.46 },
+    pourEnvelope: { topRimY: 2.26, rimOuterRadius: 0.68, rightExtentX: 0.72 },
+    pourSpiralRadius: 0.08,
+    steamOriginLocal: { x: -0.02, y: 0.88, z: 0.46 },
+    usesGooseneckPour: false,
+    beanjaminAnchor: { x: -1.46, z: 0.30, rotY: 0.36 },
+    update(p) {
+      redrawTouchscreen(p.phase, p.progress01);
+
+      const hasDrink = p.phase !== 'idle' && p.phase !== 'prep' && p.waterLevel01 > 0.005;
+      const isFrothing = p.phase === 'bloom' || (p.phase === 'pour' && p.progress01 < 0.35 && p.activeStepKind !== 'machine_extract');
+      const isPullingEspresso =
+        p.activeStepKind === 'machine_extract' ||
+        p.phase === 'pour' ||
+        (p.phase === 'drawdown' && p.progress01 < 0.85);
+
+      frothStreamMesh.visible = hasDrink && isFrothing;
+      espStreamL.visible = hasDrink && isPullingEspresso;
+      espStreamR.visible = hasDrink && isPullingEspresso;
+
+      // LatteGo milk carafe gently depletes from 100% -> 74% as milk froths into glass!
+      const carafeScaleY = hasDrink ? Math.max(0.72, 1.0 - p.waterLevel01 * 0.26) : 1.0;
+      carafeMilkMesh.scale.set(1, carafeScaleY, 1);
+
+      milkLayerMesh.visible = hasDrink;
+      espressoLayerMesh.visible = hasDrink && (p.phase !== 'bloom' || p.waterLevel01 > 0.22);
+      foamCapMesh.visible = hasDrink;
+      cremaKissMesh.visible = hasDrink && (p.phase === 'pour' || p.phase === 'drawdown' || p.phase === 'complete' || p.phase === 'cupping');
+
+      if (hasDrink) {
+        const lvl = Math.max(0.12, Math.min(1, p.waterLevel01));
+        const milkH = Math.min(1, lvl * 1.15);
+        milkLayerMesh.scale.set(1, milkH, 1);
+        const espH = Math.max(0.12, Math.min(1, (lvl - 0.14) * 1.25));
+        espressoLayerMesh.position.y = 0.045 + 0.24 * milkH + 0.002;
+        espressoLayerMesh.scale.set(1, espH, 1);
+        const foamBaseY = espressoLayerMesh.visible
+          ? espressoLayerMesh.position.y + 0.20 * espH + 0.002
+          : 0.045 + 0.24 * milkH + 0.002;
+        const foamScale = 0.55 + lvl * 0.45;
+        foamCapMesh.position.y = foamBaseY;
+        foamCapMesh.scale.set(1, foamScale, 1);
+        cremaKissMesh.position.y = foamBaseY + 0.165 * foamScale;
+
+        const cremaRaw = cremaMat as unknown as { swirlSpeed?: number };
+        cremaRaw.swirlSpeed = p.reducedMotion ? 0 : isPullingEspresso ? 1.5 : 0.35;
+
+        if (!p.reducedMotion) {
+          const pulse = 0.90 + 0.14 * Math.sin(p.timeSec * 13);
+          if (espStreamL.visible) espStreamL.scale.set(pulse, 1, pulse);
+          if (espStreamR.visible) espStreamR.scale.set(pulse, 1, pulse);
+        }
+      }
+    },
+    onContextRestored() {
+      lastUiKey = '';
+      redrawTouchscreen(lastPhaseSeen, 0);
+    },
+    dispose: () => {
+      root.removeFromParent();
+      bag.dispose();
+    },
+  };
+}
+
+/** Factory creating any of the 11 sculpted modern specialty & super-auto brewer rigs (`BT-128` / `S14`). */
 export function createModernSpecialtyVessel(
   methodId: ModernSpecialtyMethodId,
   espressoCremaBit: ShaderBit,
@@ -2631,10 +3495,12 @@ export function createModernSpecialtyVessel(
       return buildFellowAiden();
     case 'flair_58':
       return buildFlair58(espressoCremaBit);
+    case 'philips5500':
+      return buildPhilips5500(espressoCremaBit);
   }
 }
 
-/** Type guard identifying our 10 Sprint 12 modern specialty brewers cleanly. */
+/** Type guard identifying our 11 modern specialty & Philips 5500 super-auto rigs cleanly. */
 export function isModernSpecialtyMethod(id: BrewMethodId): id is ModernSpecialtyMethodId {
   return (
     id === 'orea_v4' ||
@@ -2646,6 +3512,7 @@ export function isModernSpecialtyMethod(id: BrewMethodId): id is ModernSpecialty
     id === 'nextlevel_pulsar' ||
     id === 'ceado_hoop' ||
     id === 'fellow_aiden' ||
-    id === 'flair_58'
+    id === 'flair_58' ||
+    id === 'philips5500'
   );
 }

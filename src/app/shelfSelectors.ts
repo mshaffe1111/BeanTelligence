@@ -2,6 +2,8 @@ import {
   BREW_METHODS,
   buildDialInTrail,
   classifyBagFlavorPalette,
+  isShopHomeRow,
+  parseLegacyPhilipsTechniqueDetail,
 } from "../core/index.ts";
 import type {
   BagFlavorPalette,
@@ -9,12 +11,15 @@ import type {
   CoffeeBag,
   DialInSymptomId,
   DialInTrailEntry,
+  PriceBagRecord,
   RoastLevel,
+  ShopDrinkRecord,
   TastingRecord,
   TempUnit,
 } from "../core/index.ts";
+import type { CoffeeSpendViewModel } from "../ui/types.ts";
 
-export type ShelfStorageStatus = "active" | "freezer" | "finished";
+export type ShelfStorageStatus = "active" | "low" | "freezer" | "finished";
 
 export interface ShelfBagMetaOverride {
   readonly storageStatus?: ShelfStorageStatus;
@@ -49,12 +54,14 @@ export interface ShelfBagCardViewModel {
   readonly brewCount: number;
   readonly bestStars: number | null;
   readonly hasGoldLock: boolean;
+  readonly costPerCupLabel?: string;
   readonly tryHistory: readonly ShelfBagTryDiffEntry[];
 }
 
 export interface BuildShelfBagCardsParams {
   readonly coffees: readonly CoffeeBag[];
   readonly tastings: readonly TastingRecord[];
+  readonly priceBags?: readonly PriceBagRecord[];
   readonly activeCoffeeId: string | null;
   readonly tempUnit: TempUnit;
   readonly overrides?: Readonly<Record<string, ShelfBagMetaOverride>>;
@@ -151,7 +158,10 @@ function buildFreshnessBadge(
   storageStatus: ShelfStorageStatus,
 ): string {
   if (storageStatus === "finished") {
-    return "Bag Finished";
+    return "All Out";
+  }
+  if (storageStatus === "low") {
+    return roastAgeDays !== null ? `Running Low · Day ${roastAgeDays}` : "Running Low";
   }
   if (storageStatus === "freezer") {
     return roastAgeDays !== null ? `Frozen in Vault · Day ${roastAgeDays}` : "Frozen in Vault";
@@ -289,6 +299,49 @@ function formatDeltaFromPrev(
   return parts.length > 0 ? parts.join(" · ") : undefined;
 }
 
+function normalizeCurrencySymbol(raw?: string): string {
+  const clean = (raw ?? "").trim();
+  if (!clean) return "$";
+  const upper = clean.toUpperCase();
+  if (upper === "USD" || upper === "CAD" || upper === "AUD") return "$";
+  if (upper === "EUR") return "€";
+  if (upper === "GBP") return "£";
+  if (upper === "JPY") return "¥";
+  return clean;
+}
+
+function computeCostPerCupLabel(
+  bag: CoffeeBag,
+  initialWeightG: number,
+  priceBag?: PriceBagRecord,
+): string | null {
+  const symbol = normalizeCurrencySymbol(bag.currency || priceBag?.currency);
+  const doseG =
+    typeof priceBag?.doseG === "number" && Number.isFinite(priceBag.doseG) && priceBag.doseG > 0
+      ? priceBag.doseG
+      : TYPICAL_CUP_DOSE_G;
+  const price =
+    typeof bag.price === "number" && Number.isFinite(bag.price) && bag.price > 0
+      ? bag.price
+      : typeof priceBag?.bagPrice === "number" && Number.isFinite(priceBag.bagPrice) && priceBag.bagPrice > 0
+        ? priceBag.bagPrice
+        : null;
+  if (price !== null && initialWeightG > 0) {
+    const cups = initialWeightG / doseG;
+    if (cups > 0) {
+      return `${symbol}${(price / cups).toFixed(2)}/cup`;
+    }
+  }
+  if (
+    typeof priceBag?.costPerCup === "number" &&
+    Number.isFinite(priceBag.costPerCup) &&
+    priceBag.costPerCup > 0
+  ) {
+    return `${symbol}${priceBag.costPerCup.toFixed(2)}/cup`;
+  }
+  return null;
+}
+
 function resolveMethodShortName(entry: DialInTrailEntry): string {
   const spec = BREW_METHODS[entry.methodId as BrewMethodId];
   return spec?.shortName ?? entry.methodRaw ?? entry.methodId;
@@ -298,20 +351,27 @@ function resolveMethodShortName(entry: DialInTrailEntry): string {
  * Pure, deterministic selector building rich `#/shelf` visual coffee bag cards with:
  *  - Dynamic DAK/Onyx `BagFlavorPalette`
  *  - Lossless storage bucket (`active` | `freezer` | `finished`)
- *  - Remaining grams, percentage bar, and estimated cups left
+ *  - Remaining grams, percentage bar, estimated cups left, and `$X.XX/cup` economics
  *  - Roast age & peak freshness coaching badge
- *  - Chronological `Try #1 -> #2 -> #3` dial-in & taste progression diffs
+ *  - Chronological `Try #1 -> #2 -> #3` dial-in & taste progression diffs (incl. BT-158 Philips 5500!)
  */
 export function buildShelfBagCards(
   params: BuildShelfBagCardsParams,
 ): readonly ShelfBagCardViewModel[] {
-  const { coffees, tastings, activeCoffeeId, tempUnit, overrides = {} } = params;
+  const { coffees, tastings, priceBags = [], activeCoffeeId, tempUnit, overrides = {} } = params;
   const todayIso = params.todayIso ?? new Date().toISOString().slice(0, 10);
   const todayMs = parseIsoDayMs(todayIso) ?? Date.now();
 
   const tastingById = new Map<string, TastingRecord>();
   for (const t of tastings) {
     tastingById.set(t.id, t);
+  }
+  const priceBagByKey = new Map<string, PriceBagRecord>();
+  for (const pb of priceBags) {
+    const key = `${pb.roaster.trim().toLowerCase()}||${pb.coffee.trim().toLowerCase()}`;
+    if (!priceBagByKey.has(key)) {
+      priceBagByKey.set(key, pb);
+    }
   }
 
   return coffees.map((bag) => {
@@ -343,15 +403,25 @@ export function buildShelfBagCards(
     ) {
       remainingWeightG = Math.max(
         0,
-        Math.min(initialWeightG, Math.round(override.remainingGramsOverride)),
+        Math.min(initialWeightG, Number(override.remainingGramsOverride.toFixed(1))),
       );
     } else if (storageStatus === "finished") {
       remainingWeightG = 0;
     } else if (typeof bag.remainingG === "number" && Number.isFinite(bag.remainingG)) {
-      remainingWeightG = Math.max(0, Math.min(initialWeightG, Math.round(bag.remainingG)));
+      remainingWeightG = Math.max(0, Math.min(initialWeightG, Number(bag.remainingG.toFixed(1))));
+    } else if (storageStatus === "low") {
+      remainingWeightG = Math.max(16, Math.round(initialWeightG * 0.2));
     } else {
-      remainingWeightG = Math.max(0, Math.round(initialWeightG - consumedG));
+      // BT-187: Spouse-proof inventory — NEVER auto-subtract logged brews from purchased bag weight
+      // (a partner brewing without logging makes fake "262g left" telemetry a lie!).
+      remainingWeightG = initialWeightG;
     }
+    void consumedG;
+
+    const matchingPriceBag = priceBagByKey.get(
+      `${bag.roaster.trim().toLowerCase()}||${bag.name.trim().toLowerCase()}`,
+    );
+    const costPerCupLabel = computeCostPerCupLabel(bag, initialWeightG, matchingPriceBag);
 
     const remainingPct =
       initialWeightG > 0
@@ -382,11 +452,55 @@ export function buildShelfBagCards(
       }
 
       const likedNotes = record?.quick.flavorsLiked.slice(0, 3).join(", ") ?? "";
-      const summaryNotes =
+      const isPhilips =
+        entry.methodId === "philips5500" || record?.brew.methodId === "philips5500";
+      const parsedPhilips = isPhilips
+        ? parseLegacyPhilipsTechniqueDetail(
+            record?.brew.techniqueDetail,
+            record?.brew.outG,
+            record?.brew.tdsPct,
+            entry.grindSetting,
+          )
+        : null;
+
+      let grindLabel =
+        entry.grindSetting?.trim() ||
+        (typeof entry.grindUm === "number" && Number.isFinite(entry.grindUm)
+          ? `${Math.round(entry.grindUm)} µm`
+          : "Default");
+      let tempLabel = formatTempLabel(entry.tempF, tempUnit);
+      let ratioLabel = formatRatioLabel(entry.ratio);
+      let summaryNotes =
         record?.generalNotes?.trim() ||
         entry.changeNote?.trim() ||
         likedNotes ||
         "";
+
+      if (parsedPhilips) {
+        // BT-158: Hydrate legacy Philips 5500 rows (e.g. Tony's Coffee - Morning Tide) cleanly with zero "-- · --"
+        if (!entry.grindSetting?.trim() || /^\d{1,2}$/.test(entry.grindSetting.trim())) {
+          grindLabel = parsedPhilips.grindLabel;
+        }
+        const tempTier =
+          parsedPhilips.tempLevel === "high"
+            ? "High"
+            : parsedPhilips.tempLevel === "low"
+              ? "Low"
+              : "Medium";
+        if (tempLabel === "--" || !tempLabel.includes("(")) {
+          tempLabel =
+            tempUnit === "C"
+              ? `${Math.round(parsedPhilips.tempC)}°C (${tempTier})`
+              : parsedPhilips.tempLabel;
+        }
+        if (parsedPhilips.doseG > 0 && parsedPhilips.effectiveBeverageOutG > 0) {
+          ratioLabel = `~${parsedPhilips.doseG}g → ${Math.round(parsedPhilips.effectiveBeverageOutG)}g`;
+        }
+        const philipsLine = parsedPhilips.compactTrySummary;
+        summaryNotes = summaryNotes
+          ? `${philipsLine} · ${summaryNotes}`
+          : philipsLine;
+      }
 
       const deltaFromPrevLabel =
         idx > 0 ? formatDeltaFromPrev(trail[idx - 1]!, entry, tempUnit) : undefined;
@@ -396,13 +510,9 @@ export function buildShelfBagCards(
         tastingId: entry.tastingId,
         dateLabel: formatShortDateLabel(entry.date),
         methodName: resolveMethodShortName(entry),
-        grindLabel:
-          entry.grindSetting?.trim() ||
-          (typeof entry.grindUm === "number" && Number.isFinite(entry.grindUm)
-            ? `${Math.round(entry.grindUm)} µm`
-            : "Default"),
-        tempLabel: formatTempLabel(entry.tempF, tempUnit),
-        ratioLabel: formatRatioLabel(entry.ratio),
+        grindLabel,
+        tempLabel,
+        ratioLabel,
         ratingStars: stars,
         symptom: entry.symptom || "",
         summaryNotes,
@@ -427,7 +537,140 @@ export function buildShelfBagCards(
       brewCount: Math.max(trail.length, bag.brewCount ?? 0),
       bestStars,
       hasGoldLock,
+      ...(costPerCupLabel ? { costPerCupLabel } : {}),
       tryHistory,
     };
   });
+}
+
+function roundMoney(v: number): number {
+  return Math.round((Number.isFinite(v) ? v : 0) * 100) / 100;
+}
+
+/**
+ * Computes the Coffee Spend Ledger (`BT-187`) across purchased coffee bags (`coffees` +
+ * deduplicated `priceBags`) and café drinks (`shopDrinks`, excluding home metadata rows).
+ * Home $/cup is strictly `price * (doseG / purchasedBagWeightG)` — NEVER `price / brewCount`!
+ */
+export function computeCoffeeSpendViewModel(params: {
+  readonly coffees: readonly CoffeeBag[];
+  readonly priceBags: readonly PriceBagRecord[];
+  readonly shopDrinks: readonly ShopDrinkRecord[];
+  readonly todayIso?: string;
+}): CoffeeSpendViewModel {
+  const { coffees, priceBags, shopDrinks } = params;
+  const todayIso = params.todayIso ?? new Date().toISOString().slice(0, 10);
+  const currentMonthPrefix = todayIso.slice(0, 7);
+
+  const priceBagByKey = new Map<string, PriceBagRecord>();
+  for (const pb of priceBags) {
+    const key = `${pb.roaster.trim().toLowerCase()}||${pb.coffee.trim().toLowerCase()}`;
+    if (!priceBagByKey.has(key)) {
+      priceBagByKey.set(key, pb);
+    }
+  }
+
+  let currencySymbol = "$";
+  let thisMonthBeansSpend = 0;
+  let allTimeBeansSpend = 0;
+  let pricedBagCount = 0;
+  const cupCosts: number[] = [];
+  const seenBagKeys = new Set<string>();
+
+  const recordBagSpend = (
+    price: number | undefined,
+    weightG: number | undefined,
+    doseG: number | undefined,
+    dateRaw: string | undefined,
+    currencyRaw: string | undefined,
+  ): void => {
+    if (typeof price !== "number" || !Number.isFinite(price) || price <= 0) return;
+    if (currencyRaw && currencySymbol === "$") {
+      currencySymbol = normalizeCurrencySymbol(currencyRaw);
+    }
+    pricedBagCount += 1;
+    allTimeBeansSpend += price;
+    const iso = (dateRaw ?? "").trim().slice(0, 7);
+    if (iso === currentMonthPrefix) {
+      thisMonthBeansSpend += price;
+    }
+    const bagWt =
+      typeof weightG === "number" && Number.isFinite(weightG) && weightG > 0
+        ? weightG
+        : DEFAULT_BAG_WEIGHT_G;
+    const dose =
+      typeof doseG === "number" && Number.isFinite(doseG) && doseG > 0
+        ? doseG
+        : TYPICAL_CUP_DOSE_G;
+    cupCosts.push(price * (dose / bagWt));
+  };
+
+  for (const bag of coffees) {
+    const key = `${bag.roaster.trim().toLowerCase()}||${bag.name.trim().toLowerCase()}`;
+    seenBagKeys.add(key);
+    const pb = priceBagByKey.get(key);
+    const resolvedPrice =
+      typeof bag.price === "number" && Number.isFinite(bag.price) && bag.price > 0
+        ? bag.price
+        : pb?.bagPrice;
+    const resolvedWeight =
+      typeof bag.bagWeightG === "number" && Number.isFinite(bag.bagWeightG) && bag.bagWeightG > 0
+        ? bag.bagWeightG
+        : pb?.bagWeightG;
+    recordBagSpend(
+      resolvedPrice,
+      resolvedWeight,
+      pb?.doseG,
+      bag.purchaseDate ?? pb?.date ?? bag.roastDate ?? bag.createdAt,
+      bag.currency ?? pb?.currency,
+    );
+  }
+
+  for (const pb of priceBags) {
+    const key = `${pb.roaster.trim().toLowerCase()}||${pb.coffee.trim().toLowerCase()}`;
+    if (seenBagKeys.has(key)) continue;
+    seenBagKeys.add(key);
+    recordBagSpend(pb.bagPrice, pb.bagWeightG, pb.doseG, pb.date, pb.currency);
+  }
+
+  let thisMonthCafeSpend = 0;
+  let allTimeCafeSpend = 0;
+  let cafeVisitCount = 0;
+  let pricedCafeCount = 0;
+
+  for (const drink of shopDrinks) {
+    if (isShopHomeRow(drink)) continue;
+    cafeVisitCount += 1;
+    if (typeof drink.price === "number" && Number.isFinite(drink.price) && drink.price > 0) {
+      if (drink.currency && currencySymbol === "$") {
+        currencySymbol = normalizeCurrencySymbol(drink.currency);
+      }
+      pricedCafeCount += 1;
+      allTimeCafeSpend += drink.price;
+      if ((drink.date ?? "").trim().slice(0, 7) === currentMonthPrefix) {
+        thisMonthCafeSpend += drink.price;
+      }
+    }
+  }
+
+  const avgHomeCostPerCup =
+    cupCosts.length > 0
+      ? roundMoney(cupCosts.reduce((s, c) => s + c, 0) / cupCosts.length)
+      : null;
+  const avgCafeDrinkCost =
+    pricedCafeCount > 0 ? roundMoney(allTimeCafeSpend / pricedCafeCount) : null;
+
+  return {
+    currencySymbol,
+    thisMonthBeansSpend: roundMoney(thisMonthBeansSpend),
+    thisMonthCafeSpend: roundMoney(thisMonthCafeSpend),
+    thisMonthTotalSpend: roundMoney(thisMonthBeansSpend + thisMonthCafeSpend),
+    allTimeBeansSpend: roundMoney(allTimeBeansSpend),
+    allTimeCafeSpend: roundMoney(allTimeCafeSpend),
+    allTimeTotalSpend: roundMoney(allTimeBeansSpend + allTimeCafeSpend),
+    pricedBagCount,
+    cafeVisitCount,
+    avgHomeCostPerCup,
+    avgCafeDrinkCost,
+  };
 }

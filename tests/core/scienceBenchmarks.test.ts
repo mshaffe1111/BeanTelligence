@@ -267,16 +267,26 @@ describe('BT-065 — Exact Liang Eq. 4 EY<->TDS Conservation, Hybrid/Espresso EY
     expect(w40.grindUm).toBeGreaterThan(w48.grindUm);
     expect(w48.grindUm).toBeGreaterThan(w110.grindUm);
 
-    // Legacy non-brewer methodIds (philips5500, cupping) fall back safely without throwing
-    const legacyAuto = synthesizeBrewRecipe({
+    // First-class Philips 5500 LatteGo synthesizes directly, while legacy non-brewer methodIds (cupping, unknown) fall back safely
+    const philipsDirect = synthesizeBrewRecipe({
       coffee: makeBag(),
-      methodId: 'philips5500' as BrewMethodId,
+      methodId: 'philips5500',
+      techniqueId: 'standard',
+      grinderId: 'philips-5500-ceramic',
+      brewDate: '2026-12-30',
+    });
+    expect(philipsDirect.methodId).toBe('philips5500');
+    expect(philipsDirect.grinderSettingLabel).toMatch(/^Hopper Step \d+$/);
+
+    const unknownSuperauto = synthesizeBrewRecipe({
+      coffee: makeBag(),
+      methodId: 'legacy_superauto_pod' as BrewMethodId,
       techniqueId: 'standard',
       grinderId: 'timemore-s3',
       brewDate: '2026-12-30',
     });
-    expect(legacyAuto.methodId).toBe('espresso');
-    expect(legacyAuto.warnings.length).toBeGreaterThan(0);
+    expect(unknownSuperauto.methodId).toBe('espresso');
+    expect(unknownSuperauto.warnings.length).toBeGreaterThan(0);
 
     const legacyCup = synthesizeBrewRecipe({
       coffee: makeBag(),
@@ -968,8 +978,8 @@ describe('S7-STAGE2-SCI-UPGRADE — Extraction-Order Flavor, Cultivar, Species, 
 
   it('S7-WAVE3-SCI-VERIFY: proves all 29 grinders × 25 brewers (725 combos) are strictly monotonic, in-bounds, and emit honest filter-only/blade/burr-rub warnings', () => {
     const medBag = makeBag({ roastLevel: 'medium', process: 'washed', elevationClass: 'mid', elevationM: 1450 });
-    expect(GRINDER_PROFILES.length).toBe(29);
-    expect(ALL_BREW_METHOD_IDS.length).toBe(25);
+    expect(GRINDER_PROFILES.length).toBe(30);
+    expect(ALL_BREW_METHOD_IDS.length).toBe(26);
 
     let totalCombos = 0;
     const expectedFilterOnly = new Set([
@@ -1080,7 +1090,9 @@ describe('S7-STAGE2-SCI-UPGRADE — Extraction-Order Flavor, Cultivar, Species, 
 
         // Exact integer pour-step water conservation (BT-145B: 0g integer drift)
         const expectedPourTotal =
-          methodId === 'espresso' || methodId === 'flair_58'
+          methodId === 'espresso' ||
+          methodId === 'flair_58' ||
+          methodId === 'philips5500'
             ? rec.expectedYieldG
             : rec.hotWaterG;
         expect(pourSum).toBe(Math.round(expectedPourTotal));
@@ -1116,7 +1128,7 @@ describe('S7-STAGE2-SCI-UPGRADE — Extraction-Order Flavor, Cultivar, Species, 
       }
     }
 
-    expect(pairCount).toBe(121);
+    expect(pairCount).toBe(123);
   });
 
   it('Wave 5 Frontier Physics: resolves Cafec T-92 (Light Roast = slow paper_thick) vs T-90 (Medium-Dark = fast paper_fast), Coffea eugenioides (~1:15 cooler/coarser vs Gesha ~1:17), and Colombian Pink Bourbon/Chiroso Ethiopian-landrace DNA fines guard', () => {

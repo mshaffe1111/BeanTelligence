@@ -115,7 +115,8 @@ function assertRecipeInvariants(
     if (
       recipe.methodId === 'xbloom' ||
       recipe.methodId === 'fellow_aiden' ||
-      recipe.methodId === 'flair_58'
+      recipe.methodId === 'flair_58' ||
+      recipe.methodId === 'philips5500'
     ) {
       expect(kf.applicable, contextLabel).toBe(false);
       expect(kf.evapLossG, contextLabel).toBe(0);
@@ -155,7 +156,11 @@ function assertRecipeInvariants(
     pourSum += step.pourWaterG;
   }
 
-  if (recipe.methodId === 'espresso' || recipe.methodId === 'flair_58') {
+  if (
+    recipe.methodId === 'espresso' ||
+    recipe.methodId === 'flair_58' ||
+    recipe.methodId === 'philips5500'
+  ) {
     expect(
       pourSum,
       `${contextLabel}: espresso integer pourSum ${pourSum} must equal Math.round(expectedYieldG) ${Math.round(recipe.expectedYieldG)}`,
@@ -277,7 +282,7 @@ describe('S7-M4 Extreme Physics Boundary Matrix (14 Brewers x 4 Techniques x 28 
         }
       }
     }
-    expect(count).toBe(121 * GRINDER_PROFILES.length);
+    expect(count).toBe(123 * GRINDER_PROFILES.length);
   }, 30000);
 
   it('survives extreme altitudes (-420 m .. 4,500 m), roast ages (0 .. 365d), and extreme independent targetDoseG (1 .. 180 g) x targetWaterG (15 .. 2,500 g)', () => {

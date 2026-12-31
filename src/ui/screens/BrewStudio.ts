@@ -49,12 +49,12 @@ const SPIRAL_POUR_METHODS = new Set<BrewMethodId>([
   'cafec_deep_27',
   'timemore_b75',
   'nextlevel_pulsar',
-  'ceado_hoop',
 ]);
-const CLOSEUP_CAMERA_METHODS = new Set<BrewMethodId>([
+const CLOSEUP_CAMERA_METHODS = new Set<string>([
   'fellow_aiden',
   'flair_58',
   'xbloom',
+  'philips5500',
   'espresso',
   'drip',
   'moka',
@@ -62,7 +62,7 @@ const CLOSEUP_CAMERA_METHODS = new Set<BrewMethodId>([
   'cold',
   'siphon',
 ]);
-const NON_SCALE_METHODS = new Set<BrewMethodId>([
+const NON_SCALE_METHODS = new Set<string>([
   'moka',
   'turkish',
   'espresso',
@@ -70,7 +70,77 @@ const NON_SCALE_METHODS = new Set<BrewMethodId>([
   'siphon',
   'drip',
   'fellow_aiden',
+  'philips5500',
 ]);
+const IMMERSION_SWITCH_METHODS = new Set<string>([
+  'switch',
+  'clever',
+  'nextlevel_pulsar',
+]);
+const PAPER_PERCOLATION_METHODS = new Set<string>([
+  'v60',
+  'chemex',
+  'kalita',
+  'switch',
+  'clever',
+  'origami',
+  'orea_v4',
+  'april',
+  'fellow_stagg_x',
+  'cafec_deep_27',
+  'timemore_b75',
+  'nextlevel_pulsar',
+  'ceado_hoop',
+]);
+const PRESSURE_ESPRESSO_METHODS = new Set<string>([
+  'philips5500',
+  'espresso',
+  'flair_58',
+]);
+const MACHINE_SEQUENCE_METHODS = new Set<string>([
+  'philips5500',
+  'xbloom',
+  'fellow_aiden',
+  'espresso',
+]);
+const START_EXTRACTION_METHODS = new Set<string>([
+  'philips5500',
+  'espresso',
+  'flair_58',
+  'moka',
+]);
+const START_STEEP_METHODS = new Set<string>([
+  'press',
+  'cold',
+  'siphon',
+  'aeropress',
+  'clever',
+]);
+const START_BREW_METHODS = new Set<string>([
+  'drip',
+  'fellow_aiden',
+  'xbloom',
+  'turkish',
+  'phin',
+]);
+
+function getMethodStartLabel(methodId: BrewMethodId): string {
+  const id = String(methodId);
+  if (START_EXTRACTION_METHODS.has(id)) return 'Start Extraction';
+  if (START_STEEP_METHODS.has(id)) return 'Start Steep';
+  if (START_BREW_METHODS.has(id)) return 'Start Brew';
+  return 'Start Pour';
+}
+
+function compactWholeWords(raw: string, maxWords = 2): string {
+  const words = raw
+    .replace(/\s*\(.*?\)\s*/g, ' ')
+    .replace(/[^\p{L}\p{N}\s/-]/gu, ' ')
+    .trim()
+    .split(/\s+/)
+    .filter((w) => w && !/^(&|and|the|to|of|in|on|with)$/i.test(w));
+  return words.slice(0, maxWords).join(' ') || 'Brew Step';
+}
 
 const COACH_GLYPHS = {
   spiral:
@@ -102,11 +172,325 @@ interface StageCoachSnapshot {
   readonly showTelemetry: boolean;
 }
 
+const GOOSENECK_POUR_METHODS = new Set<string>([
+  'v60',
+  'chemex',
+  'kalita',
+  'switch',
+  'clever',
+  'origami',
+  'orea_v4',
+  'april',
+  'fellow_stagg_x',
+  'cafec_deep_27',
+  'timemore_b75',
+  'nextlevel_pulsar',
+  'ceado_hoop',
+]);
+
+function hasExplicitStirCue(text: string): boolean {
+  if (/\b(?:no|skip|avoid|don'?t|do\s+not|without)\s+stirs?\b/i.test(text)) return false;
+  return /\b(stir|stirs|excavat|north-?south|figure-?8|spoon|paddle|break\s+crust)\b/i.test(text);
+}
+
+type PourStepWithTrajectory = PourStep & {
+  pourTrajectory?: string;
+  pourRadiusMax01?: number;
+  pourHeightCm?: number;
+  pourTrajectoryLabel?: string;
+  pourTrajectoryWhy?: string;
+};
+
+interface ResolvedTrajectoryCue {
+  readonly pillTag: string;
+  readonly plaqueTitle: string;
+  readonly plaqueSub: string;
+}
+
+function resolveGooseneckTrajectoryCue(
+  step: PourStep,
+  allSteps: readonly PourStep[],
+  methodId: BrewMethodId,
+): ResolvedTrajectoryCue {
+  const ext = step as PourStepWithTrajectory;
+  const id = String(methodId);
+  const targetG = Math.round(step.cumulativeWaterG);
+  const text = `${step.label} ${step.instruction} ${step.agitationCue ?? ''}`;
+  const pourSteps = allSteps.filter((s) => s.pourWaterG > 0);
+  const pourRank = Math.max(
+    0,
+    pourSteps.findIndex((s) => s.index === step.index && s.startTimeS === step.startTimeS),
+  );
+  const totalPours = Math.max(1, pourSteps.length);
+  const isBloom = step.kind === 'bloom' || /\bbloom\b/i.test(step.label);
+
+  const fmtCm = (cm: number): string =>
+    Number.isInteger(cm) ? `${cm} CM` : `${cm.toFixed(1)} CM`;
+  const pctFromRadius = (r: number | undefined, fallbackPct: number): number =>
+    typeof r === 'number' && Number.isFinite(r) && r > 0
+      ? Math.round(Math.max(15, Math.min(95, r * 100)))
+      : fallbackPct;
+
+  if (id === 'ceado_hoop') {
+    return {
+      pillTag: 'Outer Moat',
+      plaqueTitle: 'OUTER MOAT POUR · NEVER ON GROUNDS',
+      plaqueSub:
+        ext.pourTrajectoryWhy ||
+        `To ${targetG}g · Pour steadily in outer moat ring only`,
+    };
+  }
+
+  if (id === 'april') {
+    const hCm = fmtCm(ext.pourHeightCm ?? 5);
+    return {
+      pillTag: ext.pourTrajectoryLabel || '50/50 Circle → Center',
+      plaqueTitle: `50/50 OUTER CIRCLE → CENTER · ${hCm}`,
+      plaqueSub:
+        ext.pourTrajectoryWhy ||
+        `To ${targetG}g · Half outer circle, half center pour`,
+    };
+  }
+
+  if (id === 'cafec_deep_27') {
+    const isMicroSpiral =
+      ext.pourTrajectory === 'center_column'
+        ? false
+        : isBloom ||
+          pourRank === 0 ||
+          ext.pourTrajectory === 'modified_spiral' ||
+          ext.pourTrajectory === 'full_spiral';
+    const hCm = fmtCm(ext.pourHeightCm ?? (isMicroSpiral ? 3.5 : 4.5));
+    const pct = pctFromRadius(ext.pourRadiusMax01, 48);
+    return isMicroSpiral
+      ? {
+          pillTag: ext.pourTrajectoryLabel || `Micro-Spiral ${pct}%`,
+          plaqueTitle: `MICRO-SPIRAL (${pct}% BED) · ${hCm}`,
+          plaqueSub:
+            ext.pourTrajectoryWhy ||
+            `To ${targetG}g · Tight micro-spiral wets deep 27° bed evenly`,
+        }
+      : {
+          pillTag: ext.pourTrajectoryLabel || 'Center Column',
+          plaqueTitle: `CENTER COLUMN POUR · ${hCm}`,
+          plaqueSub:
+            ext.pourTrajectoryWhy ||
+            `To ${targetG}g · Calm center column protects bed stability`,
+        };
+  }
+
+  const traj = (ext.pourTrajectory ?? '').toLowerCase();
+  const isExplicitCenter =
+    traj.includes('center') ||
+    (!SPIRAL_POUR_METHODS.has(methodId) && !isBloom && pourRank >= 1) ||
+    /\b(osmotic|center\s+pour|center\s+column)\b/i.test(text);
+  const isFinishCenter =
+    !isBloom &&
+    (isExplicitCenter || (totalPours >= 3 && pourRank === totalPours - 1 && !traj.includes('full')));
+  const isModifiedMid =
+    !isBloom &&
+    !isFinishCenter &&
+    (traj.includes('modified') ||
+      traj.includes('mid') ||
+      (typeof ext.pourRadiusMax01 === 'number' && ext.pourRadiusMax01 > 0.3 && ext.pourRadiusMax01 <= 0.68) ||
+      (totalPours >= 4 && pourRank === totalPours - 2) ||
+      (totalPours === 3 && pourRank === 1 && id !== 'v60'));
+
+  if (isBloom) {
+    const hCm = fmtCm(ext.pourHeightCm ?? 4);
+    const pct = pctFromRadius(ext.pourRadiusMax01, 88);
+    return {
+      pillTag: ext.pourTrajectoryLabel || `Bloom · Full Spiral ${pct}%`,
+      plaqueTitle: `FULL OUTWARD SPIRAL (${pct}% BED) · ${hCm}`,
+      plaqueSub:
+        ext.pourTrajectoryWhy ||
+        `To ${targetG}g · Saturate all grounds evenly to ${pct}% radius`,
+    };
+  }
+
+  if (isFinishCenter) {
+    const hCm = fmtCm(ext.pourHeightCm ?? 4.5);
+    return {
+      pillTag: ext.pourTrajectoryLabel || 'Finish · Center Pour',
+      plaqueTitle: `CENTER COLUMN FINISH · ${hCm}`,
+      plaqueSub:
+        ext.pourTrajectoryWhy ||
+        `To ${targetG}g · Center finish pulls wall grounds inward & prevents bypass`,
+    };
+  }
+
+  if (isModifiedMid) {
+    const hCm = fmtCm(ext.pourHeightCm ?? 6);
+    const pct = pctFromRadius(ext.pourRadiusMax01, 58);
+    return {
+      pillTag: ext.pourTrajectoryLabel || `Mid · Modified Spiral ${pct}%`,
+      plaqueTitle: `MODIFIED SPIRAL (${pct}% MID-BED) · ${hCm}`,
+      plaqueSub:
+        ext.pourTrajectoryWhy ||
+        `To ${targetG}g · Inner ${pct}% spiral agitates core without wall fines`,
+    };
+  }
+
+  const hCm = fmtCm(ext.pourHeightCm ?? 6);
+  const pct = pctFromRadius(ext.pourRadiusMax01, 88);
+  return {
+    pillTag: ext.pourTrajectoryLabel || `Pour · Full Spiral ${pct}%`,
+    plaqueTitle: `FULL OUTWARD SPIRAL (${pct}% BED) · ${hCm}`,
+    plaqueSub:
+      ext.pourTrajectoryWhy ||
+      `To ${targetG}g · Outward ${pct}% spiral suspends grounds off filter walls`,
+  };
+}
+
+function formatStepScrubberLabel(
+  step: PourStep,
+  idx: number,
+  allSteps: readonly PourStep[],
+  methodId: BrewMethodId,
+): string {
+  const num = idx + 1;
+  const id = String(methodId);
+  const text = `${step.label} ${step.instruction} ${step.agitationCue ?? ''}`;
+  const isSwitch = IMMERSION_SWITCH_METHODS.has(id);
+  const isGooseneck = GOOSENECK_POUR_METHODS.has(id);
+
+  if (id === 'philips5500') {
+    if (/\b(rinse|warm|prep)\b/i.test(text)) return `${num}. Warm Rinse`;
+    if (/\b(grind|ceramic|sas)\b/i.test(text)) return `${num}. Ceramic Grind`;
+    if (/\b(milk|lattego|froth)\b/i.test(text)) return `${num}. LatteGo Milk`;
+    if (/\b(bypass|water)\b/i.test(text)) return `${num}. Hot Bypass`;
+    return `${num}. Extract Shot`;
+  }
+  if (id === 'ceado_hoop') {
+    if (step.pourWaterG === 0 && /\b(rinse|prep|wet|filter|lock)\b/i.test(text)) {
+      return `${num}. Prep Filter`;
+    }
+    if (step.kind === 'drawdown' || step.kind === 'finish' || step.pourWaterG === 0) {
+      return `${num}. Radial Drain`;
+    }
+    return `${num}. Outer Moat`;
+  }
+  if (id === 'flair_58' || id === 'espresso') {
+    if (step.pourWaterG === 0 && /\b(prep|tamp|lock|fill|preheat)\b/i.test(text)) {
+      return `${num}. Prep & Tamp`;
+    }
+    if (step.kind === 'bloom' || /\bpre-?infus/i.test(text)) return `${num}. Pre-Infuse`;
+    return `${num}. 9-Bar Pull`;
+  }
+  if (id === 'fellow_aiden') {
+    if (step.pourWaterG === 0 && /\b(load|basket|lid|prep|filter)\b/i.test(text)) {
+      return `${num}. Load Basket`;
+    }
+    if (step.kind === 'bloom' || /\bbloom\b/i.test(text)) return `${num}. Aiden Bloom`;
+    if (step.kind === 'drawdown' || step.kind === 'finish' || step.pourWaterG === 0) {
+      return `${num}. Carafe Drain`;
+    }
+    return `${num}. PID Pulse`;
+  }
+  if (step.pourWaterG === 0 && /\b(rinse|wet\s+filter|prep|preheat)\b/i.test(text) && !/\b(stir|swirl|drain|drawdown|release)\b/i.test(text)) {
+    return `${num}. Prep Filter`;
+  }
+  if (hasExplicitStirCue(text) && (step.pourWaterG === 0 || step.kind === 'agitate' || step.kind === 'steep')) {
+    return `${num}. Stir Gently`;
+  }
+  if (isSwitch) {
+    const isReleaseStep =
+      step.kind === 'drawdown' ||
+      step.kind === 'finish' ||
+      (step.pourWaterG === 0 &&
+        (/\b(release|open\s+valve|flip\s+(?:switch\s+)?down|click\s+(?:switch|lever)|drain|drawdown)\b/i.test(text) ||
+          step.valveState === 'open'));
+    if (isReleaseStep) {
+      return id === 'clever' ? `${num}. Release & Drain` : `${num}. Click & Drain`;
+    }
+    if (step.valveState === 'closed' && step.pourWaterG === 0 && /\b(close|shut|prep)\b/i.test(text)) {
+      return `${num}. Close Switch`;
+    }
+    if (step.valveState === 'closed' && (step.kind === 'steep' || step.pourWaterG === 0)) {
+      return `${num}. Steep Closed`;
+    }
+    if (step.valveState === 'closed' && step.pourWaterG > 0) {
+      return idx === 0 || /\bclose\b/i.test(text) ? `${num}. Close & Fill` : `${num}. Closed Pour`;
+    }
+  }
+  if (step.kind === 'press' || /\b(plunge|press)\b/i.test(step.label)) {
+    return `${num}. Press`;
+  }
+  if (step.kind === 'drawdown' || step.kind === 'finish') {
+    return /\b(swirl|spin)\b/i.test(text) ? `${num}. Swirl & Drain` : `${num}. Let Drain`;
+  }
+  if (step.kind === 'steep') {
+    return `${num}. Steep · Rest`;
+  }
+  if (step.kind === 'agitate') {
+    return hasExplicitStirCue(text) ? `${num}. Stir Gently` : `${num}. Swirl 2×`;
+  }
+  if (step.pourWaterG > 0 && isGooseneck) {
+    const cue = resolveGooseneckTrajectoryCue(step, allSteps, methodId);
+    return `${num}. ${cue.pillTag}`;
+  }
+  if (step.kind === 'bloom' || /\bbloom\b/i.test(step.label)) {
+    return `${num}. Bloom`;
+  }
+  if (/\bfill\s+chamber\b/i.test(text)) return `${num}. Fill Chamber`;
+  if (/\b(fill\s+carafe|fill\s+press|pour\s+all)\b/i.test(text)) return `${num}. Fill Carafe`;
+  if (/\b(foam|crest|rise)\b/i.test(text)) return `${num}. Foam Rise`;
+  if (/\b(heat|boil|burner)\b/i.test(text)) return `${num}. Gentle Heat`;
+  if (/\b(filter|decant|strain)\b/i.test(text)) return `${num}. Filter & Serve`;
+  if (/\b(grind|dose)\b/i.test(text)) return `${num}. Grind & Dose`;
+  return `${num}. ${compactWholeWords(step.label, 2)}`;
+}
+
+function buildDisambiguatedScrubberLabels(
+  steps: readonly PourStep[],
+  methodId: BrewMethodId,
+): string[] {
+  const rawEntries = steps.map((s, idx) => {
+    const full = formatStepScrubberLabel(s, idx, steps, methodId);
+    const prefix = `${idx + 1}. `;
+    const base = full.startsWith(prefix) ? full.slice(prefix.length) : full;
+    return { step: s, idx, prefix, base, full };
+  });
+
+  const counts = new Map<string, number>();
+  for (const e of rawEntries) {
+    const key = e.base.toLowerCase();
+    counts.set(key, (counts.get(key) ?? 0) + 1);
+  }
+
+  const seenRank = new Map<string, number>();
+  return rawEntries.map((e) => {
+    const key = e.base.toLowerCase();
+    if ((counts.get(key) ?? 0) < 2) return e.full;
+    const rank = (seenRank.get(key) ?? 0) + 1;
+    seenRank.set(key, rank);
+
+    const compactBase = e.base
+      .replace(/^Full Spiral \((\d+%)\)$/i, 'Spiral $1')
+      .replace(/^Modified Spiral \((\d+%)\)$/i, 'Mid Spiral $1')
+      .replace(/^Center Pour Finish$/i, 'Center')
+      .replace(/^Center Pour$/i, 'Center')
+      .replace(/^Finish · Center Pour$/i, 'Center');
+
+    const cumG = Math.round(e.step.cumulativeWaterG);
+    if (cumG > 0 && e.step.pourWaterG > 0) {
+      return `${e.prefix}${compactBase} → ${cumG}g`;
+    }
+    const durS = Math.max(0, Math.round(e.step.endTimeS - e.step.startTimeS));
+    if (durS > 0) {
+      return `${e.prefix}${compactBase} #${rank}`;
+    }
+    return `${e.prefix}${compactBase} #${rank}`;
+  });
+}
+
 function buildStageCoachSnapshot(
   vm: UiViewModel,
   methodShort: string,
   activeStep: PourStep | undefined,
   isComplete: boolean,
+  stallRescueActive = false,
+  isPreview = false,
 ): StageCoachSnapshot {
   const recipe = vm.activeRecipe;
   const totalTargetG = recipe
@@ -115,7 +499,7 @@ function buildStageCoachSnapshot(
       : recipe.waterG
     : vm.targetWaterG;
 
-  if (isComplete) {
+  if (isComplete && !isPreview) {
     return {
       tone: 'done',
       glyph: 'done',
@@ -130,7 +514,7 @@ function buildStageCoachSnapshot(
     };
   }
 
-  const isIdle = !vm.timer.running && vm.timer.elapsedS === 0;
+  const isIdle = !isPreview && !vm.timer.running && vm.timer.elapsedS === 0;
   if (String(vm.activeMethodId) === 'xbloom') {
     const xPhase = vm.hardware?.xbloomMachinePhase ?? 'idle';
     if (isIdle && xPhase === 'idle') {
@@ -172,9 +556,54 @@ function buildStageCoachSnapshot(
       showTelemetry: true,
     };
   }
+  if (String(vm.activeMethodId) === 'philips5500') {
+    if (isIdle || !activeStep) {
+      return {
+        tone: 'idle',
+        glyph: 'espresso',
+        badgeTitle: 'PHILIPS 5500 LATTEGO · READY',
+        subCue: 'Auto camera · Tap steps below to preview 3D motion',
+        stepTargetG: Math.round(totalTargetG),
+        waterLeftG: 0,
+        flowRateGps: 0,
+        stepRemainingS: activeStep ? Math.max(0, Math.round(activeStep.endTimeS - activeStep.startTimeS)) : 0,
+        stepProgressPct: 0,
+        showTelemetry: false,
+      };
+    }
+    const stepDurationS = Math.max(1, activeStep.endTimeS - activeStep.startTimeS);
+    const stepElapsedS = Math.max(0, vm.timer.elapsedS - activeStep.startTimeS);
+    const stepRemainingS = Math.max(0, Math.ceil(activeStep.endTimeS - vm.timer.elapsedS));
+    const stepProgressPct = Math.max(0, Math.min(100, Math.round((stepElapsedS / stepDurationS) * 100)));
+    const stepTargetG = Math.round(activeStep.cumulativeWaterG);
+    const stepText = `${activeStep.label} ${activeStep.instruction}`;
+    const isRinse = /rinse|warm|prep|cup/i.test(stepText);
+    const isGrind = /grind|ceramic|sas|tamp/i.test(stepText);
+    const isMilk = /milk|lattego|froth|foam/i.test(stepText);
+    const isBypass = /bypass|water/i.test(stepText);
+    return {
+      tone: isRinse || isGrind ? 'hold' : 'pour',
+      glyph: isMilk ? 'swirl' : 'espresso',
+      badgeTitle: isRinse
+        ? 'PHILIPS 5500 · PRE-WARM RINSE'
+        : isGrind
+          ? 'PHILIPS 5500 · CERAMIC GRIND & SAS'
+          : isMilk
+            ? 'LATTEGO · CYCLONIC MILK FROTH'
+            : isBypass
+              ? 'PHILIPS 5500 · HOT WATER BYPASS'
+              : 'PHILIPS 5500 · EXTRACTING SHOT',
+      subCue: activeStep.agitationCue || 'Super-automatic extraction cycle in progress',
+      stepTargetG,
+      waterLeftG: 0,
+      flowRateGps: 0,
+      stepRemainingS,
+      stepProgressPct,
+      showTelemetry: !isRinse,
+    };
+  }
   if (isIdle || !activeStep) {
     const firstTarget = activeStep ? Math.round(activeStep.cumulativeWaterG) : Math.round(totalTargetG);
-    const thirdCam = CLOSEUP_CAMERA_METHODS.has(vm.activeMethodId) ? 'Close-Up' : 'Scale';
     const idleTitle =
       vm.activeMethodId === 'fellow_aiden'
         ? 'FELLOW AIDEN · READY'
@@ -199,7 +628,7 @@ function buildStageCoachSnapshot(
       tone: 'idle',
       glyph: vm.activeMethodId === 'flair_58' || vm.activeMethodId === 'espresso' ? 'espresso' : 'ready',
       badgeTitle: idleTitle,
-      subCue: `Drag to orbit · Tap Pour or ${thirdCam}`,
+      subCue: 'Auto camera · Tap steps below to preview 3D motion',
       stepTargetG: firstTarget,
       waterLeftG: firstTarget,
       flowRateGps: 0,
@@ -210,11 +639,19 @@ function buildStageCoachSnapshot(
   }
 
   const stepDurationS = Math.max(1, activeStep.endTimeS - activeStep.startTimeS);
-  const stepElapsedS = Math.max(0, vm.timer.elapsedS - activeStep.startTimeS);
-  const stepRemainingS = Math.max(0, Math.ceil(activeStep.endTimeS - vm.timer.elapsedS));
-  const stepProgressPct = Math.max(0, Math.min(100, Math.round((stepElapsedS / stepDurationS) * 100)));
+  const stepElapsedS = isPreview
+    ? Math.round(stepDurationS * 0.45)
+    : Math.max(0, vm.timer.elapsedS - activeStep.startTimeS);
+  const stepRemainingS = isPreview
+    ? Math.round(stepDurationS)
+    : Math.max(0, Math.ceil(activeStep.endTimeS - vm.timer.elapsedS));
+  const stepProgressPct = isPreview
+    ? 45
+    : Math.max(0, Math.min(100, Math.round((stepElapsedS / stepDurationS) * 100)));
   const stepTargetG = Math.round(activeStep.cumulativeWaterG);
-  const waterLeftG = Math.max(0, Math.round(activeStep.cumulativeWaterG - vm.timer.targetWaterNowG));
+  const waterLeftG = isPreview
+    ? Math.max(0, Math.round(activeStep.pourWaterG))
+    : Math.max(0, Math.round(activeStep.cumulativeWaterG - vm.timer.targetWaterNowG));
   const rawFlow =
     typeof activeStep.flowRateGps === 'number' && activeStep.flowRateGps > 0
       ? activeStep.flowRateGps
@@ -222,12 +659,12 @@ function buildStageCoachSnapshot(
         ? Math.min(10, Math.max(2, activeStep.pourWaterG / Math.min(stepDurationS, Math.max(8, activeStep.pourWaterG / 6))))
         : 0;
   const flowStr = rawFlow > 0 ? ` · ~${rawFlow.toFixed(1)} g/s` : '';
-  const hasSwirlCue = /swirl|stir|spin|agitat|crust|excavat/i.test(
-    `${activeStep.agitationCue ?? ''} ${activeStep.label}`,
-  );
+  const stepAllText = `${activeStep.label} ${activeStep.instruction} ${activeStep.agitationCue ?? ''}`;
+  const hasStirCue = hasExplicitStirCue(stepAllText);
+  const hasSwirlCue = !/\b(?:no|skip|avoid|don'?t|do\s+not)\s+swirls?\b/i.test(stepAllText) && /\b(swirl|spin|rao)\b/i.test(stepAllText);
   const isActivelyPouring =
     activeStep.pourWaterG > 0 &&
-    vm.timer.targetWaterNowG < activeStep.cumulativeWaterG - 0.8 &&
+    (isPreview || vm.timer.targetWaterNowG < activeStep.cumulativeWaterG - 0.8) &&
     activeStep.kind !== 'drawdown' &&
     activeStep.kind !== 'steep' &&
     activeStep.kind !== 'press' &&
@@ -338,7 +775,38 @@ function buildStageCoachSnapshot(
   }
 
   if (vm.activeMethodId === 'press') {
+    if (String(vm.activeMethodId) === 'ceado_hoop') {
     if (isActivelyPouring) {
+      return {
+        tone: 'pour',
+        glyph: 'center',
+        badgeTitle: 'OUTER MOAT POUR · NEVER ON GROUNDS',
+        subCue:
+          activeStep.agitationCue ||
+          'Pour steadily into the outer moat ring · never onto the center grounds',
+        stepTargetG,
+        waterLeftG,
+        flowRateGps: rawFlow,
+        stepRemainingS,
+        stepProgressPct,
+        showTelemetry: true,
+      };
+    }
+    return {
+      tone: 'hold',
+      glyph: 'hold',
+      badgeTitle: 'HANDS OFF · RADIAL INFUSION DRAIN',
+      subCue: activeStep.agitationCue || 'Stop pouring · let radial holes infuse through the bed',
+      stepTargetG,
+      waterLeftG: 0,
+      flowRateGps: 0,
+      stepRemainingS,
+      stepProgressPct,
+      showTelemetry: true,
+    };
+  }
+
+  if (isActivelyPouring) {
       return {
         tone: 'pour',
         glyph: 'center',
@@ -437,15 +905,68 @@ function buildStageCoachSnapshot(
     };
   }
 
+  if (String(vm.activeMethodId) === 'ceado_hoop') {
+    if (isActivelyPouring) {
+      return {
+        tone: 'pour',
+        glyph: 'center',
+        badgeTitle: 'OUTER MOAT POUR · NEVER ON GROUNDS',
+        subCue:
+          activeStep.agitationCue ||
+          'Pour steadily into the outer moat ring · never onto the center grounds',
+        stepTargetG,
+        waterLeftG,
+        flowRateGps: rawFlow,
+        stepRemainingS,
+        stepProgressPct,
+        showTelemetry: true,
+      };
+    }
+    return {
+      tone: 'hold',
+      glyph: 'hold',
+      badgeTitle: 'HANDS OFF · RADIAL INFUSION DRAIN',
+      subCue: activeStep.agitationCue || 'Stop pouring · let radial holes infuse through the bed',
+      stepTargetG,
+      waterLeftG: 0,
+      flowRateGps: 0,
+      stepRemainingS,
+      stepProgressPct,
+      showTelemetry: true,
+    };
+  }
+
   if (isActivelyPouring) {
-    const isSpiral = SPIRAL_POUR_METHODS.has(vm.activeMethodId);
+    if (stallRescueActive) {
+      return {
+        tone: 'pour',
+        glyph: 'center',
+        badgeTitle: 'CENTER RESCUE POUR · 3 CM LOW',
+        subCue: 'Skip swirls · pour gently dead-center right above bed',
+        stepTargetG,
+        waterLeftG,
+        flowRateGps: Math.min(rawFlow || 3.2, 3.2),
+        stepRemainingS,
+        stepProgressPct,
+        showTelemetry: true,
+      };
+    }
+    const trajCue = resolveGooseneckTrajectoryCue(
+      activeStep,
+      recipe?.steps ?? [activeStep],
+      vm.activeMethodId,
+    );
+    const isSwitchClosedPour =
+      IMMERSION_SWITCH_METHODS.has(String(vm.activeMethodId)) &&
+      activeStep.valveState === 'closed';
+    const isSpiralGlyph = /spiral|circle/i.test(trajCue.plaqueTitle);
     return {
       tone: 'pour',
-      glyph: isSpiral ? 'spiral' : 'center',
-      badgeTitle: isSpiral ? 'SPIRAL POUR' : 'CENTER POUR',
-      subCue:
-        activeStep.agitationCue ||
-        (isSpiral ? 'Center to outward, stay off ribs' : 'Steady concentric pour over coffee bed'),
+      glyph: isSpiralGlyph ? 'spiral' : 'center',
+      badgeTitle: isSwitchClosedPour
+        ? `VALVE CLOSED · ${trajCue.plaqueTitle}`
+        : trajCue.plaqueTitle,
+      subCue: trajCue.plaqueSub,
       stepTargetG,
       waterLeftG,
       flowRateGps: rawFlow,
@@ -459,8 +980,8 @@ function buildStageCoachSnapshot(
     return {
       tone: 'pour',
       glyph: 'center',
-      badgeTitle: 'STEADY PLUNGE · PRESS',
-      subCue: activeStep.agitationCue || 'Gentle even downward pressure',
+      badgeTitle: 'PRESS SLOWLY & STEADILY DOWN',
+      subCue: activeStep.agitationCue || 'Gentle even downward pressure · stop at the hiss',
       stepTargetG,
       waterLeftG,
       flowRateGps: 0,
@@ -470,14 +991,90 @@ function buildStageCoachSnapshot(
     };
   }
 
-  if (activeStep.kind === 'agitate' || (hasSwirlCue && stepRemainingS <= 12)) {
+  const switchStepText = `${activeStep.label} ${activeStep.instruction}`;
+  if (IMMERSION_SWITCH_METHODS.has(String(vm.activeMethodId))) {
+    const isReleaseDrain =
+      activeStep.kind === 'drawdown' ||
+      activeStep.kind === 'finish' ||
+      (activeStep.pourWaterG === 0 &&
+        (/\b(release|open\s+valve|flip\s+(?:switch\s+)?down|click\s+(?:switch|lever)|drain|drawdown)\b/i.test(switchStepText) ||
+          activeStep.valveState === 'open'));
+    if (isReleaseDrain) {
+      return {
+        tone: 'pour',
+        glyph: 'center',
+        badgeTitle: 'CLICK SWITCH LEVER DOWN & DRAIN',
+        subCue: activeStep.agitationCue || 'Release lever to open valve · hands off while draining',
+        stepTargetG,
+        waterLeftG: 0,
+        flowRateGps: 0,
+        stepRemainingS,
+        stepProgressPct,
+        showTelemetry: true,
+      };
+    }
+    if (
+      activeStep.valveState === 'closed' &&
+      activeStep.pourWaterG === 0 &&
+      /\b(close|prep|shut|up)\b/i.test(switchStepText)
+    ) {
+      return {
+        tone: 'hold',
+        glyph: 'hold',
+        badgeTitle: 'FLIP SWITCH UP TO CLOSE',
+        subCue: activeStep.agitationCue || 'Keep valve closed before pouring coffee and water',
+        stepTargetG,
+        waterLeftG: 0,
+        flowRateGps: 0,
+        stepRemainingS,
+        stepProgressPct,
+        showTelemetry: true,
+      };
+    }
+    if (
+      !hasStirCue &&
+      (activeStep.valveState === 'closed' ||
+        activeStep.kind === 'steep' ||
+        /\b(closed|steep)\b/i.test(switchStepText))
+    ) {
+      return {
+        tone: 'hold',
+        glyph: 'hold',
+        badgeTitle: 'HANDS OFF · STEEPING CLOSED',
+        subCue: activeStep.agitationCue || 'Stop pouring · leave switch closed so sweetness builds',
+        stepTargetG,
+        waterLeftG: 0,
+        flowRateGps: 0,
+        stepRemainingS,
+        stepProgressPct,
+        showTelemetry: true,
+      };
+    }
+  }
+
+  if (hasStirCue && (activeStep.kind === 'agitate' || isPreview || activeStep.pourWaterG === 0 || stepRemainingS <= 18)) {
     return {
       tone: 'hold',
       glyph: 'swirl',
-      badgeTitle: 'GENTLE SWIRL · 2s',
-      subCue: activeStep.agitationCue || 'Settle grounds cleanly off filter walls',
+      badgeTitle: 'STIR GENTLY INSIDE',
+      subCue: activeStep.agitationCue || 'Gentle figure-8 or circle strokes to wet all pockets',
       stepTargetG,
-      waterLeftG,
+      waterLeftG: 0,
+      flowRateGps: 0,
+      stepRemainingS,
+      stepProgressPct,
+      showTelemetry: true,
+    };
+  }
+
+  if (activeStep.kind === 'agitate' || (hasSwirlCue && (isPreview || stepRemainingS <= 12))) {
+    return {
+      tone: 'hold',
+      glyph: 'swirl',
+      badgeTitle: 'SWIRL DRIPPER 2× TO FLATTEN BED',
+      subCue: activeStep.agitationCue || 'Two calm wrist swirls to wash grounds off walls, then rest',
+      stepTargetG,
+      waterLeftG: 0,
       flowRateGps: 0,
       stepRemainingS,
       stepProgressPct,
@@ -487,14 +1084,16 @@ function buildStageCoachSnapshot(
 
   const holdTitle =
     activeStep.kind === 'bloom'
-      ? 'HANDS OFF · LET DEGAS'
+      ? 'HANDS OFF · LET BLOOM DEGAS'
       : activeStep.kind === 'steep'
-        ? 'HANDS OFF · STEEP'
-        : 'HANDS OFF · LET DRAIN';
+        ? 'HANDS OFF · STEEPING CLOSED'
+        : 'HANDS OFF · STOP POURING & LET DRAIN';
   const holdSub =
-    activeStep.valveState === 'closed'
-      ? 'Valve closed · let extraction build'
-      : activeStep.agitationCue || 'Let water draw down evenly';
+    activeStep.kind === 'bloom'
+      ? 'Stop pouring · zero action needed while CO2 bubbles settle'
+      : activeStep.valveState === 'closed'
+        ? 'Valve closed · zero action needed while extraction builds'
+        : activeStep.agitationCue || 'Stop pouring · zero action needed while bed drains cleanly';
 
   return {
     tone: 'hold',
@@ -519,17 +1118,24 @@ export function createBrewStudioScreen(
   root.dataset.screen = 'brew';
   root.setAttribute('aria-label', 'Live 3D Brew Studio and Timer');
 
-  let activeCam: CameraPreset = 'bar';
+  let activeCam: CameraPreset = 'auto';
+  let sentInitialAutoCam = false;
+  let localPreviewStepIndex: number | null = null;
+  let lastVmPreviewProp: number | null | undefined = undefined;
+  let extrasOpen = false;
   let whyOpen = false;
   let physicsOpen = false;
+  let triesOpen = false;
   let localStallRescue = false;
   let lastStepsKey = '';
+  let lastScrubberStructureKey = '';
   let lastReasonsKey = '';
+  let lastTriesKey = '';
   let lastCoachGlyph = '';
   let lastChartKey = '';
   let latestVm: UiViewModel | null = null;
 
-  // ---- 1. Persistent Seamless 3D Craft Stage + Flush Unobstructed Bottom Camera Dock (BT-068) ----
+  // ---- 1. Persistent Full-Bleed 3D Craft Stage + Floating Corner Auto-Director Camera Overlay (BT-164) ----
   const stageCol = document.createElement('div');
   stageCol.className = 'bt-stage-col';
 
@@ -547,41 +1153,58 @@ export function createBrewStudioScreen(
     <div class="bt-stage-hud__top">
       <div class="bt-stage-coach-wrap" data-stage-coach-wrap="1">
         <div class="bt-coach-pill" data-coach-pill="1" data-coach-tone="idle">
-          <span class="bt-coach-pill__left">
-            <span class="bt-coach-pill__icon" data-coach-icon="1">${COACH_GLYPHS.ready}</span>
-            <span class="bt-coach-pill__title" data-coach-title="1">READY TO POUR</span>
-          </span>
-          <span class="bt-coach-pill__pace kp-hidden bt-tnum" data-stage-pace-pill="1">
-            <svg class="bt-coach-pill__arc" viewBox="0 0 38 38" width="28" height="28" aria-hidden="true">
-              <circle cx="19" cy="19" r="15.5" fill="none" stroke="rgba(255,255,255,0.22)" stroke-width="3.5"/>
-              <circle cx="19" cy="19" r="15.5" fill="none" stroke="#f5be4f" stroke-width="3.5" stroke-linecap="round" stroke-dasharray="97.4" stroke-dashoffset="97.4" transform="rotate(-90 19 19)" data-pace-arc="1"/>
-              <text x="19" y="22.5" text-anchor="middle" fill="#ffffff" font-size="9.5" font-weight="700" data-pace-sec="1">0s</text>
-            </svg>
-            <span data-pace-weights="1">To 60 g</span>
-          </span>
+          <div class="bt-coach-pill__row">
+            <span class="bt-coach-pill__left">
+              <span class="bt-coach-pill__icon" data-coach-icon="1">${COACH_GLYPHS.ready}</span>
+              <span class="bt-coach-pill__title" data-coach-title="1">READY TO POUR</span>
+            </span>
+            <span class="bt-coach-pill__pace kp-hidden bt-tnum" data-stage-pace-pill="1">
+              <svg class="bt-coach-pill__arc" viewBox="0 0 38 38" width="26" height="26" aria-hidden="true">
+                <circle cx="19" cy="19" r="15.5" fill="none" stroke="rgba(255,255,255,0.22)" stroke-width="3.5"/>
+                <circle cx="19" cy="19" r="15.5" fill="none" stroke="#f5be4f" stroke-width="3.5" stroke-linecap="round" stroke-dasharray="97.4" stroke-dashoffset="97.4" transform="rotate(-90 19 19)" data-pace-arc="1"/>
+                <text x="19" y="22.5" text-anchor="middle" fill="#ffffff" font-size="9.5" font-weight="700" data-pace-sec="1">0s</text>
+              </svg>
+              <span data-pace-weights="1">0 g / 60 g</span>
+            </span>
+          </div>
+          <span class="bt-coach-sub" data-coach-sub="1">Auto camera &middot; Tap steps below to preview 3D motion</span>
         </div>
-        <span class="bt-coach-sub" data-coach-sub="1">Drag to orbit &middot; Tap Pour or Scale</span>
       </div>
     </div>
   `;
 
-  stageFrame.append(stageCanvasHost, stageHud);
+  // Compact floating dark-roastery corner controls inside .bt-stage-frame (saves ~56px vertical height & clears Beanjamin/Scale LCD!)
+  const orbitResetBtn = document.createElement('button');
+  orbitResetBtn.type = 'button';
+  orbitResetBtn.className = 'bt-icon-action bt-stage-orbit-reset';
+  orbitResetBtn.dataset.hudResetCam = '1';
+  orbitResetBtn.setAttribute('aria-label', 'Reset 3D view orbit and resume Auto camera');
+  orbitResetBtn.title = 'Reset 3D view orbit';
+  orbitResetBtn.innerHTML = renderUiIcon('cameraReset', { size: 17 });
 
-  // Flush camera bar + Orbit Reset cleanly BELOW the 3D canvas so Beanjamin & 3D scale LCD are 100% unobstructed!
-  const camDock = document.createElement('div');
-  camDock.className = 'bt-stage-cam-dock';
-  camDock.innerHTML = `
-    <div class="bt-cam-bar" role="group" aria-label="3D camera view">
-      <button type="button" class="bt-cam-btn" data-cam-preset="bar" aria-pressed="true">Bar</button>
-      <button type="button" class="bt-cam-btn" data-cam-preset="pour" aria-pressed="false">Pour</button>
-      <button type="button" class="bt-cam-btn" data-cam-preset="scale" aria-pressed="false">Scale</button>
-    </div>
-    <button type="button" class="bt-icon-action bt-hud-btn" data-hud-reset-cam="1" aria-label="Reset 3D view orbit" title="Reset 3D view orbit">
-      ${renderUiIcon('cameraReset', { size: 18 })}
-    </button>
+  const camOverlay = document.createElement('div');
+  camOverlay.className = 'bt-stage-cam-overlay';
+  camOverlay.setAttribute('role', 'group');
+  camOverlay.setAttribute('aria-label', '3D camera view');
+  camOverlay.innerHTML = `
+    <button type="button" class="bt-stage-cam-overlay__btn" data-cam-preset="auto" aria-pressed="true">Auto</button>
+    <button type="button" class="bt-stage-cam-overlay__btn" data-cam-preset="pour" aria-pressed="false">Top</button>
+    <button type="button" class="bt-stage-cam-overlay__btn" data-cam-preset="bar" aria-pressed="false">Front</button>
+    <button type="button" class="bt-stage-cam-overlay__btn" data-cam-preset="scale" aria-pressed="false">Scale</button>
   `;
 
-  stageCol.append(stageFrame, camDock);
+  // BT-176: Interactive Step Motion Preview Scrubber directly below .bt-stage-frame
+  const stepScrubberEl = document.createElement('div');
+  stepScrubberEl.id = 'bt-brew-step-scrubber';
+  stepScrubberEl.className = 'bt-step-scrubber';
+  stepScrubberEl.setAttribute('aria-label', 'Interactive 3D step motion preview');
+  stepScrubberEl.innerHTML = `
+    <div class="bt-step-scrubber__rail" role="group" aria-label="Preview brew steps in 3D" data-step-scrubber-rail="1"></div>
+    <div class="bt-step-scrubber__note kp-hidden" data-step-scrubber-note="1" role="status" aria-live="polite"></div>
+  `;
+
+  stageFrame.append(stageCanvasHost, stageHud, orbitResetBtn, camOverlay);
+  stageCol.append(stageFrame, stepScrubberEl);
 
   // ---- 2. Above-the-Fold Kitchen Workbench (Updated strictly in-place!) ----
   const workbench = document.createElement('div');
@@ -618,6 +1241,10 @@ export function createBrewStudioScreen(
       </button>
     </h1>
     <div class="bt-studio-head__actions">
+      <button type="button" id="bt-brew-ble-pill" class="bt-btn bt-btn--compact bt-btn--clay bt-brew-ble-pill bt-tnum" data-brew-ble-pill="1" aria-label="Bluetooth scale or machine connection">
+        ${renderUiIcon('bluetoothWave', { size: 15 })}
+        <span data-brew-ble-pill-label="1">BLE Scale</span>
+      </button>
       <button type="button" class="bt-icon-action kp-hidden" data-studio-edit-coffee="1" aria-label="Edit active coffee" title="Edit active coffee">
         ${renderUiIcon('edit', { size: 18 })}
       </button>
@@ -665,16 +1292,14 @@ export function createBrewStudioScreen(
       </button>
     </div>
 
-    <div class="bt-brew-util-row">
-      <div class="bt-sliding-track bt-brew-util-row__sound" role="group" aria-label="Timer audio cues">
-        <button type="button" class="bt-sliding-track__opt" data-sound-mode="voice" aria-pressed="false">Voice</button>
-        <button type="button" class="bt-sliding-track__opt" data-sound-mode="chime" aria-pressed="true">Chime</button>
-        <button type="button" class="bt-sliding-track__opt" data-sound-mode="off" aria-pressed="false">Silent</button>
-      </div>
+    <div class="bt-brew-util-row bt-brew-util-row--calm">
       <div class="bt-brew-util-row__actions">
         <button type="button" id="bt-brew-stall-rescue" class="bt-btn bt-btn--compact bt-brew-rescue-btn" data-brew-stall-rescue="1" aria-pressed="false" title="Mid-brew slow drawdown rescue">
           ${renderUiIcon('rescueDroplet', { size: 15 })}
-          <span>Stalling?</span>
+          <span data-brew-rescue-label="1">Stalling?</span>
+        </button>
+        <button type="button" id="bt-brew-quick-tare" class="bt-btn bt-btn--compact bt-btn--clay bt-brew-quick-tare kp-hidden" data-brew-scale-tare="1">
+          <span>Tare Scale</span>
         </button>
         <button type="button" class="bt-btn bt-btn--compact bt-btn--mist bt-brew-done-btn" data-finish-to-cup="1">
           ${renderUiIcon('cuppingSpoon', { size: 16 })}
@@ -691,10 +1316,11 @@ export function createBrewStudioScreen(
   recipePanel.className = 'bt-recipe-card';
   recipePanel.innerHTML = `
     <div class="bt-recipe-card__band">
-      <h2>Recipe &amp; Pour Schedule</h2>
+      <h2 data-recipe-heading="1">Recipe &amp; Pour Schedule</h2>
       <span class="kp-ticket kp-tnum" data-recipe-ratio="1">1:16</span>
     </div>
     <div class="bt-recipe-card__body">
+      <div id="bt-brew-recipe-proof" class="bt-recipe-proof-strip kp-hidden" data-brew-recipe-proof="1" aria-label="Why this recipe fits your coffee"></div>
       <div class="bt-stat-strip">
         <div class="bt-metric-cell">
           <span class="bt-metric-cell__label">Dose</span>
@@ -719,6 +1345,17 @@ export function createBrewStudioScreen(
       <div class="bt-row kp-hidden" data-rec-lab-row="1"></div>
       <div class="bt-step-list" data-rec-steps="1"></div>
     </div>
+  `;
+
+  // Sprint 14 (v2.1.0): Expandable Tries & Diffs ({N}) drawer on #/brew with 1-tap Load & Brew This Exact Try
+  const triesWrap = document.createElement('div');
+  triesWrap.className = 'bt-stack bt-stack--sm';
+  triesWrap.innerHTML = `
+    <button type="button" id="bt-brew-tries-toggle" class="bt-drawer-toggle" data-brew-tries-toggle="1" aria-expanded="false">
+      <span class="bt-tnum" data-brew-tries-heading="1">Tries &amp; Diffs (0)</span>
+      ${renderUiIcon('chevronDown', { size: 18 })}
+    </button>
+    <div class="kp-panel kp-panel--compact bt-stack bt-stack--sm kp-hidden" data-brew-tries-body="1"></div>
   `;
 
   // Expandable "Why these numbers?" drawer
@@ -762,23 +1399,51 @@ export function createBrewStudioScreen(
   physicsBody.append(scaChartHost, chartCaption, legacyChartMount);
   physicsWrap.append(physicsBtn, physicsBody);
 
-  // Sprint 11 (v1.5.0): Sleek Below-Deck Live Hardware Strip (STRICT BT-088: NEVER above Start Pour!)
+  // Sprint 14 (BT-163.4): Calm 6:45 AM Brew — consolidate Audio, BLE Scale & Tries cleanly under 1 toggle
+  const xbloomLiveStripEl = document.createElement('section');
+  xbloomLiveStripEl.className = 'bt-brew-hw-strip bt-brew-hw-strip--xbloom kp-hidden';
+  xbloomLiveStripEl.dataset.brewXbloomStrip = '1';
+  xbloomLiveStripEl.setAttribute('aria-label', 'Live xBloom Machine Controls');
+
   const hwStripEl = document.createElement('section');
   hwStripEl.className = 'bt-brew-hw-strip';
   hwStripEl.dataset.brewHwStrip = '1';
   hwStripEl.setAttribute('aria-label', 'Live Brew Hardware Telemetry');
 
-  // Sprint 12 (v1.6.0): Friendly "What's this?" Learning Micro-Cards strictly below Recipe/Physics
+  const extrasWrap = document.createElement('div');
+  extrasWrap.className = 'bt-stack bt-stack--sm';
+  extrasWrap.innerHTML = `
+    <button type="button" id="bt-brew-extras-toggle" class="bt-drawer-toggle" data-brew-extras-toggle="1" aria-expanded="false">
+      <span class="bt-tnum" data-brew-extras-heading="1">Audio, Scale &amp; Tries</span>
+      ${renderUiIcon('chevronDown', { size: 18 })}
+    </button>
+    <div class="bt-brew-extras-body kp-hidden" data-brew-extras-body="1">
+      <div class="kp-field">
+        <span class="kp-label">Timer Audio Cues</span>
+        <div class="bt-sliding-track bt-sliding-track--full bt-brew-util-row__sound" role="group" aria-label="Timer audio cues">
+          <button type="button" class="bt-sliding-track__opt" data-sound-mode="voice" aria-pressed="false">Voice</button>
+          <button type="button" class="bt-sliding-track__opt" data-sound-mode="chime" aria-pressed="true">Chime</button>
+          <button type="button" class="bt-sliding-track__opt" data-sound-mode="off" aria-pressed="false">Silent</button>
+        </div>
+      </div>
+    </div>
+  `;
+  const extrasToggleBtn = extrasWrap.querySelector('[data-brew-extras-toggle]') as HTMLButtonElement;
+  const extrasHeadingEl = extrasWrap.querySelector('[data-brew-extras-heading]') as HTMLElement;
+  const extrasBodyEl = extrasWrap.querySelector('[data-brew-extras-body]') as HTMLElement;
+  extrasBodyEl.append(hwStripEl, triesWrap, physicsWrap);
+
+  // Sprint 12 (v1.6.0): Friendly "What's this?" Learning Micro-Cards strictly below Recipe/Why
   const brewLearningDrawer = createCoffeeLearningDrawer({ idPrefix: 'brew', compact: true });
 
   workbench.append(
     studioHead,
     pickerHost,
     timerPanel,
-    hwStripEl,
+    xbloomLiveStripEl,
+    extrasWrap,
     recipePanel,
     whyWrap,
-    physicsWrap,
     brewLearningDrawer.element,
   );
   root.append(stageCol, workbench);
@@ -792,13 +1457,17 @@ export function createBrewStudioScreen(
   const paceArcEl = stageHud.querySelector('[data-pace-arc]') as SVGCircleElement;
   const paceSecEl = stageHud.querySelector('[data-pace-sec]') as SVGTextElement;
   const paceWeightsEl = stageHud.querySelector('[data-pace-weights]') as HTMLElement;
-  const scaleCamBtn = camDock.querySelector('[data-cam-preset="scale"]') as HTMLButtonElement;
+  const scaleCamBtn = camOverlay.querySelector('[data-cam-preset="scale"]') as HTMLButtonElement;
+  const scrubberRailEl = stepScrubberEl.querySelector('[data-step-scrubber-rail]') as HTMLElement;
+  const scrubberNoteEl = stepScrubberEl.querySelector('[data-step-scrubber-note]') as HTMLElement;
   const cockpitKettlePrepEl = timerPanel.querySelector('[data-cockpit-kettle-prep]') as HTMLElement;
 
   const studioSwitchBtn = studioHead.querySelector('[data-studio-switch-coffee]') as HTMLButtonElement;
   const coffeeNameEl = studioHead.querySelector('[data-studio-coffee-name]') as HTMLElement;
   const studioSubEl = studioHead.querySelector('[data-studio-sub]') as HTMLElement;
   const studioEditBtn = studioHead.querySelector('[data-studio-edit-coffee]') as HTMLButtonElement;
+  const blePillBtn = studioHead.querySelector('#bt-brew-ble-pill') as HTMLButtonElement;
+  const blePillLabelEl = studioHead.querySelector('[data-brew-ble-pill-label]') as HTMLElement;
 
   const timerStepLabelEl = timerPanel.querySelector('[data-timer-step-label]') as HTMLElement;
   const timerClockEl = timerPanel.querySelector('[data-timer-clock]') as HTMLElement;
@@ -816,8 +1485,12 @@ export function createBrewStudioScreen(
   const timerNextBtn = timerPanel.querySelector('[data-timer-next]') as HTMLButtonElement;
   const finishToCupBtn = timerPanel.querySelector('[data-finish-to-cup]') as HTMLButtonElement;
   const stallRescueBtn = timerPanel.querySelector('#bt-brew-stall-rescue') as HTMLButtonElement;
+  const rescueLabelEl = timerPanel.querySelector('[data-brew-rescue-label]') as HTMLElement;
+  const quickTareBtn = timerPanel.querySelector('#bt-brew-quick-tare') as HTMLButtonElement;
   const stallBannerEl = timerPanel.querySelector('[data-brew-stall-banner]') as HTMLElement;
 
+  const recipeHeadingEl = recipePanel.querySelector('[data-recipe-heading]') as HTMLElement;
+  const brewProofEl = recipePanel.querySelector('[data-brew-recipe-proof]') as HTMLElement;
   const recipeRatioEl = recipePanel.querySelector('[data-recipe-ratio]') as HTMLElement;
   const recDoseEl = recipePanel.querySelector('[data-rec-dose]') as HTMLElement;
   const recWaterEl = recipePanel.querySelector('[data-rec-water]') as HTMLElement;
@@ -828,6 +1501,10 @@ export function createBrewStudioScreen(
   const recWarningsEl = recipePanel.querySelector('[data-rec-warnings]') as HTMLElement;
   const recLabRowEl = recipePanel.querySelector('[data-rec-lab-row]') as HTMLElement;
   const recStepsEl = recipePanel.querySelector('[data-rec-steps]') as HTMLElement;
+
+  const triesBtn = triesWrap.querySelector('[data-brew-tries-toggle]') as HTMLButtonElement;
+  const triesHeadingEl = triesWrap.querySelector('[data-brew-tries-heading]') as HTMLElement;
+  const triesBodyEl = triesWrap.querySelector('[data-brew-tries-body]') as HTMLElement;
 
   const whyBtn = whyWrap.querySelector('[data-why-toggle]') as HTMLButtonElement;
   const whyBody = whyWrap.querySelector('[data-why-body]') as HTMLElement;
@@ -841,8 +1518,22 @@ export function createBrewStudioScreen(
     }
   };
 
-  const syncStageCoachHud = (vm: UiViewModel, methodShort: string, activeStep: PourStep | undefined, isComplete: boolean): void => {
-    const coach = buildStageCoachSnapshot(vm, methodShort, activeStep, isComplete);
+  const syncStageCoachHud = (
+    vm: UiViewModel,
+    methodShort: string,
+    activeStep: PourStep | undefined,
+    isComplete: boolean,
+    stallRescueActive = false,
+    isPreview = false,
+  ): void => {
+    const coach = buildStageCoachSnapshot(
+      vm,
+      methodShort,
+      activeStep,
+      isComplete,
+      stallRescueActive,
+      isPreview,
+    );
 
     if (lastCoachGlyph !== coach.glyph) {
       lastCoachGlyph = coach.glyph;
@@ -859,7 +1550,9 @@ export function createBrewStudioScreen(
       coachSubEl.classList.remove('is-dismissed');
     }
 
-    const pouredRound = Math.round(vm.timer.targetWaterNowG);
+    const pouredRound = isPreview && activeStep
+      ? Math.max(0, Math.round(activeStep.cumulativeWaterG - activeStep.pourWaterG))
+      : Math.round(vm.timer.targetWaterNowG);
     const isNonScaleBatch =
       NON_SCALE_METHODS.has(vm.activeMethodId) && vm.activeMethodId !== 'espresso';
     pacePillEl.classList.toggle('kp-hidden', !coach.showTelemetry);
@@ -875,9 +1568,13 @@ export function createBrewStudioScreen(
               : 'On heat'
       : coach.tone === 'done'
         ? `${pouredRound} g`
-        : coach.waterLeftG > 0
-          ? `${pouredRound} g → ${coach.stepTargetG} g${coach.flowRateGps > 0 ? ` · ~${coach.flowRateGps.toFixed(1)} g/s` : ''}`
-          : `At ${coach.stepTargetG} g`;
+        : isPreview && activeStep
+          ? activeStep.pourWaterG > 0
+            ? `+${Math.round(activeStep.pourWaterG)} g → ${coach.stepTargetG} g`
+            : `Target ${coach.stepTargetG} g`
+          : coach.waterLeftG > 0
+            ? `${pouredRound} g / ${coach.stepTargetG} g${coach.flowRateGps > 0 ? ` · ~${coach.flowRateGps.toFixed(1)} g/s` : ''}`
+            : `${pouredRound} g / ${coach.stepTargetG} g`;
     const arcCircumference = 97.4;
     paceArcEl.setAttribute(
       'stroke-dashoffset',
@@ -888,18 +1585,22 @@ export function createBrewStudioScreen(
 
   const update = (vm: UiViewModel): void => {
     latestVm = vm;
+    if (!sentInitialAutoCam) {
+      sentInitialAutoCam = true;
+      actions.onSetCameraPreset?.('auto');
+    }
     const coffee = vm.coffees.find((c) => c.id === vm.activeCoffeeId);
     const method = vm.brewMethods.find((m) => m.id === vm.activeMethodId);
     const recipe = vm.activeRecipe;
 
-    const thirdCamLabel = CLOSEUP_CAMERA_METHODS.has(vm.activeMethodId) ? 'Close-Up' : 'Scale';
+    const thirdCamLabel = CLOSEUP_CAMERA_METHODS.has(vm.activeMethodId) ? 'Close' : 'Scale';
     if (scaleCamBtn.textContent !== thirdCamLabel) {
       scaleCamBtn.textContent = thirdCamLabel;
     }
 
     if (lastSoundState !== vm.soundMode) {
       lastSoundState = vm.soundMode;
-      timerPanel.querySelectorAll<HTMLElement>('[data-sound-mode]').forEach((b) => {
+      root.querySelectorAll<HTMLElement>('[data-sound-mode]').forEach((b) => {
         b.setAttribute('aria-pressed', b.dataset.soundMode === vm.soundMode ? 'true' : 'false');
       });
     }
@@ -940,25 +1641,127 @@ export function createBrewStudioScreen(
     timerBarWrapEl.setAttribute('aria-valuenow', String(pct));
 
     const steps = recipe?.steps ?? [];
+    if (vm.previewStepIndex !== lastVmPreviewProp) {
+      lastVmPreviewProp = vm.previewStepIndex;
+      if (vm.previewStepIndex !== undefined) {
+        localPreviewStepIndex = vm.previewStepIndex;
+      }
+    }
+    if (vm.timer.running && localPreviewStepIndex !== null) {
+      localPreviewStepIndex = null;
+    }
+    const effectivePreviewIdx =
+      !vm.timer.running &&
+      typeof localPreviewStepIndex === 'number' &&
+      localPreviewStepIndex >= 0 &&
+      localPreviewStepIndex < steps.length
+        ? localPreviewStepIndex
+        : null;
+    const isPreviewingStep = effectivePreviewIdx !== null && !vm.timer.running;
+    const previewStep = isPreviewingStep ? steps[effectivePreviewIdx] : undefined;
     const activeStep = steps[vm.timer.currentStepIndex] ?? steps[0];
+    const coachStep = previewStep ?? activeStep;
     const isComplete = vm.timer.completed || vm.scene3d.phase === 'complete';
+
+    // BT-176: Interactive 3D Step Motion Preview Scrubber Strip (patches aria-pressed IN PLACE!)
+    stepScrubberEl.classList.toggle('kp-hidden', steps.length === 0);
+    if (steps.length > 0) {
+      const scrubberLabels = buildDisambiguatedScrubberLabels(steps, vm.activeMethodId);
+      const structureKey = `${vm.activeMethodId}|${recipe?.techniqueId ?? ''}|${scrubberLabels.join('~')}`;
+      if (structureKey !== lastScrubberStructureKey) {
+        lastScrubberStructureKey = structureKey;
+        scrubberRailEl.innerHTML = scrubberLabels
+          .map(
+            (pillLabel, idx) => `
+              <button type="button" class="bt-step-scrubber__btn" data-preview-step="${idx}" aria-pressed="false">
+                <span class="bt-tnum">${escapeHtml(pillLabel)}</span>
+              </button>
+            `,
+          )
+          .join('');
+      }
+      scrubberRailEl.querySelectorAll<HTMLButtonElement>('[data-preview-step]').forEach((btn, idx) => {
+        const pressed = isPreviewingStep
+          ? idx === effectivePreviewIdx
+          : vm.timer.running && idx === vm.timer.currentStepIndex;
+        const liveRunning = vm.timer.running && idx === vm.timer.currentStepIndex;
+        btn.setAttribute('aria-pressed', pressed ? 'true' : 'false');
+        btn.classList.toggle('is-live-step', liveRunning);
+      });
+      if (isPreviewingStep && previewStep) {
+        scrubberNoteEl.classList.remove('kp-hidden');
+        scrubberNoteEl.innerHTML = `
+          <span class="bt-step-scrubber__note-copy bt-tnum"><strong>Preview Step ${effectivePreviewIdx + 1} (${formatTimer(previewStep.startTimeS)}–${formatTimer(previewStep.endTimeS)}):</strong> ${escapeHtml(previewStep.instruction)}</span>
+          <button type="button" class="bt-step-scrubber__exit" data-preview-step-exit="1" aria-label="Exit step motion preview">Done</button>
+        `;
+      } else {
+        scrubberNoteEl.classList.add('kp-hidden');
+        scrubberNoteEl.innerHTML = '';
+      }
+    }
+    const isPaperPercolation = PAPER_PERCOLATION_METHODS.has(String(vm.activeMethodId));
+    const isPressureMachine = PRESSURE_ESPRESSO_METHODS.has(String(vm.activeMethodId));
+    const isMachineSeq = MACHINE_SEQUENCE_METHODS.has(String(vm.activeMethodId));
+    const showRescueBtn = !isComplete && (isPaperPercolation || isPressureMachine);
     const rescueActive =
-      typeof vm.stallRescueActive === 'boolean' ? vm.stallRescueActive : localStallRescue;
+      showRescueBtn &&
+      (typeof vm.stallRescueActive === 'boolean' ? vm.stallRescueActive : localStallRescue);
     const effectiveRescuePlan: MidBrewStallRescuePlan | null = rescueActive
-      ? (vm.stallRescuePlan ?? {
-          headline: 'Mid-Brew Stall Rescue Active',
-          immediateAction:
-            'Skip remaining swirls, pour gently dead-center, and lift the dripper at target +25s so bitter fines stay out of your mug.',
-          cutoffTimeS: (recipe?.totalTimeS ?? 180) + 25,
-          hotBypassTopUpG: 15,
-          nextBrewGrindDeltaUm: 45,
-          queuedSymptom: 'choked',
-        })
+      ? isPressureMachine
+        ? {
+            headline:
+              String(vm.activeMethodId) === 'philips5500'
+                ? 'Philips 5500 Fast / Sour Shot Fix'
+                : 'Espresso Fast / Sour Shot Fix',
+            immediateAction:
+              String(vm.activeMethodId) === 'philips5500'
+                ? 'Turn ceramic hopper 1 step finer ONLY while grinding (let SAS settle 3 to 5 shots) and bump Aroma Strength +1 bean.'
+                : 'Grind finer by 1 to 2 clicks or increase dose +0.5g to slow the stream into a 26 to 32s syrupy pull.',
+            cutoffTimeS: 32,
+            hotBypassTopUpG: 0,
+            nextBrewGrindDeltaUm: -30,
+            queuedSymptom: 'sour',
+          }
+        : (vm.stallRescuePlan ?? {
+            headline: 'Mid-Brew Stall Rescue Active',
+            immediateAction:
+              'Skip remaining swirls, pour gently dead-center, and lift the dripper at target +25s so bitter fines stay out of your mug.',
+            cutoffTimeS: (recipe?.totalTimeS ?? 180) + 25,
+            hotBypassTopUpG: 15,
+            nextBrewGrindDeltaUm: 45,
+            queuedSymptom: 'choked',
+          })
       : null;
 
+    rescueLabelEl.textContent = isPressureMachine ? 'Shot Sour / Fast?' : 'Stalling?';
     stallRescueBtn.setAttribute('aria-pressed', rescueActive ? 'true' : 'false');
     stallRescueBtn.classList.toggle('is-active', rescueActive);
-    stallRescueBtn.classList.toggle('kp-hidden', isComplete);
+    stallRescueBtn.classList.toggle('kp-hidden', !showRescueBtn);
+
+    recipeHeadingEl.textContent = isMachineSeq
+      ? 'Machine Extraction Sequence'
+      : 'Recipe & Pour Schedule';
+    recipeRatioEl.classList.toggle('kp-hidden', String(vm.activeMethodId) === 'philips5500');
+
+    // BT-170: 1-Tap Wet-Hand BLE Pill in header + 1-Tap Tare on main card when scale is live
+    const hwTop = vm.hardware;
+    const isXbTop = String(vm.activeMethodId) === 'xbloom';
+    const isPhTop = String(vm.activeMethodId) === 'philips5500';
+    const scaleLive = Boolean(hwTop?.scaleConnected || hwTop?.scaleDryRunActive);
+    blePillBtn.classList.toggle('kp-hidden', isPhTop);
+    if (isXbTop) {
+      const xbConn = hwTop?.xbloomConnectionState === 'connected';
+      blePillLabelEl.textContent = xbConn ? 'xBloom Live' : 'Connect xBloom';
+      blePillBtn.classList.toggle('is-live', xbConn);
+      quickTareBtn.classList.add('kp-hidden');
+    } else if (!isPhTop) {
+      const liveW =
+        typeof hwTop?.liveScaleWeightG === 'number' ? hwTop.liveScaleWeightG.toFixed(1) : '0.0';
+      blePillLabelEl.textContent = scaleLive ? `Scale: ${liveW}g · Tare` : 'BLE Scale';
+      blePillBtn.classList.toggle('is-live', scaleLive);
+      quickTareBtn.classList.toggle('kp-hidden', !scaleLive || isComplete);
+    }
+
     if (rescueActive && effectiveRescuePlan) {
       stallBannerEl.classList.remove('kp-hidden');
       const bypassBit =
@@ -968,11 +1771,11 @@ export function createBrewStudioScreen(
       stallBannerEl.innerHTML = `
         <div class="bt-stall-rescue-banner__head">
           <strong>${escapeHtml(effectiveRescuePlan.headline)}</strong>
-          <span class="bt-tnum">Lift at ${formatTimer(effectiveRescuePlan.cutoffTimeS)}</span>
+          <span class="bt-tnum">${isPressureMachine ? `Target ${formatTimer(effectiveRescuePlan.cutoffTimeS)}` : `Lift at ${formatTimer(effectiveRescuePlan.cutoffTimeS)}`}</span>
         </div>
         <p>${escapeHtml(effectiveRescuePlan.immediateAction)}${escapeHtml(bypassBit)}</p>
         <button type="button" class="bt-btn bt-btn--compact bt-btn--terracotta" data-stall-finish-fix="1">
-          <span>Finish &amp; Queue Coarser Fix</span>
+          <span>${isPressureMachine ? 'Taste & Queue Finer Fix' : 'Finish & Queue Coarser Fix'}</span>
         </button>
       `;
     } else {
@@ -980,7 +1783,14 @@ export function createBrewStudioScreen(
       stallBannerEl.innerHTML = '';
     }
 
-    syncStageCoachHud(vm, method?.shortName ?? vm.activeMethodId, activeStep, isComplete);
+    syncStageCoachHud(
+      vm,
+      method?.shortName ?? vm.activeMethodId,
+      coachStep,
+      isComplete,
+      rescueActive,
+      isPreviewingStep,
+    );
     if (isComplete) {
       timerStepLabelEl.textContent = 'Brew complete · Ready to taste';
       timerInstructionEl.textContent = 'Swirl gently, let it cool a moment, and tap Done · Taste & Fix to dial in.';
@@ -1006,8 +1816,8 @@ export function createBrewStudioScreen(
     timerBarEl.classList.toggle('kp-meter__fill--matcha', isComplete);
     studioControlsEl.classList.toggle('bt-studio-controls--complete', isComplete);
 
-    // BT-051 & BT-071: Track complete|running|elapsed>0 so Complete shows "Cup This Brew" + "Brew Again"!
-    const toggleKey = `${isComplete ? 1 : 0}|${vm.timer.running ? 1 : 0}|${vm.timer.elapsedS > 0 ? 1 : 0}`;
+    // BT-051, BT-071 & BT-183: Track method|complete|running|elapsed>0 so primary CTA matches brewer verb!
+    const toggleKey = `${vm.activeMethodId}|${isComplete ? 1 : 0}|${vm.timer.running ? 1 : 0}|${vm.timer.elapsedS > 0 ? 1 : 0}`;
     if (lastToggleKey !== toggleKey) {
       lastToggleKey = toggleKey;
       timerResetLabelEl.classList.toggle('kp-hidden', !isComplete);
@@ -1024,11 +1834,59 @@ export function createBrewStudioScreen(
           ? 'Pause'
           : vm.timer.elapsedS > 0
             ? 'Resume'
-            : 'Start Pour';
+            : getMethodStartLabel(vm.activeMethodId);
       }
     }
 
     if (recipe) {
+      // BT-173: Causal Proof Strip ("Why This Recipe Fits [Bean Name]") — crisp whole-word chips
+      const proofItems =
+        vm.beanRecipeProof && vm.beanRecipeProof.length > 0
+          ? vm.beanRecipeProof.slice(0, 4).map((p) => {
+              const rawClean = p.factor
+                .replace(/\s*[·•-]\s*unknown\b/gi, '')
+                .replace(/\s*·[^)]*\)/g, ')')
+                .split('·')[0]
+                .trim();
+              const cleanFactor =
+                rawClean.includes('(') && !rawClean.includes(')') ? `${rawClean})` : rawClean;
+              const doseWaterPair = p.effect.match(/(\d+(?:\.\d+)?g)\s*(?:coffee)?\s*(?:to|:)\s*(\d+g)/i);
+              const shortVal =
+                (doseWaterPair ? `${doseWaterPair[1]} : ${doseWaterPair[2]}` : null) ??
+                p.effect.match(/\b(\d{3}°[FC]|Click\s+[\d.]+|\d+\s*µm|\d+s\s+bloom|1:[\d.]+)/i)?.[1] ??
+                compactWholeWords(p.effect, 3);
+              return { label: cleanFactor, value: shortVal };
+            })
+          : [
+              {
+                label: coffee?.roastLevel ? `${coffee.roastLevel.replace('_', ' ')}` : 'Roast',
+                value: formatTemp(recipe.tempF, recipe.tempC, vm.tempUnit),
+              },
+              {
+                label: coffee?.process && coffee.process !== 'unknown' ? coffee.process : 'Grind',
+                value: recipe.grinderSettingLabel,
+              },
+              {
+                label: 'Bloom',
+                value: `${Math.round(recipe.steps[0]?.endTimeS ?? 40)}s`,
+              },
+              {
+                label: method?.shortName ?? vm.activeMethodId,
+                value: formatRatio(recipe.ratio),
+              },
+            ];
+      brewProofEl.classList.remove('kp-hidden');
+      brewProofEl.innerHTML = `
+        <span class="bt-recipe-proof-strip__title">Why this fits ${escapeHtml(coffee?.name || 'your beans')}:</span>
+        <div class="bt-recipe-proof-strip__chips bt-tnum">
+          ${proofItems
+            .map(
+              (item) =>
+                `<span class="bt-recipe-proof-chip"><strong>${escapeHtml(item.label)}</strong> &rarr; ${escapeHtml(item.value)}</span>`,
+            )
+            .join('')}
+        </div>
+      `;
       recipeRatioEl.textContent = formatRatio(recipe.ratio);
       recDoseEl.textContent = `${recipe.doseG.toFixed(1)} g`;
       recWaterEl.textContent =
@@ -1057,8 +1915,9 @@ export function createBrewStudioScreen(
         recipe.grindTextureAnalogy,
       );
 
-      const isXbloom = String(vm.activeMethodId) === 'xbloom';
-      const kf = isXbloom ? null : (recipe as BrewRecipe & { kettleFill?: KettleFillInfo | null }).kettleFill;
+      const isAutomated =
+        String(vm.activeMethodId) === 'xbloom' || String(vm.activeMethodId) === 'philips5500';
+      const kf = isAutomated ? null : (recipe as BrewRecipe & { kettleFill?: KettleFillInfo | null }).kettleFill;
       const showPrepKettle = Boolean(kf && kf.applicable && !vm.timer.running && vm.timer.elapsedS === 0);
       if (showPrepKettle && kf) {
         cockpitKettlePrepEl.classList.remove('kp-hidden');
@@ -1205,12 +2064,113 @@ export function createBrewStudioScreen(
       }
     }
 
-    // Render Sprint 11 Below-Deck Live Hardware Strip (in-place signature guarded so clicks stay crisp)
+    // Sprint 14: Populate Tries & Diffs ({N}) drawer on #/brew with 1-tap Load & Brew This Exact Try
+    const shelfBag = vm.shelfBags?.find(
+      (s) => coffee && (s.bag.id === coffee.id || s.bag.coffeeId === coffee.coffeeId),
+    );
+    const tryEntries = shelfBag?.tryHistory ?? [];
+    const fallbackTastings =
+      tryEntries.length === 0 && coffee
+        ? vm.tastings.filter(
+            (t) =>
+              t.coffeeId === coffee.id ||
+              t.coffeeId === coffee.coffeeId ||
+              (coffee.legacyCoffeeIds ?? []).includes(t.coffeeId),
+          )
+        : [];
+    const totalTries = tryEntries.length > 0 ? tryEntries.length : fallbackTastings.length;
+    const soundLabel =
+      vm.soundMode === 'voice' ? 'Voice' : vm.soundMode === 'off' ? 'Silent' : 'Chime';
+    const extrasTitle =
+      totalTries > 0
+        ? `Audio (${soundLabel}), Scale & Tries (${totalTries})`
+        : `Audio (${soundLabel}), Scale & Tries`;
+    if (extrasHeadingEl.textContent !== extrasTitle) {
+      extrasHeadingEl.textContent = extrasTitle;
+    }
+    const triesKey = `${coffee?.id ?? ''}|${totalTries}|${tryEntries.map((e) => `${e.tastingId}:${e.ratingStars}`).join(',')}`;
+    if (triesKey !== lastTriesKey) {
+      lastTriesKey = triesKey;
+      triesHeadingEl.textContent = `Tries & Diffs (${totalTries})`;
+      if (totalTries === 0) {
+        triesBodyEl.innerHTML =
+          '<p class="kp-hint">No past tries logged for this coffee yet. Rate your cup after brewing to build Try #1 -> #3 diffs.</p>';
+      } else if (tryEntries.length > 0) {
+        triesBodyEl.innerHTML = [...tryEntries]
+          .reverse()
+          .slice(0, 8)
+          .map((entry) => {
+            const specs = [entry.methodName, entry.grindLabel, entry.tempLabel, entry.ratioLabel]
+              .filter(Boolean)
+              .join(' · ');
+            return `
+              <div class="bt-shelf-try-row">
+                <div class="bt-shelf-try-row__top bt-tnum">
+                  <strong>Try #${entry.tryNumber}</strong>
+                  <span class="kp-hint">${escapeHtml(entry.dateLabel)}</span>
+                  ${
+                    entry.ratingStars > 0
+                      ? `<span class="bt-shelf-try-stars">${renderUiIcon('starFilled', { size: 12 })} ${entry.ratingStars.toFixed(1)}</span>`
+                      : ''
+                  }
+                </div>
+                ${specs ? `<div class="bt-shelf-try-row__specs bt-tnum">${escapeHtml(specs)}</div>` : ''}
+                ${entry.deltaFromPrevLabel ? `<div class="bt-shelf-try-delta bt-tnum">${escapeHtml(entry.deltaFromPrevLabel)}</div>` : ''}
+                ${entry.summaryNotes ? `<p class="bt-shelf-try-notes">${escapeHtml(entry.summaryNotes)}</p>` : ''}
+                <div class="bt-shelf-try-row__foot">
+                  <button type="button" class="bt-shelf-load-try-btn" data-brew-load-try="${escapeHtml(entry.tastingId)}">
+                    <span>Load &amp; Brew This Exact Try &rarr;</span>
+                  </button>
+                </div>
+              </div>
+            `;
+          })
+          .join('');
+      } else {
+        triesBodyEl.innerHTML = [...fallbackTastings]
+          .reverse()
+          .slice(0, 8)
+          .map((t, revIdx) => {
+            const tryNum = fallbackTastings.length - revIdx;
+            const stars = typeof t.quick.ratingStars === 'number' ? t.quick.ratingStars : 0;
+            const specs = [
+              t.brew.methodRaw || t.brew.methodId,
+              t.brew.grindSetting,
+              typeof t.brew.tempF === 'number'
+                ? formatTemp(t.brew.tempF, t.brew.tempC ?? ((t.brew.tempF - 32) * 5) / 9, vm.tempUnit)
+                : '',
+            ]
+              .filter(Boolean)
+              .join(' · ');
+            return `
+              <div class="bt-shelf-try-row">
+                <div class="bt-shelf-try-row__top bt-tnum">
+                  <strong>Try #${tryNum}</strong>
+                  <span class="kp-hint">${escapeHtml(t.cuppingDate || t.savedAt.slice(0, 10))}</span>
+                  ${stars > 0 ? `<span class="bt-shelf-try-stars">${renderUiIcon('starFilled', { size: 12 })} ${stars.toFixed(1)}</span>` : ''}
+                </div>
+                ${specs ? `<div class="bt-shelf-try-row__specs bt-tnum">${escapeHtml(specs)}</div>` : ''}
+                <div class="bt-shelf-try-row__foot">
+                  <button type="button" class="bt-shelf-load-try-btn" data-brew-load-try="${escapeHtml(t.id)}">
+                    <span>Load &amp; Brew This Exact Try &rarr;</span>
+                  </button>
+                </div>
+              </div>
+            `;
+          })
+          .join('');
+      }
+    }
+
+    // Render Sprint 11/14 Live Hardware Strip: xBloom stays directly visible; BLE Scale sits inside Audio, Scale & Tries
     const hw = vm.hardware;
     const isXbloom = String(vm.activeMethodId) === 'xbloom';
-    const isWeighed = !NON_SCALE_METHODS.has(vm.activeMethodId) || vm.activeMethodId === 'espresso';
-    hwStripEl.classList.toggle('kp-hidden', !isXbloom && !isWeighed);
-    hwStripEl.classList.toggle('bt-brew-hw-strip--xbloom', isXbloom);
+    const isPhilips = String(vm.activeMethodId) === 'philips5500';
+    const isWeighed =
+      !isPhilips && (!NON_SCALE_METHODS.has(String(vm.activeMethodId)) || vm.activeMethodId === 'espresso');
+    xbloomLiveStripEl.classList.toggle('kp-hidden', !isXbloom);
+    hwStripEl.classList.toggle('kp-hidden', isXbloom || !isWeighed);
+    hwStripEl.classList.remove('bt-brew-hw-strip--xbloom');
     if (isXbloom) {
       const phase = (hw?.xbloomMachinePhase ?? 'idle').toUpperCase();
       const dry = Boolean(hw?.xbloomDryRunActive);
@@ -1222,9 +2182,9 @@ export function createBrewStudioScreen(
       const wtTxt = typeof hw?.xbloomLiveWeightG === 'number' ? `${hw.xbloomLiveWeightG.toFixed(1)} g` : '-- g';
       const stepTxt = stepNum > 0 && totalSteps > 0 ? ` · Pour ${stepNum}/${totalSteps}` : '';
       const sig = `xb|${phase}|${dry}|${conn}|${tempTxt}|${wtTxt}|${stepTxt}`;
-      if (hwStripEl.dataset.hwSig !== sig) {
-        hwStripEl.dataset.hwSig = sig;
-        hwStripEl.innerHTML = `
+      if (xbloomLiveStripEl.dataset.hwSig !== sig) {
+        xbloomLiveStripEl.dataset.hwSig = sig;
+        xbloomLiveStripEl.innerHTML = `
           <div class="bt-brew-hw-strip__head">
             <span class="bt-brew-hw-strip__title">
               ${renderUiIcon('brewerXbloom', { size: 16 })}
@@ -1286,6 +2246,22 @@ export function createBrewStudioScreen(
     const target = ev.target as HTMLElement | null;
     if (!target) return;
 
+    if (target.closest('[data-brew-ble-pill]')) {
+      const isXb = String(latestVm?.activeMethodId) === 'xbloom';
+      if (isXb) {
+        if (latestVm?.hardware?.xbloomConnectionState === 'connected') {
+          void actions.onDisconnectXBloomBle?.();
+        } else {
+          void actions.onConnectXBloomBle?.();
+        }
+      } else if (latestVm?.hardware?.scaleConnected || latestVm?.hardware?.scaleDryRunActive) {
+        void actions.onTareBleScale?.();
+      } else {
+        void actions.onConnectBleScale?.();
+      }
+      return;
+    }
+
     if (target.closest('[data-studio-switch-coffee]')) {
       ev.stopPropagation();
       coffeePicker.open();
@@ -1303,15 +2279,35 @@ export function createBrewStudioScreen(
       return;
     }
 
+    const previewStepBtn = target.closest<HTMLElement>('[data-preview-step]');
+    if (previewStepBtn && previewStepBtn.dataset.previewStep !== undefined) {
+      if (latestVm?.timer.running) return;
+      const idx = Number.parseInt(previewStepBtn.dataset.previewStep, 10);
+      if (!Number.isFinite(idx)) return;
+      const nextIdx = localPreviewStepIndex === idx ? null : idx;
+      localPreviewStepIndex = nextIdx;
+      if (latestVm) update(latestVm);
+      actions.onSelectBrewPreviewStep?.(nextIdx);
+      return;
+    }
+
+    if (target.closest('[data-preview-step-exit]')) {
+      localPreviewStepIndex = null;
+      if (latestVm) update(latestVm);
+      actions.onSelectBrewPreviewStep?.(null);
+      return;
+    }
+
     const camBtn = target.closest<HTMLElement>('[data-cam-preset]');
     if (
       camBtn &&
-      (camBtn.dataset.camPreset === 'bar' ||
+      (camBtn.dataset.camPreset === 'auto' ||
+        camBtn.dataset.camPreset === 'bar' ||
         camBtn.dataset.camPreset === 'pour' ||
         camBtn.dataset.camPreset === 'scale')
     ) {
       activeCam = camBtn.dataset.camPreset;
-      camDock.querySelectorAll<HTMLElement>('[data-cam-preset]').forEach((b) => {
+      camOverlay.querySelectorAll<HTMLElement>('[data-cam-preset]').forEach((b) => {
         b.setAttribute('aria-pressed', b.dataset.camPreset === activeCam ? 'true' : 'false');
       });
       actions.onSetCameraPreset?.(activeCam);
@@ -1319,22 +2315,31 @@ export function createBrewStudioScreen(
         const m = latestVm.brewMethods.find((item) => item.id === latestVm?.activeMethodId);
         const s = latestVm.activeRecipe?.steps[latestVm.timer.currentStepIndex] ?? latestVm.activeRecipe?.steps[0];
         const done = latestVm.timer.completed || latestVm.scene3d.phase === 'complete';
-        syncStageCoachHud(latestVm, m?.shortName ?? latestVm.activeMethodId, s, done);
+        const rescue =
+          typeof latestVm.stallRescueActive === 'boolean'
+            ? latestVm.stallRescueActive
+            : localStallRescue;
+        syncStageCoachHud(latestVm, m?.shortName ?? latestVm.activeMethodId, s, done, rescue);
       }
       return;
     }
 
     if (target.closest('[data-hud-reset-cam]')) {
-      activeCam = 'bar';
-      camDock.querySelectorAll<HTMLElement>('[data-cam-preset]').forEach((b) => {
-        b.setAttribute('aria-pressed', b.dataset.camPreset === 'bar' ? 'true' : 'false');
+      activeCam = 'auto';
+      camOverlay.querySelectorAll<HTMLElement>('[data-cam-preset]').forEach((b) => {
+        b.setAttribute('aria-pressed', b.dataset.camPreset === 'auto' ? 'true' : 'false');
       });
       actions.onResetCamera?.();
+      actions.onSetCameraPreset?.('auto');
       if (latestVm) {
         const m = latestVm.brewMethods.find((item) => item.id === latestVm?.activeMethodId);
         const s = latestVm.activeRecipe?.steps[latestVm.timer.currentStepIndex] ?? latestVm.activeRecipe?.steps[0];
         const done = latestVm.timer.completed || latestVm.scene3d.phase === 'complete';
-        syncStageCoachHud(latestVm, m?.shortName ?? latestVm.activeMethodId, s, done);
+        const rescue =
+          typeof latestVm.stallRescueActive === 'boolean'
+            ? latestVm.stallRescueActive
+            : localStallRescue;
+        syncStageCoachHud(latestVm, m?.shortName ?? latestVm.activeMethodId, s, done, rescue);
       }
       return;
     }
@@ -1349,6 +2354,10 @@ export function createBrewStudioScreen(
       if (latestVm?.timer.completed || latestVm?.scene3d.phase === 'complete') {
         actions.onFinishBrewToCup();
       } else {
+        if (!latestVm?.timer.running) {
+          localPreviewStepIndex = null;
+          actions.onSelectBrewPreviewStep?.(null);
+        }
         actions.onTimerToggle();
       }
       return;
@@ -1358,6 +2367,8 @@ export function createBrewStudioScreen(
       return;
     }
     if (target.closest('[data-timer-reset]')) {
+      localPreviewStepIndex = null;
+      actions.onSelectBrewPreviewStep?.(null);
       localStallRescue = false;
       actions.onToggleMidBrewStallRescue?.(false);
       actions.onTimerReset();
@@ -1383,6 +2394,23 @@ export function createBrewStudioScreen(
     }
     if (target.closest('[data-finish-to-cup]')) {
       actions.onFinishBrewToCup();
+      return;
+    }
+    if (target.closest('[data-brew-extras-toggle]')) {
+      extrasOpen = !extrasOpen;
+      extrasToggleBtn.setAttribute('aria-expanded', extrasOpen ? 'true' : 'false');
+      extrasBodyEl.classList.toggle('kp-hidden', !extrasOpen);
+      return;
+    }
+    if (target.closest('[data-brew-tries-toggle]')) {
+      triesOpen = !triesOpen;
+      triesBtn.setAttribute('aria-expanded', triesOpen ? 'true' : 'false');
+      triesBodyEl.classList.toggle('kp-hidden', !triesOpen);
+      return;
+    }
+    const loadTryBtn = target.closest<HTMLElement>('[data-brew-load-try]');
+    if (loadTryBtn?.dataset.brewLoadTry) {
+      actions.onLoadHistoricalTryToBrew?.(loadTryBtn.dataset.brewLoadTry);
       return;
     }
     if (target.closest('[data-why-toggle]')) {

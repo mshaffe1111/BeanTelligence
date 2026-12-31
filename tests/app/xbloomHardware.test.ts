@@ -48,6 +48,7 @@ import {
   fetchXBloomCloudRecipe,
   isWebNfcSupported,
   parseXBloomSharePayload,
+  resolveXBloomRoasterFromXid,
   scanXBloomNfcCard,
   xbloomCardToProfile,
 } from "../../src/app/hardware/xbloomNfc.ts";
@@ -117,6 +118,10 @@ function makeStandardStudioServices(): readonly XBloomGattServiceInfo[] {
 
 const FAST_TIMINGS = {
   notifyStartMs: 80,
+  notifyRetryMs: 40,
+  notifySettleMs: 0,
+  postConnectSettleMs: 0,
+  postStatusSettleMs: 0,
   firstWriteMs: 80,
   steadyWriteMs: 80,
   probeReadMs: 60,
@@ -454,42 +459,41 @@ describe("xBloom BLE Hardware Protocol & Framing (Hardware-Verified V12.0D.500)"
     client.dispose();
   });
 
-  it("un-wedges FFE2 startNotifications timeout via GATT reset and falls back to FFE3 read probe + blind-no-response or honest gatt_att_blocked", async () => {
+  it("BT-184 XBLOOM 67V093 replay: FFE2 timeout retries once -> clean paced connect with ZERO FFE3 reads, ZERO ATT 0x12 writes, and 0xA4 -> 0x56 handshake", async () => {
     let resetCount = 0;
+    let notifyAttempts = 0;
     let ffe3ReadCount = 0;
+    let withResponseWriteCount = 0;
+    const writtenCmds: number[] = [];
 
-    // Scenario A: FFE2 notify hangs -> GATT reset -> FFE1 writeWithoutResponse hangs -> FFE3 read OK + ATT 0x12 rejected -> blind-no-response
-    const blindTransport: XBloomBleTransport = {
+    const real67v093Transport: XBloomBleTransport = {
       kind: "mock",
       isSupported: () => true,
       async requestDevice() {
-        return { deviceId: "xb-android", name: "XBLOOM ANDROID" };
+        return { deviceId: "xb-67v093", name: "XBLOOM 67V093" };
       },
       async connectGatt(dev): Promise<XBloomGattLink> {
         let alive = true;
-        let firstWriteDone = false;
         return {
           deviceId: dev.deviceId,
           name: dev.name,
           isConnected: () => alive,
           discoverServices: async () => makeStandardStudioServices(),
           async startNotifications() {
-            throw new Error("FFE2 startNotifications timed out after 10000ms");
+            notifyAttempts += 1;
+            throw new Error("FFE2 startNotifications timed out after 6000ms");
           },
           async read(_s, c) {
-            if (c === XBLOOM_UUID.VENDOR_AUX_FFE3) {
-              ffe3ReadCount += 1;
-              return Uint8Array.from([0xaa, 0xbb]);
-            }
-            return new Uint8Array(0);
+            if (c === XBLOOM_UUID.VENDOR_AUX_FFE3) ffe3ReadCount += 1;
+            throw new Error("FFE3 is NOT readable");
           },
-          async write(_s, _c, _bytes, opts) {
+          async write(_s, _c, bytes, opts) {
             if (!opts.withoutResponse) {
-              throw new Error("GATT Error 0x0E: Unlikely Error");
+              withResponseWriteCount += 1;
+              throw new Error("FFE1 rejects ATT 0x12 writeWithResponse");
             }
-            if (!firstWriteDone) {
-              firstWriteDone = true;
-              throw new Error("GATT write timed out after 80ms");
+            if (bytes.length >= 5 && bytes[0] === 0x58) {
+              writtenCmds.push(new DataView(bytes.buffer, bytes.byteOffset, bytes.byteLength).getUint16(3, true));
             }
             return true;
           },
@@ -504,53 +508,125 @@ describe("xBloom BLE Hardware Protocol & Framing (Hardware-Verified V12.0D.500)"
       },
     };
 
-    const blindClient = createXBloomBleClient({ transport: blindTransport, timings: FAST_TIMINGS });
-    const stA = await blindClient.connect();
-    expect(resetCount).toBeGreaterThanOrEqual(2);
-    expect(ffe3ReadCount).toBe(1);
-    expect(stA.connected).toBe(true);
-    expect(stA.notifyMode).toBe("paced");
-    expect(stA.writeMode).toBe("blind-no-response");
-    expect(stA.attProbeSummary).toContain("read_ok(0xFFE3:2B)");
-    expect(stA.attProbeSummary).toContain("wr_remote_reject");
-    blindClient.dispose();
+    const client = createXBloomBleClient({ transport: real67v093Transport, timings: FAST_TIMINGS });
+    const st = await client.connect();
+    expect(notifyAttempts).toBe(2);
+    expect(resetCount).toBe(2);
+    expect(ffe3ReadCount).toBe(0);
+    expect(withResponseWriteCount).toBe(0);
+    expect(writtenCmds).toEqual([XBLOOM_CMD.HANDSHAKE, XBLOOM_CMD.BACK_TO_HOME]);
+    expect(st.connected).toBe(true);
+    expect(st.writeReady).toBe(true);
+    expect(st.notifyMode).toBe("paced");
+    expect(st.writeMode).toBe("without-response");
+    expect(st.lastErrorCode).toBe("");
+    client.dispose();
+  });
 
-    // Scenario B: Both FFE3 read AND ATT 0x12 writeWithResponse time out -> honest gatt_att_blocked disconnect
-    const blockedTransport: XBloomBleTransport = {
-      kind: "mock",
-      isSupported: () => true,
-      async requestDevice() {
-        return { deviceId: "xb-blocked", name: "XBLOOM BLOCKED" };
-      },
-      async connectGatt(dev): Promise<XBloomGattLink> {
-        return {
-          deviceId: dev.deviceId,
-          name: dev.name,
-          isConnected: () => true,
-          discoverServices: async () => makeStandardStudioServices(),
-          async startNotifications() {
-            throw new Error("timed out");
-          },
-          async read() {
-            throw new Error("ATT read timed out");
-          },
-          async write() {
-            throw new Error("ATT write timed out");
-          },
-          async resetConnection() {},
-          async disconnect() {},
-        };
-      },
+  it("BT-184 targeted 0xE0FF discovery skips getPrimaryServices() storm and decodes 40501 machine-top Pod XID, 8105..8109 knobs & full 8023 status map", async () => {
+    // 1. Targeted PRIMARY_SVC discovery NEVER invokes getPrimaryServices() when FFE1 is found on 0xE0FF
+    const origBt = (navigator as Navigator & { bluetooth?: unknown }).bluetooth;
+    let getPrimaryServicesCalls = 0;
+    let getPrimaryServiceCalls: string[] = [];
+    try {
+      const ffe1Char = {
+        uuid: XBLOOM_UUID.VENDOR_WRITE_FFE1,
+        properties: { writeWithoutResponse: true },
+        writeValueWithoutResponse: async () => undefined,
+        addEventListener: () => undefined,
+        removeEventListener: () => undefined,
+      };
+      const ffe2Char = {
+        uuid: XBLOOM_UUID.VENDOR_NOTIFY_FFE2,
+        properties: { notify: true },
+        startNotifications: async () => ffe2Char,
+        stopNotifications: async () => ffe2Char,
+        addEventListener: () => undefined,
+        removeEventListener: () => undefined,
+      };
+      Object.defineProperty(navigator, "bluetooth", {
+        configurable: true,
+        writable: true,
+        value: {
+          requestDevice: async () => ({
+            id: "xb-targeted-1",
+            name: "XBLOOM 67V093",
+            addEventListener: () => undefined,
+            removeEventListener: () => undefined,
+            gatt: {
+              connected: true,
+              connect: async () => ({
+                connected: true,
+                disconnect: () => undefined,
+                getPrimaryServices: async () => {
+                  getPrimaryServicesCalls += 1;
+                  return [];
+                },
+                getPrimaryService: async (uuid: string) => {
+                  getPrimaryServiceCalls.push(uuid);
+                  if (uuid === XBLOOM_UUID.PRIMARY_SVC) {
+                    return {
+                      uuid: XBLOOM_UUID.PRIMARY_SVC,
+                      getCharacteristics: async () => [ffe1Char, ffe2Char],
+                    };
+                  }
+                  throw new Error("Service not found");
+                },
+              }),
+              disconnect: () => undefined,
+            },
+          }),
+        },
+      });
+      const webTransport = createWebBluetoothXBloomTransport();
+      const dev = await webTransport.requestDevice();
+      const link = await webTransport.connectGatt(dev, () => undefined);
+      const svcs = await link.discoverServices(XBLOOM_OPTIONAL_SERVICES);
+      expect(svcs).toHaveLength(1);
+      expect(svcs[0]!.uuid).toBe(XBLOOM_UUID.PRIMARY_SVC);
+      expect(getPrimaryServiceCalls).toEqual([XBLOOM_UUID.PRIMARY_SVC]);
+      expect(getPrimaryServicesCalls).toBe(0);
+      await link.disconnect();
+    } finally {
+      Object.defineProperty(navigator, "bluetooth", {
+        configurable: true,
+        writable: true,
+        value: origBt,
+      });
+    }
+
+    // 2. Decode 40501 NOTIFY_PODS, 8105..8109 live knob readbacks, and full 8023 status codes
+    const enc = new TextEncoder();
+    const podPayload = new Uint8Array(12);
+    podPayload.set(enc.encode("VER001"), 0);
+    const podFrame = decodeXBloomFrame(buildDeviceNotifyFrame(40501, podPayload, 0xc1));
+    expect(podFrame?.packetType).toBe("telemetry");
+    expect(podFrame?.scannedPodId).toBe("VER001");
+
+    const u32 = (n: number): Uint8Array => {
+      const b = new Uint8Array(4);
+      new DataView(b.buffer).setUint32(0, n, true);
+      return b;
     };
+    const f32 = (n: number): Uint8Array => {
+      const b = new Uint8Array(4);
+      new DataView(b.buffer).setFloat32(0, n, true);
+      return b;
+    };
+    expect(decodeXBloomFrame(buildDeviceNotifyFrame(8105, u32(62), 0xc1))?.grindSizeCurrent).toBe(62);
+    expect(decodeXBloomFrame(buildDeviceNotifyFrame(8106, u32(80), 0xc1))?.grindRpmCurrent).toBe(80);
+    expect(decodeXBloomFrame(buildDeviceNotifyFrame(8108, u32(93), 0xc1))?.tempC).toBe(93);
+    expect(decodeXBloomFrame(buildDeviceNotifyFrame(8108, u32(200), 0xc1))?.tempC).toBe(93);
+    expect(decodeXBloomFrame(buildDeviceNotifyFrame(8109, f32(16.5), 0xc1))?.ratioCurrent).toBe(16.5);
 
-    const blockedClient = createXBloomBleClient({
-      transport: blockedTransport,
-      timings: FAST_TIMINGS,
-    });
-    await expect(blockedClient.connect()).rejects.toThrow(/ATT bearer blocked/i);
-    expect(blockedClient.getState().connected).toBe(false);
-    expect(blockedClient.getState().lastErrorCode).toBe("gatt_att_blocked");
-    blockedClient.dispose();
+    const lowWater = decodeXBloomFrame(buildDeviceNotifyFrame(8023, u32(0x0c), 0xc1));
+    expect(lowWater?.stage).toBe("error");
+    expect(lowWater?.refusal).toBe("no_water");
+    const noBeans = decodeXBloomFrame(buildDeviceNotifyFrame(8023, u32(0x0f), 0xc1));
+    expect(noBeans?.stage).toBe("error");
+    expect(noBeans?.refusal).toBe("no_beans");
+    expect(decodeXBloomFrame(buildDeviceNotifyFrame(8023, u32(0x3b), 0xc1))?.stage).toBe("pouring");
+    expect(decodeXBloomFrame(buildDeviceNotifyFrame(8023, u32(0x24), 0xc1))?.stage).toBe("done");
   });
 });
 
@@ -746,7 +822,7 @@ describe("xBloom Web NFC (NDEFReader) & Universal Share-Payload Decoder", () => 
     expect(binRes.format).toBe("xbloom-card-binary");
     expect(binRes.xid).toBe("NFC99");
 
-    // 4. Non-NDEF factory ISO-15693 card (UID only, empty records) -> honest fallback guidance
+    // 4. Non-NDEF factory ISO-15693 card (UID only, empty records) -> honest fallback guidance + debug summary
     const rawIsoRes = decodeNdefReadingEvent({
       serialNumber: "e0:04:01:50:ab:cd:ef:12",
       message: { records: [] },
@@ -754,7 +830,8 @@ describe("xBloom Web NFC (NDEFReader) & Universal Share-Payload Decoder", () => 
     expect(rawIsoRes.ok).toBe(false);
     expect(rawIsoRes.format).toBe("iso15693-raw-non-ndef");
     expect(rawIsoRes.uid).toBe("e0:04:01:50:ab:cd:ef:12");
-    expect(rawIsoRes.fallbackHint).toContain("share-h5.xbloom.com");
+    expect(rawIsoRes.ndefDebugSummary).toContain("records=0");
+    expect(rawIsoRes.fallbackHint).toContain("connected xBloom");
 
     // 5. iOS / Desktop share-payload paste fallback + cloud fetch mock
     const pastedUrl = parseXBloomSharePayload(
@@ -1229,5 +1306,177 @@ describe("xBloom App Orchestrator (Sprint 11 Hardware Seam)", () => {
         value: origBt,
       });
     }
+  });
+
+  it("BT-185 real UID E6:2C:AA:DC:02:3C:77:E0 recordType:'unknown' sliding-offset binary decode, Partner Roaster XID map, adaptedModel 2->1 cloud retry, and 40501 bi-directional machine-top scan", async () => {
+    // 1. Partner Roaster XID Prefix Map works 100% offline
+    expect(resolveXBloomRoasterFromXid("VER001")).toBe("Verve Coffee Roasters");
+    expect(resolveXBloomRoasterFromXid("SAU012")).toBe("xBloom Partner Pod");
+    expect(resolveXBloomRoasterFromXid("ONY999")).toBe("Onyx Coffee Lab");
+
+    // 2. Permissive XBRecipeWriterPlus binary inside recordType: "unknown" with 3-byte TLV prefix,
+    // low-bit flags in data[40], and tempByte === 0 ("RT")
+    const cardBytes = encodeXBloomCardBytes(
+      {
+        ...SAMPLE_STUDIO_PROFILE,
+        pours: [
+          { volumeMl: 50, tempC: "RT", pattern: "spiral", agitation: "after", pauseS: 20, flowRateMls: 3.1 },
+          { volumeMl: 190, tempC: 92, pattern: "center", agitation: "none", pauseS: 0, flowRateMls: 3.0 },
+        ],
+      },
+      { xid: "VER001", includeSignature: true },
+    );
+    // Inject low-bit flags into data[40] & tempByte=0 on pour 0, recompute CRC-8, and prepend 3-byte TLV header
+    cardBytes[40] = (cardBytes[40]! & 0xf8) | 0x05;
+    cardBytes[42] = 0x00; // tempByte === 0 -> "RT"
+    cardBytes[cardBytes.length - 1] = crc8MaximDow(cardBytes.subarray(0, cardBytes.length - 1));
+    const tlvWrapped = new Uint8Array(3 + cardBytes.length);
+    tlvWrapped.set([0x03, cardBytes.length & 0xff, 0xd1], 0);
+    tlvWrapped.set(cardBytes, 3);
+
+    const unknownBinRes = decodeNdefReadingEvent({
+      serialNumber: "E6:2C:AA:DC:02:3C:77:E0",
+      message: {
+        records: [{ recordType: "unknown", data: tlvWrapped }],
+      },
+    });
+    expect(unknownBinRes.ok).toBe(true);
+    expect(unknownBinRes.format).toBe("xbloom-card-binary");
+    expect(unknownBinRes.checksumValid).toBe(true);
+    expect(unknownBinRes.xid).toBe("VER001");
+    expect(unknownBinRes.coffeeBagHint.roaster).toBe("Verve Coffee Roasters");
+    expect(unknownBinRes.xbloomProfile?.pours[0]?.tempC).toBe("RT");
+    expect(unknownBinRes.ndefDebugSummary).toContain("unknown:");
+    expect((unknownBinRes.rawHex ?? "").length).toBeGreaterThan(40);
+
+    // 3. 0-byte non-NDEF factory tag with exact PO UID E6:2C:AA:DC:02:3C:77:E0
+    const zeroByteRes = decodeNdefReadingEvent({
+      serialNumber: "E6:2C:AA:DC:02:3C:77:E0",
+      message: {
+        records: [{ recordType: "unknown", data: new Uint8Array(0) }],
+      },
+    });
+    expect(zeroByteRes.ok).toBe(false);
+    expect(zeroByteRes.format).toBe("iso15693-raw-non-ndef");
+    expect(zeroByteRes.uid).toBe("E6:2C:AA:DC:02:3C:77:E0");
+    expect(zeroByteRes.ndefDebugSummary).toContain("unknown:0B");
+
+    // 4. fetchXBloomCloudRecipe("VER001") tries adaptedModel=2 first, then retries adaptedModel=1 if empty
+    const modelsTried: number[] = [];
+    const cloudRes = await fetchXBloomCloudRecipe("VER001", async (_url, init) => {
+      const parsedBody = JSON.parse(String(init?.body ?? "{}")) as { adaptedModel?: number };
+      modelsTried.push(parsedBody.adaptedModel ?? -1);
+      if (parsedBody.adaptedModel === 2) {
+        return new Response(JSON.stringify({ code: 0 }), { status: 200 });
+      }
+      return new Response(
+        JSON.stringify({
+          recipeVo: {
+            theName: "Sermon",
+            dose: 15,
+            grandWater: 16,
+            grinderSize: 56,
+            isSetGrinderSize: 1,
+            rpm: 90,
+            cupType: 2,
+            podsVo: { id: "VER001", subtitle: "Blueberry Pie, Cocoa, Sweet" },
+            pourList: [{ volume: 240, temperature: 92, flowRate: 3.1, pattern: 2, pausing: 0 }],
+          },
+        }),
+        { status: 200 },
+      );
+    });
+    expect(modelsTried).toEqual([2, 1]);
+    expect(cloudRes.ok).toBe(true);
+    expect(cloudRes.xid).toBe("VER001");
+    expect(cloudRes.coffeeBagHint.roaster).toBe("Verve Coffee Roasters");
+    expect(cloudRes.coffeeBagHint.bagNotes).toContain("Blueberry Pie");
+
+    // 5. Orchestrator logs [NFC:hex] AND emits onMachinePodScanned when 40501 arrives over FFE2
+    const persistence = createLocalPersistence({ sandbox: true });
+    const workspace = createWorkspaceController(persistence);
+    const rxHook: { emit: ((chunk: Uint8Array) => void) | null } = { emit: null };
+    const transport: XBloomBleTransport = {
+      kind: "mock",
+      isSupported: () => true,
+      async requestDevice() {
+        return { deviceId: "xb-pod-1", name: "XBLOOM 67V093" };
+      },
+      async connectGatt(dev): Promise<XBloomGattLink> {
+        return {
+          deviceId: dev.deviceId,
+          name: dev.name,
+          isConnected: () => true,
+          discoverServices: async () => makeStandardStudioServices(),
+          async startNotifications(_s, _c, onBytes) {
+            rxHook.emit = onBytes;
+          },
+          async read() {
+            return new Uint8Array(0);
+          },
+          async write() {
+            return true;
+          },
+          async resetConnection() {},
+          async disconnect() {
+            rxHook.emit = null;
+          },
+        };
+      },
+    };
+    const bleClient = createXBloomBleClient({ transport, timings: FAST_TIMINGS });
+    const nfcCtrl = createXBloomNfcController({
+      readerFactory: () => {
+        let onRead: ((ev: WebNfcReadingEventLike) => void) | null = null;
+        return {
+          addEventListener(type, fn) {
+            if (type === "reading") onRead = fn as (ev: WebNfcReadingEventLike) => void;
+          },
+          removeEventListener(type) {
+            if (type === "reading") onRead = null;
+          },
+          async scan() {
+            queueMicrotask(() => {
+              onRead?.({
+                serialNumber: "E6:2C:AA:DC:02:3C:77:E0",
+                message: { records: [{ recordType: "unknown", data: new Uint8Array(0) }] },
+              });
+            });
+          },
+        };
+      },
+    });
+    const orch = createXBloomOrchestrator({
+      xbloom: bleClient,
+      nfc: nfcCtrl,
+      workspace,
+      stage3d: { setXBloomReadout: () => undefined },
+    });
+    const scannedPods: string[] = [];
+    orch.onMachinePodScanned((podId) => scannedPods.push(podId));
+
+    await orch.scanNfcCard();
+    expect(orch.getState().diagnosticLog.some((l) => l.includes("[NFC:hex]") && l.includes("E6:2C:AA:DC:02:3C:77:E0"))).toBe(true);
+
+    // BT-191: External [3D:gpu] diagnostics surface cleanly in Settings Diagnostics & diagnostic report
+    orch.recordExternalDiagnostic(
+      "3D:gpu",
+      "backend=webgl2 tier=high renderer=PowerVR material=mobile_lit depth=24bit ibl=false beanjaminGlb=true kettleGlb=true pixelProbe=true",
+    );
+    expect(orch.getState().diagnosticLog.some((l) => l.includes("[3D:gpu]") && l.includes("material=mobile_lit"))).toBe(true);
+    expect(orch.getDiagnosticReportText()).toContain("[3D:gpu]");
+
+    await orch.connectBluetooth();
+    const enc = new TextEncoder();
+    const podPay = new Uint8Array(10);
+    podPay.set(enc.encode("SAU012"), 0);
+    rxHook.emit?.(buildDeviceNotifyFrame(40501, podPay, 0xc1));
+    expect(scannedPods).toEqual(["SAU012"]);
+    expect(orch.getState().lastMachineScannedPodId).toBe("SAU012");
+
+    orch.dispose();
+    nfcCtrl.dispose();
+    bleClient.dispose();
+    workspace.dispose();
   });
 });

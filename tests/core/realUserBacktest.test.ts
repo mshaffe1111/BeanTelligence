@@ -98,7 +98,9 @@ describe.runIf(RUN_LOCAL_BACKTEST)(
           // 2. Exact 0g integer pour-step mass conservation (BT-145B)
           const pourSum = rec.steps.reduce((acc, s) => acc + s.pourWaterG, 0);
           const expectedPour =
-            methodId === 'espresso' || methodId === 'flair_58'
+            methodId === 'espresso' ||
+            methodId === 'flair_58' ||
+            methodId === 'philips5500'
               ? rec.expectedYieldG
               : rec.hotWaterG;
           expect(pourSum).toBe(Math.round(expectedPour));
@@ -112,7 +114,8 @@ describe.runIf(RUN_LOCAL_BACKTEST)(
           } else if (
             methodId === 'xbloom' ||
             methodId === 'fellow_aiden' ||
-            methodId === 'flair_58'
+            methodId === 'flair_58' ||
+            methodId === 'philips5500'
           ) {
             expect(rec.kettleFill).not.toBeNull();
             expect(rec.kettleFill!.applicable).toBe(false);
@@ -219,8 +222,8 @@ describe.runIf(RUN_LOCAL_BACKTEST)(
           techPairs++;
         }
       }
-      expect(techPairs).toBe(121);
-      expect(recipeCount).toBe(snap.coffees.length * 25);
+      expect(techPairs).toBe(123);
+      expect(recipeCount).toBe(snap.coffees.length * 26);
     });
 
     it('replays 100% of historical tastings through closed-loop dial-in & Empirical Bayes preference learning without NaN or overfitting drift', () => {

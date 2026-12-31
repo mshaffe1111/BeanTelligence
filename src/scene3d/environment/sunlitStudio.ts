@@ -47,6 +47,7 @@ import {
   sampleCatmullRom3D,
 } from '../geometry/lathe.ts';
 import { SUNLIT_PALETTE } from '../sceneTypes.ts';
+import type { TimeOfDayMood } from '../sceneTypes.ts';
 
 /** Height of the top surface of the honed Roman travertine tasting plinth. */
 export const COUNTER_TOP_Y = 0;
@@ -54,14 +55,20 @@ export const COUNTER_TOP_Y = 0;
 /** Top deck height of the 3D Barista Scale where brew vessels sit in `'brew'` mode. */
 export const SCALE_DECK_Y = 0.095;
 
-/** Single-source-of-truth world anchor for Front Door's Beanjamin 2.0 figurine. */
-export const WELCOME_BEANJAMIN_ANCHOR = { x: -1.04, y: COUNTER_TOP_Y, z: 0.14 } as const;
+/** Single-source-of-truth world anchor for Front Door's Beanjamin 2.0 figurine actively pouring (`BT-177`). */
+export const WELCOME_BEANJAMIN_ANCHOR = { x: 1.04, y: COUNTER_TOP_Y, z: 0.06 } as const;
 
-/** Single-source-of-truth world anchor for Screen 1's steaming Terracotta cup. */
-export const WELCOME_CUP_ANCHOR = { x: -0.22, y: COUNTER_TOP_Y, z: 0.30 } as const;
+/** Single-source-of-truth world anchor for Front Door's center crystal V60 pour-over & glass server (`BT-177`). */
+export const WELCOME_V60_ANCHOR = { x: -0.18, y: COUNTER_TOP_Y, z: 0.16 } as const;
 
-/** Single-source-of-truth world anchor for Screen 1's Meshy Gooseneck Kettle coaster. */
-export const WELCOME_KETTLE_ANCHOR = { x: 0.84, y: COUNTER_TOP_Y, z: 0.04 } as const;
+/** Single-source-of-truth world anchor for Front Door's 3D Specialty Coffee Bag (`S14`). */
+export const WELCOME_BAG_ANCHOR = { x: -1.58, y: COUNTER_TOP_Y, z: -0.14 } as const;
+
+/** Single-source-of-truth world anchor for Screen 1's steaming stoneware espresso tasting cup. */
+export const WELCOME_CUP_ANCHOR = { x: -0.94, y: COUNTER_TOP_Y, z: 0.34 } as const;
+
+/** Single-source-of-truth world anchor for Screen 1's proportional Meshy Gooseneck Kettle coaster (`BT-177`). */
+export const WELCOME_KETTLE_ANCHOR = { x: 0.38, y: COUNTER_TOP_Y, z: 0.08 } as const;
 
 // ---------------------------------------------------------------------------
 // 1. 6-Face Procedural Botanical Daylight Studio IBL `CubeTexture`
@@ -652,93 +659,250 @@ function createArchitecturalArchGeometry(
 }
 
 /**
- * Generates our warm mineral chalk-limewash & golden `-32°` morning sunbeam outer cyclorama halo (`BT-125`),
- * strictly masked to exact `alpha === 0` inside `radius = 0.44` so ALL FOUR outer canvas borders stay
- * 100.0% pixel-exact `#F6F3EC` (`0.0px` seam)!
+ * Generates our full-bleed sunlit architectural specialty-roastery café wall texture (`BT-163.2`):
+ * rich hand-troweled warm roasted-espresso & smoked-charcoal mineral plaster spanning 100%
+ * edge-to-edge (ZERO empty `#F6F3EC` margins!), bathed in diagonal `-32°` golden morning window
+ * sunbeams, subtle horizontal architectural dado shadow line, and warm atmospheric framing.
  */
 function createSunlitCafeWallTexture(): Texture | null {
   if (typeof document === 'undefined') return null;
-  const W = 640;
-  const H = 480;
+  const W = 1024;
+  const H = 640;
   const canvas = document.createElement('canvas');
   canvas.width = W;
   canvas.height = H;
   const ctx = canvas.getContext('2d');
   if (!ctx) return null;
 
-  ctx.clearRect(0, 0, W, H);
+  // 1. Rich warm roasted-espresso architectural Venetian plaster base spanning 100% of canvas
+  const baseGrad = ctx.createLinearGradient(0, 0, 0, H);
+  baseGrad.addColorStop(0, '#2a221c');
+  baseGrad.addColorStop(0.42, '#241d18');
+  baseGrad.addColorStop(0.76, '#1e1814');
+  baseGrad.addColorStop(1, '#16110e');
+  ctx.fillStyle = baseGrad;
+  ctx.fillRect(0, 0, W, H);
 
-  // 1. Warm hand-troweled mineral chalk-limewash plaster glow framing the honed slate arch
+  // 2. Warm central sunlit morning radiance blooming outward behind the recessed slate arch
   ctx.save();
-  ctx.translate(W * 0.50, H * 0.52);
-  ctx.scale(1, H / W);
-  const limewash = ctx.createRadialGradient(0, 0, W * 0.04, 0, 0, W * 0.44);
-  limewash.addColorStop(0, 'rgba(232, 224, 210, 0.72)');
-  limewash.addColorStop(0.42, 'rgba(237, 231, 219, 0.50)');
-  limewash.addColorStop(0.74, 'rgba(242, 238, 229, 0.22)');
-  limewash.addColorStop(1, 'rgba(246, 243, 236, 0)');
-  ctx.fillStyle = limewash;
-  ctx.fillRect(-W * 0.5, -W * 0.5, W, W);
+  ctx.translate(W * 0.48, H * 0.48);
+  ctx.scale(1.38, 0.92);
+  const centralWarmth = ctx.createRadialGradient(0, 0, W * 0.04, 0, 0, W * 0.46);
+  centralWarmth.addColorStop(0, 'rgba(92, 68, 46, 0.56)');
+  centralWarmth.addColorStop(0.42, 'rgba(64, 48, 34, 0.34)');
+  centralWarmth.addColorStop(0.78, 'rgba(38, 29, 22, 0.14)');
+  centralWarmth.addColorStop(1, 'rgba(22, 17, 14, 0)');
+  ctx.fillStyle = centralWarmth;
+  ctx.fillRect(-W * 0.6, -H * 0.6, W * 1.2, H * 1.2);
   ctx.restore();
 
-  // 2. Warm golden-cream morning window-light shafts (`-32°`) spilling outward from the café niche
+  // 3. Hand-troweled subtle warm mineral plaster patina (organic horizontal strokes)
+  let seed = 41927;
+  const rand = (): number => {
+    seed = (seed * 1664525 + 1013904223) >>> 0;
+    return seed / 4294967296;
+  };
+  for (let i = 0; i < 420; i++) {
+    const x = rand() * W;
+    const y = rand() * H;
+    const rw = 48 + rand() * 140;
+    const rh = 10 + rand() * 28;
+    const light = rand() > 0.48;
+    ctx.fillStyle = light
+      ? `rgba(116, 88, 62, ${(0.018 + rand() * 0.032).toFixed(3)})`
+      : `rgba(14, 10, 8, ${(0.025 + rand() * 0.040).toFixed(3)})`;
+    ctx.fillRect(x - rw * 0.5, y - rh * 0.5, rw, rh);
+  }
+
+  // 4. Diagonal `-32°` golden morning café window sunbeam shafts (`morningSunbeamGobo`)
   const shafts: ReadonlyArray<{ x: number; halfW: number; peakAlpha: number }> = [
-    { x: -W * 0.17, halfW: W * 0.095, peakAlpha: 0.56 },
-    { x: W * 0.03, halfW: W * 0.105, peakAlpha: 0.46 },
-    { x: W * 0.22, halfW: W * 0.075, peakAlpha: 0.34 },
+    { x: -W * 0.34, halfW: W * 0.085, peakAlpha: 0.15 },
+    { x: -W * 0.15, halfW: W * 0.095, peakAlpha: 0.24 },
+    { x: W * 0.04, halfW: W * 0.105, peakAlpha: 0.20 },
+    { x: W * 0.24, halfW: W * 0.080, peakAlpha: 0.14 },
+    { x: W * 0.40, halfW: W * 0.070, peakAlpha: 0.09 },
   ];
   ctx.save();
-  ctx.translate(W * 0.46, H * 0.46);
+  ctx.translate(W * 0.46, H * 0.42);
   ctx.rotate(-0.56);
   for (const shaft of shafts) {
     const beamGrad = ctx.createLinearGradient(shaft.x - shaft.halfW, 0, shaft.x + shaft.halfW, 0);
-    beamGrad.addColorStop(0, 'rgba(255, 240, 204, 0)');
-    beamGrad.addColorStop(0.22, `rgba(255, 238, 198, ${(shaft.peakAlpha * 0.84).toFixed(3)})`);
-    beamGrad.addColorStop(0.5, `rgba(255, 244, 214, ${shaft.peakAlpha.toFixed(3)})`);
-    beamGrad.addColorStop(0.78, `rgba(255, 238, 198, ${(shaft.peakAlpha * 0.84).toFixed(3)})`);
-    beamGrad.addColorStop(1, 'rgba(255, 240, 204, 0)');
+    beamGrad.addColorStop(0, 'rgba(255, 226, 174, 0)');
+    beamGrad.addColorStop(0.24, `rgba(255, 224, 168, ${(shaft.peakAlpha * 0.80).toFixed(3)})`);
+    beamGrad.addColorStop(0.5, `rgba(255, 236, 194, ${shaft.peakAlpha.toFixed(3)})`);
+    beamGrad.addColorStop(0.76, `rgba(255, 224, 168, ${(shaft.peakAlpha * 0.80).toFixed(3)})`);
+    beamGrad.addColorStop(1, 'rgba(255, 226, 174, 0)');
     ctx.fillStyle = beamGrad;
-    ctx.fillRect(shaft.x - shaft.halfW, -H * 0.65, shaft.halfW * 2, H * 1.3);
+    ctx.fillRect(shaft.x - shaft.halfW, -H * 0.9, shaft.halfW * 2, H * 1.8);
   }
   ctx.restore();
 
-  // 4. Warm golden-cream upper-left morning sun bloom + gentle warm counter-bounce glow
+  // 5. Warm upper-left morning window skylight glow + subtle amber bar-level bounce
   ctx.save();
-  ctx.translate(W * 0.35, H * 0.33);
-  ctx.scale(1.16, (H / W) * 0.90);
-  const sunKiss = ctx.createRadialGradient(0, 0, W * 0.02, 0, 0, W * 0.31);
-  sunKiss.addColorStop(0, 'rgba(255, 238, 202, 0.68)');
-  sunKiss.addColorStop(0.48, 'rgba(252, 236, 204, 0.32)');
-  sunKiss.addColorStop(1, 'rgba(246, 243, 236, 0)');
+  ctx.translate(W * 0.26, H * 0.24);
+  ctx.scale(1.25, 0.85);
+  const sunKiss = ctx.createRadialGradient(0, 0, W * 0.02, 0, 0, W * 0.36);
+  sunKiss.addColorStop(0, 'rgba(255, 224, 168, 0.26)');
+  sunKiss.addColorStop(0.5, 'rgba(232, 186, 122, 0.10)');
+  sunKiss.addColorStop(1, 'rgba(232, 186, 122, 0)');
   ctx.fillStyle = sunKiss;
-  ctx.fillRect(-W * 0.4, -W * 0.4, W * 0.8, W * 0.8);
+  ctx.fillRect(-W * 0.45, -H * 0.45, W * 0.9, H * 0.9);
   ctx.restore();
 
-  ctx.save();
-  ctx.translate(W * 0.52, H * 0.68);
-  ctx.scale(1.32, (H / W) * 0.62);
-  const counterBounce = ctx.createRadialGradient(0, 0, W * 0.02, 0, 0, W * 0.26);
-  counterBounce.addColorStop(0, 'rgba(235, 214, 186, 0.28)');
-  counterBounce.addColorStop(0.55, 'rgba(238, 224, 202, 0.12)');
-  counterBounce.addColorStop(1, 'rgba(246, 243, 236, 0)');
-  ctx.fillStyle = counterBounce;
-  ctx.fillRect(-W * 0.4, -W * 0.4, W * 0.8, W * 0.8);
-  ctx.restore();
+  // 6. Soft cinema corner vignette keeping outer edges moody and focused on the sunlit bar center
+  const vig = ctx.createRadialGradient(W * 0.5, H * 0.52, W * 0.24, W * 0.5, H * 0.52, W * 0.68);
+  vig.addColorStop(0, 'rgba(14, 10, 8, 0)');
+  vig.addColorStop(0.72, 'rgba(14, 10, 8, 0.22)');
+  vig.addColorStop(1, 'rgba(10, 7, 5, 0.54)');
+  ctx.fillStyle = vig;
+  ctx.fillRect(0, 0, W, H);
 
-  // 5. Strict elliptical outer feather mask guaranteeing exact alpha === 0 before all 4 canvas edges!
-  ctx.globalCompositeOperation = 'destination-in';
-  ctx.save();
-  ctx.translate(W * 0.5, H * 0.5);
-  ctx.scale(1, H / W);
-  const mask = ctx.createRadialGradient(0, 0, W * 0.15, 0, 0, W * 0.44);
-  mask.addColorStop(0, 'rgba(255, 255, 255, 1)');
-  mask.addColorStop(0.54, 'rgba(255, 255, 255, 0.88)');
-  mask.addColorStop(0.80, 'rgba(255, 255, 255, 0.34)');
-  mask.addColorStop(1, 'rgba(255, 255, 255, 0)');
-  ctx.fillStyle = mask;
-  ctx.fillRect(-W * 0.5, -W * 0.5, W, W);
-  ctx.restore();
-  ctx.globalCompositeOperation = 'source-over';
+  return Texture.from(canvas);
+}
+
+/**
+ * Generates a high-DPI 512×512 Canvas2D **BeanTelligence Craft Coffee Studio** roastery crest medallion
+ * mounted proudly on the `#/` Home café arch (`BT-177`, hidden on `#/brew`).
+ */
+function createRoasteryCrestMedallionTexture(): Texture | null {
+  if (typeof document === 'undefined') return null;
+  const S = 512;
+  const canvas = document.createElement('canvas');
+  canvas.width = S;
+  canvas.height = S;
+  const ctx = canvas.getContext('2d');
+  if (!ctx) return null;
+
+  const c = S * 0.5;
+  ctx.clearRect(0, 0, S, S);
+
+  // Deep botanical forest-espresso medallion plate
+  const plateGrad = ctx.createRadialGradient(c, c * 0.78, 24, c, c, c * 0.94);
+  plateGrad.addColorStop(0, '#274335');
+  plateGrad.addColorStop(0.66, '#182b22');
+  plateGrad.addColorStop(1, '#101d17');
+  ctx.beginPath();
+  ctx.arc(c, c, c * 0.93, 0, Math.PI * 2);
+  ctx.fillStyle = plateGrad;
+  ctx.fill();
+
+  // Outer antique-brass double filigree rings
+  ctx.strokeStyle = '#dfb25b';
+  ctx.lineWidth = 10;
+  ctx.beginPath();
+  ctx.arc(c, c, c * 0.86, 0, Math.PI * 2);
+  ctx.stroke();
+
+  ctx.strokeStyle = 'rgba(230, 188, 108, 0.52)';
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.arc(c, c, c * 0.67, 0, Math.PI * 2);
+  ctx.stroke();
+
+  // Helper drawing circular arch typography cleanly
+  const drawArcText = (
+    text: string,
+    radius: number,
+    centerAngle: number,
+    stepAngle: number,
+    bottomArc: boolean,
+    font: string,
+    fill: string,
+  ): void => {
+    ctx.save();
+    ctx.font = font;
+    ctx.fillStyle = fill;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    const totalSpan = stepAngle * (text.length - 1);
+    const startAngle = bottomArc
+      ? centerAngle + totalSpan * 0.5
+      : centerAngle - totalSpan * 0.5;
+    for (let i = 0; i < text.length; i++) {
+      const a = bottomArc ? startAngle - i * stepAngle : startAngle + i * stepAngle;
+      ctx.save();
+      ctx.translate(c + Math.cos(a) * radius, c + Math.sin(a) * radius);
+      ctx.rotate(bottomArc ? a - Math.PI * 0.5 : a + Math.PI * 0.5);
+      ctx.fillText(text[i], 0, 0);
+      ctx.restore();
+    }
+    ctx.restore();
+  };
+
+  drawArcText(
+    'BEANTELLIGENCE',
+    c * 0.765,
+    -Math.PI * 0.5,
+    0.155,
+    false,
+    '800 32px Georgia, "Times New Roman", serif',
+    '#fff4db',
+  );
+  drawArcText(
+    'CRAFT COFFEE STUDIO',
+    c * 0.765,
+    Math.PI * 0.5,
+    0.115,
+    true,
+    '700 22px system-ui, sans-serif',
+    '#e4bc72',
+  );
+
+  // Flank terracotta stars
+  for (const sx of [c - c * 0.76, c + c * 0.76]) {
+    ctx.fillStyle = '#d95b2e';
+    ctx.beginPath();
+    ctx.arc(sx, c, 8, 0, Math.PI * 2);
+    ctx.fill();
+  }
+
+  // Central sculpted gold pour-over V60 dripper + falling amber stream + roasted coffee bean
+  // Rising steam wisps
+  ctx.strokeStyle = 'rgba(255, 240, 206, 0.78)';
+  ctx.lineWidth = 5;
+  ctx.lineCap = 'round';
+  for (const dx of [-22, 0, 22]) {
+    ctx.beginPath();
+    ctx.moveTo(c + dx, c - 64);
+    ctx.quadraticCurveTo(c + dx - 8, c - 84, c + dx + 4, c - 102);
+    ctx.stroke();
+  }
+
+  // V60 cone body
+  ctx.fillStyle = '#e7b85f';
+  ctx.beginPath();
+  ctx.moveTo(c - 72, c - 46);
+  ctx.lineTo(c + 72, c - 46);
+  ctx.lineTo(c + 24, c + 36);
+  ctx.lineTo(c - 24, c + 36);
+  ctx.closePath();
+  ctx.fill();
+
+  // Spiral rib lines etched across the gold V60 cone
+  ctx.strokeStyle = '#182b22';
+  ctx.lineWidth = 5;
+  for (const rx of [-36, -12, 12, 36]) {
+    ctx.beginPath();
+    ctx.moveTo(c + rx, c - 40);
+    ctx.quadraticCurveTo(c + rx * 0.55, c - 2, c + rx * 0.35, c + 30);
+    ctx.stroke();
+  }
+
+  // V60 base collar & carafe droplet
+  ctx.fillStyle = '#d95b2e';
+  ctx.fillRect(c - 44, c + 36, 88, 12);
+
+  // Roasted coffee bean emblem beneath collar
+  ctx.fillStyle = '#f6d692';
+  ctx.beginPath();
+  ctx.ellipse(c, c + 84, 30, 22, -0.22, 0, Math.PI * 2);
+  ctx.fill();
+  ctx.strokeStyle = '#182b22';
+  ctx.lineWidth = 5;
+  ctx.beginPath();
+  ctx.moveTo(c - 22, c + 78);
+  ctx.bezierCurveTo(c - 6, c + 70, c + 6, c + 96, c + 22, c + 88);
+  ctx.stroke();
 
   return Texture.from(canvas);
 }
@@ -758,14 +922,20 @@ export class SunlitBarDiorama {
   private readonly _disposableMats: Array<{ destroy(): void }> = [];
   private readonly _disposableTextures: Array<{ destroy(destroySource?: boolean): void }> = [];
 
-  private _welcomePlinthGroup: Container3D | null = null;
-  private _brewPlinthGroup: Container3D | null = null;
-  private _soloPlinthGroup: Container3D | null = null;
-  private _backdropPivot: Container3D | null = null;
   private _cafeArchGroup: Container3D | null = null;
+  private _cafeLedgeGroup: Container3D | null = null;
   private _cafeLedgePropsGroup: Container3D | null = null;
+  private _ledgeGlowMat: Material3D | null = null;
+  private _backWallMat: FlatMaterial | null = null;
+  private _welcomeCupGroup: Container3D | null = null;
+  private _welcomeBagGroup: Container3D | null = null;
+  private _welcomeV60Group: Container3D | null = null;
+  private _welcomeV60LiquidMesh: Mesh3D | null = null;
+  private _welcomeV60BedMesh: Mesh3D | null = null;
+  private _welcomeV60DrainMesh: Mesh3D | null = null;
   private _welcomeCupMat: Material3D | null = null;
   private _welcomeSaucerTrimMat: Material3D | null = null;
+  private _welcomeBagBandMat: Material3D | null = null;
   private _cupLastAccentHex: string | null = null;
   private _cupCurR = ((SUNLIT_PALETTE.coralTangerine >> 16) & 0xff) / 255;
   private _cupCurG = ((SUNLIT_PALETTE.coralTangerine >> 8) & 0xff) / 255;
@@ -773,7 +943,6 @@ export class SunlitBarDiorama {
   private _cupTargetR = ((SUNLIT_PALETTE.coralTangerine >> 16) & 0xff) / 255;
   private _cupTargetG = ((SUNLIT_PALETTE.coralTangerine >> 8) & 0xff) / 255;
   private _cupTargetB = (SUNLIT_PALETTE.coralTangerine & 0xff) / 255;
-  private _brewUsesKettle = true;
   private _brewPlatformMode: 'scale' | 'trivet' | 'none' = 'scale';
   private _isBrewMode = false;
 
@@ -822,25 +991,32 @@ export class SunlitBarDiorama {
     const isWelcome = mode === 'bar-welcome' || mode === 'mascot';
     this._isBrewMode = !isWelcome;
     this.welcomePropsGroup.visible = isWelcome;
+    if (this._welcomeCupGroup) {
+      this._welcomeCupGroup.eventMode = isWelcome ? 'static' : 'passive';
+      this._welcomeCupGroup.cursor = isWelcome ? 'pointer' : 'auto';
+    }
+    if (this._welcomeBagGroup) {
+      this._welcomeBagGroup.eventMode = isWelcome ? 'static' : 'passive';
+      this._welcomeBagGroup.cursor = isWelcome ? 'pointer' : 'auto';
+    }
+    if (this._welcomeV60Group) {
+      this._welcomeV60Group.eventMode = isWelcome ? 'static' : 'passive';
+      this._welcomeV60Group.cursor = isWelcome ? 'pointer' : 'auto';
+    }
     this._syncBrewPlatforms();
-    if (this._welcomePlinthGroup) this._welcomePlinthGroup.visible = isWelcome;
-    if (this._brewPlinthGroup) this._brewPlinthGroup.visible = !isWelcome && this._brewUsesKettle;
-    if (this._soloPlinthGroup) this._soloPlinthGroup.visible = !isWelcome && !this._brewUsesKettle;
+    // BT-176: Keep sunlit arched café window, oak back-ledge, canisters, plant, & coffee bag strictly
+    // on `#/` Home (`bar-welcome`), while `#/brew` is a pure quiet dark-espresso Apple/Fellow macro instrument studio!
     if (this._cafeArchGroup) {
+      this._cafeArchGroup.visible = isWelcome;
       if (isWelcome) {
-        // Keep the full graceful semicircular brass-trimmed slate arch crown cleanly unclipped
-        // inside the compact Front Door hero card with sunlit `#F6F3EC` breathing room above it.
-        this._cafeArchGroup.scale.set(0.76, 0.70, 1);
-      } else {
-        this._cafeArchGroup.scale.set(1.04, 1.06, 1);
+        this._cafeArchGroup.scale.set(0.86, 0.80, 1);
       }
     }
-    if (this._backdropPivot) {
-      if (isWelcome) {
-        this._backdropPivot.scale.set(0.78, 0.74, 1);
-      } else {
-        this._backdropPivot.scale.set(1.0, 1.0, 1);
-      }
+    if (this._cafeLedgeGroup) {
+      this._cafeLedgeGroup.visible = isWelcome;
+    }
+    if (this._cafeLedgePropsGroup) {
+      this._cafeLedgePropsGroup.visible = isWelcome;
     }
   }
 
@@ -855,11 +1031,9 @@ export class SunlitBarDiorama {
     this._syncBrewPlatforms();
   }
 
-  /** Symmetrically switches Brew Studio's floating honed travertine plinth between kettle-paired & solo brewers! */
-  setBrewPlinthUsesKettle(usesKettle: boolean): void {
-    this._brewUsesKettle = usesKettle;
-    if (this._brewPlinthGroup) this._brewPlinthGroup.visible = this._isBrewMode && usesKettle;
-    if (this._soloPlinthGroup) this._soloPlinthGroup.visible = this._isBrewMode && !usesKettle;
+  /** Preserved API hook; the full-bleed walnut café bar spans edge-to-edge for both kettle & solo brewers (`BT-163.2`). */
+  setBrewPlinthUsesKettle(_usesKettle: boolean): void {
+    // Edge-to-edge walnut bar requires no plinth width swap.
   }
 
   private _syncBrewPlatforms(): void {
@@ -911,10 +1085,10 @@ export class SunlitBarDiorama {
     this._scaleTexture?.render();
   }
 
-  /** Hides peripheral back-ledge café accents during tight Pour/Scale macros so they never crowd close-ups. */
+  /** Hides peripheral back-ledge café accents during tight Pour/Scale macros (always hidden on `#/brew` per `BT-176`). */
   setHideBackdropProps(hide: boolean): void {
     if (this._cafeLedgePropsGroup) {
-      this._cafeLedgePropsGroup.visible = !hide;
+      this._cafeLedgePropsGroup.visible = !this._isBrewMode && !hide;
     }
   }
 
@@ -965,9 +1139,88 @@ export class SunlitBarDiorama {
     this._cupTargetB = Math.max(0, Math.min(1, b));
   }
 
-  /** Smoothly eases the Front Door Hasami stoneware cup glaze & porcelain saucer rim band (`S13`). */
+  /** Interactive Front Door Hasami stoneware cup group for `@pixi/3d` raycast picking (`S14`). */
+  get welcomeCupInteractiveNode(): Container3D | null {
+    return this._welcomeCupGroup;
+  }
+
+  /** Interactive Front Door 3D Specialty Coffee Bag group for `@pixi/3d` raycast picking (`S14`). */
+  get welcomeBagInteractiveNode(): Container3D | null {
+    return this._welcomeBagGroup;
+  }
+
+  /** Interactive Front Door 3D Crystal V60 Pour-Over station for `@pixi/3d` raycast picking (`BT-177`). */
+  get welcomePourOverInteractiveNode(): Container3D | null {
+    return this._welcomeV60Group;
+  }
+
+  /** Animates Beanjamin's live `#/` crystal V60 pour-over server coffee fill, drip stream, & bloom crust (`BT-177`). */
+  updateWelcomePourOver(
+    fill01: number,
+    isPouring: boolean,
+    timeSec: number,
+    reducedMotion: boolean,
+  ): void {
+    const clampedFill = Math.max(0.18, Math.min(0.86, fill01));
+    if (this._welcomeV60LiquidMesh) {
+      this._welcomeV60LiquidMesh.scale.set(1, clampedFill, 1);
+    }
+    if (this._welcomeV60BedMesh) {
+      const bloomPulse = reducedMotion ? 0.5 : 0.5 + 0.5 * Math.sin(timeSec * 2.6);
+      const lift = isPouring ? 0.016 + bloomPulse * 0.012 : 0.006 + bloomPulse * 0.012;
+      this._welcomeV60BedMesh.position.y = 0.55 + lift;
+      const sx = 1.0 + (isPouring ? 0.04 : 0.025) * bloomPulse;
+      this._welcomeV60BedMesh.scale.set(sx, 1, sx);
+    }
+    if (this._welcomeV60DrainMesh) {
+      this._welcomeV60DrainMesh.visible = true;
+      const wPulse = reducedMotion ? 1 : 0.88 + 0.22 * Math.sin(timeSec * 9.5);
+      this._welcomeV60DrainMesh.scale.set(wPulse, 1, wPulse);
+    }
+  }
+
+  /** Applies Time-of-Day atmospheric specialty café warmth to the `#/` back wall & cove glow (`BT-177`). */
+  applyTimeOfDayMood(mood: TimeOfDayMood, isBrewMode: boolean): void {
+    if (isBrewMode) {
+      // Pure neutral dark-espresso high-contrast macro studio on `#/brew`
+      if (this._backWallMat) this._backWallMat.baseColor = 0xd8d2cb;
+      if (this._ledgeGlowMat?.emissive) this._ledgeGlowMat.emissive.strength = 0.9;
+      return;
+    }
+    if (mood === 'morning_sunrise') {
+      if (this._backWallMat) this._backWallMat.baseColor = 0xfff0dc;
+      if (this._ledgeGlowMat) {
+        this._ledgeGlowMat.baseColor = 0xffcf7d;
+        if (this._ledgeGlowMat.emissive) {
+          this._ledgeGlowMat.emissive.color = 0xffb852;
+          this._ledgeGlowMat.emissive.strength = 1.25;
+        }
+      }
+    } else if (mood === 'evening_edison') {
+      if (this._backWallMat) this._backWallMat.baseColor = 0xcfb296;
+      if (this._ledgeGlowMat) {
+        this._ledgeGlowMat.baseColor = 0xffb44d;
+        if (this._ledgeGlowMat.emissive) {
+          this._ledgeGlowMat.emissive.color = 0xff982e;
+          this._ledgeGlowMat.emissive.strength = 1.85;
+        }
+      }
+    } else {
+      // midday_cafe
+      if (this._backWallMat) this._backWallMat.baseColor = 0xffffff;
+      if (this._ledgeGlowMat) {
+        this._ledgeGlowMat.baseColor = 0xffc675;
+        if (this._ledgeGlowMat.emissive) {
+          this._ledgeGlowMat.emissive.color = 0xffb85c;
+          this._ledgeGlowMat.emissive.strength = 1.05;
+        }
+      }
+    }
+  }
+
+  /** Smoothly eases the Front Door Hasami stoneware cup glaze, saucer rim band, & 3D coffee bag band (`S13` / `S14`). */
   updateCupGlazeHarmony(dtSec: number, reducedMotion: boolean): void {
-    if (!this._welcomeCupMat && !this._welcomeSaucerTrimMat) return;
+    if (!this._welcomeCupMat && !this._welcomeSaucerTrimMat && !this._welcomeBagBandMat) return;
     const dr = this._cupTargetR - this._cupCurR;
     const dg = this._cupTargetG - this._cupCurG;
     const db = this._cupTargetB - this._cupCurB;
@@ -984,34 +1237,20 @@ export class SunlitBarDiorama {
       (Math.round(Math.max(0, Math.min(1, cb)) * 255) & 0xff);
 
     const cupHex = toHex(this._cupCurR, this._cupCurG, this._cupCurB);
-    const specHex = toHex(
-      this._cupCurR * 0.65 + 0.35,
-      this._cupCurG * 0.65 + 0.32,
-      this._cupCurB * 0.65 + 0.28,
-    );
-
-    if (this._welcomeCupMat) {
-      this._welcomeCupMat.baseColor = cupHex;
-      if (this._welcomeCupMat.specular) {
-        this._welcomeCupMat.specular.color = specHex;
-      }
-    }
     if (this._welcomeSaucerTrimMat) {
       this._welcomeSaucerTrimMat.baseColor = cupHex;
+    }
+    if (this._welcomeBagBandMat) {
+      this._welcomeBagBandMat.baseColor = cupHex;
     }
   }
 
   /**
-   * Smoothly yaws the outer feathered sunlit halo around bar center `(0.08, 0, 0)` so orbiting
-   * never exposes a hard edge (`BT-092`), while keeping the grounded 3D slate arch & oak back-ledge
-   * physically anchored in world space behind the walnut counter (`BT-125`).
+   * Keeps the full-bleed architectural specialty café wall & oak back-ledge physically anchored
+   * in world space behind the edge-to-edge walnut bar (`BT-163.2`) for genuine 3D parallax.
    */
-  orientBackdropToCamera(camX: number, camZ: number): void {
-    if (!this._backdropPivot) return;
-    const dx = camX - 0.08;
-    const dz = camZ;
-    if (dx * dx + dz * dz < 1e-6) return;
-    this._backdropPivot.rotation.y = Math.atan2(dx, dz);
+  orientBackdropToCamera(_camX: number, _camZ: number): void {
+    // Full-bleed architectural café wall + flanking wings are physically anchored in world space (`BT-163.2`).
   }
 
   /** Clean GPU disposal of all countertop, scale, prop, and texture resources. */
@@ -1023,15 +1262,20 @@ export class SunlitBarDiorama {
     this._scaleTimeText = null;
     this._scaleWeightText = null;
     this._scaleLedMat = null;
-    this._welcomePlinthGroup = null;
-    this._brewPlinthGroup = null;
-    this._soloPlinthGroup = null;
-    this._backdropPivot = null;
     this._cafeArchGroup = null;
+    this._cafeLedgeGroup = null;
     this._cafeLedgePropsGroup = null;
+    this._ledgeGlowMat = null;
+    this._backWallMat = null;
+    this._welcomeCupGroup = null;
+    this._welcomeBagGroup = null;
+    this._welcomeV60Group = null;
+    this._welcomeV60LiquidMesh = null;
+    this._welcomeV60BedMesh = null;
+    this._welcomeV60DrainMesh = null;
     this._welcomeCupMat = null;
     this._welcomeSaucerTrimMat = null;
-    this._cafeLedgePropsGroup = null;
+    this._welcomeBagBandMat = null;
 
     for (const g of this._disposableGeos) g.destroy(true);
     for (const m of this._disposableMats) m.destroy();
@@ -1042,208 +1286,121 @@ export class SunlitBarDiorama {
   }
 
   /**
-   * Builds sculpted floating honed Roman travertine, recessed American walnut, & brushed-brass
-   * tasting plinths (squircle silhouette with slim beveled edge + soft drop shadow)
-   * — ZERO abrupt vertical canvas-edge chop on Desktop and ZERO heavy apron bar on Mobile!
+   * Builds a **Full-Width, Edge-to-Edge Grounded Oiled American Walnut Specialty Café Bar** (`BT-163.2`)
+   * spanning `18.0` world units wide × `4.1` deep (`z = -2.05 .. +2.05`) with a brushed antique-brass
+   * architectural inlay stripe along the front bullnose and a deep dark-espresso front cabinetry apron
+   * descending to `y = -4.8` so NEVER, at ANY camera preset (`Bar` / `Pour` / `Scale`), viewport aspect,
+   * or orbit angle, can the bar look like a floating wooden plank island!
    */
-  private _buildTerrazzoCounter(shadowTex: Texture | null): void {
-    const terrazzoMaps = createNordicTerrazzoTextures();
-    if (terrazzoMaps) {
-      this._disposableTextures.push(terrazzoMaps.albedo, terrazzoMaps.normal);
+  private _buildTerrazzoCounter(_shadowTex: Texture | null): void {
+    const walnutMaps = createNordicTerrazzoTextures();
+    if (walnutMaps) {
+      this._disposableTextures.push(walnutMaps.albedo, walnutMaps.normal);
     }
 
-    const terrazzoMat = new Material3D({
-      baseColor: terrazzoMaps ? 0xffffff : 0x4a2c18,
-      baseColorTexture: terrazzoMaps?.albedo,
-      normalTexture: terrazzoMaps?.normal,
-      normalScale: 0.32,
-      uvTransform: new Matrix().scale(1.55, 1.35),
-      roughness: 0.62,
+    const walnutTopMat = new Material3D({
+      baseColor: walnutMaps ? 0xffffff : 0x52311b,
+      baseColorTexture: walnutMaps?.albedo,
+      normalTexture: walnutMaps?.normal,
+      normalScale: 0.34,
+      uvTransform: new Matrix().scale(6.4, 2.1),
+      roughness: 0.56,
       metallic: 0,
       ior: 1.40,
-      specular: { factor: 0.28, color: 0xffebd6 },
+      specular: { factor: 0.32, color: 0xffebd6 },
     });
-    const walnutRevealMat = new Material3D({
-      baseColor: 0x2b190d,
-      roughness: 0.68,
+    const walnutEdgeMat = new Material3D({
+      baseColor: 0x3b2213,
+      roughness: 0.62,
       metallic: 0,
-      specular: { factor: 0.22, color: 0xffe4c8 },
+      ior: 1.38,
+      specular: { factor: 0.24, color: 0xffe4c8 },
+    });
+    const barApronMat = new Material3D({
+      baseColor: 0x1a130f,
+      roughness: 0.80,
+      metallic: 0.04,
+      specular: { factor: 0.14, color: 0xe6d2bc },
     });
     const brassMat = new Material3D({
       baseColor: SUNLIT_PALETTE.brushedBrass,
       metallic: 0.90,
-      roughness: 0.26,
+      roughness: 0.25,
       anisotropy: { strength: 0.56, rotation: 0 },
     });
-    this._disposableMats.push(terrazzoMat, walnutRevealMat, brassMat);
+    this._disposableMats.push(walnutTopMat, walnutEdgeMat, barApronMat, brassMat);
 
-    const buildFloatingPlinth = (
-      label: string,
-      halfX: number,
-      halfZ: number,
-      centerX: number,
-      centerZ: number,
-    ): Container3D => {
-      const group = new Container3D({
-        label,
-        position: { x: centerX, y: COUNTER_TOP_Y, z: centerZ },
-        parent: this.root,
-      });
+    const barGroup = new Container3D({
+      label: 'walnutBarCountertopGroup',
+      position: { x: 0.08, y: COUNTER_TOP_Y, z: 0 },
+      parent: this.root,
+    });
 
-      // Squircle superellipse radial factor (n = 4.2) — architectural gallery tabletop!
-      const squircle = (theta: number, baseR: number): number => {
-        const c = Math.abs(Math.cos(theta));
-        const s = Math.abs(Math.sin(theta));
-        const denom = Math.pow(Math.pow(c, 4.2) + Math.pow(s, 4.2), 1 / 4.2);
-        return baseR / Math.max(0.5, denom);
-      };
+    // 1. Wide planar-UV hand-rubbed Oiled American Walnut top deck (`y = 0.000`, `width = 18.0`, `z = -2.05 .. +2.05`)
+    const topSlabGeo = new PlaneGeometry({ width: 18.0, height: 4.10 });
+    // 2. Solid beveled walnut countertop fascia slab (`y = -0.14 .. -0.002`)
+    const counterBodyGeo = new CubeGeometry({ width: 18.0, height: 0.14, depth: 4.10 });
+    // 3. Brushed antique-brass architectural reveal inlay along the front countertop bullnose
+    const brassInlayGeo = new CubeGeometry({ width: 18.0, height: 0.022, depth: 0.028 });
+    // 4. Deep dark roasted-espresso architectural café bar front cabinetry apron (`y = -0.14 .. -4.94`)
+    const frontApronGeo = new CubeGeometry({ width: 18.0, height: 4.80, depth: 3.92 });
+    // 5. Recessed shadow reveal directly beneath the walnut lip (`y = -0.14 .. -0.22`)
+    const shadowRevealGeo = new CubeGeometry({ width: 18.0, height: 0.08, depth: 3.98 });
 
-      // Sculpted beveled stone side skirt (lathe) + planar-UV top surface (ZERO polar UV pinch!)
-      const skirtGeo = createLatheGeometry({
-        points: [
-          { r: 0, y: -0.068 },
-          { r: 0.95, y: -0.068 },
-          { r: 1.0, y: -0.044 },
-          { r: 1.0, y: -0.014 },
-          { r: 0.985, y: -0.001 },
-        ],
-        radialSegments: 80,
-        modulateRadius: (theta, _v, _y, baseR) => squircle(theta, baseR),
-      });
+    this._disposableGeos.push(
+      topSlabGeo,
+      counterBodyGeo,
+      brassInlayGeo,
+      frontApronGeo,
+      shadowRevealGeo,
+    );
 
-      const segs = 80;
-      const topPos = new Float32Array((segs + 1) * 3);
-      const topNorm = new Float32Array((segs + 1) * 3);
-      const topUv = new Float32Array((segs + 1) * 2);
-      const topIdx = new Uint16Array(segs * 3);
-      topPos[0] = 0;
-      topPos[1] = 0;
-      topPos[2] = 0;
-      topNorm[0] = 0;
-      topNorm[1] = 1;
-      topNorm[2] = 0;
-      topUv[0] = 0.5;
-      topUv[1] = 0.5;
-      for (let i = 0; i < segs; i++) {
-        const theta = (i / segs) * Math.PI * 2;
-        const r = squircle(theta, 0.986);
-        const x = Math.cos(theta) * r;
-        const z = Math.sin(theta) * r;
-        const vi = i + 1;
-        topPos[vi * 3] = x;
-        topPos[vi * 3 + 1] = 0;
-        topPos[vi * 3 + 2] = z;
-        topNorm[vi * 3] = 0;
-        topNorm[vi * 3 + 1] = 1;
-        topNorm[vi * 3 + 2] = 0;
-        topUv[vi * 2] = (x + 1) * 0.5;
-        topUv[vi * 2 + 1] = (z + 1) * 0.5;
-
-        const next = ((i + 1) % segs) + 1;
-        // Outward +Y CCW winding in right-handed Y-up space: (0, next, vi)
-        topIdx[i * 3] = 0;
-        topIdx[i * 3 + 1] = next;
-        topIdx[i * 3 + 2] = vi;
-      }
-      const topCapGeo = new Geometry3D({
-        positions: topPos,
-        normals: topNorm,
-        uvs: topUv,
-        indices: topIdx,
-      });
-
-      const brassRimGeo = createLatheGeometry({
-        points: [
-          { r: 0.996, y: -0.044 },
-          { r: 1.006, y: -0.042 },
-          { r: 1.006, y: -0.028 },
-          { r: 0.996, y: -0.026 },
-        ],
-        radialSegments: 80,
-        modulateRadius: (theta, _v, _y, baseR) => squircle(theta, baseR),
-      });
-      // Recessed warm American Walnut shadow-gap sub-base grounding the honed travertine slab!
-      const walnutBaseGeo = createLatheGeometry({
-        points: [
-          { r: 0, y: -0.094 },
-          { r: 0.93, y: -0.094 },
-          { r: 0.95, y: -0.068 },
-          { r: 0, y: -0.068 },
-        ],
-        radialSegments: 80,
-        modulateRadius: (theta, _v, _y, baseR) => squircle(theta, baseR),
-      });
-      this._disposableGeos.push(skirtGeo, topCapGeo, brassRimGeo, walnutBaseGeo);
-
-      new Mesh3D({
-        label: `${label}_walnutReveal`,
-        geometry: walnutBaseGeo,
-        material: walnutRevealMat,
-        scale: { x: halfX, y: 1, z: halfZ },
-        castShadow: true,
-        receiveShadow: true,
-        parent: group,
-      });
-      new Mesh3D({
-        label: `${label}_skirt`,
-        geometry: skirtGeo,
-        material: terrazzoMat,
-        scale: { x: halfX, y: 1, z: halfZ },
-        castShadow: true,
-        receiveShadow: true,
-        parent: group,
-      });
-      new Mesh3D({
-        label: `${label}_topCap`,
-        geometry: topCapGeo,
-        material: terrazzoMat,
-        scale: { x: halfX, y: 1, z: halfZ },
-        castShadow: false,
-        receiveShadow: true,
-        parent: group,
-      });
-      new Mesh3D({
-        label: `${label}_brassBand`,
-        geometry: brassRimGeo,
-        material: brassMat,
-        scale: { x: halfX, y: 1, z: halfZ },
-        castShadow: false,
-        receiveShadow: true,
-        parent: group,
-      });
-
-      if (shadowTex) {
-        const dropGeo = new PlaneGeometry({ width: halfX * 2.26, height: halfZ * 2.26 });
-        const dropMat = new FlatMaterial({
-          baseColorTexture: shadowTex,
-          alphaMode: 'blend',
-          alpha: 0.44,
-          fog: false,
-        });
-        this._disposableGeos.push(dropGeo);
-        this._disposableMats.push(dropMat);
-        new Mesh3D({
-          label: `${label}_ambientDrop`,
-          geometry: dropGeo,
-          material: dropMat,
-          rotation: { x: -Math.PI / 2, y: 0, z: 0 },
-          position: { x: 0, y: -0.098, z: 0.05 },
-          castShadow: false,
-          receiveShadow: false,
-          parent: group,
-        });
-      }
-
-      return group;
-    };
-
-    // Front Door (`bar-welcome`): sculpted honed travertine & walnut tasting slab (compact & heroic!)
-    this._welcomePlinthGroup = buildFloatingPlinth('welcomeTerrazzoPlinth', 1.92, 0.92, 0.08, 0.04);
-    // Brew Studio (`brew` + kettle): tailored travertine tasting slab cradling Beanjamin 2.0 + Brewer + Kettle
-    this._brewPlinthGroup = buildFloatingPlinth('brewTerrazzoPlinth', 2.44, 1.18, 0.34, 0.02);
-    // Brew Studio (`brew` solo): centered travertine plinth cradling Beanjamin 2.0 + Solo Brewer
-    this._soloPlinthGroup = buildFloatingPlinth('soloTerrazzoPlinth', 1.82, 1.16, -0.14, 0.02);
-    this._soloPlinthGroup.visible = false;
+    new Mesh3D({
+      label: 'walnutBarTopSurface',
+      geometry: topSlabGeo,
+      material: walnutTopMat,
+      rotation: { x: -Math.PI / 2, y: 0, z: 0 },
+      position: { x: 0, y: 0.0, z: 0.0 },
+      castShadow: false,
+      receiveShadow: true,
+      parent: barGroup,
+    });
+    new Mesh3D({
+      label: 'walnutBarCounterSlab',
+      geometry: counterBodyGeo,
+      material: walnutEdgeMat,
+      position: { x: 0, y: -0.072, z: 0.0 },
+      castShadow: true,
+      receiveShadow: true,
+      parent: barGroup,
+    });
+    new Mesh3D({
+      label: 'walnutBarBrassTrim',
+      geometry: brassInlayGeo,
+      material: brassMat,
+      position: { x: 0, y: -0.068, z: 2.056 },
+      castShadow: false,
+      receiveShadow: true,
+      parent: barGroup,
+    });
+    new Mesh3D({
+      label: 'walnutBarShadowReveal',
+      geometry: shadowRevealGeo,
+      material: barApronMat,
+      position: { x: 0, y: -0.18, z: -0.02 },
+      castShadow: false,
+      receiveShadow: true,
+      parent: barGroup,
+    });
+    new Mesh3D({
+      label: 'walnutBarFrontApron',
+      geometry: frontApronGeo,
+      material: barApronMat,
+      position: { x: 0, y: -2.54, z: -0.04 },
+      castShadow: false,
+      receiveShadow: true,
+      parent: barGroup,
+    });
   }
 
   /**
@@ -1254,29 +1411,29 @@ export class SunlitBarDiorama {
    * 4. Foreground: 3 sculpted dark roasted Arabica beans
    */
   private _buildWelcomeBarProps(shadowTex: Texture | null): void {
-    // Hasami-style warm matte stoneware & bisque ceramic props (`S8-3D-MATTE-CLAY` — zero glass lacquer or white sheen halo!)
-    const coralGlaze = new Material3D({
-      baseColor: SUNLIT_PALETTE.coralTangerine,
-      roughness: 0.80,
+    // Authentic Specialty Coffee Roastery matte stoneware, obsidian hardware, amber glass, & brushed brass (`BT-177`, ZERO catering pink/houseplants!)
+    const stonewareCupGlaze = new Material3D({
+      baseColor: 0x3b261c, // Rich kiln-fired roasted-espresso stoneware mug (zero pastel catering pink!)
+      roughness: 0.78,
       metallic: 0,
       ior: 1.36,
-      specular: { factor: 0.16, color: 0xf0b191 },
+      specular: { factor: 0.18, color: 0xe8c4a6 },
     });
     const saucerTrimGlaze = new Material3D({
       baseColor: SUNLIT_PALETTE.coralTangerine,
-      roughness: 0.82,
+      roughness: 0.80,
       metallic: 0,
       ior: 1.35,
-      specular: { factor: 0.14, color: 0xf4c8b2 },
+      specular: { factor: 0.16, color: 0xf4c8b2 },
     });
-    this._welcomeCupMat = coralGlaze;
+    this._welcomeCupMat = stonewareCupGlaze;
     this._welcomeSaucerTrimMat = saucerTrimGlaze;
-    const porcelainGlaze = new Material3D({
-      baseColor: SUNLIT_PALETTE.ceramicCream,
+    const saucerStonewareMat = new Material3D({
+      baseColor: 0x26211e, // Matte smoked-basalt saucer matching dark roastery aesthetic
       roughness: 0.82,
       metallic: 0,
       ior: 1.36,
-      specular: { factor: 0.18, color: 0xfff4e8 },
+      specular: { factor: 0.16, color: 0xffe8d2 },
     });
     const jadeGlaze = new Material3D({
       baseColor: SUNLIT_PALETTE.verdigris,
@@ -1285,58 +1442,55 @@ export class SunlitBarDiorama {
       ior: 1.38,
       specular: { factor: 0.22, color: 0xdff2ec },
     });
-    const leafMat = new Material3D({
-      baseColor: SUNLIT_PALETTE.botanicalLeaf,
-      roughness: 0.74,
-      metallic: 0,
-      ior: 1.36,
-      specular: { factor: 0.18, color: 0x9ecfa8 },
-      doubleSided: true,
+    // Dark glossy brewed espresso + gleaming golden-caramel crema ring inside the tasting cup!
+    const darkCoffeeMat = new Material3D({
+      baseColor: 0x220c04,
+      roughness: 0.12,
+      clearcoat: { factor: 0.82, roughness: 0.08 },
     });
-    const stemMat = new Material3D({
-      baseColor: 0x1b5e40,
-      roughness: 0.76,
-      metallic: 0,
-      specular: { factor: 0.18 },
-    });
-    // Keep only the brewed coffee liquid meniscus subtly glossy inside the warm matte stoneware cup!
-    const cremaMat = new Material3D({
-      baseColor: 0x5c2b0e,
-      roughness: 0.18,
-      clearcoat: { factor: 0.42, roughness: 0.14 },
+    const goldenCremaRingMat = new Material3D({
+      baseColor: 0xc97d34,
+      roughness: 0.28,
+      metallic: 0.02,
+      emissive: { color: 0xb86a22, strength: 0.26 },
     });
     const beanMat = new Material3D({
-      baseColor: SUNLIT_PALETTE.espressoBean,
-      roughness: 0.74,
-      metallic: 0,
-      specular: { factor: 0.22 },
+      baseColor: 0x351c0e, // Rich oily dark-roasted Arabica bean
+      roughness: 0.62,
+      metallic: 0.02,
+      specular: { factor: 0.30, color: 0xd69a62 },
     });
     const coasterSlateMat = new Material3D({
-      baseColor: 0x2b2724, // Honed matte dark espresso-basalt coaster
-      roughness: 0.80,
-      metallic: 0,
+      baseColor: 0x221f1d, // Honed matte dark obsidian hardware
+      roughness: 0.68,
+      metallic: 0.12,
       ior: 1.38,
-      specular: { factor: 0.20, color: 0xfff2e4 },
+      specular: { factor: 0.24, color: 0xfff2e4 },
     });
     const brassMat = new Material3D({
       baseColor: SUNLIT_PALETTE.brushedBrass,
-      metallic: 0.90,
-      roughness: 0.26,
+      metallic: 0.92,
+      roughness: 0.24,
+    });
+    const scaleGlowLedMat = new Material3D({
+      baseColor: 0x7ef5be,
+      roughness: 0.20,
+      emissive: { color: 0x52e8a4, strength: 1.65 },
     });
     this._disposableMats.push(
-      coralGlaze,
+      stonewareCupGlaze,
       saucerTrimGlaze,
-      porcelainGlaze,
+      saucerStonewareMat,
       jadeGlaze,
-      leafMat,
-      stemMat,
-      cremaMat,
+      darkCoffeeMat,
+      goldenCremaRingMat,
       beanMat,
       coasterSlateMat,
       brassMat,
+      scaleGlowLedMat,
     );
 
-    // 1. Glossy Coffee-Cherry Coral-Tangerine Tasting Cup & Porcelain Saucer (Center-Left)
+    // 1. Warm Matte Kiln-Stoneware Barista Tasting Cup filled w/ Dark Espresso & Golden Crema Ring (`BT-177`)
     const cupGroup = new Container3D({
       label: 'welcomeCoralCup',
       position: {
@@ -1344,11 +1498,14 @@ export class SunlitBarDiorama {
         y: WELCOME_CUP_ANCHOR.y,
         z: WELCOME_CUP_ANCHOR.z,
       },
+      eventMode: 'static',
+      cursor: 'pointer',
       parent: this.welcomePropsGroup,
     });
+    this._welcomeCupGroup = cupGroup;
 
     if (shadowTex) {
-      const cupShadowGeo = new PlaneGeometry({ width: 0.92, height: 0.92 });
+      const cupShadowGeo = new PlaneGeometry({ width: 0.86, height: 0.86 });
       const cupShadowMat = new FlatMaterial({
         baseColorTexture: shadowTex,
         alphaMode: 'blend',
@@ -1370,73 +1527,109 @@ export class SunlitBarDiorama {
     const saucerGeo = createLatheGeometry({
       points: [
         { r: 0, y: 0.004 },
-        { r: 0.25, y: 0.004 },
-        { r: 0.39, y: 0.036 },
-        { r: 0.41, y: 0.056 },
-        { r: 0.25, y: 0.032 },
-        { r: 0, y: 0.032 },
+        { r: 0.22, y: 0.004 },
+        { r: 0.34, y: 0.028 },
+        { r: 0.35, y: 0.044 },
+        { r: 0.22, y: 0.026 },
+        { r: 0, y: 0.026 },
       ],
       radialSegments: 48,
     });
+    // Heavy-walled straight-sided Fellow/Origami-style sensory coffee tasting tumbler cup
     const cupGeo = createLatheGeometry({
       points: [
-        { r: 0, y: 0.032 },
-        { r: 0.19, y: 0.032 },
-        { r: 0.26, y: 0.14 },
-        { r: 0.29, y: 0.36 },
-        { r: 0.3, y: 0.47 },
+        { r: 0, y: 0.026 },
+        { r: 0.175, y: 0.026 },
+        { r: 0.225, y: 0.11 },
+        { r: 0.245, y: 0.32 },
+        { r: 0.252, y: 0.41 },
       ],
       radialSegments: 48,
-      wallThickness: 0.036,
-      floorThickness: 0.045,
+      wallThickness: 0.032,
+      floorThickness: 0.042,
     });
     const cupHandleGeo = createTubeAlongCurveGeometry({
       path: sampleCatmullRom3D(
         [
-          { x: -0.28, y: 0.39, z: 0 },
-          { x: -0.45, y: 0.37, z: 0 },
-          { x: -0.46, y: 0.23, z: 0 },
-          { x: -0.37, y: 0.13, z: 0 },
-          { x: -0.24, y: 0.12, z: 0 },
+          { x: -0.24, y: 0.34, z: 0 },
+          { x: -0.38, y: 0.32, z: 0 },
+          { x: -0.39, y: 0.20, z: 0 },
+          { x: -0.31, y: 0.11, z: 0 },
+          { x: -0.20, y: 0.10, z: 0 },
         ],
         6,
       ),
-      radius: 0.028,
+      radius: 0.025,
       ovalScale: 0.62,
       radialSegments: 12,
     });
     const coffeeTopGeo = createLatheGeometry({
       points: [
-        { r: 0, y: 0.42 },
-        { r: 0.255, y: 0.42 },
-        { r: 0.255, y: 0.4 },
-        { r: 0, y: 0.4 },
+        { r: 0, y: 0.372 },
+        { r: 0.214, y: 0.372 },
+        { r: 0.214, y: 0.352 },
+        { r: 0, y: 0.352 },
       ],
       radialSegments: 36,
     });
+    const cremaRingGeo = new TorusGeometry({
+      radius: 0.175,
+      tube: 0.032,
+      radialSegments: 10,
+      tubularSegments: 36,
+    });
+    const cupBrassLipGeo = new TorusGeometry({
+      radius: 0.248,
+      tube: 0.007,
+      radialSegments: 8,
+      tubularSegments: 44,
+    });
     const saucerTrimGeo = new TorusGeometry({
-      radius: 0.404,
+      radius: 0.346,
       tube: 0.0085,
       radialSegments: 10,
       tubularSegments: 48,
     });
-    this._disposableGeos.push(saucerGeo, saucerTrimGeo, cupGeo, cupHandleGeo, coffeeTopGeo);
+    this._disposableGeos.push(
+      saucerGeo,
+      saucerTrimGeo,
+      cupGeo,
+      cupHandleGeo,
+      coffeeTopGeo,
+      cremaRingGeo,
+      cupBrassLipGeo,
+    );
 
-    new Mesh3D({ label: 'welcomeSaucer', geometry: saucerGeo, material: porcelainGlaze, castShadow: true, receiveShadow: true, parent: cupGroup });
+    new Mesh3D({ label: 'welcomeSaucer', geometry: saucerGeo, material: saucerStonewareMat, castShadow: true, receiveShadow: true, parent: cupGroup });
     new Mesh3D({
       label: 'welcomeSaucerAccentRim',
       geometry: saucerTrimGeo,
       material: saucerTrimGlaze,
-      position: { x: 0, y: 0.056, z: 0 },
+      position: { x: 0, y: 0.044, z: 0 },
       castShadow: false,
       receiveShadow: true,
       parent: cupGroup,
     });
-    new Mesh3D({ label: 'welcomeCup', geometry: cupGeo, material: coralGlaze, castShadow: true, receiveShadow: true, parent: cupGroup });
-    new Mesh3D({ label: 'welcomeCupHandle', geometry: cupHandleGeo, material: coralGlaze, castShadow: true, parent: cupGroup });
-    new Mesh3D({ label: 'welcomeCoffeeCrema', geometry: coffeeTopGeo, material: cremaMat, parent: cupGroup });
+    new Mesh3D({ label: 'welcomeCup', geometry: cupGeo, material: stonewareCupGlaze, castShadow: true, receiveShadow: true, parent: cupGroup });
+    new Mesh3D({ label: 'welcomeCupHandle', geometry: cupHandleGeo, material: stonewareCupGlaze, castShadow: true, parent: cupGroup });
+    new Mesh3D({
+      label: 'welcomeCupBrassRim',
+      geometry: cupBrassLipGeo,
+      material: brassMat,
+      position: { x: 0, y: 0.41, z: 0 },
+      parent: cupGroup,
+    });
+    new Mesh3D({ label: 'welcomeCoffeeDarkBody', geometry: coffeeTopGeo, material: darkCoffeeMat, parent: cupGroup });
+    new Mesh3D({
+      label: 'welcomeCoffeeGoldenCremaRing',
+      geometry: cremaRingGeo,
+      material: goldenCremaRingMat,
+      position: { x: 0, y: 0.372, z: 0 },
+      scale: { x: 1, y: 0.28, z: 1 },
+      parent: cupGroup,
+    });
 
-    // 2. Center-Right Sculpted Brushed-Brass & Slate Coaster Docking the Meshy Gooseneck Kettle
+    // 2. Center-Right Sculpted Brushed-Brass & Slate Coaster Docking Beanjamin's Proportional Gooseneck Kettle (`BT-177`)
     const kettleDock = new Container3D({
       label: 'welcomeKettleCoaster',
       position: {
@@ -1444,6 +1637,7 @@ export class SunlitBarDiorama {
         y: WELCOME_KETTLE_ANCHOR.y,
         z: WELCOME_KETTLE_ANCHOR.z,
       },
+      scale: { x: 0.48, y: 0.48, z: 0.48 },
       parent: this.welcomePropsGroup,
     });
 
@@ -1493,133 +1687,510 @@ export class SunlitBarDiorama {
       parent: kettleDock,
     });
 
-    // 3. Back-Right Glazed Stoneware & Botanical-Pine Bud Vase + Sculpted 3-Leaf Coffee Sprig
-    const vaseGroup = new Container3D({
-      label: 'botanicalBudVase',
-      position: { x: 1.56, y: COUNTER_TOP_Y, z: -0.44 },
+    // 2b. DEAD-CENTER HERO: Sparkling Crystal Borosilicate V60 Pour-Over & Glass Server for Beanjamin's Live Pour (`BT-177`)!
+    const v60Group = new Container3D({
+      label: 'welcomeBeanjaminPourOverV60',
+      position: {
+        x: WELCOME_V60_ANCHOR.x,
+        y: WELCOME_V60_ANCHOR.y,
+        z: WELCOME_V60_ANCHOR.z,
+      },
+      scale: { x: 0.92, y: 0.92, z: 0.92 },
+      eventMode: 'static',
+      cursor: 'pointer',
       parent: this.welcomePropsGroup,
     });
+    this._welcomeV60Group = v60Group;
+
+    const welcomeGlassMat = new Material3D({
+      baseColor: 0xecf7fa,
+      roughness: 0.04,
+      metallic: 0.04,
+      ior: 1.50,
+      alphaMode: 'blend',
+      alpha: 0.17,
+      specular: { factor: 0.94, color: 0xffffff },
+      clearcoat: { factor: 0.92, roughness: 0.03 },
+    });
+    const welcomeCoffeeLiquidMat = new Material3D({
+      baseColor: 0x260901,
+      roughness: 0.08,
+      metallic: 0.04,
+      alphaMode: 'blend',
+      alpha: 0.96,
+      clearcoat: { factor: 0.88, roughness: 0.06 },
+      emissive: { color: 0x6e2306, strength: 0.46 },
+    });
+    const welcomePaperMat = new Material3D({
+      baseColor: SUNLIT_PALETTE.paperFilter,
+      roughness: 0.92,
+      metallic: 0,
+      specular: { factor: 0.08 },
+    });
+    const welcomeBedMat = new Material3D({
+      baseColor: 0x4b2611,
+      roughness: 0.72,
+      metallic: 0,
+      emissive: { color: 0x703915, strength: 0.16 },
+    });
+    const welcomeDrainMat = new Material3D({
+      baseColor: 0x6b2c0c,
+      roughness: 0.08,
+      alphaMode: 'blend',
+      alpha: 0.86,
+      emissive: { color: 0xb8521a, strength: 0.45 },
+    });
+    this._disposableMats.push(
+      welcomeGlassMat,
+      welcomeCoffeeLiquidMat,
+      welcomePaperMat,
+      welcomeBedMat,
+      welcomeDrainMat,
+    );
 
     if (shadowTex) {
-      const vaseShadowGeo = new PlaneGeometry({ width: 0.62, height: 0.62 });
-      const vaseShadowMat = new FlatMaterial({
+      const v60ShadowGeo = new PlaneGeometry({ width: 0.78, height: 0.78 });
+      const v60ShadowMat = new FlatMaterial({
         baseColorTexture: shadowTex,
         alphaMode: 'blend',
-        alpha: 0.78,
+        alpha: 0.86,
         fog: false,
       });
-      this._disposableGeos.push(vaseShadowGeo);
-      this._disposableMats.push(vaseShadowMat);
+      this._disposableGeos.push(v60ShadowGeo);
+      this._disposableMats.push(v60ShadowMat);
       new Mesh3D({
-        label: 'vaseContactShadow',
-        geometry: vaseShadowGeo,
-        material: vaseShadowMat,
+        label: 'welcomeV60ContactShadow',
+        geometry: v60ShadowGeo,
+        material: v60ShadowMat,
         rotation: { x: -Math.PI / 2, y: 0, z: 0 },
         position: { x: 0, y: 0.003, z: 0 },
-        parent: vaseGroup,
+        parent: v60Group,
       });
     }
 
-    const vaseGeo = createLatheGeometry({
+    // Miniature Brushed-Brass & Obsidian Digital Barista Scale under the `#/` V60 Pour-Over (`BT-177`)!
+    const wScaleDeckGeo = new CubeGeometry({ width: 0.64, height: 0.048, depth: 0.68 });
+    const wScaleBrassStripGeo = new CubeGeometry({ width: 0.648, height: 0.012, depth: 0.016 });
+    const wScaleLedBarGeo = new CubeGeometry({ width: 0.22, height: 0.012, depth: 0.010 });
+    this._disposableGeos.push(wScaleDeckGeo, wScaleBrassStripGeo, wScaleLedBarGeo);
+    new Mesh3D({
+      label: 'welcomeV60MiniScaleBody',
+      geometry: wScaleDeckGeo,
+      material: coasterSlateMat,
+      position: { x: 0, y: 0.024, z: 0.02 },
+      castShadow: true,
+      receiveShadow: true,
+      parent: v60Group,
+    });
+    new Mesh3D({
+      label: 'welcomeV60MiniScaleBrassTrim',
+      geometry: wScaleBrassStripGeo,
+      material: brassMat,
+      position: { x: 0, y: 0.044, z: 0.362 },
+      parent: v60Group,
+    });
+    new Mesh3D({
+      label: 'welcomeV60MiniScaleLedReadout',
+      geometry: wScaleLedBarGeo,
+      material: scaleGlowLedMat,
+      position: { x: 0, y: 0.026, z: 0.364 },
+      parent: v60Group,
+    });
+
+    // Crystal range server seated cleanly on the mini barista scale deck (`y = 0.048..0.36`)
+    const wServerGeo = createLatheGeometry({
       points: [
-        { r: 0, y: 0.004 },
-        { r: 0.14, y: 0.004 },
-        { r: 0.21, y: 0.14 },
-        { r: 0.2, y: 0.34 },
-        { r: 0.1, y: 0.5 },
-        { r: 0.085, y: 0.6 },
-        { r: 0.1, y: 0.64 },
+        { r: 0, y: 0.048 },
+        { r: 0.21, y: 0.048 },
+        { r: 0.245, y: 0.12 },
+        { r: 0.225, y: 0.255 },
+        { r: 0.175, y: 0.34 },
+        { r: 0.185, y: 0.36 },
+      ],
+      radialSegments: 44,
+      wallThickness: 0.018,
+      floorThickness: 0.02,
+    });
+    const wServerHandleGeo = createTubeAlongCurveGeometry({
+      path: sampleCatmullRom3D(
+        [
+          { x: -0.18, y: 0.32, z: 0 },
+          { x: -0.31, y: 0.30, z: 0 },
+          { x: -0.32, y: 0.19, z: 0 },
+          { x: -0.23, y: 0.12, z: 0 },
+        ],
+        6,
+      ),
+      radius: 0.017,
+      radialSegments: 10,
+    });
+    const wLiquidGeo = createLatheGeometry({
+      points: [
+        { r: 0, y: 0.068 },
+        { r: 0.195, y: 0.068 },
+        { r: 0.22, y: 0.14 },
+        { r: 0.20, y: 0.26 },
+        { r: 0, y: 0.26 },
       ],
       radialSegments: 36,
-      wallThickness: 0.022,
-      floorThickness: 0.03,
     });
-    const vaseBandGeo = new TorusGeometry({
-      radius: 0.145,
-      tube: 0.013,
+    // Sea-Jade V60 base collar + brushed-brass join ring (`y = 0.358..0.402`)
+    const wCollarGeo = createLatheGeometry({
+      points: [
+        { r: 0.13, y: 0.358 },
+        { r: 0.225, y: 0.358 },
+        { r: 0.225, y: 0.39 },
+        { r: 0.14, y: 0.406 },
+      ],
+      radialSegments: 44,
+    });
+    const wBrassJoinGeo = new TorusGeometry({
+      radius: 0.224,
+      tube: 0.008,
       radialSegments: 10,
-      tubularSegments: 32,
+      tubularSegments: 40,
     });
-    const stemGeo = createTubeAlongCurveGeometry({
-      path: sampleCatmullRom3D(
-        [
-          { x: 0, y: 0.48, z: 0 },
-          { x: 0.01, y: 0.74, z: 0.01 },
-          { x: -0.06, y: 0.98, z: 0.04 },
-          { x: -0.15, y: 1.18, z: 0.08 },
-        ],
-        6,
-      ),
-      radius: (t) => 0.016 - t * 0.006,
-      radialSegments: 10,
+    // Ribbed crystal borosilicate V60 cone (`y = 0.39..0.685`)
+    const wConeGeo = createLatheGeometry({
+      points: [
+        { r: 0.095, y: 0.39 },
+        { r: 0.185, y: 0.535 },
+        { r: 0.268, y: 0.67 },
+        { r: 0.278, y: 0.686 },
+      ],
+      radialSegments: 52,
+      wallThickness: 0.018,
+      modulateRadius: (theta, _v, y, baseR, isInner) => {
+        if (y < 0.425 || y > 0.665) return baseR;
+        const rib = Math.pow(0.5 + 0.5 * Math.sin(theta * 12 + y * 10.5), 2);
+        return isInner ? Math.max(0.06, baseR - rib * 0.011) : baseR + rib * 0.005;
+      },
     });
-    const leafGeo = createTubeAlongCurveGeometry({
-      path: sampleCatmullRom3D(
-        [
-          { x: 0, y: 0, z: 0 },
-          { x: 0.09, y: 0.04, z: 0.01 },
-          { x: 0.21, y: 0.05, z: 0.02 },
-          { x: 0.31, y: 0.01, z: 0.03 },
-        ],
-        6,
-      ),
-      radius: (t) => Math.max(0.004, Math.sin(t * Math.PI) * 0.078),
-      ovalScale: 0.14,
-      radialSegments: 12,
+    const wFilterGeo = createLatheGeometry({
+      points: [
+        { r: 0.075, y: 0.41 },
+        { r: 0.17, y: 0.545 },
+        { r: 0.252, y: 0.696 },
+      ],
+      radialSegments: 40,
+      wallThickness: 0.008,
     });
-    this._disposableGeos.push(vaseGeo, vaseBandGeo, stemGeo, leafGeo);
+    const wBedGeo = createLatheGeometry({
+      points: [
+        { r: 0, y: 0.022 },
+        { r: 0.10, y: 0.018 },
+        { r: 0.165, y: 0.0 },
+        { r: 0, y: -0.02 },
+      ],
+      radialSegments: 28,
+    });
+    const wDrainGeo = createTubeAlongCurveGeometry({
+      path: [
+        { x: 0, y: 0.385, z: 0 },
+        { x: 0, y: 0.12, z: 0 },
+      ],
+      radius: 0.010,
+      radialSegments: 8,
+    });
+    const wRimAccentGeo = new TorusGeometry({
+      radius: 0.274,
+      tube: 0.008,
+      radialSegments: 8,
+      tubularSegments: 44,
+    });
+    this._disposableGeos.push(
+      wServerGeo,
+      wServerHandleGeo,
+      wLiquidGeo,
+      wCollarGeo,
+      wBrassJoinGeo,
+      wConeGeo,
+      wFilterGeo,
+      wBedGeo,
+      wDrainGeo,
+      wRimAccentGeo,
+    );
 
-    new Mesh3D({ label: 'budVaseBody', geometry: vaseGeo, material: porcelainGlaze, castShadow: true, receiveShadow: true, parent: vaseGroup });
+    const wLiquidMesh = new Mesh3D({
+      label: 'welcomeV60ServerLiquid',
+      geometry: wLiquidGeo,
+      material: welcomeCoffeeLiquidMat,
+      scale: { x: 1, y: 0.62, z: 1 },
+      parent: v60Group,
+    });
+    wLiquidMesh.renderOrder = 4;
+    this._welcomeV60LiquidMesh = wLiquidMesh;
+
+    const wDrainMesh = new Mesh3D({
+      label: 'welcomeV60DrainStream',
+      geometry: wDrainGeo,
+      material: welcomeDrainMat,
+      parent: v60Group,
+    });
+    wDrainMesh.renderOrder = 4;
+    this._welcomeV60DrainMesh = wDrainMesh;
+
+    const wServerMesh = new Mesh3D({
+      label: 'welcomeV60GlassServer',
+      geometry: wServerGeo,
+      material: welcomeGlassMat,
+      castShadow: false,
+      receiveShadow: false,
+      parent: v60Group,
+    });
+    wServerMesh.renderOrder = 6;
+
     new Mesh3D({
-      label: 'budVaseJadeBand',
-      geometry: vaseBandGeo,
-      material: jadeGlaze,
-      position: { x: 0, y: 0.44, z: 0 },
-      parent: vaseGroup,
-    });
-    new Mesh3D({ label: 'botanicalStem', geometry: stemGeo, material: stemMat, castShadow: true, parent: vaseGroup });
+      label: 'welcomeV60ServerHandle',
+      geometry: wServerHandleGeo,
+      material: welcomeGlassMat,
+      parent: v60Group,
+    }).renderOrder = 6;
 
-    const leafMounts = [
-      { pos: { x: 0.01, y: 0.78, z: 0.02 }, rot: { x: 0.2, y: -0.35, z: 0.35 }, scale: 0.96 },
-      { pos: { x: -0.05, y: 0.96, z: 0.04 }, rot: { x: -0.18, y: 2.65, z: -0.25 }, scale: 1.08 },
-      { pos: { x: -0.13, y: 1.14, z: 0.07 }, rot: { x: 0.24, y: 0.42, z: 0.65 }, scale: 0.86 },
-    ];
-    for (let i = 0; i < leafMounts.length; i++) {
-      const lm = leafMounts[i];
+    new Mesh3D({
+      label: 'welcomeV60JadeCollar',
+      geometry: wCollarGeo,
+      material: jadeGlaze,
+      castShadow: true,
+      receiveShadow: true,
+      parent: v60Group,
+    });
+    new Mesh3D({
+      label: 'welcomeV60BrassJoin',
+      geometry: wBrassJoinGeo,
+      material: brassMat,
+      position: { x: 0, y: 0.375, z: 0 },
+      parent: v60Group,
+    });
+    new Mesh3D({
+      label: 'welcomeV60PaperFilter',
+      geometry: wFilterGeo,
+      material: welcomePaperMat,
+      parent: v60Group,
+    });
+    const wBedMesh = new Mesh3D({
+      label: 'welcomeV60CoffeeBed',
+      geometry: wBedGeo,
+      material: welcomeBedMat,
+      position: { x: 0, y: 0.56, z: 0 },
+      parent: v60Group,
+    });
+    this._welcomeV60BedMesh = wBedMesh;
+
+    const wConeMesh = new Mesh3D({
+      label: 'welcomeV60GlassCone',
+      geometry: wConeGeo,
+      material: welcomeGlassMat,
+      castShadow: false,
+      receiveShadow: false,
+      parent: v60Group,
+    });
+    wConeMesh.renderOrder = 6;
+    new Mesh3D({
+      label: 'welcomeV60BrassRim',
+      geometry: wRimAccentGeo,
+      material: brassMat,
+      position: { x: 0, y: 0.686, z: 0 },
+      parent: v60Group,
+    });
+
+    // 5. Left-Rear Sculpted Matte-Cardstock 3D Specialty Roastery Coffee Bag (`S14`, dynamic flavor band!)
+    const bagGroup = new Container3D({
+      label: 'welcomeSpecialtyCoffeeBag',
+      position: {
+        x: WELCOME_BAG_ANCHOR.x,
+        y: WELCOME_BAG_ANCHOR.y,
+        z: WELCOME_BAG_ANCHOR.z,
+      },
+      rotation: { x: 0, y: 0.32, z: 0 },
+      eventMode: 'static',
+      cursor: 'pointer',
+      parent: this.welcomePropsGroup,
+    });
+    this._welcomeBagGroup = bagGroup;
+
+    const bagPaperMat = new Material3D({
+      baseColor: 0xf4ede1,
+      roughness: 0.90,
+      metallic: 0,
+      ior: 1.32,
+      specular: { factor: 0.08, color: 0xfff6e8 },
+    });
+    const bagBandMat = new Material3D({
+      baseColor: SUNLIT_PALETTE.coralTangerine,
+      roughness: 0.86,
+      metallic: 0,
+      ior: 1.34,
+      specular: { factor: 0.12, color: 0xfff0dc },
+    });
+    const bagCrestMat = new Material3D({
+      baseColor: SUNLIT_PALETTE.brushedBrass,
+      metallic: 0.84,
+      roughness: 0.32,
+    });
+    this._welcomeBagBandMat = bagBandMat;
+    this._disposableMats.push(bagPaperMat, bagBandMat, bagCrestMat);
+
+    if (shadowTex) {
+      const bagShadowGeo = new PlaneGeometry({ width: 0.72, height: 0.56 });
+      const bagShadowMat = new FlatMaterial({
+        baseColorTexture: shadowTex,
+        alphaMode: 'blend',
+        alpha: 0.82,
+        fog: false,
+      });
+      this._disposableGeos.push(bagShadowGeo);
+      this._disposableMats.push(bagShadowMat);
       new Mesh3D({
-        label: `botanicalLeaf_${i}`,
-        geometry: leafGeo,
-        material: leafMat,
-        position: lm.pos,
-        rotation: lm.rot,
-        scale: lm.scale,
-        castShadow: true,
-        parent: vaseGroup,
+        label: 'coffeeBagContactShadow',
+        geometry: bagShadowGeo,
+        material: bagShadowMat,
+        rotation: { x: -Math.PI / 2, y: 0, z: 0 },
+        position: { x: 0, y: 0.003, z: 0 },
+        parent: bagGroup,
       });
     }
 
-    // 4. Trio of crisp dark roasted Arabica beans contrasting cleanly on honed travertine
+    // Tapered gusseted specialty coffee pouch (`width ~0.42, depth ~0.24, height 0.68`)
+    const squircleBag = (theta: number, baseR: number): number => {
+      const c = Math.abs(Math.cos(theta));
+      const s = Math.abs(Math.sin(theta));
+      const n = 5.5;
+      return baseR / Math.max(0.5, Math.pow(Math.pow(c, n) + Math.pow(s, n), 1 / n));
+    };
+    const bagBodyGeo = createLatheGeometry({
+      points: [
+        { r: 0, y: 0.004 },
+        { r: 0.195, y: 0.004 },
+        { r: 0.215, y: 0.08 },
+        { r: 0.210, y: 0.42 },
+        { r: 0.188, y: 0.62 },
+        { r: 0.165, y: 0.67 },
+        { r: 0, y: 0.67 },
+      ],
+      radialSegments: 44,
+      modulateRadius: (theta, _v, _y, baseR) => squircleBag(theta, baseR),
+    });
+    const bagBandGeo = createLatheGeometry({
+      points: [
+        { r: 0.214, y: 0.16 },
+        { r: 0.214, y: 0.42 },
+        { r: 0.205, y: 0.44 },
+      ],
+      radialSegments: 44,
+      modulateRadius: (theta, _v, _y, baseR) => squircleBag(theta, baseR),
+    });
+    const bagTopFoldGeo = new CubeGeometry({ width: 0.37, height: 0.085, depth: 0.085 });
+    const bagTinTieGeo = createTubeAlongCurveGeometry({
+      path: [
+        { x: -0.175, y: 0.675, z: 0.048 },
+        { x: 0.175, y: 0.675, z: 0.048 },
+      ],
+      radius: 0.011,
+      radialSegments: 8,
+    });
+    const bagValveGeo = new TorusGeometry({
+      radius: 0.022,
+      tube: 0.006,
+      radialSegments: 8,
+      tubularSegments: 20,
+    });
+    const bagCrestGeo = createLatheGeometry({
+      points: [
+        { r: 0, y: 0 },
+        { r: 0.052, y: 0 },
+        { r: 0.052, y: 0.012 },
+        { r: 0, y: 0.012 },
+      ],
+      radialSegments: 24,
+    });
+    this._disposableGeos.push(
+      bagBodyGeo,
+      bagBandGeo,
+      bagTopFoldGeo,
+      bagTinTieGeo,
+      bagValveGeo,
+      bagCrestGeo,
+    );
+
+    new Mesh3D({
+      label: 'welcomeCoffeeBagBody',
+      geometry: bagBodyGeo,
+      material: bagPaperMat,
+      scale: { x: 1.0, y: 1.0, z: 0.58 },
+      castShadow: true,
+      receiveShadow: true,
+      parent: bagGroup,
+    });
+    new Mesh3D({
+      label: 'welcomeCoffeeBagFlavorBand',
+      geometry: bagBandGeo,
+      material: bagBandMat,
+      scale: { x: 1.012, y: 1.0, z: 0.592 },
+      castShadow: false,
+      receiveShadow: true,
+      parent: bagGroup,
+    });
+    new Mesh3D({
+      label: 'welcomeCoffeeBagCrimpFold',
+      geometry: bagTopFoldGeo,
+      material: bagPaperMat,
+      position: { x: 0, y: 0.685, z: 0 },
+      castShadow: true,
+      receiveShadow: true,
+      parent: bagGroup,
+    });
+    new Mesh3D({
+      label: 'welcomeCoffeeBagTinTie',
+      geometry: bagTinTieGeo,
+      material: bagCrestMat,
+      parent: bagGroup,
+    });
+    new Mesh3D({
+      label: 'welcomeCoffeeBagDegassingValve',
+      geometry: bagValveGeo,
+      material: coasterSlateMat,
+      position: { x: 0, y: 0.535, z: 0.118 },
+      rotation: { x: Math.PI / 2, y: 0, z: 0 },
+      parent: bagGroup,
+    });
+    new Mesh3D({
+      label: 'welcomeCoffeeBagFoilSeal',
+      geometry: bagCrestGeo,
+      material: bagCrestMat,
+      position: { x: 0, y: 0.30, z: 0.128 },
+      rotation: { x: Math.PI / 2, y: 0, z: 0 },
+      parent: bagGroup,
+    });
+
+    // 4. Tactile Cluster of 9 Sculpted Dark-Roasted Whole Arabica Coffee Beans w/ Real Center-Cut Clefts (`BT-177`)!
     const beanGeo = createLatheGeometry({
       points: [
-        { r: 0, y: -0.048 },
-        { r: 0.034, y: -0.026 },
-        { r: 0.04, y: 0 },
-        { r: 0.034, y: 0.026 },
-        { r: 0, y: 0.048 },
+        { r: 0, y: -0.056 },
+        { r: 0.040, y: -0.030 },
+        { r: 0.046, y: 0 },
+        { r: 0.040, y: 0.030 },
+        { r: 0, y: 0.056 },
       ],
       radialSegments: 16,
       modulateRadius: (theta, _v, _y, baseR) => {
         const oval = baseR * (1 - 0.25 * Math.cos(theta * 2));
-        const cleft = Math.pow(Math.max(0, Math.sin(theta)), 10) * 0.012;
-        return Math.max(0.005, oval - cleft);
+        const cleft = Math.pow(Math.max(0, Math.sin(theta)), 10) * 0.015;
+        return Math.max(0.006, oval - cleft);
       },
     });
     this._disposableGeos.push(beanGeo);
 
     const beanSpots = [
-      { x: -0.24, z: 0.56, ry: 0.52 },
-      { x: -0.36, z: 0.66, ry: 1.85 },
-      { x: 0.04, z: 0.62, ry: -0.82 },
+      { x: -1.16, z: 0.56, ry: 0.52 },
+      { x: -1.30, z: 0.46, ry: 1.85 },
+      { x: -1.42, z: 0.58, ry: -0.64 },
+      { x: -0.52, z: 0.60, ry: 0.92 },
+      { x: -0.38, z: 0.68, ry: 2.15 },
+      { x: -0.22, z: 0.62, ry: -0.78 },
+      { x: 0.24, z: 0.64, ry: 1.32 },
+      { x: 0.40, z: 0.58, ry: -1.15 },
+      { x: 0.52, z: 0.66, ry: 0.36 },
     ];
     for (let i = 0; i < beanSpots.length; i++) {
       const b = beanSpots[i];
@@ -1627,8 +2198,8 @@ export class SunlitBarDiorama {
         label: `counterBean_${i}`,
         geometry: beanGeo,
         material: beanMat,
-        position: { x: b.x, y: COUNTER_TOP_Y + 0.026, z: b.z },
-        rotation: { x: Math.PI / 2, y: b.ry, z: 0.2 },
+        position: { x: b.x, y: COUNTER_TOP_Y + 0.028, z: b.z },
+        rotation: { x: Math.PI / 2, y: b.ry, z: 0.18 },
         castShadow: true,
         parent: this.welcomePropsGroup,
       });
@@ -1992,49 +2563,82 @@ export class SunlitBarDiorama {
   }
 
   /**
-   * Builds our Fuglen x Onyx x Fellow **Sunlit Specialty Café Countertop 3D Backdrop** (`BT-125`):
-   * - Grounded solid-oak espresso back-ledge (`espressoBackLedge`) anchoring the walnut bar
-   * - Curved honed dark forest-charcoal slate contrast arch (`slateContrastArch`, `> 7:1` contrast
-   *   behind translucent glass carafes, white porcelain Origami/April/V60 cones, and curling steam!)
-   * - Warm mineral limewash plaster surround (`limewashPlasterWing`) + brushed antique-brass arch inlay
-   * - Soft `-32°` golden morning window sunbeam gobo + subtle warm-amber under-ledge glow
-   * - Outer feathered cyclorama wash (`z = -3.30`, strict `alpha === 0` at `radius = 0.44`) keeping
-   *   ALL FOUR outer canvas borders pixel-exact `#F6F3EC` (`0px` seam)!
+   * Builds our **Full-Bleed Atmospheric Sunlit Specialty Café Bar Backdrop** (`BT-163.2`):
+   * - Edge-to-edge hand-troweled warm roasted-espresso Venetian plaster back wall (`cafeFullBleedWall`,
+   *   `26 x 15` units at `z = -2.42`) + flanking warm architectural return walls (`±9.8`) bathed in
+   *   diagonal `-32°` golden morning window sunbeams (ZERO empty `#F6F3EC` margins!)
+   * - Full-width solid-oak espresso back-ledge (`espressoBackLedge`, `width = 18.0`) with continuous
+   *   warm amber cove lighting running seamlessly across the rear of the walnut bar
+   * - Grand recessed honed dark forest-charcoal slate contrast arch (`slateContrastArch`) framed by
+   *   warm sculpted espresso-mineral molding and a gleaming brushed antique-brass architectural inlay
+   * - Zero vertical wood slats / dowels / bamboo (`BT-080` compliant)
    */
   private _buildMediterraneanCafeBackdrop(): void {
-    // 1. Camera-facing feathered mineral limewash & morning sunbeam outer aura (0px `#F6F3EC` outer seam!)
+    // 1. Full-Bleed Architectural Sunlit Specialty Café Back Wall & Flanking Return Wings (ZERO beige air!)
     const wallGroup = new Container3D({
       label: 'studioCycloramaBackdrop',
       position: { x: 0.08, y: 0, z: 0 },
       parent: this.root,
     });
-    this._backdropPivot = wallGroup;
 
     const wallTex = createSunlitCafeWallTexture();
+    const wingWallMat = new Material3D({
+      baseColor: 0x1e1814,
+      roughness: 0.92,
+      metallic: 0,
+      specular: { factor: 0.06, color: 0xffdfba },
+    });
+    this._disposableMats.push(wingWallMat);
+
     if (wallTex) {
       this._disposableTextures.push(wallTex);
-      const muralGeo = new PlaneGeometry({ width: 6.4, height: 3.9, flipV: true });
-      const muralMat = new FlatMaterial({
+      const backWallGeo = new PlaneGeometry({ width: 26.0, height: 15.0, flipV: true });
+      const backWallMat = new FlatMaterial({
         baseColorTexture: wallTex,
-        alphaMode: 'blend',
-        alpha: 0.90,
         fog: false,
       });
-      this._disposableGeos.push(muralGeo);
-      this._disposableMats.push(muralMat);
-      const muralMesh = new Mesh3D({
-        label: 'studioCycloramaSweep',
-        geometry: muralGeo,
-        material: muralMat,
-        position: { x: 0, y: 1.22, z: -3.35 },
+      this._backWallMat = backWallMat;
+      this._disposableGeos.push(backWallGeo);
+      this._disposableMats.push(backWallMat);
+      const backWallMesh = new Mesh3D({
+        label: 'cafeFullBleedWall',
+        geometry: backWallGeo,
+        material: backWallMat,
+        position: { x: 0, y: 2.9, z: -2.42 },
         castShadow: false,
         receiveShadow: false,
         parent: wallGroup,
       });
-      muralMesh.renderOrder = -10;
+      backWallMesh.renderOrder = -12;
     }
 
-    // 2. Grounded 3D Architectural Specialty Café Niche (`z = -1.78 .. -2.14`, > 1.0m clear of foreground vessels!)
+    // Flanking subtle architectural café return walls enclosing extreme orbit azimuths cleanly
+    const sideWingGeo = new PlaneGeometry({ width: 12.0, height: 15.0 });
+    this._disposableGeos.push(sideWingGeo);
+    const leftWing = new Mesh3D({
+      label: 'cafeLeftReturnWall',
+      geometry: sideWingGeo,
+      material: wingWallMat,
+      position: { x: -9.8, y: 2.9, z: 0.6 },
+      rotation: { x: 0, y: Math.PI * 0.42, z: 0 },
+      castShadow: false,
+      receiveShadow: false,
+      parent: wallGroup,
+    });
+    leftWing.renderOrder = -11;
+    const rightWing = new Mesh3D({
+      label: 'cafeRightReturnWall',
+      geometry: sideWingGeo,
+      material: wingWallMat,
+      position: { x: 9.8, y: 2.9, z: 0.6 },
+      rotation: { x: 0, y: -Math.PI * 0.42, z: 0 },
+      castShadow: false,
+      receiveShadow: false,
+      parent: wallGroup,
+    });
+    rightWing.renderOrder = -11;
+
+    // 2. Grounded 3D Architectural Specialty Café Niche & Full-Width Back-Bar Ledge (`z = -1.94 .. -2.26`)
     const archGroup = new Container3D({
       label: 'sunlitCafeArchitecture',
       position: { x: 0.08, y: COUNTER_TOP_Y, z: 0 },
@@ -2048,99 +2652,100 @@ export class SunlitBarDiorama {
     }
 
     const slateArchMat = new Material3D({
-      baseColor: slateMaps ? 0xffffff : 0x1e2722,
+      baseColor: slateMaps ? 0xffffff : 0x223029,
       baseColorTexture: slateMaps?.albedo,
       normalTexture: slateMaps?.normal,
       normalScale: 0.28,
-      roughness: 0.78,
+      roughness: 0.76,
       metallic: 0.04,
       ior: 1.38,
-      specular: { factor: 0.18, color: 0xffe8c8 },
+      specular: { factor: 0.20, color: 0xffe8c8 },
     });
-    const limewashFrameMat = new Material3D({
-      baseColor: 0xe4ddd0,
-      roughness: 0.95,
-      metallic: 0,
-      ior: 1.32,
-      specular: { factor: 0.04, color: 0xfff5e4 },
+    const archMoldingMat = new Material3D({
+      baseColor: 0x3b3129,
+      roughness: 0.88,
+      metallic: 0.04,
+      ior: 1.34,
+      specular: { factor: 0.12, color: 0xffe9cc },
     });
     const oakLedgeMat = new Material3D({
       baseColor: 0x764c2a,
-      roughness: 0.64,
+      roughness: 0.60,
       metallic: 0,
       ior: 1.38,
-      specular: { factor: 0.24, color: 0xffe8cc },
+      specular: { factor: 0.26, color: 0xffe8cc },
     });
     const bronzeRevealMat = new Material3D({
-      baseColor: 0x24170f,
+      baseColor: 0x20150e,
       roughness: 0.74,
       metallic: 0.12,
     });
     const brassArchMat = new Material3D({
       baseColor: SUNLIT_PALETTE.brushedBrass,
       metallic: 0.90,
-      roughness: 0.26,
-      anisotropy: { strength: 0.54, rotation: 0 },
+      roughness: 0.24,
+      anisotropy: { strength: 0.56, rotation: 0 },
     });
     const ledgeGlowMat = new Material3D({
-      baseColor: 0xffbf6b,
-      roughness: 0.3,
-      emissive: { color: 0xffb85c, strength: 0.72 },
+      baseColor: 0xffc675,
+      roughness: 0.25,
+      emissive: { color: 0xffb85c, strength: 1.05 },
     });
+    this._ledgeGlowMat = ledgeGlowMat;
     this._disposableMats.push(
       slateArchMat,
-      limewashFrameMat,
+      archMoldingMat,
       oakLedgeMat,
       bronzeRevealMat,
       brassArchMat,
       ledgeGlowMat,
     );
 
-    // Slim recessed warm-mineral limewash plaster reveal framing the slate arch (`z = -2.14`)
-    const limewashWingGeo = createArchitecturalArchGeometry(3.22, 1.32, 1.18, 48);
+    // Sculpted warm mineral plaster arch surround framing the recessed forest-slate niche (`z = -2.26`)
+    const limewashWingGeo = createArchitecturalArchGeometry(4.06, 1.48, 1.36, 52);
     this._disposableGeos.push(limewashWingGeo);
     const limewashWingMesh = new Mesh3D({
       label: 'limewashPlasterWing',
       geometry: limewashWingGeo,
-      material: limewashFrameMat,
-      position: { x: 0, y: 0.08, z: -2.14 },
+      material: archMoldingMat,
+      position: { x: 0, y: 0.10, z: -2.26 },
       castShadow: false,
       receiveShadow: true,
       parent: archGroup,
     });
     limewashWingMesh.renderOrder = -8;
 
-    // Recessed honed dark forest-charcoal slate contrast arch (`z = -2.06`, `> 7:1` contrast behind glass & white porcelain!)
-    const slateArchGeo = createArchitecturalArchGeometry(3.04, 1.28, 1.12, 48);
+    // Grand honed dark forest-charcoal slate contrast arch (`z = -2.18`, sunlit `-32°` shafts inside!)
+    const slateArchGeo = createArchitecturalArchGeometry(3.84, 1.44, 1.28, 52);
     this._disposableGeos.push(slateArchGeo);
     const slateArchMesh = new Mesh3D({
       label: 'slateContrastArch',
       geometry: slateArchGeo,
       material: slateArchMat,
-      position: { x: 0, y: 0.11, z: -2.06 },
+      position: { x: 0, y: 0.13, z: -2.18 },
       castShadow: false,
       receiveShadow: true,
       parent: archGroup,
     });
     slateArchMesh.renderOrder = -6;
 
-    // Slim brushed antique-brass architectural arch reveal tracing the slate niche perimeter
+    // Gleaming brushed antique-brass architectural arch inlay tracing the slate niche perimeter
     const archTrimPath: Array<{ x: number; y: number; z: number }> = [
-      { x: -1.52, y: 0.11, z: -2.04 },
-      { x: -1.52, y: 1.39, z: -2.04 },
+      { x: -1.92, y: 0.13, z: -2.15 },
+      { x: -1.92, y: 1.57, z: -2.15 },
     ];
-    for (let i = 1; i <= 32; i++) {
-      const a = Math.PI - (i / 32) * Math.PI;
+    for (let i = 1; i <= 36; i++) {
+      const a = Math.PI - (i / 36) * Math.PI;
       archTrimPath.push({
-        x: Math.cos(a) * 1.52,
-        y: 1.39 + Math.sin(a) * 1.12,
-        z: -2.04,
+        x: Math.cos(a) * 1.92,
+        y: 1.57 + Math.sin(a) * 1.28,
+        z: -2.15,
       });
     }
-    archTrimPath.push({ x: 1.52, y: 0.11, z: -2.04 });
+    archTrimPath.push({ x: 1.92, y: 0.13, z: -2.15 });
     const brassArchGeo = createTubeAlongCurveGeometry({
       path: archTrimPath,
-      radius: 0.020,
+      radius: 0.024,
       radialSegments: 10,
     });
     this._disposableGeos.push(brassArchGeo);
@@ -2153,15 +2758,64 @@ export class SunlitBarDiorama {
       parent: archGroup,
     });
 
-    // Grounded solid-oak espresso back-ledge (`espressoBackLedge`, `y = -0.06..+0.12`, `z = -1.82`)
-    const oakLedgeGeo = new CubeGeometry({ width: 3.76, height: 0.13, depth: 0.56 });
-    const oakShadowFootGeo = new CubeGeometry({ width: 3.64, height: 0.08, depth: 0.46 });
+    // Sculpted Brushed-Brass BeanTelligence Roastery Crest Medallion proudly crowning the `#/` café arch (`BT-177`)!
+    const crestTex = createRoasteryCrestMedallionTexture();
+    if (crestTex) {
+      this._disposableTextures.push(crestTex);
+      const crestGroup = new Container3D({
+        label: 'cafeArchBrandMedallion',
+        position: { x: 0, y: 1.66, z: -2.12 },
+        parent: archGroup,
+      });
+      const crestRimGeo = new TorusGeometry({
+        radius: 0.42,
+        tube: 0.022,
+        radialSegments: 12,
+        tubularSegments: 48,
+      });
+      const crestFaceGeo = new PlaneGeometry({ width: 0.80, height: 0.80, flipV: true });
+      const crestFaceMat = new FlatMaterial({
+        baseColorTexture: crestTex,
+        alphaMode: 'blend',
+        fog: false,
+      });
+      this._disposableGeos.push(crestRimGeo, crestFaceGeo);
+      this._disposableMats.push(crestFaceMat);
+
+      new Mesh3D({
+        label: 'cafeArchCrestBrassRing',
+        geometry: crestRimGeo,
+        material: brassArchMat,
+        rotation: { x: Math.PI / 2, y: 0, z: 0 },
+        castShadow: false,
+        parent: crestGroup,
+      });
+      new Mesh3D({
+        label: 'cafeArchCrestFace',
+        geometry: crestFaceGeo,
+        material: crestFaceMat,
+        position: { x: 0, y: 0, z: 0.014 },
+        castShadow: false,
+        receiveShadow: false,
+        parent: crestGroup,
+      });
+    }
+
+    // Full-Width Grounded Solid-Oak Espresso Back-Bar Ledge (visible ONLY on `#/` Home café bar — hidden on `#/brew` pure instrument coach!)
+    const ledgeGroup = new Container3D({
+      label: 'cafeBackLedgeGroup',
+      parent: wallGroup,
+    });
+    this._cafeLedgeGroup = ledgeGroup;
+
+    const oakLedgeGeo = new CubeGeometry({ width: 18.0, height: 0.15, depth: 0.64 });
+    const oakShadowFootGeo = new CubeGeometry({ width: 18.0, height: 0.22, depth: 0.54 });
     const warmLedgeStripGeo = createTubeAlongCurveGeometry({
       path: [
-        { x: -1.48, y: 0.125, z: -2.03 },
-        { x: 1.48, y: 0.125, z: -2.03 },
+        { x: -8.6, y: 0.152, z: -2.14 },
+        { x: 8.6, y: 0.152, z: -2.14 },
       ],
-      radius: 0.011,
+      radius: 0.014,
       radialSegments: 8,
     });
     this._disposableGeos.push(oakLedgeGeo, oakShadowFootGeo, warmLedgeStripGeo);
@@ -2170,19 +2824,19 @@ export class SunlitBarDiorama {
       label: 'espressoBackLedge',
       geometry: oakLedgeGeo,
       material: oakLedgeMat,
-      position: { x: 0, y: 0.055, z: -1.82 },
+      position: { x: 0, y: 0.075, z: -1.94 },
       castShadow: true,
       receiveShadow: true,
-      parent: archGroup,
+      parent: ledgeGroup,
     });
     new Mesh3D({
       label: 'espressoBackLedgeFoot',
       geometry: oakShadowFootGeo,
       material: bronzeRevealMat,
-      position: { x: 0, y: -0.045, z: -1.82 },
+      position: { x: 0, y: -0.06, z: -1.96 },
       castShadow: false,
       receiveShadow: true,
-      parent: archGroup,
+      parent: ledgeGroup,
     });
     new Mesh3D({
       label: 'morningSunbeamGoboStrip',
@@ -2190,90 +2844,209 @@ export class SunlitBarDiorama {
       material: ledgeGlowMat,
       castShadow: false,
       receiveShadow: false,
-      parent: archGroup,
+      parent: ledgeGroup,
     });
 
-    // Subtle off-center specialty café bar accents on the oak back-ledge (hidden cleanly on tight macros!)
+    // Authentic Specialty Coffee Roastery Back-Bar Silhouettes on the Solid-Oak Ledge (`BT-177`, hidden on `#/brew`!):
+    // Single-Dose Café Burr Grinder (left) + Amber Apothecary Bean Jars + Brushed-Brass Roastery Sample Kettle (right)!
     const ledgeProps = new Container3D({
       label: 'cafeBackLedgeProps',
       parent: archGroup,
     });
     this._cafeLedgePropsGroup = ledgeProps;
 
-    const canisterMat = new Material3D({
-      baseColor: 0x2d3531,
-      roughness: 0.80,
-      metallic: 0,
-      specular: { factor: 0.16, color: 0xe6eee9 },
+    const grinderObsidianMat = new Material3D({
+      baseColor: 0x1d1f21,
+      roughness: 0.54,
+      metallic: 0.22,
+      specular: { factor: 0.36, color: 0xfff0dc },
     });
-    const bowlMat = new Material3D({
-      baseColor: SUNLIT_PALETTE.ceramicCream,
-      roughness: 0.82,
-      metallic: 0,
-      specular: { factor: 0.18, color: 0xfff4e8 },
+    const amberGlassMat = new Material3D({
+      baseColor: 0x8f4c16,
+      roughness: 0.08,
+      metallic: 0.04,
+      alphaMode: 'blend',
+      alpha: 0.42,
+      clearcoat: { factor: 0.90, roughness: 0.06 },
     });
-    this._disposableMats.push(canisterMat, bowlMat);
+    const darkBeanFillMat = new Material3D({
+      baseColor: 0x2a1509,
+      roughness: 0.78,
+      metallic: 0,
+    });
+    const chromeSteelMat = new Material3D({
+      baseColor: 0xd8dfe6,
+      metallic: 0.92,
+      roughness: 0.20,
+    });
+    this._disposableMats.push(grinderObsidianMat, amberGlassMat, darkBeanFillMat, chromeSteelMat);
 
-    const canisterBodyGeo = createLatheGeometry({
+    // 1. Matte-Black Single-Dose Specialty Café Burr Grinder (`x = -2.18, y = 0.15, z = -1.86`)
+    const grinderGroup = new Container3D({
+      label: 'cafeLedgeSingleDoseGrinder',
+      position: { x: -2.18, y: 0.15, z: -1.86 },
+      rotation: { x: 0, y: 0.28, z: 0 },
+      parent: ledgeProps,
+    });
+    const grinderBaseGeo = createLatheGeometry({
       points: [
         { r: 0, y: 0 },
-        { r: 0.15, y: 0 },
-        { r: 0.155, y: 0.03 },
-        { r: 0.155, y: 0.34 },
-        { r: 0.145, y: 0.36 },
-        { r: 0, y: 0.36 },
+        { r: 0.24, y: 0 },
+        { r: 0.25, y: 0.04 },
+        { r: 0.23, y: 0.08 },
+        { r: 0, y: 0.08 },
       ],
       radialSegments: 32,
     });
-    const canisterLidGeo = createLatheGeometry({
+    const grinderTowerGeo = createLatheGeometry({
       points: [
-        { r: 0, y: 0.36 },
-        { r: 0.152, y: 0.36 },
-        { r: 0.152, y: 0.405 },
-        { r: 0.135, y: 0.42 },
-        { r: 0, y: 0.42 },
+        { r: 0, y: 0.06 },
+        { r: 0.15, y: 0.06 },
+        { r: 0.16, y: 0.56 },
+        { r: 0.145, y: 0.62 },
+        { r: 0, y: 0.62 },
       ],
       radialSegments: 32,
     });
-    const tastingBowlGeo = createLatheGeometry({
+    const grinderDialGeo = new TorusGeometry({
+      radius: 0.162,
+      tube: 0.020,
+      radialSegments: 10,
+      tubularSegments: 32,
+    });
+    const grinderHopperGeo = createLatheGeometry({
+      points: [
+        { r: 0.08, y: 0.62 },
+        { r: 0.18, y: 0.92 },
+        { r: 0.19, y: 0.98 },
+        { r: 0.175, y: 0.98 },
+      ],
+      radialSegments: 32,
+      wallThickness: 0.015,
+    });
+    const grinderBeanFillGeo = createLatheGeometry({
+      points: [
+        { r: 0, y: 0.64 },
+        { r: 0.08, y: 0.64 },
+        { r: 0.145, y: 0.84 },
+        { r: 0, y: 0.86 },
+      ],
+      radialSegments: 24,
+    });
+    const grinderChuteGeo = createTubeAlongCurveGeometry({
+      path: [
+        { x: 0, y: 0.46, z: 0.12 },
+        { x: 0, y: 0.36, z: 0.24 },
+      ],
+      radius: 0.028,
+      radialSegments: 10,
+    });
+    const grinderCatchCupGeo = createLatheGeometry({
+      points: [
+        { r: 0, y: 0.075 },
+        { r: 0.09, y: 0.075 },
+        { r: 0.105, y: 0.25 },
+        { r: 0, y: 0.25 },
+      ],
+      radialSegments: 24,
+    });
+    this._disposableGeos.push(
+      grinderBaseGeo,
+      grinderTowerGeo,
+      grinderDialGeo,
+      grinderHopperGeo,
+      grinderBeanFillGeo,
+      grinderChuteGeo,
+      grinderCatchCupGeo,
+    );
+    new Mesh3D({ label: 'grinderBase', geometry: grinderBaseGeo, material: grinderObsidianMat, castShadow: true, parent: grinderGroup });
+    new Mesh3D({ label: 'grinderTower', geometry: grinderTowerGeo, material: grinderObsidianMat, position: { x: 0, y: 0, z: -0.04 }, castShadow: true, parent: grinderGroup });
+    new Mesh3D({ label: 'grinderBrassCollar', geometry: grinderDialGeo, material: brassArchMat, position: { x: 0, y: 0.56, z: -0.04 }, parent: grinderGroup });
+    new Mesh3D({ label: 'grinderBeanFill', geometry: grinderBeanFillGeo, material: darkBeanFillMat, position: { x: 0, y: 0, z: -0.04 }, parent: grinderGroup });
+    new Mesh3D({ label: 'grinderHopper', geometry: grinderHopperGeo, material: amberGlassMat, position: { x: 0, y: 0, z: -0.04 }, parent: grinderGroup }).renderOrder = 5;
+    new Mesh3D({ label: 'grinderChute', geometry: grinderChuteGeo, material: chromeSteelMat, parent: grinderGroup });
+    new Mesh3D({ label: 'grinderCatchCup', geometry: grinderCatchCupGeo, material: chromeSteelMat, position: { x: 0, y: 0, z: 0.14 }, castShadow: true, parent: grinderGroup });
+
+    // 2. Pair of Amber Apothecary Whole-Bean Glass Jars w/ Oiled-Walnut Lids (`x = -1.48` & `x = +1.46`)
+    const jarGeo = createLatheGeometry({
       points: [
         { r: 0, y: 0 },
-        { r: 0.10, y: 0 },
-        { r: 0.16, y: 0.08 },
-        { r: 0.185, y: 0.20 },
+        { r: 0.135, y: 0 },
+        { r: 0.142, y: 0.04 },
+        { r: 0.142, y: 0.36 },
+        { r: 0.11, y: 0.42 },
+        { r: 0.11, y: 0.46 },
+      ],
+      radialSegments: 28,
+      wallThickness: 0.014,
+    });
+    const jarBeansGeo = createLatheGeometry({
+      points: [
+        { r: 0, y: 0.02 },
+        { r: 0.122, y: 0.02 },
+        { r: 0.122, y: 0.28 },
+        { r: 0, y: 0.30 },
+      ],
+      radialSegments: 24,
+    });
+    const jarLidGeo = createLatheGeometry({
+      points: [
+        { r: 0, y: 0.45 },
+        { r: 0.118, y: 0.45 },
+        { r: 0.118, y: 0.51 },
+        { r: 0, y: 0.52 },
+      ],
+      radialSegments: 24,
+    });
+    this._disposableGeos.push(jarGeo, jarBeansGeo, jarLidGeo);
+    for (const jSpec of [
+      { x: -1.48, z: -1.88, s: 1.05, label: 'L' },
+      { x: 1.56, z: -1.88, s: 0.92, label: 'R' },
+    ]) {
+      const jarHolder = new Container3D({
+        label: `cafeLedgeApothecaryBeanJar_${jSpec.label}`,
+        position: { x: jSpec.x, y: 0.15, z: jSpec.z },
+        scale: { x: jSpec.s, y: jSpec.s, z: jSpec.s },
+        parent: ledgeProps,
+      });
+      new Mesh3D({ label: `jarBeans_${jSpec.label}`, geometry: jarBeansGeo, material: darkBeanFillMat, parent: jarHolder });
+      new Mesh3D({ label: `jarGlass_${jSpec.label}`, geometry: jarGeo, material: amberGlassMat, parent: jarHolder }).renderOrder = 5;
+      new Mesh3D({ label: `jarLid_${jSpec.label}`, geometry: jarLidGeo, material: oakLedgeMat, castShadow: true, parent: jarHolder });
+    }
+
+    // 3. Right-Back Brushed-Brass Roastery Sample Kettle & Matte-Black Vacuum Bean Canister (`x = +2.14`)
+    const brassKettleGeo = createLatheGeometry({
+      points: [
+        { r: 0, y: 0 },
+        { r: 0.21, y: 0 },
+        { r: 0.22, y: 0.04 },
+        { r: 0.175, y: 0.36 },
+        { r: 0.145, y: 0.42 },
+        { r: 0, y: 0.44 },
       ],
       radialSegments: 32,
-      wallThickness: 0.022,
-      floorThickness: 0.024,
     });
-    this._disposableGeos.push(canisterBodyGeo, canisterLidGeo, tastingBowlGeo);
-
-    new Mesh3D({
-      label: 'cafeLedgeBeanCanister',
-      geometry: canisterBodyGeo,
-      material: canisterMat,
-      position: { x: -1.50, y: 0.12, z: -1.78 },
-      castShadow: true,
-      receiveShadow: true,
+    const brassSpoutGeo = createTubeAlongCurveGeometry({
+      path: sampleCatmullRom3D(
+        [
+          { x: -0.18, y: 0.08, z: 0 },
+          { x: -0.32, y: 0.16, z: 0 },
+          { x: -0.36, y: 0.36, z: 0 },
+          { x: -0.44, y: 0.44, z: 0 },
+        ],
+        6,
+      ),
+      radius: (t) => 0.022 - t * 0.009,
+      radialSegments: 10,
+    });
+    this._disposableGeos.push(brassKettleGeo, brassSpoutGeo);
+    const sampleKettleGroup = new Container3D({
+      label: 'cafeLedgeBrassSampleKettle',
+      position: { x: 2.18, y: 0.15, z: -1.86 },
+      rotation: { x: 0, y: -0.25, z: 0 },
       parent: ledgeProps,
     });
-    new Mesh3D({
-      label: 'cafeLedgeCanisterLid',
-      geometry: canisterLidGeo,
-      material: oakLedgeMat,
-      position: { x: -1.50, y: 0.12, z: -1.78 },
-      castShadow: true,
-      receiveShadow: true,
-      parent: ledgeProps,
-    });
-    new Mesh3D({
-      label: 'cafeLedgeCuppingBowl',
-      geometry: tastingBowlGeo,
-      material: bowlMat,
-      position: { x: 1.54, y: 0.12, z: -1.78 },
-      castShadow: true,
-      receiveShadow: true,
-      parent: ledgeProps,
-    });
+    new Mesh3D({ label: 'ledgeBrassKettleBody', geometry: brassKettleGeo, material: brassArchMat, castShadow: true, parent: sampleKettleGroup });
+    new Mesh3D({ label: 'ledgeBrassKettleSpout', geometry: brassSpoutGeo, material: brassArchMat, castShadow: true, parent: sampleKettleGroup });
   }
 }

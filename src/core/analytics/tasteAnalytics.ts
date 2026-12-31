@@ -41,6 +41,7 @@ import {
   summarizeQuickTaste,
 } from '../cupping/scoring';
 import { getBrewMethod, isSupportedBrewMethodId } from '../gear/methods';
+import { parseLegacyPhilipsTechniqueDetail } from '../philips/philips5500';
 import { computeCo2Freshness, computeExtractionYield } from '../physics/brewEngine';
 import {
   formatMethodDisplayName,
@@ -1248,12 +1249,25 @@ function classifyControlChartZone(
   eyPct: number,
   ratio: number,
 ): ControlChartZoneClass {
-  if (methodId === 'espresso') {
+  if (methodId === 'espresso' || methodId === 'flair_58') {
     if (eyPct < 18) return 'under_extracted';
     if (eyPct > 22.5) return 'over_extracted';
     if (tdsPct < 7.5) return 'weak';
     if (tdsPct > 12.5) return 'strong';
     return 'espresso_ideal';
+  }
+
+  if (methodId === 'philips5500') {
+    if (eyPct < 18) return 'under_extracted';
+    if (eyPct > 23.5) return 'over_extracted';
+    if (tdsPct >= 5.0 || ratio <= 4.5) {
+      if (tdsPct < 5.0) return 'weak';
+      if (tdsPct > 12.0) return 'strong';
+      return 'espresso_ideal';
+    }
+    if (tdsPct < 1.35) return 'weak';
+    if (tdsPct > 5.0) return 'strong';
+    return 'concentrate_ideal';
   }
 
   const isConcentrate =
@@ -1300,6 +1314,85 @@ function estimateControlPointForTasting(t: TastingRecord): {
   ratio: number;
   isMeasured: boolean;
 } {
+  // BT-158: Philips 5500 LatteGo super-automatic true multi-puck + bypass accounting
+  if (t.brew.methodId === 'philips5500') {
+    const parsedPhilips = parseLegacyPhilipsTechniqueDetail(
+      t.brew.techniqueDetail || t.brew.pourNotes || '',
+      t.brew.outG,
+      t.brew.tdsPct,
+      t.brew.grindSetting,
+    );
+    const doseG =
+      t.brew.doseG !== undefined &&
+      Number.isFinite(t.brew.doseG) &&
+      t.brew.doseG > 0
+        ? t.brew.doseG
+        : parsedPhilips.doseG;
+    const outG =
+      t.brew.outG !== undefined &&
+      Number.isFinite(t.brew.outG) &&
+      t.brew.outG > 0
+        ? t.brew.outG
+        : t.brew.waterG !== undefined &&
+            Number.isFinite(t.brew.waterG) &&
+            t.brew.waterG > 0
+          ? t.brew.waterG
+          : parsedPhilips.effectiveBeverageOutG;
+    const ratio =
+      t.brew.ratio !== undefined &&
+      Number.isFinite(t.brew.ratio) &&
+      t.brew.ratio > 0
+        ? round2(clamp(t.brew.ratio, 0.5, 40))
+        : round2(clamp(outG / Math.max(1, doseG), 0.5, 40));
+
+    if (
+      t.brew.tdsPct !== undefined &&
+      Number.isFinite(t.brew.tdsPct) &&
+      t.brew.tdsPct > 0
+    ) {
+      const tdsPct = round2(clamp(t.brew.tdsPct, 0.05, 28));
+      const rawLoggedEy =
+        t.brew.eyPct !== undefined &&
+        Number.isFinite(t.brew.eyPct) &&
+        t.brew.eyPct > 0 &&
+        t.brew.eyPct <= 24.5
+          ? t.brew.eyPct
+          : t.brew.eyTotalPct !== undefined &&
+              Number.isFinite(t.brew.eyTotalPct) &&
+              t.brew.eyTotalPct > 0 &&
+              t.brew.eyTotalPct <= 24.5
+            ? t.brew.eyTotalPct
+            : undefined;
+      const eyPct =
+        rawLoggedEy !== undefined
+          ? round1(clamp(rawLoggedEy, 14.0, 23.4))
+          : (parsedPhilips.estimatedEyPct ??
+            round1(clamp((tdsPct * outG) / Math.max(1, doseG), 14.0, 23.4)));
+      return { tdsPct, eyPct, ratio, isMeasured: true };
+    }
+
+    const symptom = t.dialIn.symptom || t.quick.symptom || '';
+    let eyPct =
+      t.brew.eyModelPct !== undefined &&
+      Number.isFinite(t.brew.eyModelPct) &&
+      t.brew.eyModelPct > 0
+        ? t.brew.eyModelPct
+        : 20.4;
+    if (symptom === 'sour' || symptom === 'hollow') eyPct -= 2.0;
+    else if (
+      symptom === 'bitter' ||
+      symptom === 'astringent' ||
+      symptom === 'burnt'
+    ) {
+      eyPct += 1.8;
+    }
+    eyPct = round1(clamp(eyPct, 14, 23.4));
+    const tdsPct = round2(
+      clamp((eyPct * doseG) / Math.max(20, parsedPhilips.machineLiquidG), 1.1, 11.5),
+    );
+    return { tdsPct, eyPct, ratio, isMeasured: false };
+  }
+
   const supported = isSupportedBrewMethodId(t.brew.methodId)
     ? getBrewMethod(t.brew.methodId)
     : null;
@@ -2044,28 +2137,40 @@ export function buildRoastAgeAndProgressionAnalytics(
         return a.t.id.localeCompare(b.t.id);
       });
 
-      const attempts = sorted.map(({ t, enjoyment }, idx) => ({
-        attemptIndex: idx + 1,
-        tastingId: t.id,
-        cuppingDate: t.cuppingDate || t.savedAt.slice(0, 10),
-        methodId: t.brew.methodId,
-        enjoyment0to100: enjoyment,
-        grindUm:
-          t.brew.grindTargetUm !== undefined && Number.isFinite(t.brew.grindTargetUm)
-            ? t.brew.grindTargetUm
-            : undefined,
-        grindSetting: t.brew.grindSetting,
-        tempF:
-          t.brew.tempF !== undefined && Number.isFinite(t.brew.tempF)
-            ? t.brew.tempF
-            : undefined,
-        ratio:
-          t.brew.ratio !== undefined && Number.isFinite(t.brew.ratio)
-            ? t.brew.ratio
-            : undefined,
-        symptom: t.dialIn.symptom || t.quick.symptom,
-        locked: t.dialIn.locked,
-      }));
+      const attempts = sorted.map(({ t, enjoyment }, idx) => {
+        const philipsParsed =
+          t.brew.methodId === 'philips5500'
+            ? parseLegacyPhilipsTechniqueDetail(
+                t.brew.techniqueDetail || t.brew.pourNotes || '',
+                t.brew.outG,
+                t.brew.tdsPct,
+                t.brew.grindSetting,
+              )
+            : null;
+        return {
+          attemptIndex: idx + 1,
+          tastingId: t.id,
+          cuppingDate: t.cuppingDate || t.savedAt.slice(0, 10),
+          methodId: t.brew.methodId,
+          enjoyment0to100: enjoyment,
+          grindUm:
+            t.brew.grindTargetUm !== undefined &&
+            Number.isFinite(t.brew.grindTargetUm)
+              ? t.brew.grindTargetUm
+              : philipsParsed?.grindUm,
+          grindSetting: t.brew.grindSetting ?? philipsParsed?.grindLabel,
+          tempF:
+            t.brew.tempF !== undefined && Number.isFinite(t.brew.tempF)
+              ? t.brew.tempF
+              : philipsParsed?.tempF,
+          ratio:
+            t.brew.ratio !== undefined && Number.isFinite(t.brew.ratio)
+              ? t.brew.ratio
+              : philipsParsed?.ratio,
+          symptom: t.dialIn.symptom || t.quick.symptom,
+          locked: t.dialIn.locked,
+        };
+      });
 
       const firstScore = attempts[0]?.enjoyment0to100 ?? 0;
       const bestScore = Math.max(

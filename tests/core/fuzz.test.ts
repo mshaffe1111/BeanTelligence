@@ -72,7 +72,12 @@ function assertRecipePhysicallyValid(recipe: BrewRecipe): void {
   expect(recipe.steps.length).toBeGreaterThanOrEqual(3);
 
   const nonKettle = new Set<BrewMethodId>(['cold', 'espresso', 'drip', 'moka', 'turkish', 'siphon']);
-  const inlineNoKettle = new Set<BrewMethodId>(['xbloom', 'fellow_aiden', 'flair_58']);
+  const inlineNoKettle = new Set<BrewMethodId>([
+    'xbloom',
+    'fellow_aiden',
+    'flair_58',
+    'philips5500',
+  ]);
   if (nonKettle.has(recipe.methodId)) {
     expect(recipe.kettleFill).toBeNull();
   } else if (inlineNoKettle.has(recipe.methodId)) {
@@ -297,7 +302,9 @@ describe('Fuzz & Torture Suite — Extreme Physical & Input Bounds', () => {
 
             const pourSum = rec.steps.reduce((acc, s) => acc + s.pourWaterG, 0);
             const expectedPour =
-              methodId === 'espresso' || methodId === 'flair_58'
+              methodId === 'espresso' ||
+              methodId === 'flair_58' ||
+              methodId === 'philips5500'
                 ? rec.expectedYieldG
                 : rec.hotWaterG;
             expect(pourSum).toBe(Math.round(expectedPour));
@@ -641,7 +648,9 @@ describe.runIf(existsSync(REAL_SAVE_PATH))(
         }
       }
 
-      expect(totalRecipes).toBe(625);
+      expect(totalRecipes).toBe(
+        snap.coffees.length * ALL_BREW_METHOD_IDS.length,
+      );
     });
   },
 );

@@ -702,9 +702,10 @@ export function synthesizeXBloomCardFromRecipe(
     options.title?.trim() ||
     (coffeeTitle ? `${coffeeTitle} (xBloom)` : 'BeanTelligence xBloom Recipe');
   const xid = sanitizeXid(options.xid, coffee.id || coffee.name || 'BTX01');
+  const cardIdPrefix = options.xid ? 'xbloom' : 'xbloom-cardless';
 
   const rawCard: XBloomRecipeCard = {
-    id: `xbloom-${xid.toLowerCase()}-${clampedDose}g-${totalWaterMl}ml`,
+    id: `${cardIdPrefix}-${xid.toLowerCase()}-${clampedDose}g-${totalWaterMl}ml`,
     xid,
     title,
     subtitle: options.subtitle,
@@ -2673,15 +2674,11 @@ export function buildBrewRecipeFromXBloomCard(
     grinderSettingLabel = `Pre-Ground (~${grindUm} µm)`;
   }
 
-  // Volume-weighted nozzle & slurry temperatures (handling 'RT' ~22°C Samo blooms & thermal step-downs)
+  // Volume-weighted slurry temperature + exact primary extraction stage header temperature (`BT-179`: 0°F drift vs Step 1!)
   const hotStages = sanitizedPours.filter((p) => p.tempC !== 'RT');
-  const hotVolSum = hotStages.reduce((s, p) => s + p.volumeMl, 0);
   const primaryTempC =
-    hotStages.length > 0 && hotVolSum > 0
-      ? round1(
-          hotStages.reduce((s, p) => s + p.effectiveTempC * p.volumeMl, 0) /
-            hotVolSum,
-        )
+    hotStages.length > 0
+      ? hotStages[0]!.effectiveTempC
       : sanitizedPours[0]!.effectiveTempC;
   const primaryTempF = round1(cToF(primaryTempC));
 
@@ -2836,11 +2833,29 @@ export function buildBrewRecipeFromXBloomCard(
     hotStages[hotStages.length - 1]!.effectiveTempC <=
       hotStages[0]!.effectiveTempC - 2;
 
+  const isSynthesizedCardless =
+    card.id.startsWith('xbloom-cardless-') ||
+    (cupType !== 'xpod' &&
+      !['BTOMNI1', 'BTXPOD1', 'BTNAT01', 'BTICE01'].includes(
+        (card.xid || '').toUpperCase(),
+      ) &&
+      /^xbloom-(?!nfc-|cloud-)[a-z0-9_-]+-\d+(?:\.\d+)?g-\d+ml$/i.test(
+        card.id,
+      ));
+  const beanDisplay = coffee.name.trim() || 'your beans';
+  const pourScheduleSummary = sanitizedPours
+    .map((p) => `${formatXBloomPatternLabel(p.pattern)} ${p.volumeMl} mL`)
+    .join(' -> ');
+
   const reasons: RecipeReason[] = [
     {
-      factor: 'xBloom Card Kinematics',
+      factor: isSynthesizedCardless
+        ? 'Cardless AI Roastmaster Kinematics'
+        : 'xBloom Card Kinematics',
       summary: `${sanitizedPours.length}-stage ${dripperLabel} program (${pourWaterTotalMl} mL hot${carafeIceG > 0 ? ` + ${carafeIceG}g ice` : ''}${bypassWaterMl > 0 ? ` + ${bypassWaterMl} mL bypass` : ''})`,
-      detail: `Executes xBloom card ${sanitizeXid(card.xid, 'XBCARD')} across ${sanitizedPours.map((p) => `${formatXBloomPatternLabel(p.pattern)} ${p.volumeMl} mL`).join(' -> ')}.`,
+      detail: isSynthesizedCardless
+        ? `Cardless AI Roastmaster recipe tuned for ${beanDisplay} across ${pourScheduleSummary}.`
+        : `Executes xBloom card ${sanitizeXid(card.xid, 'XBCARD')} across ${pourScheduleSummary}.`,
       deltaSummary: `1:${ratio}`,
       evidenceTier: card.evidenceTier ?? 'physics_model',
     },
@@ -2928,6 +2943,9 @@ export function buildBrewRecipeFromXBloomCard(
     strengthZone,
     effectiveFilterMedium: cupType === 'other' ? 'paper_cone' : 'paper_flat',
     agitationLevel,
+    scienceWhy: isSynthesizedCardless
+      ? `Cardless AI Roastmaster recipe tuned for ${beanDisplay}: ${grinderSettingLabel} across ${sanitizedPours.length} precision stages targeting ${predictedEyBeveragePct}% EY.`
+      : `xBloom card ${sanitizeXid(card.xid, 'XBCARD')} (${grinderSettingLabel}) across ${sanitizedPours.length} stages targeting ${predictedEyBeveragePct}% EY.`,
     reasons,
     warnings: mergedWarnings,
   };

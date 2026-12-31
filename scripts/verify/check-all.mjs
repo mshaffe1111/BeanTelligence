@@ -68,8 +68,9 @@ function checkDistAssets() {
     }
   }
 
-  // Verify all 47 custom PNGs (25 brewer + 16 sensory + 5 Beanjamin + 1 roastery bag) + 2 GLB models + version.json
+  // Verify all 49 custom PNGs (26 brewer + 16 sensory + 5 Beanjamin + 1 roastery bag + 1 hero brand logo) + 2 GLB models + version.json
   const requiredArt = [
+    "art/beantelligence_logo.png",
     "art/brewers/aeropress.png",
     "art/brewers/april.png",
     "art/brewers/cafec_deep_27.png",
@@ -87,6 +88,7 @@ function checkDistAssets() {
     "art/brewers/nextlevel_pulsar.png",
     "art/brewers/orea_v4.png",
     "art/brewers/origami.png",
+    "art/brewers/philips5500.png",
     "art/brewers/phin.png",
     "art/brewers/press.png",
     "art/brewers/siphon.png",
@@ -139,7 +141,7 @@ function checkDistAssets() {
   checked += 1;
 
   console.log(
-    `[verify:dist] PASS — ${checked} built asset paths verified in dist/ (incl. 25 brewer + 16 sensory + 5 Beanjamin + 1 roastery bag PNGs + 2 GLB models + version.json).`,
+    `[verify:dist] PASS — ${checked} built asset paths verified in dist/ (incl. 26 brewer + 16 sensory + 5 Beanjamin + 1 roastery bag PNGs + 2 GLB models + version.json).`,
   );
   return { label: "dist/ Asset Integrity", elapsed: Date.now() - started };
 }

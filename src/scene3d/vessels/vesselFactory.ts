@@ -27,7 +27,11 @@ import {
 import type { DeformableDiscHandle } from '../geometry/lathe.ts';
 import { KILN_POP_PALETTE } from '../sceneTypes.ts';
 import type {
+  ActiveBrewStepKind,
   BrewMethodId,
+  BrewTechniqueId,
+  InstrumentMotionCue,
+  KalitaVariantId,
   RoastLevel,
   Scene3DPhase,
   XBloomReadoutTelemetry,
@@ -55,6 +59,20 @@ export interface VesselUpdateParams {
   readonly scaleWeightG?: number;
   /** Optional live NFC/BLE telemetry mirrored onto the 3D xBloom Studio OLED & rotary dials. */
   readonly xbloomReadout?: XBloomReadoutTelemetry;
+  /** Explicit step choreography kind (`BT-164`). */
+  readonly activeStepKind?: ActiveBrewStepKind;
+  /** Human-readable step label for nuance cues (e.g. swirl, flip, press). */
+  readonly stepActionLabel?: string;
+  /** Explicit valve state for immersion switch drippers (`switch`, `clever`, `nextlevel_pulsar`). */
+  readonly valveOpen?: boolean;
+  /** Current step progress `[0..1]` driving plunger descent, lever pull, and switch drain. */
+  readonly stepProgress01?: number;
+  /** Active brew technique ID (e.g. `aeropress_inverted`, `aeropress_prismo`). */
+  readonly techniqueId?: BrewTechniqueId;
+  /** Active physical Kalita dripper material & silhouette variant (`BT-165`). */
+  readonly kalitaVariant?: KalitaVariantId;
+  /** Active 3D barista instrument motion cue (`BT-176`: e.g. `stir_crust` lifts French Press lid cleanly!). */
+  readonly instrumentMotionCue?: InstrumentMotionCue;
 }
 
 export interface VesselPourEnvelope {
@@ -564,7 +582,37 @@ function addStonewareMug(
   return { liquidMesh, liquidMat, topY: 1.02 };
 }
 
-/** Helper to update a standard slurry disc & rising brewed liquid smoothly. */
+/** Resolves immersion valve state (`switch` / `clever`) deterministically from explicit state or phase (`BT-164`). */
+function resolveImmersionValveOpen(p: VesselUpdateParams): boolean {
+  if (typeof p.valveOpen === 'boolean') return p.valveOpen;
+  if (p.activeStepKind === 'valve_release' || p.activeStepKind === 'drawdown') return true;
+  if (
+    p.activeStepKind === 'steep_closed' ||
+    p.activeStepKind === 'bloom' ||
+    p.activeStepKind === 'pour_spiral' ||
+    p.activeStepKind === 'pour_center'
+  ) {
+    return false;
+  }
+  return p.phase === 'drawdown' || p.phase === 'complete' || p.phase === 'cupping';
+}
+
+/** Shared translucent amber percolation/drain stream helper for glass servers & mugs (`BT-164`). */
+function makeAmberDrainStreamMat(bag: VesselResourceBag): Material3D {
+  return bag.trackMat(
+    new Material3D({
+      baseColor: 0x6b2809,
+      roughness: 0.14,
+      metallic: 0,
+      alphaMode: 'blend',
+      alpha: 0.88,
+      clearcoat: { factor: 0.72, roughness: 0.08 },
+      emissive: { color: 0x4a1a05, strength: 0.34 },
+    }),
+  );
+}
+
+/** Helper to update a standard slurry disc & rising brewed liquid smoothly (`BT-164` visible drawdown drain!). */
 function updateStandardSlurryAndLiquid(
   slurryDisc: DeformableDiscHandle,
   slurryMesh: Mesh3D,
@@ -585,12 +633,19 @@ function updateStandardSlurryAndLiquid(
 
   slurryMesh.visible = hasBrew;
   if (hasBrew) {
-    const isBlooming = p.phase === 'bloom' || p.bloom01 > 0.25;
-    const bloomLift = isBlooming ? maxRiseY * 0.52 * Math.max(0.35, p.bloom01) : 0;
-    const y =
-      baseSlurryY +
-      Math.min(maxRiseY * 1.15, p.pourFlow01 * maxRiseY * 0.65 + bloomLift);
-    const rScale = baseRadiusScale + (y - baseSlurryY) * radiusGrowthPerY;
+    const isBlooming = p.phase === 'bloom' || p.activeStepKind === 'bloom' || p.bloom01 > 0.25;
+    const isDraining = p.phase === 'drawdown' || p.activeStepKind === 'drawdown';
+    const isDone = p.phase === 'complete' || p.phase === 'cupping';
+    const drainT = isDone
+      ? 1
+      : isDraining
+        ? Math.max(0, Math.min(1, p.stepProgress01 ?? p.progress01))
+        : 0;
+    const bloomLift = isBlooming ? maxRiseY * 0.54 * Math.max(0.4, p.bloom01) : 0;
+    const pourRise = Math.min(maxRiseY * 1.15, p.pourFlow01 * maxRiseY * 0.72 + bloomLift);
+    const drawdownDrop = drainT * maxRiseY * 0.68;
+    const y = Math.max(baseSlurryY - maxRiseY * 0.58, baseSlurryY + pourRise - drawdownDrop);
+    const rScale = Math.max(0.46, baseRadiusScale + (y - baseSlurryY) * radiusGrowthPerY);
     slurryMesh.position.y = y;
     slurryMesh.scale.set(rScale, 1, rScale);
 
@@ -793,6 +848,26 @@ function buildV60(): VesselRig {
     parent: dripper,
   });
 
+  // Live amber coffee percolation drip stream falling into the crystal glass server (`BT-164`)!
+  const v60DripGeo = bag.trackGeo(
+    createTubeAlongCurveGeometry({
+      path: [
+        { x: 0, y: topY + 0.02, z: 0 },
+        { x: 0, y: 0.14, z: 0 },
+      ],
+      radius: 0.014,
+      radialSegments: 8,
+    }),
+  );
+  const v60DripMesh = new Mesh3D({
+    label: 'v60PercolationStream',
+    geometry: v60DripGeo,
+    material: makeAmberDrainStreamMat(bag),
+    visible: false,
+    parent: root,
+  });
+  v60DripMesh.renderOrder = 5;
+
   return {
     methodId: 'v60',
     root,
@@ -803,7 +878,14 @@ function buildV60(): VesselRig {
     usesGooseneckPour: true,
     beanjaminAnchor: { x: -1.64, z: 0.42, rotY: 0.36 },
     update(p) {
-      updateStandardSlurryAndLiquid(slurry, slurryMesh, slurryMat, 0.62, 0.22, 0.8, 0.65, liquidMesh, liquidMat, p);
+      updateStandardSlurryAndLiquid(slurry, slurryMesh, slurryMat, 0.62, 0.24, 0.8, 0.65, liquidMesh, liquidMat, p);
+      const hasBrew = p.phase !== 'idle' && p.phase !== 'prep' && p.waterLevel01 > 0.005;
+      const isDripping = hasBrew && (p.phase === 'pour' || p.phase === 'drawdown' || (p.phase === 'bloom' && p.progress01 > 0.15));
+      v60DripMesh.visible = isDripping;
+      if (isDripping && !p.reducedMotion) {
+        const pulse = 0.84 + 0.24 * Math.sin(p.timeSec * 14);
+        v60DripMesh.scale.set(pulse, 1, pulse);
+      }
     },
     dispose: () => {
       root.removeFromParent();
@@ -813,7 +895,10 @@ function buildV60(): VesselRig {
 }
 
 // =============================================================================
-// 2. KALITA WAVE — Brushed Steel Flat-Bottom Dripper + 20-Flute Wave Filter
+// 2. KALITA — ALL 9 PHYSICAL KALITA VARIANTS (`BT-165`):
+//    Wave 185/155 Steel | Tsubame 185 Steel | Tsubame 185/155 Copper |
+//    Wave 185/155 Hasami Ceramic w/ Interior Ribs | Wave 185 Clear Glass |
+//    Kalita 102 Sloped Trapezoid Wedge Ceramic Dripper + #102 Paper Cone!
 // =============================================================================
 function buildKalita(): VesselRig {
   const bag = new VesselResourceBag();
@@ -826,8 +911,37 @@ function buildKalita(): VesselRig {
     parent: root,
   });
 
-  const copperMat = makeBrushedMetal(bag, KILN_POP_PALETTE.copper, 0.24, 0.9);
+  // Authentic PBR finish library for all 9 real Kalita variants (`BT-165`)
+  const satinSteelMat = makeBrushedMetal(bag, 0xc4ccd2, 0.34, 0.82);
+  const tsubameChromeMat = makeBrushedMetal(bag, 0xeef3f7, 0.12, 0.96);
+  const tsubameCopperMat = makeBrushedMetal(bag, 0xc86d44, 0.18, 0.92);
+  const hasamiCeramicMat = bag.trackMat(
+    new Material3D({
+      baseColor: 0xf7f3eb,
+      roughness: 0.22,
+      metallic: 0.02,
+      ior: 1.48,
+      specular: { factor: 0.48, color: 0xfffaf0 },
+    }),
+  );
+  const clearWaveGlassMat = bag.trackMat(
+    new Material3D({
+      baseColor: 0xeaf6f9,
+      roughness: 0.05,
+      metallic: 0.04,
+      ior: 1.50,
+      alphaMode: 'blend',
+      alpha: 0.24,
+      specular: { factor: 0.94, color: 0xffffff },
+      clearcoat: { factor: 0.88, roughness: 0.04 },
+    }),
+  );
   const brassMat = makeBrushedMetal(bag, KILN_POP_PALETTE.brushedBrass, 0.22, 0.94);
+  const paperMat = makePaperFilter(bag);
+
+  // --- ASSEMBLY A: Circular Flat-Bottom Kalita Wave (185 & 155) ---
+  const waveGroup = new Container3D({ label: 'kalitaWaveGroup', parent: dripper });
+
   const bodyGeo = bag.trackGeo(
     createLatheGeometry({
       points: [
@@ -845,35 +959,61 @@ function buildKalita(): VesselRig {
       floorThickness: 0.035,
     }),
   );
-  new Mesh3D({
+  const kalitaBodyMesh = new Mesh3D({
     label: 'kalitaBody',
     geometry: bodyGeo,
-    material: copperMat,
+    material: satinSteelMat,
     castShadow: true,
     receiveShadow: true,
-    parent: dripper,
+    parent: waveGroup,
   });
+
+  // Interior vertical ceramic rib ridges (shown on Hasami `wave_185_ceramic` / `wave_155_ceramic`)
+  const ceramicRibsGroup = new Container3D({
+    label: 'kalitaHasamiCeramicRibs',
+    visible: false,
+    parent: waveGroup,
+  });
+  for (let i = 0; i < 12; i++) {
+    const a = (i / 12) * Math.PI * 2;
+    const ribGeo = bag.trackGeo(
+      createTubeAlongCurveGeometry({
+        path: [
+          { x: Math.cos(a) * 0.455, y: 0.15, z: Math.sin(a) * 0.455 },
+          { x: Math.cos(a) * 0.735, y: 0.82, z: Math.sin(a) * 0.735 },
+        ],
+        radius: 0.013,
+        radialSegments: 6,
+      }),
+    );
+    new Mesh3D({
+      label: `kalitaCeramicRib_${i}`,
+      geometry: ribGeo,
+      material: hasamiCeramicMat,
+      parent: ceramicRibsGroup,
+    });
+  }
 
   const kalitaBrassRingGeo = bag.trackGeo(
     new TorusGeometry({ radius: 0.66, tube: 0.015, radialSegments: 10, tubularSegments: 52 }),
   );
-  new Mesh3D({
+  const kalitaCollarMesh = new Mesh3D({
     label: 'kalitaBrassCollar',
     geometry: kalitaBrassRingGeo,
     material: brassMat,
     position: { x: 0, y: 0.028, z: 0 },
-    parent: dripper,
+    parent: waveGroup,
   });
 
-  // Signature 20-flute sinusoidal wave paper filter
+  // Signature 20-flute sinusoidal wave paper filter seated cleanly inside dripper walls (zero metal bleed!)
   const waveFilterGeo = bag.trackGeo(
     createLatheGeometry({
       points: [
         { r: 0, y: 0.09 },
-        { r: 0.43, y: 0.09 },
-        { r: 0.56, y: 0.42 },
-        { r: 0.73, y: 0.84 },
-        { r: 0.79, y: 0.97 },
+        { r: 0.41, y: 0.09 },
+        { r: 0.53, y: 0.42 },
+        { r: 0.695, y: 0.84 },
+        { r: 0.755, y: 0.97 },
       ],
       radialSegments: 100,
       wallThickness: 0.012,
@@ -881,20 +1021,21 @@ function buildKalita(): VesselRig {
       modulateRadius: (theta, _v, y, baseR) => {
         if (y < 0.12) return baseR;
         const t = Math.min(1, (y - 0.12) / 0.85);
-        return baseR + Math.sin(theta * 20) * (0.016 + 0.018 * t);
+        return baseR + Math.sin(theta * 20) * (0.012 + 0.014 * t);
       },
     }),
   );
-  new Mesh3D({
+  const waveFilterMesh = new Mesh3D({
     label: 'kalitaWaveFilter',
     geometry: waveFilterGeo,
-    material: makePaperFilter(bag),
+    material: paperMat,
     castShadow: false,
     receiveShadow: true,
-    parent: dripper,
+    parent: waveGroup,
   });
+  waveFilterMesh.renderOrder = 4;
 
-  // Sleek tubular copper & walnut handle
+  // Sleek tubular handle adapting PBR finish cleanly to steel/chrome/copper/ceramic/glass
   const handleGeo = bag.trackGeo(
     createTubeAlongCurveGeometry({
       path: sampleCatmullRom3D(
@@ -911,14 +1052,156 @@ function buildKalita(): VesselRig {
       radialSegments: 12,
     }),
   );
-  new Mesh3D({
+  const kalitaHandleMesh = new Mesh3D({
     label: 'kalitaHandle',
     geometry: handleGeo,
-    material: copperMat,
+    material: satinSteelMat,
     rotation: { x: 0, y: -0.5, z: 0 },
     castShadow: true,
+    parent: waveGroup,
+  });
+
+  // --- ASSEMBLY B: Kalita 102 Sloped Trapezoid Wedge Ceramic Dripper (`kalita_102_trapezoid`) ---
+  const trapezoidGroup = new Container3D({
+    label: 'kalita102TrapezoidGroup',
+    visible: false,
     parent: dripper,
   });
+  // Base flange resting on server rim
+  const trapBaseGeo = bag.trackGeo(
+    createLatheGeometry({
+      points: [
+        { r: 0.22, y: 0 },
+        { r: 0.65, y: 0 },
+        { r: 0.65, y: 0.055 },
+        { r: 0.50, y: 0.075 },
+        { r: 0.22, y: 0.075 },
+      ],
+      radialSegments: 52,
+    }),
+  );
+  new Mesh3D({
+    label: 'kalita102BaseFlange',
+    geometry: trapBaseGeo,
+    material: hasamiCeramicMat,
+    castShadow: true,
+    receiveShadow: true,
+    parent: trapezoidGroup,
+  });
+  // Sculpted sloped trapezoid wedge body: narrow linear trough along Z at bottom (`y = 0.07`, x wide / z pinched)
+  // flaring steeply up into a wide stadium-oval top rim (`y = 0.96`) with interior ribs!
+  const trapBodyGeo = bag.trackGeo(
+    createLatheGeometry({
+      points: [
+        { r: 0.42, y: 0.07 },
+        { r: 0.52, y: 0.26 },
+        { r: 0.66, y: 0.58 },
+        { r: 0.80, y: 0.90 },
+        { r: 0.84, y: 0.96 },
+      ],
+      radialSegments: 72,
+      wallThickness: 0.044,
+      floorThickness: 0.04,
+      modulateRadius: (theta, _v, y, baseR, isInner) => {
+        const t = Math.max(0, Math.min(1, (y - 0.07) / 0.89));
+        // Pinch Z (`sin²`) tightly at bottom -> unmistakable flat-bottomed linear wedge trapezoid!
+        const zPinch = 0.26 + 0.62 * t;
+        const xStretch = 1.12 - 0.04 * t;
+        const c = Math.cos(theta);
+        const s = Math.sin(theta);
+        const rx = baseR * xStretch;
+        const rz = baseR * zPinch;
+        const ellipR = (rx * rz) / Math.max(0.05, Math.hypot(rz * c, rx * s));
+        const rib = isInner && t > 0.12 && t < 0.92 ? Math.pow(0.5 + 0.5 * Math.sin(theta * 24), 2) * 0.014 : 0;
+        return Math.max(0.08, ellipR - rib);
+      },
+    }),
+  );
+  new Mesh3D({
+    label: 'kalita102TrapezoidBody',
+    geometry: trapBodyGeo,
+    material: hasamiCeramicMat,
+    castShadow: true,
+    receiveShadow: true,
+    parent: trapezoidGroup,
+  });
+  // Folded #102 white trapezoid wedge paper filter rising neatly above the ceramic lip!
+  const trapPaperGeo = bag.trackGeo(
+    createLatheGeometry({
+      points: [
+        { r: 0.38, y: 0.10 },
+        { r: 0.50, y: 0.34 },
+        { r: 0.66, y: 0.68 },
+        { r: 0.82, y: 1.05 },
+      ],
+      radialSegments: 64,
+      wallThickness: 0.012,
+      floorThickness: 0.014,
+      modulateRadius: (theta, _v, y, baseR) => {
+        const t = Math.max(0, Math.min(1, (y - 0.10) / 0.95));
+        const zPinch = 0.24 + 0.64 * t;
+        const xStretch = 1.10 - 0.04 * t;
+        const c = Math.cos(theta);
+        const s = Math.sin(theta);
+        const rx = baseR * xStretch;
+        const rz = baseR * zPinch;
+        return (rx * rz) / Math.max(0.05, Math.hypot(rz * c, rx * s));
+      },
+    }),
+  );
+  new Mesh3D({
+    label: 'kalita102PaperCone',
+    geometry: trapPaperGeo,
+    material: paperMat,
+    castShadow: false,
+    receiveShadow: true,
+    parent: trapezoidGroup,
+  });
+  // Sculpted ceramic ear handle on the right end of the 102 wedge
+  const trapHandleGeo = bag.trackGeo(
+    createTubeAlongCurveGeometry({
+      path: sampleCatmullRom3D(
+        [
+          { x: 0.86, y: 0.80, z: 0 },
+          { x: 1.14, y: 0.74, z: 0 },
+          { x: 1.16, y: 0.44, z: 0 },
+          { x: 0.96, y: 0.20, z: 0 },
+          { x: 0.58, y: 0.18, z: 0 },
+        ],
+        7,
+      ),
+      radius: 0.048,
+      ovalScale: 0.55,
+      radialSegments: 12,
+    }),
+  );
+  new Mesh3D({
+    label: 'kalita102CeramicHandle',
+    geometry: trapHandleGeo,
+    material: hasamiCeramicMat,
+    castShadow: true,
+    parent: trapezoidGroup,
+  });
+
+  // Live amber drip stream inside the glass range server!
+  const kalitaDripGeo = bag.trackGeo(
+    createTubeAlongCurveGeometry({
+      path: [
+        { x: 0, y: topY + 0.02, z: 0 },
+        { x: 0, y: 0.14, z: 0 },
+      ],
+      radius: 0.013,
+      radialSegments: 8,
+    }),
+  );
+  const kalitaDripMesh = new Mesh3D({
+    label: 'kalitaPercolationStream',
+    geometry: kalitaDripGeo,
+    material: makeAmberDrainStreamMat(bag),
+    visible: false,
+    parent: root,
+  });
+  kalitaDripMesh.renderOrder = 5;
 
   const slurry = createDeformableDiscGeometry({ radius: 0.62, rings: 12, radialSegments: 36 });
   bag.trackGeo(slurry.geometry);
@@ -932,17 +1215,89 @@ function buildKalita(): VesselRig {
     parent: dripper,
   });
 
+  let activeVariant: KalitaVariantId | null = null;
+  const applyVariant = (variant: KalitaVariantId): void => {
+    if (variant === activeVariant) return;
+    activeVariant = variant;
+
+    const isTrapezoid = variant === 'kalita_102_trapezoid';
+    waveGroup.visible = !isTrapezoid;
+    trapezoidGroup.visible = isTrapezoid;
+
+    if (!isTrapezoid) {
+      const is155 =
+        variant === 'wave_155_steel' ||
+        variant === 'tsubame_155_copper' ||
+        variant === 'wave_155_ceramic';
+      const radialScale = is155 ? 0.82 : 1.0;
+      const heightScale = is155 ? 0.88 : 1.0;
+      waveGroup.scale.set(radialScale, heightScale, radialScale);
+
+      const isGlass = variant === 'wave_185_glass';
+      const isCeramic = variant === 'wave_185_ceramic' || variant === 'wave_155_ceramic';
+      const isCopper = variant === 'tsubame_185_copper' || variant === 'tsubame_155_copper';
+      const isTsubameSteel = variant === 'tsubame_185_steel';
+
+      const bodyMat = isGlass
+        ? clearWaveGlassMat
+        : isCeramic
+          ? hasamiCeramicMat
+          : isCopper
+            ? tsubameCopperMat
+            : isTsubameSteel
+              ? tsubameChromeMat
+              : satinSteelMat;
+
+      kalitaBodyMesh.material = bodyMat;
+      kalitaBodyMesh.castShadow = !isGlass;
+      kalitaBodyMesh.receiveShadow = !isGlass;
+      kalitaBodyMesh.renderOrder = isGlass ? 7 : 0;
+      kalitaHandleMesh.material = isGlass ? satinSteelMat : bodyMat;
+      kalitaCollarMesh.visible = !isCeramic && !isGlass;
+      ceramicRibsGroup.visible = isCeramic;
+    }
+  };
+  applyVariant('wave_185_steel');
+
   return {
     methodId: 'kalita',
     root,
     pourTargetLocal: { x: 0, y: topY + 0.56, z: 0 },
-    pourEnvelope: { topRimY: topY + 0.98, rimOuterRadius: 0.82, rightExtentX: 1.02 },
-    pourSpiralRadius: 0.13,
+    pourEnvelope: { topRimY: topY + 1.02, rimOuterRadius: 0.84, rightExtentX: 1.04 },
+    pourSpiralRadius: 0.14,
     steamOriginLocal: { x: 0, y: topY + 0.88, z: 0 },
     usesGooseneckPour: true,
     beanjaminAnchor: { x: -1.58, z: 0.42, rotY: 0.36 },
     update(p) {
-      updateStandardSlurryAndLiquid(slurry, slurryMesh, slurryMat, 0.48, 0.22, 0.84, 0.4, liquidMesh, liquidMat, p);
+      const variant: KalitaVariantId = p.kalitaVariant ?? 'wave_185_steel';
+      applyVariant(variant);
+      const is155 =
+        variant === 'wave_155_steel' ||
+        variant === 'tsubame_155_copper' ||
+        variant === 'wave_155_ceramic';
+      const isTrapezoid = variant === 'kalita_102_trapezoid';
+      updateStandardSlurryAndLiquid(
+        slurry,
+        slurryMesh,
+        slurryMat,
+        is155 ? 0.42 : 0.48,
+        0.22,
+        is155 ? 0.66 : 0.82,
+        0.38,
+        liquidMesh,
+        liquidMat,
+        p,
+      );
+      if (slurryMesh.visible && isTrapezoid) {
+        slurryMesh.scale.z *= 0.68;
+      }
+      const hasBrew = p.phase !== 'idle' && p.phase !== 'prep' && p.waterLevel01 > 0.005;
+      const isDripping = hasBrew && (p.phase === 'pour' || p.phase === 'drawdown' || (p.phase === 'bloom' && p.progress01 > 0.15));
+      kalitaDripMesh.visible = isDripping;
+      if (isDripping && !p.reducedMotion) {
+        const pulse = 0.85 + 0.22 * Math.sin(p.timeSec * 14);
+        kalitaDripMesh.scale.set(pulse, 1, pulse);
+      }
     },
     dispose: () => {
       root.removeFromParent();
@@ -1278,6 +1633,51 @@ function buildSwitch(): VesselRig {
     parent: dripper,
   });
 
+  // Upper cone immersion coffee volume strictly inside the paper filter taper (`BT-164`, zero outer-bevel peek!)
+  const upperImmersionGeo = bag.trackGeo(
+    createLatheGeometry({
+      points: [
+        { r: 0, y: 0 },
+        { r: 0.23, y: 0 },
+        { r: 0.43, y: 0.38 },
+        { r: 0.61, y: 0.74 },
+        { r: 0, y: 0.74 },
+      ],
+      radialSegments: 40,
+    }),
+  );
+  const upperImmersionMat = makeLiquidMaterial(bag, 0x3b1707);
+  const upperImmersionMesh = new Mesh3D({
+    label: 'switchUpperImmersionSlurry',
+    geometry: upperImmersionGeo,
+    material: upperImmersionMat,
+    position: { x: 0, y: 0.27, z: 0 },
+    scale: { x: 1, y: 0.05, z: 1 },
+    visible: false,
+    parent: dripper,
+  });
+  upperImmersionMesh.renderOrder = 4;
+
+  // Vivid dark-amber drain stream dropping straight from the opened Switch valve into the glass carafe!
+  const switchDrainGeo = bag.trackGeo(
+    createTubeAlongCurveGeometry({
+      path: [
+        { x: 0, y: topY + 0.04, z: 0 },
+        { x: 0, y: 0.12, z: 0 },
+      ],
+      radius: 0.022,
+      radialSegments: 10,
+    }),
+  );
+  const switchDrainMesh = new Mesh3D({
+    label: 'switchValveDrainStream',
+    geometry: switchDrainGeo,
+    material: makeAmberDrainStreamMat(bag),
+    visible: false,
+    parent: root,
+  });
+  switchDrainMesh.renderOrder = 5;
+
   const slurry = createDeformableDiscGeometry({ radius: 0.66, rings: 12, radialSegments: 36 });
   bag.trackGeo(slurry.geometry);
   const slurryMat = makeSlurryMaterial(bag);
@@ -1300,25 +1700,74 @@ function buildSwitch(): VesselRig {
     usesGooseneckPour: true,
     beanjaminAnchor: { x: -1.66, z: 0.42, rotY: 0.36 },
     update(p) {
-      // Closed during steep/bloom immersion; opens cleanly during drawdown/complete!
-      const valveClosed = p.phase === 'steep' || p.phase === 'bloom';
-      const targetAngle = valveClosed ? 0.38 : -0.34;
-      const leverK = p.reducedMotion ? 1 : 0.16;
+      const hasBrew = p.phase !== 'idle' && p.phase !== 'prep' && p.waterLevel01 > 0.005;
+      // True physical Switch valve mechanics (`BT-164`):
+      // - CLOSED (`!isValveOpen`): Paddle UP (`+0.44 rad`), steel ball seated DOWN, upper cone FILLS
+      //   visibly (`0.24 -> 0.88`), lower glass carafe stays STRICTLY 0% EMPTY, ZERO drain stream!
+      // - OPEN (`isValveOpen`): Paddle snaps DOWN (`-0.42 rad`), ball lifts UP, rich amber drain
+      //   stream pours into carafe, upper cone DRAINS DOWN (`0.88 -> 0.08`) while carafe RISES (`0 -> 1`)!
+      const isValveOpen = resolveImmersionValveOpen(p);
+      const targetAngle = isValveOpen ? -0.42 : 0.44;
+      const leverK = p.reducedMotion ? 1 : 0.22;
       leverPivot.rotation.z += (targetAngle - leverPivot.rotation.z) * leverK;
-      ballMesh.position.y = valveClosed ? 0.24 : 0.31;
-      const immersionRise = valveClosed ? 0.3 : 0.16;
-      updateStandardSlurryAndLiquid(
-        slurry,
-        slurryMesh,
-        slurryMat,
-        0.7,
-        immersionRise,
-        0.78,
-        0.65,
-        liquidMesh,
-        liquidMat,
-        p,
-      );
+      ballMesh.position.y = isValveOpen ? 0.34 : 0.235;
+
+      const drain01 = !isValveOpen
+        ? 0
+        : p.phase === 'complete' || p.phase === 'cupping'
+          ? 1
+          : typeof p.stepProgress01 === 'number'
+            ? Math.max(0.06, Math.min(1, p.stepProgress01))
+            : Math.max(0.14, Math.min(1, (p.progress01 - 0.5) / 0.5));
+
+      const upperFill = hasBrew
+        ? isValveOpen
+          ? Math.max(0.08, 0.88 * (1 - drain01))
+          : Math.max(0.28, Math.min(0.90, p.waterLevel01 * 0.92 + p.bloom01 * 0.12))
+        : 0;
+
+      upperImmersionMesh.visible = hasBrew && upperFill > 0.11;
+      if (upperImmersionMesh.visible) {
+        upperImmersionMesh.scale.set(0.76 + upperFill * 0.24, upperFill, 0.76 + upperFill * 0.24);
+      }
+
+      const isDraining = hasBrew && isValveOpen && drain01 < 0.96;
+      switchDrainMesh.visible = isDraining;
+      if (isDraining && !p.reducedMotion) {
+        const pulse = 0.88 + 0.18 * Math.sin(p.timeSec * 16);
+        switchDrainMesh.scale.set(pulse, 1, pulse);
+      }
+
+      // Lower glass carafe stays STRICTLY 0% EMPTY while valve is closed; fills synchronously on open!
+      const showCarafe = hasBrew && isValveOpen && drain01 > 0.02;
+      liquidMesh.visible = showCarafe;
+      if (showCarafe) {
+        const visualH = Math.min(1, 0.12 + Math.pow(drain01, 0.78) * 0.88);
+        liquidMesh.scale.set(1, visualH, 1);
+        liquidMat.baseColor = computeLiquidColor(p.progress01);
+        if (liquidMat.emissive) {
+          liquidMat.emissive.strength = 0.22 * (1 - Math.min(1, p.progress01) * 0.5);
+        }
+      }
+
+      // Top slurry surface rides cleanly atop the upper cone liquid (`0.27 + upperFill * 0.74`)!
+      slurryMesh.visible = hasBrew;
+      if (hasBrew) {
+        const surfY = 0.34 + upperFill * 0.68;
+        const surfR = 0.52 + upperFill * 0.50;
+        slurryMesh.position.y = surfY;
+        slurryMesh.scale.set(surfR, 1, surfR);
+        slurryMat.baseColor = computeCoffeeBedColor(p.roastLevel, Math.min(1, 0.35 + p.progress01 * 0.65));
+        slurryMat.roughness = 0.26;
+        updateDeformableSlurryDisc(slurry, {
+          timeSec: p.timeSec,
+          bloom01: !isValveOpen ? Math.max(0.4, p.bloom01) : 0.12,
+          pourFlow01: p.pourFlow01,
+          pourX: p.pourLocalX,
+          pourZ: p.pourLocalZ,
+          reducedMotion: p.reducedMotion,
+        });
+      }
     },
     dispose: () => {
       root.removeFromParent();
@@ -1512,6 +1961,49 @@ function buildClever(): VesselRig {
     parent: lidPivot,
   });
 
+  // Translucent smoky-Tritan upper immersion liquid + mug drain stream (`BT-164`)!
+  const cleverImmersionGeo = bag.trackGeo(
+    createLatheGeometry({
+      points: [
+        { r: 0, y: 0 },
+        { r: 0.38, y: 0 },
+        { r: 0.56, y: 0.42 },
+        { r: 0.72, y: 0.76 },
+        { r: 0, y: 0.76 },
+      ],
+      radialSegments: 40,
+    }),
+  );
+  const cleverImmersionMesh = new Mesh3D({
+    label: 'cleverUpperImmersionLiquid',
+    geometry: cleverImmersionGeo,
+    material: makeLiquidMaterial(bag, 0x3b1707),
+    position: { x: 0, y: 0.16, z: 0 },
+    scale: { x: 1, y: 0.05, z: 1 },
+    visible: false,
+    parent: dripper,
+  });
+  cleverImmersionMesh.renderOrder = 4;
+
+  const cleverDrainGeo = bag.trackGeo(
+    createTubeAlongCurveGeometry({
+      path: [
+        { x: 0, y: topY + 0.02, z: 0 },
+        { x: 0, y: 0.14, z: 0 },
+      ],
+      radius: 0.020,
+      radialSegments: 8,
+    }),
+  );
+  const cleverDrainMesh = new Mesh3D({
+    label: 'cleverValveDrainStream',
+    geometry: cleverDrainGeo,
+    material: makeAmberDrainStreamMat(bag),
+    visible: false,
+    parent: root,
+  });
+  cleverDrainMesh.renderOrder = 5;
+
   const slurry = createDeformableDiscGeometry({ radius: 0.65, rings: 12, radialSegments: 36 });
   bag.trackGeo(slurry.geometry);
   const slurryMat = makeSlurryMaterial(bag);
@@ -1528,17 +2020,72 @@ function buildClever(): VesselRig {
     methodId: 'clever',
     root,
     pourTargetLocal: { x: 0, y: topY + 0.78, z: 0 },
-    pourEnvelope: { topRimY: topY + 1.22, rimOuterRadius: 0.85, rightExtentX: 1.02 },
+    pourEnvelope: { topRimY: topY + 1.26, rimOuterRadius: 0.85, rightExtentX: 1.02 },
     pourSpiralRadius: 0.22,
     steamOriginLocal: { x: 0, y: topY + 1.16, z: 0 },
     usesGooseneckPour: true,
     beanjaminAnchor: { x: -1.6, z: 0.42, rotY: 0.36 },
     update(p) {
+      const hasBrew = p.phase !== 'idle' && p.phase !== 'prep' && p.waterLevel01 > 0.005;
+      const isValveOpen = resolveImmersionValveOpen(p);
+      // Clever Dripper physically lifts/steeps off-valve while closed -> sets cleanly down onto mug rim to open bottom shutoff valve (`BT-164`)!
+      const targetDripperY = isValveOpen ? topY - 0.03 : topY + 0.09;
+      dripper.position.y += (targetDripperY - dripper.position.y) * (p.reducedMotion ? 1 : 0.16);
+
       const lidAjar = p.phase === 'idle' || p.phase === 'prep';
-      const lidWideOpen = p.phase === 'pour' || p.phase === 'bloom';
+      const lidWideOpen = (p.phase === 'pour' || p.phase === 'bloom') && p.pourFlow01 > 0.04;
       const targetAngle = lidWideOpen ? 1.12 : lidAjar ? 0.44 : 0.02;
-      lidPivot.rotation.z += (targetAngle - lidPivot.rotation.z) * 0.12;
-      updateStandardSlurryAndLiquid(slurry, slurryMesh, slurryMat, 0.68, 0.26, 0.82, 0.52, liquidMesh, liquidMat, p);
+      lidPivot.rotation.z += (targetAngle - lidPivot.rotation.z) * (p.reducedMotion ? 1 : 0.14);
+
+      const drain01 = !isValveOpen
+        ? 0
+        : p.phase === 'complete' || p.phase === 'cupping'
+          ? 1
+          : typeof p.stepProgress01 === 'number'
+            ? Math.max(0.06, Math.min(1, p.stepProgress01))
+            : Math.max(0.14, Math.min(1, (p.progress01 - 0.5) / 0.5));
+
+      const upperFill = hasBrew
+        ? isValveOpen
+          ? Math.max(0.08, 0.86 * (1 - drain01))
+          : Math.max(0.28, Math.min(0.88, p.waterLevel01 * 0.9 + p.bloom01 * 0.12))
+        : 0;
+
+      cleverImmersionMesh.visible = hasBrew && upperFill > 0.11;
+      if (cleverImmersionMesh.visible) {
+        cleverImmersionMesh.scale.set(0.80 + upperFill * 0.20, upperFill, 0.80 + upperFill * 0.20);
+      }
+
+      const isDraining = hasBrew && isValveOpen && drain01 < 0.96;
+      cleverDrainMesh.visible = isDraining;
+      if (isDraining && !p.reducedMotion) {
+        const pulse = 0.88 + 0.18 * Math.sin(p.timeSec * 15);
+        cleverDrainMesh.scale.set(pulse, 1, pulse);
+      }
+
+      const showMugLiquid = hasBrew && isValveOpen && drain01 > 0.02;
+      liquidMesh.visible = showMugLiquid;
+      if (showMugLiquid) {
+        liquidMesh.scale.set(1, Math.min(1, 0.14 + Math.pow(drain01, 0.8) * 0.86), 1);
+        liquidMat.baseColor = computeLiquidColor(p.progress01);
+      }
+
+      slurryMesh.visible = hasBrew;
+      if (hasBrew) {
+        const surfY = 0.26 + upperFill * 0.70;
+        const surfR = 0.62 + upperFill * 0.36;
+        slurryMesh.position.y = surfY;
+        slurryMesh.scale.set(surfR, 1, surfR);
+        slurryMat.baseColor = computeCoffeeBedColor(p.roastLevel, Math.min(1, 0.35 + p.progress01 * 0.65));
+        updateDeformableSlurryDisc(slurry, {
+          timeSec: p.timeSec,
+          bloom01: !isValveOpen ? Math.max(0.35, p.bloom01) : 0.1,
+          pourFlow01: p.pourFlow01,
+          pourX: p.pourLocalX,
+          pourZ: p.pourLocalZ,
+          reducedMotion: p.reducedMotion,
+        });
+      }
     },
     dispose: () => {
       root.removeFromParent();
@@ -1837,6 +2384,73 @@ function buildSiphon(): VesselRig {
     parent: root,
   });
 
+  // Upper tulip chamber vacuum-lifted coffee volume + central glass tube transfer stream (`BT-164`)!
+  const upperLiqGeo = bag.trackGeo(
+    createLatheGeometry({
+      points: [
+        { r: 0, y: 0 },
+        { r: 0.20, y: 0.04 },
+        { r: 0.46, y: 0.24 },
+        { r: 0.50, y: 0.58 },
+        { r: 0, y: 0.58 },
+      ],
+      radialSegments: 36,
+    }),
+  );
+  const upperLiqMat = makeLiquidMaterial(bag, 0x3c1808);
+  const upperLiqMesh = new Mesh3D({
+    label: 'siphonUpperBrewVolume',
+    geometry: upperLiqGeo,
+    material: upperLiqMat,
+    position: { x: 0, y: 1.44, z: 0 },
+    scale: { x: 1, y: 0.04, z: 1 },
+    visible: false,
+    parent: root,
+  });
+  upperLiqMesh.renderOrder = 4;
+
+  const tubeFluidGeo = bag.trackGeo(
+    createTubeAlongCurveGeometry({
+      path: [
+        { x: 0, y: 0.44, z: 0 },
+        { x: 0, y: 1.46, z: 0 },
+      ],
+      radius: 0.026,
+      radialSegments: 12,
+    }),
+  );
+  const tubeFluidMat = makeAmberDrainStreamMat(bag);
+  const tubeFluidMesh = new Mesh3D({
+    label: 'siphonVacuumTubeFluid',
+    geometry: tubeFluidGeo,
+    material: tubeFluidMat,
+    visible: false,
+    parent: root,
+  });
+  tubeFluidMesh.renderOrder = 5;
+
+  // Domed spent coffee grounds left neatly inside upper globe after vacuum drawdown!
+  const domeGeo = bag.trackGeo(
+    createLatheGeometry({
+      points: [
+        { r: 0, y: 0 },
+        { r: 0.34, y: 0 },
+        { r: 0.30, y: 0.09 },
+        { r: 0.16, y: 0.15 },
+        { r: 0, y: 0.17 },
+      ],
+      radialSegments: 28,
+    }),
+  );
+  const domeMesh = new Mesh3D({
+    label: 'siphonSpentGroundsDome',
+    geometry: domeGeo,
+    material: makeSlurryMaterial(bag),
+    position: { x: 0, y: 1.46, z: 0 },
+    visible: false,
+    parent: root,
+  });
+
   const slurry = createDeformableDiscGeometry({ radius: 0.48, rings: 12, radialSegments: 36 });
   bag.trackGeo(slurry.geometry);
   const slurryMat = makeSlurryMaterial(bag);
@@ -1859,36 +2473,80 @@ function buildSiphon(): VesselRig {
     usesGooseneckPour: false,
     beanjaminAnchor: { x: -1.46, z: 0.44, rotY: 0.34 },
     update(p) {
-      const heating = p.phase === 'prep' || p.phase === 'bloom' || p.phase === 'pour' || p.phase === 'steep';
+      // True Vacuum Siphon physics (`BT-164`):
+      // - Heating / Vacuum Rise (`bloom` / `pour` / `steep`): halogen burner glows bright amber,
+      //   lower bulb VISIBLY EMPTIES (`0.94 -> 0.12`) as water vacuums UP into upper tulip globe (`0.12 -> 0.92`)!
+      // - Drawdown / Complete: burner dims, upper globe DRAWS BACK DOWN (`0.92 -> 0.08`) leaving a neat
+      //   domed grounds bed while lower spherical bulb fills with rich ruby-mahogany coffee (`0.12 -> 1.0`)!
+      const isHeating =
+        p.phase === 'prep' ||
+        p.phase === 'bloom' ||
+        p.phase === 'pour' ||
+        p.phase === 'steep' ||
+        p.activeStepKind === 'steep_closed';
+      const isDrawdown = p.phase === 'drawdown' || p.activeStepKind === 'drawdown';
+      const isDone = p.phase === 'complete' || p.phase === 'cupping';
+
       if (burnerMat.emissive) {
-        burnerMat.emissive.strength = heating
-          ? 2.2 + (p.reducedMotion ? 0 : 0.45 * Math.sin(p.timeSec * 6))
-          : 0.35;
-      }
-      const hasWater =
-        p.phase !== 'idle' &&
-        p.phase !== 'prep' &&
-        p.waterLevel01 > 0.005;
-      lowerLiqMesh.visible = hasWater;
-      const lowerScale = heating ? Math.max(0.18, 0.85 - p.progress01 * 0.65) : Math.max(0.06, p.waterLevel01);
-      lowerLiqMesh.scale.set(1, lowerScale, 1);
-      lowerLiqMat.baseColor = heating ? 0xd9e8ec : computeLiquidColor(p.progress01);
-      if (lowerLiqMat.emissive) {
-        lowerLiqMat.emissive.strength = heating ? 0.04 : 0.34 * (1 - Math.min(1, p.progress01) * 0.5);
+        burnerMat.emissive.strength = isHeating
+          ? 2.4 + (p.reducedMotion ? 0 : 0.45 * Math.sin(p.timeSec * 6))
+          : 0.16;
       }
 
-      updateStandardSlurryAndLiquid(
-        slurry,
-        slurryMesh,
-        slurryMat,
-        heating ? 1.84 : 1.66,
-        0.18,
-        0.92,
-        0.2,
-        null,
-        null,
-        p,
-      );
+      const hasWater = p.phase !== 'idle' && p.phase !== 'prep' && p.waterLevel01 > 0.005;
+      const transferT = isDone
+        ? 1
+        : isDrawdown
+          ? Math.max(0.08, Math.min(1, p.stepProgress01 ?? Math.max(0, (p.progress01 - 0.55) / 0.45)))
+          : Math.max(0.15, Math.min(1, p.stepProgress01 ?? p.progress01 * 1.45));
+
+      const lowerLevel = !hasWater
+        ? 0
+        : isHeating
+          ? Math.max(0.12, 0.94 - transferT * 0.82)
+          : Math.min(1.0, 0.14 + transferT * 0.86);
+      const upperLevel = !hasWater
+        ? 0
+        : isHeating
+          ? Math.min(0.94, 0.14 + transferT * 0.80)
+          : Math.max(0.04, 0.92 * (1 - transferT));
+
+      lowerLiqMesh.visible = hasWater && lowerLevel > 0.05;
+      if (lowerLiqMesh.visible) {
+        lowerLiqMesh.scale.set(1, lowerLevel, 1);
+        lowerLiqMat.baseColor = isHeating ? 0xcce0e8 : computeLiquidColor(p.progress01);
+        if (lowerLiqMat.emissive) {
+          lowerLiqMat.emissive.strength = isHeating ? 0.05 : 0.30 * (1 - Math.min(1, p.progress01) * 0.45);
+        }
+      }
+
+      upperLiqMesh.visible = hasWater && upperLevel > 0.09;
+      if (upperLiqMesh.visible) {
+        upperLiqMesh.scale.set(0.84 + upperLevel * 0.16, upperLevel, 0.84 + upperLevel * 0.16);
+        upperLiqMat.baseColor = computeLiquidColor(Math.min(1, 0.28 + p.progress01 * 0.72));
+      }
+
+      tubeFluidMesh.visible = hasWater && !isDone;
+      if (tubeFluidMesh.visible) {
+        tubeFluidMat.baseColor = isHeating ? 0x9ec6d8 : 0x6b2809;
+      }
+
+      domeMesh.visible = hasWater && (isDone || (isDrawdown && transferT > 0.65));
+
+      slurryMesh.visible = hasWater && upperLevel > 0.12;
+      if (slurryMesh.visible) {
+        slurryMesh.position.y = 1.48 + upperLevel * 0.56;
+        slurryMesh.scale.set(0.82 + upperLevel * 0.16, 1, 0.82 + upperLevel * 0.16);
+        slurryMat.baseColor = computeCoffeeBedColor(p.roastLevel, 0.45 + p.progress01 * 0.55);
+        updateDeformableSlurryDisc(slurry, {
+          timeSec: p.timeSec,
+          bloom01: isHeating ? Math.max(0.45, p.bloom01) : 0.15,
+          pourFlow01: isHeating ? 0.45 : 0.15,
+          pourX: 0,
+          pourZ: 0,
+          reducedMotion: p.reducedMotion,
+        });
+      }
     },
     dispose: () => {
       root.removeFromParent();
@@ -1905,10 +2563,16 @@ function buildAeroPress(): VesselRig {
   const root = new Container3D({ label: 'vessel_aeropress' });
   const { liquidMesh, liquidMat, topY } = addStonewareMug(root, bag, KILN_POP_PALETTE.coralTangerine);
 
+  // Flip-pivot supporting authentic `aeropress_inverted` steep -> upright flip onto mug before plunge (`BT-164`)!
+  const aeroFlipPivot = new Container3D({
+    label: 'aeroFlipPivot',
+    position: { x: 0, y: topY + 0.56, z: 0 },
+    parent: root,
+  });
   const aero = new Container3D({
     label: 'aeroAssembly',
-    position: { x: 0, y: topY, z: 0 },
-    parent: root,
+    position: { x: 0, y: -0.56, z: 0 },
+    parent: aeroFlipPivot,
   });
 
   // Authentic satin smoked-Tritan AeroPress chamber + matte silicone rubber seal (zero mirror glass!)
@@ -2032,6 +2696,48 @@ function buildAeroPress(): VesselRig {
     parent: plungerGroup,
   });
 
+  // Translucent chamber steeping coffee volume + pressed amber stream into mug (`BT-164`)!
+  const chamberCoffeeGeo = bag.trackGeo(
+    createLatheGeometry({
+      points: [
+        { r: 0, y: 0 },
+        { r: 0.32, y: 0 },
+        { r: 0.32, y: 0.72 },
+        { r: 0, y: 0.72 },
+      ],
+      radialSegments: 32,
+    }),
+  );
+  const chamberCoffeeMesh = new Mesh3D({
+    label: 'aeroChamberSteepingCoffee',
+    geometry: chamberCoffeeGeo,
+    material: makeLiquidMaterial(bag, 0x260d04),
+    position: { x: 0, y: 0.14, z: 0 },
+    scale: { x: 1, y: 0.05, z: 1 },
+    visible: false,
+    parent: aero,
+  });
+  chamberCoffeeMesh.renderOrder = 4;
+
+  const aeroPressStreamGeo = bag.trackGeo(
+    createTubeAlongCurveGeometry({
+      path: [
+        { x: 0, y: topY + 0.02, z: 0 },
+        { x: 0, y: 0.14, z: 0 },
+      ],
+      radius: 0.022,
+      radialSegments: 10,
+    }),
+  );
+  const aeroPressStreamMesh = new Mesh3D({
+    label: 'aeroPressedCoffeeStream',
+    geometry: aeroPressStreamGeo,
+    material: makeAmberDrainStreamMat(bag),
+    visible: false,
+    parent: root,
+  });
+  aeroPressStreamMesh.renderOrder = 5;
+
   const slurry = createDeformableDiscGeometry({ radius: 0.31, rings: 10, radialSegments: 32 });
   bag.trackGeo(slurry.geometry);
   const slurryMat = makeSlurryMaterial(bag);
@@ -2054,28 +2760,75 @@ function buildAeroPress(): VesselRig {
     usesGooseneckPour: true,
     beanjaminAnchor: { x: -1.42, z: 0.42, rotY: 0.34 },
     update(p) {
-      // Plunger stays lifted/hidden during pour, seats on top during steep, plunges smoothly on drawdown!
-      const isPouring = p.phase === 'pour' || p.phase === 'bloom';
-      plungerGroup.visible = !isPouring;
-      const plungeTargetY =
-        p.phase === 'drawdown' || p.phase === 'complete'
-          ? 0.16 + (1 - p.progress01) * 0.55
-          : 0.78;
-      const plungeK = p.reducedMotion ? 1 : 0.12;
+      const hasBrew = p.phase !== 'idle' && p.phase !== 'prep' && p.waterLevel01 > 0.005;
+      const isPlunging =
+        p.activeStepKind === 'plunge_press' ||
+        p.phase === 'drawdown' ||
+        p.phase === 'complete' ||
+        p.phase === 'cupping';
+      const isInvertedSteep = p.techniqueId === 'aeropress_inverted' && !isPlunging && p.phase !== 'idle';
+      // Smooth 180° flip when switching from inverted steep onto upright mug plunge!
+      const targetFlipZ = isInvertedSteep ? Math.PI : 0;
+      const flipK = p.reducedMotion ? 1 : 0.16;
+      aeroFlipPivot.rotation.z += (targetFlipZ - aeroFlipPivot.rotation.z) * flipK;
+      const targetPivotY = isInvertedSteep ? topY + 0.72 : topY + 0.56;
+      aeroFlipPivot.position.y += (targetPivotY - aeroFlipPivot.position.y) * flipK;
+
+      const isPouring = (p.phase === 'pour' || p.phase === 'bloom') && p.pourFlow01 > 0.04;
+      plungerGroup.visible = isInvertedSteep || !isPouring;
+
+      const plunge01 = !isPlunging
+        ? 0
+        : p.phase === 'complete' || p.phase === 'cupping'
+          ? 1
+          : typeof p.stepProgress01 === 'number'
+            ? Math.max(0, Math.min(1, p.stepProgress01))
+            : Math.max(0, Math.min(1, p.progress01));
+
+      // Smoothly descend plunger from TOP (`0.88`) down to BOTTOM (`0.15`) across `stepProgress01`!
+      const plungeTargetY = isPlunging ? 0.15 + (1 - plunge01) * 0.73 : 0.88;
+      const plungeK = p.reducedMotion ? 1 : 0.22;
       plungerGroup.position.y += (plungeTargetY - plungerGroup.position.y) * plungeK;
-      updateStandardSlurryAndLiquid(
-        slurry,
-        slurryMesh,
-        slurryMat,
-        0.46,
-        0.24,
-        0.96,
-        0,
-        liquidMesh,
-        liquidMat,
-        p,
-        true,
-      );
+
+      // Dark steeping coffee compresses cleanly underneath the descending rubber seal!
+      const chamberFill = hasBrew
+        ? isPlunging
+          ? Math.max(0.06, 0.92 * (1 - plunge01))
+          : Math.max(0.32, Math.min(0.92, p.waterLevel01))
+        : 0;
+      chamberCoffeeMesh.visible = hasBrew && chamberFill > 0.08;
+      if (chamberCoffeeMesh.visible) {
+        chamberCoffeeMesh.scale.set(1, chamberFill, 1);
+      }
+
+      const activelyPressing = hasBrew && isPlunging && plunge01 < 0.96 && Math.abs(aeroFlipPivot.rotation.z) < 0.3;
+      aeroPressStreamMesh.visible = activelyPressing;
+      if (activelyPressing && !p.reducedMotion) {
+        const pulse = 0.86 + 0.18 * Math.sin(p.timeSec * 18);
+        aeroPressStreamMesh.scale.set(pulse, 1, pulse);
+      }
+
+      // Stoneware mug stays empty until plunging begins, then rises synchronously with plunge01!
+      const showMug = hasBrew && isPlunging && plunge01 > 0.02;
+      liquidMesh.visible = showMug;
+      if (showMug) {
+        liquidMesh.scale.set(1, Math.min(1, 0.14 + plunge01 * 0.86), 1);
+        liquidMat.baseColor = computeLiquidColor(p.progress01, true);
+      }
+
+      slurryMesh.visible = hasBrew;
+      if (hasBrew) {
+        slurryMesh.position.y = 0.16 + chamberFill * 0.70;
+        slurryMat.baseColor = computeCoffeeBedColor(p.roastLevel, 0.4 + p.progress01 * 0.6);
+        updateDeformableSlurryDisc(slurry, {
+          timeSec: p.timeSec,
+          bloom01: !isPlunging ? Math.max(0.3, p.bloom01) : 0.1,
+          pourFlow01: p.pourFlow01,
+          pourX: 0,
+          pourZ: 0,
+          reducedMotion: p.reducedMotion,
+        });
+      }
     },
     dispose: () => {
       root.removeFromParent();
@@ -2328,15 +3081,26 @@ function buildFrenchPress(): VesselRig {
     usesGooseneckPour: true,
     beanjaminAnchor: { x: -1.48, z: 0.42, rotY: 0.35 },
     update(p) {
-      // Remove brass lid & plunger during active hot-water pour so water pours cleanly into open glass beaker!
-      const isPouring = (p.phase === 'pour' || p.phase === 'bloom') && p.pourFlow01 > 0.04;
-      lidMesh.visible = !isPouring;
-      plungerGroup.visible = !isPouring;
-      const targetY =
-        p.phase === 'drawdown' || p.phase === 'complete'
-          ? 0.28 + (1 - p.progress01) * 0.95
-          : 1.32;
-      const pressK = p.reducedMotion ? 1 : 0.12;
+      // Remove brass lid & plunger during active hot-water pour OR `stir_crust` so spoon stirs cleanly into open beaker!
+      const isLidOff =
+        ((p.phase === 'pour' || p.phase === 'bloom') && p.pourFlow01 > 0.04) ||
+        p.instrumentMotionCue === 'stir_crust';
+      lidMesh.visible = !isLidOff;
+      plungerGroup.visible = !isLidOff;
+      const isPressing =
+        p.activeStepKind === 'plunge_press' ||
+        p.phase === 'drawdown' ||
+        p.phase === 'complete' ||
+        p.phase === 'cupping';
+      const press01 = !isPressing
+        ? 0
+        : p.phase === 'complete' || p.phase === 'cupping'
+          ? 1
+          : typeof p.stepProgress01 === 'number'
+            ? Math.max(0, Math.min(1, p.stepProgress01))
+            : Math.max(0, Math.min(1, p.progress01));
+      const targetY = isPressing ? 0.22 + (1 - press01) * 1.12 : 1.34;
+      const pressK = p.reducedMotion ? 1 : 0.22;
       plungerGroup.position.y += (targetY - plungerGroup.position.y) * pressK;
       const crustY = Math.min(1.22, plungerGroup.position.y - 0.04);
       updateStandardSlurryAndLiquid(slurry, slurryMesh, slurryMat, crustY, 0.08, 0.96, 0, liquidMesh, liquidMat, p);
@@ -2571,7 +3335,59 @@ function buildMoka(): VesselRig {
     parent: root,
   });
 
-  // Central rising brew chimney & dark crema pool inside upper chamber (strictly empty at 0.0g idle!)
+  // Central rising brew chimney & dual dark espresso welling jets arching into upper crema pool (`BT-164`)!
+  const chimneyGeo = bag.trackGeo(
+    createLatheGeometry({
+      points: [
+        { r: 0, y: 1.08 },
+        { r: 0.12, y: 1.08 },
+        { r: 0.085, y: 1.72 },
+        { r: 0.072, y: 1.84 },
+        { r: 0, y: 1.86 },
+      ],
+      radialSegments: 8,
+      faceted: true,
+    }),
+  );
+  new Mesh3D({
+    label: 'mokaBrewChimney',
+    geometry: chimneyGeo,
+    material: collectorMat,
+    parent: root,
+  });
+
+  const mokaJetMat = makeAmberDrainStreamMat(bag);
+  const jetLGeo = bag.trackGeo(
+    createTubeAlongCurveGeometry({
+      path: sampleCatmullRom3D(
+        [
+          { x: -0.05, y: 1.80, z: 0 },
+          { x: -0.18, y: 1.85, z: 0.04 },
+          { x: -0.28, y: 1.54, z: 0.06 },
+        ],
+        6,
+      ),
+      radius: 0.018,
+      radialSegments: 8,
+    }),
+  );
+  const jetRGeo = bag.trackGeo(
+    createTubeAlongCurveGeometry({
+      path: sampleCatmullRom3D(
+        [
+          { x: 0.05, y: 1.80, z: 0 },
+          { x: 0.18, y: 1.85, z: -0.04 },
+          { x: 0.28, y: 1.54, z: -0.06 },
+        ],
+        6,
+      ),
+      radius: 0.018,
+      radialSegments: 8,
+    }),
+  );
+  const mokaJetL = new Mesh3D({ label: 'mokaEspressoWellL', geometry: jetLGeo, material: mokaJetMat, visible: false, parent: root });
+  const mokaJetR = new Mesh3D({ label: 'mokaEspressoWellR', geometry: jetRGeo, material: mokaJetMat, visible: false, parent: root });
+
   const brewPoolGeo = bag.trackGeo(
     createLatheGeometry({
       points: [
@@ -2604,12 +3420,19 @@ function buildMoka(): VesselRig {
     usesGooseneckPour: false,
     beanjaminAnchor: { x: -1.48, z: 0.42, rotY: 0.35 },
     update(p) {
-      const openLid = p.phase === 'pour' || p.phase === 'bloom' || p.phase === 'drawdown';
-      const targetAngle = openLid ? -0.68 : 0;
-      const lidK = p.reducedMotion ? 1 : 0.1;
+      const hasBrew = p.phase !== 'idle' && p.phase !== 'prep' && p.waterLevel01 > 0.005;
+      const isPercolating = hasBrew && (p.phase === 'pour' || p.phase === 'bloom' || p.phase === 'drawdown');
+      const targetAngle = isPercolating ? -0.78 : 0;
+      const lidK = p.reducedMotion ? 1 : 0.14;
       lidPivot.rotation.z += (targetAngle - lidPivot.rotation.z) * lidK;
-      brewMesh.visible =
-        p.phase !== 'idle' && p.phase !== 'prep' && p.waterLevel01 > 0.005;
+      mokaJetL.visible = isPercolating;
+      mokaJetR.visible = isPercolating;
+      if (isPercolating && !p.reducedMotion) {
+        const surge = 0.85 + 0.25 * Math.sin(p.timeSec * 12);
+        mokaJetL.scale.set(1, surge, 1);
+        mokaJetR.scale.set(1, 0.85 + 0.25 * Math.cos(p.timeSec * 12), 1);
+      }
+      brewMesh.visible = hasBrew;
       brewMesh.scale.set(1, Math.max(0.05, Math.min(1, p.waterLevel01)), 1);
     },
     dispose: () => {
@@ -2898,6 +3721,18 @@ function buildPhin(): VesselRig {
     parent: lidGroup,
   });
 
+  // Slow intermittent Vietnamese Phin gravity espresso droplet falling onto condensed milk (`BT-164`)!
+  const dropGeo = bag.trackGeo(new SphereGeometry({ radius: 0.024, widthSegments: 12, heightSegments: 10 }));
+  const phinDropMesh = new Mesh3D({
+    label: 'phinGravityDrop',
+    geometry: dropGeo,
+    material: makeAmberDrainStreamMat(bag),
+    position: { x: 0, y: 0.92, z: 0 },
+    visible: false,
+    parent: root,
+  });
+  phinDropMesh.renderOrder = 5;
+
   const slurry = createDeformableDiscGeometry({ radius: 0.44, rings: 10, radialSegments: 32 });
   bag.trackGeo(slurry.geometry);
   const slurryMat = makeSlurryMaterial(bag);
@@ -2920,11 +3755,19 @@ function buildPhin(): VesselRig {
     usesGooseneckPour: true,
     beanjaminAnchor: { x: -1.48, z: 0.42, rotY: 0.35 },
     update(p) {
-      const lidOff = p.phase === 'pour' || p.phase === 'bloom';
+      const lidOff = (p.phase === 'pour' || p.phase === 'bloom') && p.pourFlow01 > 0.04;
       const targetLidX = lidOff ? 0.65 : 0;
       const targetLidY = lidOff ? 0.02 : 0.82;
-      lidGroup.position.x += (targetLidX - lidGroup.position.x) * 0.12;
-      lidGroup.position.y += (targetLidY - lidGroup.position.y) * 0.12;
+      lidGroup.position.x += (targetLidX - lidGroup.position.x) * (p.reducedMotion ? 1 : 0.14);
+      lidGroup.position.y += (targetLidY - lidGroup.position.y) * (p.reducedMotion ? 1 : 0.14);
+      const hasBrew = p.phase !== 'idle' && p.phase !== 'prep' && p.waterLevel01 > 0.005;
+      const isSlowDrip = hasBrew && (p.phase === 'steep' || p.phase === 'drawdown' || p.phase === 'pour');
+      phinDropMesh.visible = isSlowDrip;
+      if (isSlowDrip) {
+        const dropCycle = p.reducedMotion ? 0.45 : (p.timeSec * 0.95) % 1;
+        phinDropMesh.position.y = 1.00 - dropCycle * dropCycle * 0.56;
+        phinDropMesh.scale.set(0.85, 1.35, 0.85);
+      }
       updateStandardSlurryAndLiquid(
         slurry,
         slurryMesh,

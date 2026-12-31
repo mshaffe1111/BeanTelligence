@@ -491,29 +491,43 @@ export function renderCafeDrinkCutawaySvg(params: {
   hotOrIced: 'Hot' | 'Iced';
   foam: string;
   extraShots: number;
+  size?: number;
+  clipIdSuffix?: string;
 }): string {
-  const { drink, milk, hotOrIced, foam, extraShots } = params;
+  const { drink, milk, hotOrIced, foam, extraShots, size = 82, clipIdSuffix } = params;
+  const suffix = clipIdSuffix
+    ? `-${clipIdSuffix.replace(/[^a-z0-9_-]/gi, '')}`
+    : '';
   const isIced = hotOrIced === 'Iced';
   const isBlack = !milk || milk === 'Black / None' || milk === 'None / Black';
   const isEspressoShot = /^(Espresso|Ristretto|Lungo|Turkish|Macchiato|Affogato)/i.test(drink);
-  const isCortado = /^(Cortado|Gibraltar)/i.test(drink);
-  const isFilter = /^(Pour-Over|Iced Pour-Over|Drip|Batch Brew|Americano|Long Black|Cold Brew|Nitro)/i.test(
+  const isCortado = /^(Cortado|Piccolo|Gibraltar)/i.test(drink);
+  const isFilter = /^(Pour-Over|Iced Pour-Over|Drip|Batch Brew|Cold Brew|Nitro)/i.test(
     drink,
   );
+  const isAmericano = /^(Americano|Long Black)/i.test(drink);
   const isMatcha = /matcha/i.test(drink);
   const isChai = /chai|hojicha/i.test(drink);
   const isMocha = /mocha|chocolate/i.test(drink);
+  const isShaken = /shaken/i.test(drink);
+  const isDirtyChai = /dirty chai/i.test(drink);
 
   const baseFill = isMatcha
     ? '#2D6345'
-    : isChai
-      ? '#C88A1B'
-      : isMocha
-        ? '#4B2818'
-        : isFilter
-          ? '#6E2B14'
-          : '#381B10';
-  const milkFill = /oat|almond|soy|condensed/i.test(milk) ? '#F6ECD8' : '#FCFBF7';
+    : isDirtyChai
+      ? '#4A2512'
+      : isChai
+        ? '#C88A1B'
+        : isMocha
+          ? '#4B2818'
+          : isFilter
+            ? '#6E2B14'
+            : '#381B10';
+  const milkFill = isDirtyChai
+    ? '#D99E4E'
+    : /oat|almond|soy|condensed/i.test(milk)
+      ? '#F6ECD8'
+      : '#FCFBF7';
   const foamH =
     isIced || isBlack || foam === 'No Foam'
       ? 0
@@ -525,18 +539,23 @@ export function renderCafeDrinkCutawaySvg(params: {
 
   // 1. Tall Iced Tumbler (any iced drink)
   if (isIced) {
+    const clipId = `bt-iced-clip${suffix}`;
     const milkLayer = !isBlack
       ? `<rect x="24" y="34" width="38" height="24" fill="${milkFill}" opacity="0.92"/>`
       : '';
+    const shakenCrema = isShaken
+      ? `<rect x="22" y="25" width="42" height="10" fill="#D99B26" opacity="0.9"/>`
+      : '';
     const espY = isBlack ? 26 : 52 - Math.min(8, extraShots * 2);
     return `
-      <svg class="bt-cafe-cutaway-svg" viewBox="0 0 86 86" width="82" height="82" role="img" aria-label="Iced ${escapeHtml(drink)} cutaway illustration" xmlns="http://www.w3.org/2000/svg">
-        <defs><clipPath id="bt-iced-clip"><path d="M 24 22 L 62 22 L 56 76 L 30 76 Z"/></clipPath></defs>
+      <svg class="bt-cafe-cutaway-svg" viewBox="0 0 86 86" width="${size}" height="${size}" role="img" aria-label="Iced ${escapeHtml(drink)} cutaway illustration" xmlns="http://www.w3.org/2000/svg">
+        <defs><clipPath id="${clipId}"><path d="M 24 22 L 62 22 L 56 76 L 30 76 Z"/></clipPath></defs>
         <line x1="50" y1="8" x2="45" y2="24" stroke="#1E3F54" stroke-width="2.4" stroke-linecap="round"/>
         <path d="M 24 22 L 62 22 L 56 76 L 30 76 Z" fill="#FFFFFF" stroke="#1E3F54" stroke-width="1.8" stroke-linejoin="round"/>
-        <g clip-path="url(#bt-iced-clip)">
+        <g clip-path="url(#${clipId})">
           <rect x="22" y="${espY}" width="42" height="54" fill="${baseFill}"/>
           ${milkLayer}
+          ${shakenCrema}
           <rect x="29" y="27" width="11" height="10" rx="2" transform="rotate(-12 34 32)" fill="#E6EFE9" stroke="#1E3F54" stroke-width="1.2"/>
           <rect x="44" y="29" width="11" height="10" rx="2" transform="rotate(14 49 34)" fill="#FFFFFF" stroke="#1E3F54" stroke-width="1.2"/>
           <rect x="35" y="40" width="10" height="9" rx="1.8" transform="rotate(7 40 44)" fill="#E6EFE9" stroke="#1E3F54" stroke-width="1.1" opacity="0.88"/>
@@ -549,13 +568,14 @@ export function renderCafeDrinkCutawaySvg(params: {
 
   // 2. Espresso Demitasse + Crema
   if (isEspressoShot) {
+    const clipId = `bt-demi-clip${suffix}`;
     return `
-      <svg class="bt-cafe-cutaway-svg" viewBox="0 0 86 86" width="82" height="82" role="img" aria-label="Hot ${escapeHtml(drink)} demitasse cutaway" xmlns="http://www.w3.org/2000/svg">
-        <defs><clipPath id="bt-demi-clip"><path d="M 20 34 L 58 34 L 54 62 Q 53 68 46 68 L 32 68 Q 25 68 24 62 Z"/></clipPath></defs>
-        <path d="M 32 24 Q 34 18 32 14 M 44 25 Q 46 19 44 14" fill="none" stroke="rgba(22,40,31,0.34)" stroke-width="1.5" stroke-linecap="round"/>
+      <svg class="bt-cafe-cutaway-svg" viewBox="0 0 86 86" width="${size}" height="${size}" role="img" aria-label="Hot ${escapeHtml(drink)} demitasse cutaway" xmlns="http://www.w3.org/2000/svg">
+        <defs><clipPath id="${clipId}"><path d="M 20 34 L 58 34 L 54 62 Q 53 68 46 68 L 32 68 Q 25 68 24 62 Z"/></clipPath></defs>
+        <path d="M 32 24 Q 34 18 32 14 M 44 25 Q 46 19 44 14" fill="none" stroke="rgba(38,22,12,0.34)" stroke-width="1.5" stroke-linecap="round"/>
         <path d="M 57 40 L 66 40 Q 72 40 72 48 Q 72 56 64 56 L 55 56" fill="none" stroke="#183628" stroke-width="2.4" stroke-linecap="round"/>
         <path d="M 20 34 L 58 34 L 54 62 Q 53 68 46 68 L 32 68 Q 25 68 24 62 Z" fill="#FFFFFF" stroke="#183628" stroke-width="1.8"/>
-        <g clip-path="url(#bt-demi-clip)">
+        <g clip-path="url(#${clipId})">
           <rect x="18" y="45" width="44" height="26" fill="${baseFill}"/>
           <rect x="18" y="40" width="44" height="6" fill="#D99B26"/>
           ${!isBlack ? `<rect x="18" y="36" width="44" height="5" fill="${milkFill}"/>` : ''}
@@ -568,18 +588,19 @@ export function renderCafeDrinkCutawaySvg(params: {
 
   // 3. Faceted Cortado / Gibraltar Glass
   if (isCortado) {
+    const clipId = `bt-cort-clip${suffix}`;
     return `
-      <svg class="bt-cafe-cutaway-svg" viewBox="0 0 86 86" width="82" height="82" role="img" aria-label="Hot ${escapeHtml(drink)} faceted glass cutaway" xmlns="http://www.w3.org/2000/svg">
-        <defs><clipPath id="bt-cort-clip"><path d="M 23 26 L 63 26 L 57 72 L 29 72 Z"/></clipPath></defs>
-        <path d="M 36 19 Q 38 13 36 9 M 48 19 Q 50 13 48 9" fill="none" stroke="rgba(22,40,31,0.34)" stroke-width="1.5" stroke-linecap="round"/>
+      <svg class="bt-cafe-cutaway-svg" viewBox="0 0 86 86" width="${size}" height="${size}" role="img" aria-label="Hot ${escapeHtml(drink)} faceted glass cutaway" xmlns="http://www.w3.org/2000/svg">
+        <defs><clipPath id="${clipId}"><path d="M 23 26 L 63 26 L 57 72 L 29 72 Z"/></clipPath></defs>
+        <path d="M 36 19 Q 38 13 36 9 M 48 19 Q 50 13 48 9" fill="none" stroke="rgba(38,22,12,0.34)" stroke-width="1.5" stroke-linecap="round"/>
         <path d="M 23 26 L 63 26 L 57 72 L 29 72 Z" fill="#FFFFFF" stroke="#183628" stroke-width="1.8" stroke-linejoin="round"/>
-        <g clip-path="url(#bt-cort-clip)">
+        <g clip-path="url(#${clipId})">
           <rect x="21" y="50" width="44" height="24" fill="${baseFill}"/>
           <rect x="21" y="34" width="44" height="17" fill="${milkFill}"/>
           <rect x="21" y="31" width="44" height="4" fill="#FFF8E7"/>
         </g>
-        <line x1="35" y1="26" x2="37" y2="72" stroke="rgba(24,54,40,0.18)" stroke-width="1.2"/>
-        <line x1="51" y1="26" x2="49" y2="72" stroke="rgba(24,54,40,0.18)" stroke-width="1.2"/>
+        <line x1="35" y1="26" x2="37" y2="72" stroke="rgba(38,22,12,0.18)" stroke-width="1.2"/>
+        <line x1="51" y1="26" x2="49" y2="72" stroke="rgba(38,22,12,0.18)" stroke-width="1.2"/>
         <path d="M 23 26 L 63 26 L 57 72 L 29 72 Z" fill="none" stroke="#183628" stroke-width="1.8" stroke-linejoin="round"/>
       </svg>
     `;
@@ -587,12 +608,13 @@ export function renderCafeDrinkCutawaySvg(params: {
 
   // 4. Pour-Over / Filter Glass Server
   if (isFilter) {
+    const clipId = `bt-filt-clip${suffix}`;
     return `
-      <svg class="bt-cafe-cutaway-svg" viewBox="0 0 86 86" width="82" height="82" role="img" aria-label="Hot ${escapeHtml(drink)} carafe cutaway" xmlns="http://www.w3.org/2000/svg">
-        <defs><clipPath id="bt-filt-clip"><path d="M 29 22 L 57 22 L 54 34 L 65 65 Q 67 73 58 73 L 28 73 Q 19 73 21 65 L 32 34 Z"/></clipPath></defs>
-        <path d="M 38 15 Q 40 10 38 6 M 48 16 Q 50 11 48 7" fill="none" stroke="rgba(22,40,31,0.34)" stroke-width="1.5" stroke-linecap="round"/>
+      <svg class="bt-cafe-cutaway-svg" viewBox="0 0 86 86" width="${size}" height="${size}" role="img" aria-label="Hot ${escapeHtml(drink)} carafe cutaway" xmlns="http://www.w3.org/2000/svg">
+        <defs><clipPath id="${clipId}"><path d="M 29 22 L 57 22 L 54 34 L 65 65 Q 67 73 58 73 L 28 73 Q 19 73 21 65 L 32 34 Z"/></clipPath></defs>
+        <path d="M 38 15 Q 40 10 38 6 M 48 16 Q 50 11 48 7" fill="none" stroke="rgba(38,22,12,0.34)" stroke-width="1.5" stroke-linecap="round"/>
         <path d="M 29 22 L 57 22 L 54 34 L 65 65 Q 67 73 58 73 L 28 73 Q 19 73 21 65 L 32 34 Z" fill="#FFFFFF" stroke="#183628" stroke-width="1.8" stroke-linejoin="round"/>
-        <g clip-path="url(#bt-filt-clip)">
+        <g clip-path="url(#${clipId})">
           <rect x="16" y="42" width="54" height="34" fill="${baseFill}"/>
           <ellipse cx="43" cy="42" rx="18" ry="2.2" fill="#C84620" opacity="0.65"/>
         </g>
@@ -601,17 +623,92 @@ export function renderCafeDrinkCutawaySvg(params: {
     `;
   }
 
-  // 5. Classic Hot Ceramic Café Mug (Latte, Cappuccino, Flat White, Mocha, Matcha, Chai)
+  // 5a. Tall Tapered Latte Glass (distinct silhouette for Latte)
+  if (/^Latte$/i.test(drink) || (/\blatte\b/i.test(drink) && !isMatcha && !isChai && !isMocha)) {
+    const clipId = `bt-latte-clip${suffix}`;
+    const espTopY = 58 - Math.min(7, extraShots * 2);
+    const thinFoamH = isBlack || foam === 'No Foam' ? 0 : foam === 'Extra Dry' ? 8 : 5;
+    const milkTopY = 25 + thinFoamH;
+    return `
+      <svg class="bt-cafe-cutaway-svg" viewBox="0 0 86 86" width="${size}" height="${size}" role="img" aria-label="Hot ${escapeHtml(drink)} tall latte glass cutaway" xmlns="http://www.w3.org/2000/svg">
+        <defs><clipPath id="${clipId}"><path d="M 24 20 L 62 20 L 55 75 L 31 75 Z"/></clipPath></defs>
+        <path d="M 36 14 Q 38 9 36 5 M 48 15 Q 50 10 48 6" fill="none" stroke="rgba(38,22,12,0.34)" stroke-width="1.5" stroke-linecap="round"/>
+        <path d="M 24 20 L 62 20 L 55 75 L 31 75 Z" fill="#FFFFFF" stroke="#183628" stroke-width="1.8" stroke-linejoin="round"/>
+        <g clip-path="url(#${clipId})">
+          <rect x="22" y="${isBlack ? 32 : espTopY}" width="42" height="46" fill="${baseFill}"/>
+          ${!isBlack ? `<rect x="22" y="${milkTopY}" width="42" height="${Math.max(6, espTopY - milkTopY + 1)}" fill="${milkFill}"/>` : ''}
+          ${!isBlack ? `<path d="M 24 ${espTopY} Q 43 ${espTopY - 4} 62 ${espTopY + 1}" fill="none" stroke="#B67B48" stroke-width="2.2" opacity="0.65"/>` : ''}
+          ${thinFoamH > 0 ? `<rect x="22" y="23" width="42" height="${thinFoamH + 2}" fill="#FFF8E7"/>` : ''}
+        </g>
+        <line x1="30" y1="26" x2="34" y2="70" stroke="rgba(255,255,255,0.68)" stroke-width="2" stroke-linecap="round"/>
+        <path d="M 24 20 L 62 20 L 55 75 L 31 75 Z" fill="none" stroke="#183628" stroke-width="1.8" stroke-linejoin="round"/>
+        <line x1="27" y1="78" x2="59" y2="78" stroke="#183628" stroke-width="2" stroke-linecap="round"/>
+      </svg>
+    `;
+  }
+
+  // 5b. Wide Cappuccino Cup with High Domed Foam Cloud + Cocoa Dusting
+  if (/cappuccino/i.test(drink)) {
+    const clipId = `bt-cap-clip${suffix}`;
+    const espTopY = 55 - Math.min(6, extraShots * 2);
+    return `
+      <svg class="bt-cafe-cutaway-svg" viewBox="0 0 86 86" width="${size}" height="${size}" role="img" aria-label="Hot ${escapeHtml(drink)} wide ceramic cup with foam dome" xmlns="http://www.w3.org/2000/svg">
+        <defs><clipPath id="${clipId}"><path d="M 14 35 L 62 35 L 58 63 Q 56 71 46 71 L 30 71 Q 20 71 18 63 Z"/></clipPath></defs>
+        <path d="M 28 16 Q 30 11 28 7 M 46 15 Q 48 10 46 6" fill="none" stroke="rgba(38,22,12,0.34)" stroke-width="1.5" stroke-linecap="round"/>
+        <path d="M 15 35 Q 24 19 38 19 Q 52 19 61 35 Z" fill="#FFF8E7" stroke="#183628" stroke-width="1.7" stroke-linejoin="round"/>
+        <circle cx="31" cy="27" r="1.2" fill="#8C4E27" opacity="0.72"/>
+        <circle cx="38" cy="24.5" r="1.3" fill="#8C4E27" opacity="0.78"/>
+        <circle cx="45" cy="27.5" r="1.1" fill="#8C4E27" opacity="0.72"/>
+        <circle cx="35" cy="30" r="1.0" fill="#8C4E27" opacity="0.62"/>
+        <circle cx="42" cy="30" r="1.0" fill="#8C4E27" opacity="0.62"/>
+        <path d="M 61 41 L 69 41 Q 76 41 76 50 Q 76 59 67 59 L 59 59" fill="none" stroke="#183628" stroke-width="2.5" stroke-linecap="round"/>
+        <path d="M 14 35 L 62 35 L 58 63 Q 56 71 46 71 L 30 71 Q 20 71 18 63 Z" fill="#FFFFFF" stroke="#183628" stroke-width="1.8"/>
+        <g clip-path="url(#${clipId})">
+          <rect x="12" y="${isBlack ? 40 : espTopY}" width="52" height="34" fill="${baseFill}"/>
+          ${!isBlack ? `<rect x="12" y="42" width="52" height="${Math.max(5, espTopY - 42 + 1)}" fill="${milkFill}"/>` : ''}
+          ${!isBlack ? `<rect x="12" y="34" width="52" height="9" fill="#FFF8E7"/>` : ''}
+        </g>
+        <path d="M 14 35 L 62 35 L 58 63 Q 56 71 46 71 L 30 71 Q 20 71 18 63 Z" fill="none" stroke="#183628" stroke-width="1.8"/>
+        <line x1="12" y1="75" x2="66" y2="75" stroke="#183628" stroke-width="2.2" stroke-linecap="round"/>
+      </svg>
+    `;
+  }
+
+  // 5c. Compact Ceramic Flat White Tulip Cup with Glossy Microfoam Rosette
+  if (/flat\s*white/i.test(drink)) {
+    const clipId = `bt-fw-clip${suffix}`;
+    const espTopY = 50 - Math.min(6, extraShots * 2);
+    return `
+      <svg class="bt-cafe-cutaway-svg" viewBox="0 0 86 86" width="${size}" height="${size}" role="img" aria-label="Hot ${escapeHtml(drink)} compact tulip cup cutaway" xmlns="http://www.w3.org/2000/svg">
+        <defs><clipPath id="${clipId}"><path d="M 19 32 L 59 32 C 59 58 51 70 39 70 C 27 70 19 58 19 32 Z"/></clipPath></defs>
+        <path d="M 33 22 Q 35 16 33 12 M 45 22 Q 47 16 45 12" fill="none" stroke="rgba(38,22,12,0.34)" stroke-width="1.5" stroke-linecap="round"/>
+        <path d="M 58 38 L 66 38 Q 72 38 72 47 Q 72 56 64 56 L 56 56" fill="none" stroke="#183628" stroke-width="2.4" stroke-linecap="round"/>
+        <path d="M 19 32 L 59 32 C 59 58 51 70 39 70 C 27 70 19 58 19 32 Z" fill="#FFFFFF" stroke="#183628" stroke-width="1.8"/>
+        <g clip-path="url(#${clipId})">
+          <rect x="17" y="${isBlack ? 37 : espTopY}" width="44" height="36" fill="${baseFill}"/>
+          ${!isBlack ? `<rect x="17" y="37" width="44" height="${Math.max(5, espTopY - 37 + 1)}" fill="${milkFill}"/>` : ''}
+          <rect x="17" y="31" width="44" height="7" fill="#D59A5A"/>
+          <path d="M 39 36 C 35 33 31 35 34 38 L 39 42 L 44 38 C 47 35 43 33 39 36 Z" fill="#FFFDF8"/>
+        </g>
+        <path d="M 19 32 L 59 32 C 59 58 51 70 39 70 C 27 70 19 58 19 32 Z" fill="none" stroke="#183628" stroke-width="1.8"/>
+        <line x1="20" y1="74" x2="58" y2="74" stroke="#183628" stroke-width="2.2" stroke-linecap="round"/>
+      </svg>
+    `;
+  }
+
+  // 5d. Classic Hot Ceramic Café Mug (Americano, Mocha, Matcha, Chai, Other)
+  const clipId = `bt-mug-clip${suffix}`;
   const espTopY = 55 - Math.min(8, extraShots * 2.5);
   const milkTopY = 30 + foamH;
   return `
-    <svg class="bt-cafe-cutaway-svg" viewBox="0 0 86 86" width="82" height="82" role="img" aria-label="Hot ${escapeHtml(drink)} ceramic mug cutaway" xmlns="http://www.w3.org/2000/svg">
-      <defs><clipPath id="bt-mug-clip"><path d="M 18 26 L 60 26 L 58 64 Q 57 72 48 72 L 30 72 Q 21 72 20 64 Z"/></clipPath></defs>
-      <path d="M 32 18 Q 34 12 32 8 M 44 19 Q 46 13 44 8" fill="none" stroke="rgba(22,40,31,0.34)" stroke-width="1.5" stroke-linecap="round"/>
+    <svg class="bt-cafe-cutaway-svg" viewBox="0 0 86 86" width="${size}" height="${size}" role="img" aria-label="Hot ${escapeHtml(drink)} ceramic mug cutaway" xmlns="http://www.w3.org/2000/svg">
+      <defs><clipPath id="${clipId}"><path d="M 18 26 L 60 26 L 58 64 Q 57 72 48 72 L 30 72 Q 21 72 20 64 Z"/></clipPath></defs>
+      <path d="M 32 18 Q 34 12 32 8 M 44 19 Q 46 13 44 8" fill="none" stroke="rgba(38,22,12,0.34)" stroke-width="1.5" stroke-linecap="round"/>
       <path d="M 59 34 L 68 34 Q 75 34 75 45 Q 75 56 66 56 L 58 56" fill="none" stroke="#183628" stroke-width="2.6" stroke-linecap="round"/>
       <path d="M 18 26 L 60 26 L 58 64 Q 57 72 48 72 L 30 72 Q 21 72 20 64 Z" fill="#FFFFFF" stroke="#183628" stroke-width="1.8"/>
-      <g clip-path="url(#bt-mug-clip)">
+      <g clip-path="url(#${clipId})">
         <rect x="16" y="${isBlack ? 36 : espTopY}" width="46" height="40" fill="${baseFill}"/>
+        ${isAmericano ? `<rect x="16" y="34" width="46" height="5" fill="#D99B26" opacity="0.92"/>` : ''}
         ${!isBlack ? `<rect x="16" y="${milkTopY}" width="46" height="${Math.max(4, espTopY - milkTopY + 1)}" fill="${milkFill}"/>` : ''}
         ${foamH > 0 ? `<rect x="16" y="29" width="46" height="${foamH + 1}" fill="#FFF8E7"/>` : ''}
         ${foamH > 0 ? `<path d="M 31 32 Q 39 28 47 32" fill="none" stroke="#C88A1B" stroke-width="1.6" stroke-linecap="round"/>` : ''}

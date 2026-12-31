@@ -20,11 +20,8 @@ export interface HomeShelfController extends ScreenController {
   getHomeStageMount(): HTMLElement;
 }
 
-function buildTimeGreeting(): string {
-  const hour = new Date().getHours();
-  if (hour < 12) return 'Good morning. Ready to brew?';
-  if (hour < 17) return 'Good afternoon. Ready for a cup?';
-  return 'Good evening. Ready for a pour?';
+function buildStageTagline(): string {
+  return 'Extraction physics · Live 3D pour coaching · Sensory tasting';
 }
 
 function compactBagTitle(rawName: string, maxLen = 22): string {
@@ -66,57 +63,79 @@ export function createHomeShelfScreen(
   choicesCol.className = 'bt-home-choices';
   choicesCol.innerHTML = `
     <div class="bt-home-greeting">
-      <h1 class="bt-home-greeting__line">What are we <span class="bt-home-greeting__accent">drinking?</span></h1>
-      <p class="bt-home-greeting__sub" data-home-subline="1">${buildTimeGreeting()}</p>
+      <div id="bt-home-brand-crest" class="bt-home-crest" aria-label="BeanTelligence Specialty Coffee Studio">
+        <img
+          id="bt-home-logo-img"
+          class="bt-home-brand-logo"
+          src="./art/beantelligence_logo.png"
+          alt="BeanTelligence Specialty Coffee Studio"
+          width="360"
+          height="134"
+          decoding="async"
+        />
+      </div>
+      <h1 class="bt-home-greeting__line">Dial In Every Bag <span class="bt-home-greeting__accent">&middot; Real Coffee Science</span></h1>
+      <p class="bt-home-greeting__sub" data-home-subline="1">${buildStageTagline()}</p>
     </div>
 
     <div class="bt-home-hero-blade" data-home-hero-blade="1" data-intent-focus="make">
       <div class="bt-home-hero-blade__spine" aria-hidden="true"></div>
       <div class="bt-home-hero-blade__inner">
         <div class="bt-home-hero-blade__top">
-          <img src="./art/brewers/v60.png" class="bt-home-hero-blade__art" data-home-hero-art="1" alt="" width="38" height="38" decoding="async" />
+          <img src="./art/brewers/v60.png" class="bt-home-hero-blade__art" data-home-hero-art="1" alt="" width="40" height="40" decoding="async" />
           <div class="bt-home-hero-blade__meta">
-            <span class="bt-home-hero-blade__kicker" data-home-hero-kicker="1">READY ON YOUR BAR</span>
+            <div class="bt-home-hero-blade__kicker-row">
+              <span class="bt-home-hero-blade__kicker" data-home-hero-kicker="1">ON BAR NOW</span>
+              <span id="bt-home-device-badge" class="bt-home-device-pill" data-home-device-name="1">Hario V60</span>
+            </div>
             <strong class="bt-home-hero-blade__name" data-home-hero-name="1">Add your first specialty bag</strong>
             <span class="bt-home-hero-blade__spec bt-tnum" data-home-brew-spec="1">Type a name or snap a bag photo to begin</span>
           </div>
         </div>
         <div class="bt-home-hero-blade__actions" data-home-hero-actions="1">
           <button type="button" id="bt-home-brew-now" class="bt-btn bt-btn--terracotta bt-home-brew-now-btn" data-home-brew-now="1">
-            <span data-home-brew-now-label="1">Brew Coffee Now &rarr;</span>
+            <span data-home-brew-now-label="1">Brew Coffee Again &rarr;</span>
           </button>
-          <button type="button" id="bt-home-change-gear" class="bt-btn bt-btn--clay bt-btn--compact bt-home-change-gear-btn" data-home-go="gear">
+          <button type="button" id="bt-home-change-gear" class="bt-btn bt-btn--compact bt-home-change-gear-btn" data-home-go="gear">
             <span>Switch Brewer</span>
+          </button>
+        </div>
+        <div class="bt-home-hero-blade__subactions" aria-label="Choose or start a coffee">
+          <button type="button" id="bt-home-pick-saved" class="bt-home-subdoor-btn" data-home-pick-saved="1">
+            <span>Pick Saved Coffee</span>
+          </button>
+          <button type="button" id="bt-home-quick-brew" class="bt-home-subdoor-btn bt-home-subdoor-btn--accent" data-home-quick-brew="1">
+            <span>Quick 1-Cup</span>
           </button>
         </div>
       </div>
     </div>
 
     <div class="bt-home-doors" role="navigation" aria-label="Main coffee actions">
-      <button type="button" id="bt-home-add-bag" class="bt-home-door bt-home-door--add" data-home-add-bag="1" data-intent-focus="make">
-        <span class="bt-home-door__icon">${renderUiIcon('addBag', { size: 22 })}</span>
+      <button type="button" id="bt-home-add-bag" class="bt-home-door bt-home-door--add" data-home-start-new="1" data-intent-focus="make">
+        <span class="bt-home-door__icon">${renderUiIcon('brewer', { size: 22 })}</span>
         <span class="bt-home-door__copy">
-          <span class="bt-home-door__title">+ Add a New Coffee Bag</span>
-          <span class="bt-home-door__sub">Type name, snap photo, or tap NFC</span>
+          <span class="bt-home-door__title">Brew a New Cup &middot; Enter Bean Info</span>
+          <span class="bt-home-door__sub">Use AI / label photo or enter bean details manually</span>
         </span>
         <span class="bt-home-door__chev" aria-hidden="true">${renderUiIcon('chevronRight', { size: 18 })}</span>
       </button>
 
       <div class="bt-home-doors__pair">
-        <button type="button" id="bt-home-open-shelf" class="bt-home-door bt-home-door--shelf" data-home-go="shelf" data-intent-focus="make">
-          <span class="bt-home-door__icon">${renderUiIcon('shelf', { size: 22 })}</span>
-          <span class="bt-home-door__copy">
-            <span class="bt-home-door__title bt-tnum" data-home-shelf-title="1">My Coffee Shelf</span>
-            <span class="bt-home-door__sub">Bags, grams &amp; tries</span>
+        <button type="button" id="bt-home-open-shelf" class="bt-home-door bt-home-door--shelf bt-home-door--tile" data-home-go="shelf" data-intent-focus="make">
+          <span class="bt-home-door__head-row">
+            <span class="bt-home-door__icon">${renderUiIcon('shelf', { size: 20 })}</span>
+            <span class="bt-home-door__title" data-home-shelf-title="1">My Coffees + Spend</span>
           </span>
+          <span class="bt-home-door__sub bt-tnum" data-home-shelf-sub="1">On Counter &middot; $ Spend</span>
         </button>
 
-        <button type="button" id="bt-home-open-shop" class="bt-home-door bt-home-door--shop" data-home-go="shop" data-intent-focus="shop">
-          <span class="bt-home-door__icon">${renderUiIcon('cafeShop', { size: 22 })}</span>
-          <span class="bt-home-door__copy">
-            <span class="bt-home-door__title">Bought a Caf&eacute; Drink</span>
-            <span class="bt-home-door__sub bt-tnum" data-home-shop-sub="1">1-tap usuals &amp; ledger</span>
+        <button type="button" id="bt-home-open-shop" class="bt-home-door bt-home-door--shop bt-home-door--tile" data-home-go="shop" data-intent-focus="shop">
+          <span class="bt-home-door__head-row">
+            <span class="bt-home-door__icon">${renderUiIcon('cafeShop', { size: 20 })}</span>
+            <span class="bt-home-door__title">Caf&eacute; Tasting Passport</span>
           </span>
+          <span class="bt-home-door__sub bt-tnum" data-home-shop-sub="1">Bought a drink? 1-tap usuals</span>
         </button>
       </div>
     </div>
@@ -126,6 +145,7 @@ export function createHomeShelfScreen(
 
   root.append(stageWrap, choicesCol);
 
+  const deviceNameEl = choicesCol.querySelector('[data-home-device-name]') as HTMLElement;
   const sublineEl = choicesCol.querySelector('[data-home-subline]') as HTMLElement;
   const heroBladeEl = choicesCol.querySelector('[data-home-hero-blade]') as HTMLElement;
   const heroArtEl = choicesCol.querySelector('[data-home-hero-art]') as HTMLImageElement;
@@ -136,6 +156,7 @@ export function createHomeShelfScreen(
   const brewNowLabelEl = choicesCol.querySelector('[data-home-brew-now-label]') as HTMLElement;
   const changeGearBtn = choicesCol.querySelector('#bt-home-change-gear') as HTMLButtonElement;
   const shelfTitleEl = choicesCol.querySelector('[data-home-shelf-title]') as HTMLElement;
+  const shelfSubEl = choicesCol.querySelector('[data-home-shelf-sub]') as HTMLElement;
   const shopSubEl = choicesCol.querySelector('[data-home-shop-sub]') as HTMLElement;
   const footEl = choicesCol.querySelector('[data-home-foot]') as HTMLElement;
 
@@ -147,7 +168,9 @@ export function createHomeShelfScreen(
   const update = (vm: UiViewModel): void => {
     const rawSub = (vm.homeGreetingLine?.trim() ?? '').replace(/\s*\u2014\s*/g, ' · ');
     const safeSub =
-      rawSub.length > 0 && !/beanjamin/i.test(rawSub) ? rawSub : buildTimeGreeting();
+      rawSub.length > 0 && !/beanjamin|good morning|good afternoon|good evening/i.test(rawSub)
+        ? rawSub
+        : buildStageTagline();
     if (sublineEl.textContent !== safeSub) {
       sublineEl.textContent = safeSub;
     }
@@ -166,8 +189,15 @@ export function createHomeShelfScreen(
       (s) => activeBag && (s.bag.id === activeBag.id || s.bag.coffeeId === activeBag.coffeeId),
     );
 
-    const artSrc = activeBag ? `./art/brewers/${vm.activeMethodId}.png` : './art/roastery_bag.png';
-    const heroKey = `${activeBag?.id ?? 'none'}|${activeBag?.name ?? ''}|${vm.activeMethodId}|${recipe?.doseG ?? ''}|${recipe?.waterG ?? ''}|${recipe?.tempF ?? ''}|${vm.tempUnit}|${palette.spineAccentHex}|${shelfMatch?.freshnessBadge ?? ''}`;
+    const activeDeviceLabel = activeMethod?.shortName ?? activeMethod?.name ?? vm.activeMethodId;
+    if (deviceNameEl.textContent !== activeDeviceLabel) {
+      deviceNameEl.textContent = activeDeviceLabel;
+    }
+
+    const quickBrew = vm.quickBrew;
+    const isQuickMode = Boolean(quickBrew?.active);
+    const artSrc = activeBag || isQuickMode ? `./art/brewers/${vm.activeMethodId}.png` : './art/roastery_bag.png';
+    const heroKey = `${isQuickMode ? `qb:${quickBrew?.roastLevel}:${quickBrew?.process}:${quickBrew?.decaf}` : (activeBag?.id ?? 'none')}|${activeBag?.name ?? ''}|${vm.activeMethodId}|${recipe?.doseG ?? ''}|${recipe?.waterG ?? ''}|${recipe?.tempF ?? ''}|${vm.tempUnit}|${palette.spineAccentHex}|${shelfMatch?.storageStatus ?? ''}`;
     if (heroKey !== lastHeroKey) {
       lastHeroKey = heroKey;
       heroBladeEl.style.setProperty('--home-bag-surface', palette.cardSurfaceHex);
@@ -176,10 +206,24 @@ export function createHomeShelfScreen(
       heroBladeEl.style.setProperty('--home-bag-foil', palette.foilBadgeHex);
       heroArtEl.src = artSrc;
 
-      if (activeBag) {
+      if (isQuickMode && quickBrew) {
+        heroKickerEl.textContent = 'ON BAR · QUICK SINGLE-DOSE';
+        heroNameEl.textContent = quickBrew.label || 'Quick 1-Cup (No Bag)';
+        const specParts: string[] = [];
+        if (recipe) {
+          specParts.push(`${recipe.doseG.toFixed(1)}g`);
+          specParts.push(`${Math.round(recipe.waterG)}g`);
+          specParts.push(formatTemp(recipe.tempF, recipe.tempC, vm.tempUnit));
+        }
+        specParts.push(quickBrew.decaf ? 'Decaf' : 'No bag saved');
+        brewSpecEl.textContent = specParts.join(' · ');
+        brewNowLabelEl.textContent = 'Brew Quick 1-Cup Now\u00A0→';
+        brewNowBtn.dataset.homeEmptyAdd = '0';
+        changeGearBtn.classList.remove('kp-hidden');
+      } else if (activeBag) {
         heroKickerEl.textContent = activeBag.roaster?.trim()
-          ? `${activeBag.roaster.trim()} · ${activeMethod?.shortName ?? vm.activeMethodId}`
-          : activeMethod?.name ?? 'Ready on your bar';
+          ? `ON BAR · ${activeBag.roaster.trim()}`
+          : `ON BAR · ${activeMethod?.shortName ?? 'READY'}`;
         heroNameEl.textContent = activeBag.name || 'Your Active Coffee';
         const specParts: string[] = [];
         if (recipe) {
@@ -187,32 +231,44 @@ export function createHomeShelfScreen(
           specParts.push(`${Math.round(recipe.waterG)}g`);
           specParts.push(formatTemp(recipe.tempF, recipe.tempC, vm.tempUnit));
         }
-        if (shelfMatch?.freshnessBadge) {
-          specParts.push(shelfMatch.freshnessBadge);
+        if (shelfMatch?.storageStatus === 'low') {
+          specParts.push('Running Low');
+        } else if (shelfMatch?.storageStatus === 'finished') {
+          specParts.push('All Out');
         }
         brewSpecEl.textContent =
           specParts.length > 0 ? specParts.join(' · ') : '1-tap into your live guided timer';
-        brewNowLabelEl.textContent = `Brew ${compactBagTitle(activeBag.name)} Now →`;
+        brewNowLabelEl.textContent = `Brew ${compactBagTitle(activeBag.name, 13)} Again\u00A0→`;
         brewNowBtn.dataset.homeEmptyAdd = '0';
         changeGearBtn.classList.remove('kp-hidden');
       } else {
         heroKickerEl.textContent = 'WELCOME TO YOUR COFFEE BAR';
-        heroNameEl.textContent = 'Ready for your first specialty bag?';
-        brewSpecEl.textContent = 'Type just the coffee name or snap a bag photo in 5 seconds';
-        brewNowLabelEl.textContent = '+ Add Your First Coffee Bag →';
+        heroNameEl.textContent = 'Brew 1 cup now or enter bean info';
+        brewSpecEl.textContent = 'No bag required · start a 1-cup brew or use AI / photo';
+        brewNowLabelEl.textContent = 'Brew Quick 1-Cup Now\u00A0→';
         brewNowBtn.dataset.homeEmptyAdd = '1';
-        changeGearBtn.classList.add('kp-hidden');
+        changeGearBtn.classList.remove('kp-hidden');
       }
     }
 
     const coffeeCount = vm.coffees.length;
+    const onCounterCount = vm.coffees.filter((c) => !c.finished && !c.isFrozen).length;
+    const trackedSpend =
+      vm.coffeeSpend?.allTimeTotalSpend ??
+      vm.coffees.reduce((s, c) => s + (typeof c.price === 'number' && c.price > 0 ? c.price : 0), 0);
     const cafeCount = vm.counts.cafeCount ?? 0;
-    const shelfLabel =
-      coffeeCount > 0
-        ? `My Coffee Shelf (${coffeeCount})`
-        : 'My Coffee Shelf';
+    const shelfLabel = 'My Coffees + Spend';
     if (shelfTitleEl.textContent !== shelfLabel) {
       shelfTitleEl.textContent = shelfLabel;
+    }
+    const shelfSub =
+      coffeeCount > 0
+        ? trackedSpend > 0
+          ? `${onCounterCount} On Counter · $${Math.round(trackedSpend)} spend`
+          : `${onCounterCount} On Counter · ${coffeeCount} total`
+        : 'On Counter · $ Spend';
+    if (shelfSubEl.textContent !== shelfSub) {
+      shelfSubEl.textContent = shelfSub;
     }
     const shopSub =
       cafeCount > 0
@@ -227,12 +283,12 @@ export function createHomeShelfScreen(
       lastFootKey = footKey;
       if (coffeeCount === 0 && cafeCount === 0) {
         footEl.innerHTML =
-          '<button type="button" class="bt-quiet-link" data-home-restore="1">Have a BeanTelligence save file? Restore backup</button>';
+          '<button type="button" class="bt-quiet-link bt-home-foot__link" data-home-restore="1">Have a save file? Restore backup</button>';
       } else {
         footEl.innerHTML = `
-          <button type="button" class="bt-quiet-link" data-home-go="cupping">Taste &amp; Fix a recent brew</button>
-          <span aria-hidden="true">&middot;</span>
-          <button type="button" class="bt-quiet-link" data-home-go="lab">Open Coffee Lab</button>
+          <button type="button" class="bt-quiet-link bt-home-foot__link" data-home-go="cupping">Taste + Tune</button>
+          <span class="bt-home-foot__dot" aria-hidden="true">&middot;</span>
+          <button type="button" class="bt-quiet-link bt-home-foot__link" data-home-go="lab">Coffee Science Lab</button>
         `;
       }
     }
@@ -245,11 +301,8 @@ export function createHomeShelfScreen(
     if (target.closest('[data-home-brew-now]')) {
       actions.onBarIntentFocus?.('neutral');
       if (!latestHasCoffees || brewNowBtn.dataset.homeEmptyAdd === '1') {
-        if (actions.onStartEditCoffee) {
-          actions.onStartEditCoffee(null);
-        } else {
-          actions.onNavigate('entry');
-        }
+        actions.onToggleQuickBrewMode?.(true);
+        actions.onNavigate('gear');
         return;
       }
       if (actions.onQuickRepeatBrewFromHome) {
@@ -260,12 +313,31 @@ export function createHomeShelfScreen(
       return;
     }
 
-    if (target.closest('[data-home-add-bag]')) {
+    if (target.closest('[data-home-quick-brew]')) {
       actions.onBarIntentFocus?.('neutral');
-      if (actions.onStartEditCoffee) {
-        actions.onStartEditCoffee(null);
+      actions.onToggleQuickBrewMode?.(true);
+      actions.onNavigate('gear');
+      return;
+    }
+
+    if (target.closest('[data-home-pick-saved]')) {
+      actions.onBarIntentFocus?.('neutral');
+      actions.onToggleQuickBrewMode?.(false);
+      actions.onNavigate(latestHasCoffees ? 'shelf' : 'entry');
+      return;
+    }
+
+    if (target.closest('[data-home-start-new]') || target.closest('[data-home-add-bag]')) {
+      actions.onBarIntentFocus?.('neutral');
+      if (actions.onStartNewCoffeeFlow) {
+        actions.onStartNewCoffeeFlow();
       } else {
-        actions.onNavigate('entry');
+        actions.onClearEntryDraft?.();
+        if (actions.onStartEditCoffee) {
+          actions.onStartEditCoffee(null);
+        } else {
+          actions.onNavigate('entry');
+        }
       }
       return;
     }

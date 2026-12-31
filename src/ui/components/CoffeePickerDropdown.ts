@@ -3,7 +3,7 @@
  * Powered by canonical `rankCoffeesForPicker` from `src/core/coffeePicker.ts`.
  *  - Zero inline bag CRUD clutter in the primary Make Coffee flow (`⋯` Action Sheet — BT-079)
  *  - Zero row-overlap even on 60+ char single-origin coffee names (2-line clamp when closed)
- *  - Surfaces saved price & remaining grams (`$27 · 280g left`) when present (BT-026)
+ *  - Surfaces saved price & household status (`$27 · On Counter`) when present (BT-187/192)
  */
 
 import {
@@ -41,26 +41,21 @@ function formatPickerHint(hintLabel: string): string {
   return hintLabel.replace(/\u2605/g, ' / 5');
 }
 
+function getBagStatusLabel(coffee: CoffeeBag): string {
+  if (coffee.finished) return 'All Out';
+  if (coffee.isFrozen) return 'Freezer';
+  const ext = coffee as CoffeeBag & { storageStatus?: string; shelfStatus?: string };
+  if (ext.storageStatus === 'low' || ext.shelfStatus === 'low') return 'Running Low';
+  return 'On Counter';
+}
+
 function formatBagInventoryMeta(coffee: CoffeeBag): string {
   const parts: string[] = [];
   if (typeof coffee.price === 'number' && Number.isFinite(coffee.price) && coffee.price > 0) {
     const sym = coffee.currency && coffee.currency !== 'USD' ? `${coffee.currency} ` : '$';
     parts.push(`${sym}${coffee.price % 1 === 0 ? coffee.price.toFixed(0) : coffee.price.toFixed(2)}`);
   }
-  if (
-    !coffee.finished &&
-    typeof coffee.remainingG === 'number' &&
-    Number.isFinite(coffee.remainingG) &&
-    coffee.remainingG > 0
-  ) {
-    parts.push(`${Math.round(coffee.remainingG)}g left`);
-  } else if (
-    typeof coffee.bagWeightG === 'number' &&
-    Number.isFinite(coffee.bagWeightG) &&
-    coffee.bagWeightG > 0
-  ) {
-    parts.push(`${Math.round(coffee.bagWeightG)}g bag`);
-  }
+  parts.push(getBagStatusLabel(coffee));
   return parts.join(' · ');
 }
 
@@ -100,7 +95,7 @@ export function createCoffeePickerDropdown(options: {
         <span class="bt-coffee-picker__foot">
           <span class="bt-coffee-picker__notes" data-cp-notes="1"></span>
           <span class="bt-coffee-picker__switch">
-            <span data-cp-switch-text="1">Switch</span>
+            <span data-cp-switch-text="1">Switch / + New Bag</span>
             ${renderUiIcon('chevronDown', { size: 17 })}
           </span>
         </span>
@@ -216,13 +211,8 @@ export function createCoffeePickerDropdown(options: {
     const coffee = item.coffee;
     // BT-150: Rich disambiguating metadata (`Roaster · Origin · Roast · Process · Weight · $Price`, zero 'unknown' tokens)
     const subtitleMeta = formatCoffeeSubtitleMeta(coffee);
-    const hasRemainingDelta =
-      !coffee.finished &&
-      typeof coffee.remainingG === 'number' &&
-      Number.isFinite(coffee.remainingG) &&
-      coffee.remainingG > 0 &&
-      coffee.remainingG !== coffee.bagWeightG;
-    const cleanHint = coffee.finished ? 'Finished' : formatPickerHint(item.hintLabel);
+    const statusLabel = getBagStatusLabel(coffee);
+    const cleanHint = coffee.finished ? 'All Out' : formatPickerHint(item.hintLabel);
     const isConfirmDel = confirmDeleteId === coffee.id;
     const canManage = Boolean(
       options.onEditCoffee || options.onToggleBagFinished || options.onDeleteCoffee,
@@ -234,8 +224,7 @@ export function createCoffeePickerDropdown(options: {
           ${renderBotanicalFlavorMark(coffee)}
           <span class="bt-coffee-picker__summary">
             <span class="bt-coffee-picker__name" style="font-size:1rem;line-height:1.28;">${escapeHtml(coffee.name || 'Untitled coffee')}</span>
-            <span class="bt-coffee-picker__specs bt-tnum">${coffee.roastLevel !== 'unknown' ? renderRoastToneBar(coffee.roastLevel) : ''}<span>${escapeHtml(subtitleMeta || 'Saved coffee bag')}</span></span>
-            ${hasRemainingDelta ? `<span class="bt-coffee-picker__roaster bt-tnum">${Math.round(coffee.remainingG!)}g left</span>` : ''}
+            <span class="bt-coffee-picker__specs bt-tnum">${coffee.roastLevel !== 'unknown' ? renderRoastToneBar(coffee.roastLevel) : ''}<span>${escapeHtml(subtitleMeta || 'Saved coffee bag')} · ${escapeHtml(statusLabel)}</span></span>
           </span>
           <span class="bt-coffee-option__meta bt-tnum">
             <span style="${coffee.finished ? 'color:var(--ink-muted);font-weight:600;' : item.isGold ? 'color:var(--accent-support-ink);' : ''}">${escapeHtml(cleanHint)}</span>
@@ -336,7 +325,10 @@ export function createCoffeePickerDropdown(options: {
       roasterEl.textContent = headerLine;
       nameEl.textContent = activeCoffee.name || 'Untitled coffee';
       notesEl.textContent = !options.compact && notes ? notes : '';
-      switchTextEl.textContent = `Switch (${latestCoffees.length})`;
+      switchTextEl.textContent =
+        latestCoffees.length > 1
+          ? `Switch (${latestCoffees.length}) · + New`
+          : 'Switch / + New';
       if (actionSheetOpen) {
         renderActionSheet(activeCoffee);
       }
@@ -424,6 +416,8 @@ export function createCoffeePickerDropdown(options: {
 
     const filterBtn = target.closest<HTMLElement>('[data-cp-filter]');
     if (filterBtn && filterBtn.dataset.cpFilter) {
+      ev.stopPropagation();
+      ev.preventDefault();
       filter = filterBtn.dataset.cpFilter as CoffeePickerFilter;
       panelEl.querySelectorAll<HTMLElement>('[data-cp-filter]').forEach((b) => {
         b.setAttribute('aria-pressed', b.dataset.cpFilter === filter ? 'true' : 'false');
@@ -434,6 +428,8 @@ export function createCoffeePickerDropdown(options: {
 
     const editBtn = target.closest<HTMLElement>('[data-cp-edit]');
     if (editBtn && editBtn.dataset.cpEdit && options.onEditCoffee) {
+      ev.stopPropagation();
+      ev.preventDefault();
       const id = editBtn.dataset.cpEdit;
       const bag = latestCoffees.find((c) => c.id === id || c.coffeeId === id);
       if (bag) {
@@ -445,6 +441,8 @@ export function createCoffeePickerDropdown(options: {
 
     const finishBtn = target.closest<HTMLElement>('[data-cp-finish]');
     if (finishBtn && finishBtn.dataset.cpFinish && options.onToggleBagFinished) {
+      ev.stopPropagation();
+      ev.preventDefault();
       confirmDeleteId = null;
       if (actionSheetOpen) closeAll();
       options.onToggleBagFinished(finishBtn.dataset.cpFinish);
@@ -453,6 +451,8 @@ export function createCoffeePickerDropdown(options: {
 
     const deleteBtn = target.closest<HTMLElement>('[data-cp-delete]');
     if (deleteBtn && deleteBtn.dataset.cpDelete && options.onDeleteCoffee) {
+      ev.stopPropagation();
+      ev.preventDefault();
       const id = deleteBtn.dataset.cpDelete;
       if (confirmDeleteId === id) {
         confirmDeleteId = null;
@@ -482,7 +482,7 @@ export function createCoffeePickerDropdown(options: {
   const onDocClick = (ev: Event): void => {
     if (!open && !actionSheetOpen) return;
     const target = ev.target as Node | null;
-    if (target && !root.contains(target)) {
+    if (target && target.isConnected && !root.contains(target)) {
       closeAll();
     }
   };
