@@ -141,6 +141,7 @@ jobs:
           cp "$REPO_ROOT/mobile/android-native/MainActivity.java" android/app/src/main/java/app/beantelligence/studio/MainActivity.java
           cp "$REPO_ROOT/mobile/android-native/XBloomNativePlugin.kt" android/app/src/main/java/app/beantelligence/studio/XBloomNativePlugin.kt
           cp "$REPO_ROOT/mobile/android-native/XBloomBleManager.kt" android/app/src/main/java/app/beantelligence/studio/ble/XBloomBleManager.kt
+          cp "$REPO_ROOT/mobile/android-native/CoffeeGearBleManager.kt" android/app/src/main/java/app/beantelligence/studio/ble/CoffeeGearBleManager.kt
 
           # Replace default Capacitor robot icons with custom BeanTelligence launcher icons
           rm -rf android/app/src/main/res/mipmap-anydpi-v26

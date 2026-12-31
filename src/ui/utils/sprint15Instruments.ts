@@ -528,19 +528,37 @@ function sanitizeSafeHttpsUrl(raw?: string): string | null {
   }
 }
 
+export function parseCostPerCupLabelNumber(label: string | null | undefined): number | null {
+  if (!label) return null;
+  const m = label.match(/(\d+(?:\.\d+)?)/);
+  if (!m) return null;
+  const num = Number(m[1]);
+  return Number.isFinite(num) && num > 0 ? num : null;
+}
+
 export function computeJoyPerDollarHallOfFame(
   coffees: readonly CoffeeBag[],
   tastings: readonly TastingRecord[],
+  shelfBags?: readonly { readonly bag: CoffeeBag; readonly costPerCupLabel?: string | null }[],
 ): JoyPerDollarEntry[] {
+  const shelfCostById = new Map<string, string>();
+  for (const sb of shelfBags ?? []) {
+    if (sb.costPerCupLabel) {
+      shelfCostById.set(sb.bag.id, sb.costPerCupLabel);
+      shelfCostById.set(sb.bag.coffeeId, sb.costPerCupLabel);
+    }
+  }
   const entries: JoyPerDollarEntry[] = [];
   for (const bag of coffees) {
+    const shelfLabel = shelfCostById.get(bag.id) ?? shelfCostById.get(bag.coffeeId) ?? null;
+    const shelfParsed = parseCostPerCupLabelNumber(shelfLabel);
     const price = typeof bag.price === 'number' && Number.isFinite(bag.price) && bag.price > 0 ? bag.price : 0;
-    if (price <= 0) continue;
+    if (price <= 0 && shelfParsed === null) continue;
     const weightG =
       typeof bag.bagWeightG === 'number' && Number.isFinite(bag.bagWeightG) && bag.bagWeightG >= 36
         ? bag.bagWeightG
         : 340;
-    const costPerCup = (price * 18) / weightG;
+    const costPerCup = shelfParsed !== null ? shelfParsed : (price * 18) / weightG;
 
     const matching = tastings.filter((t) => t.coffeeId === bag.id || t.coffeeId === bag.coffeeId);
     let bestStars = typeof bag.bestRatingStars === 'number' ? bag.bestRatingStars : 0;
@@ -556,19 +574,19 @@ export function computeJoyPerDollarHallOfFame(
       if (t.quick.makeAgain === 'yes' || t.dialIn.locked) makeAgainYes += 1;
     }
 
+    // BT-209: Never rank unrated (0-tasting) bags with a fake fallback score above real rated coffees!
+    if (matching.length === 0 && bestStars <= 0 && bestCva < 50) continue;
+    if (bestStars <= 0 && bestCva < 50) continue;
+
     const enjoymentScore =
       bestCva >= 50
         ? Math.min(100, Math.round(bestCva))
-        : bestStars > 0
-          ? Math.min(100, Math.round(bestStars * 20))
-          : 78;
+        : Math.min(100, Math.round(bestStars * 20));
     const joyPerDollar = enjoymentScore / Math.max(0.35, costPerCup);
     const ratingLabel =
       bestStars > 0
         ? `${bestStars.toFixed(bestStars % 1 === 0 ? 0 : 1)} / 5`
-        : bestCva >= 50
-          ? `${bestCva.toFixed(0)} SCA`
-          : 'Unrated';
+        : `${bestCva.toFixed(0)} SCA`;
     const verdictLabel =
       joyPerDollar >= 55 || makeAgainYes > 0
         ? 'Instant Re-Buy'

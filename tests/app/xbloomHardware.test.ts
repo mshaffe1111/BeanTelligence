@@ -1211,7 +1211,13 @@ describe("xBloom App Orchestrator (Sprint 11 Hardware Seam)", () => {
       expect((await unsupportedSeam.readBleRefractometer()).ok).toBe(false);
       unsupportedSeam.dispose();
 
-      // 2. Mock Web Bluetooth Decent Scale notifications + DiFluid R2 0xDF 0xDF 0x03 binary packet
+      // 2. Mock Web Bluetooth Decent Scale notifications + Hardware-Verified DiFluid R2 (0xDF 0xDF sum8)
+      const makeDfFrame = (func: number, cmd: number, data: number[]): Uint8Array => {
+        const body = [0xdf, 0xdf, func, cmd, data.length, ...data];
+        const cs = body.reduce((acc, v) => (acc + v) & 0xff, 0);
+        return Uint8Array.from([...body, cs]);
+      };
+
       const scaleNotifyRef: { cb: ((ev: Event) => void) | null } = { cb: null };
       const mockScaleChar = {
         uuid: "0000fff4-0000-1000-8000-00805f9b34fb",
@@ -1226,12 +1232,56 @@ describe("xBloom App Orchestrator (Sprint 11 Hardware Seam)", () => {
         startNotifications: async () => undefined,
         stopNotifications: async () => undefined,
       };
-      // DiFluid R2 binary payload: 0xDF 0xDF 0x03 0x00 0x04 temp=241 (24.1C) tds=142 (1.42%)
-      const r2Bytes = Uint8Array.from([0xdf, 0xdf, 0x03, 0x00, 0x04, 0x00, 0xf1, 0x00, 0x8e]);
+
+      const r2NotifyRef: { cb: ((ev: Event) => void) | null } = { cb: null };
+      const r2WrittenHex: string[] = [];
+      let r2Scenario: "normal" | "dry_well" | "zero_check" = "normal";
+      const emitR2Frame = (frame: Uint8Array): void => {
+        mockR2Char.value = new DataView(frame.buffer, frame.byteOffset, frame.byteLength);
+        r2NotifyRef.cb?.({ target: mockR2Char } as unknown as Event);
+      };
       const mockR2Char = {
-        uuid: "0000ff01-0000-1000-8000-00805f9b34fb",
-        properties: { read: true },
-        readValue: async () => new DataView(r2Bytes.buffer),
+        uuid: "0000aa01-0000-1000-8000-00805f9b34fb",
+        properties: { notify: true, writeWithoutResponse: true },
+        value: null as DataView | null,
+        addEventListener: (_t: string, cb: (ev: Event) => void) => {
+          r2NotifyRef.cb = cb;
+        },
+        removeEventListener: () => {
+          r2NotifyRef.cb = null;
+        },
+        startNotifications: async () => undefined,
+        stopNotifications: async () => undefined,
+        writeValueWithoutResponse: async (data: BufferSource) => {
+          const u8 =
+            data instanceof Uint8Array
+              ? data
+              : ArrayBuffer.isView(data)
+                ? new Uint8Array(data.buffer, data.byteOffset, data.byteLength)
+                : new Uint8Array(data);
+          const hex = bytesToHex(u8);
+          r2WrittenHex.push(hex);
+          // When TriggerSingle [DF DF 03 00 00 C1] arrives, push real R2 notification frames!
+          if (hex === "dfdf030000c1") {
+            queueMicrotask(() => {
+              if (r2Scenario === "dry_well") {
+                emitR2Frame(makeDfFrame(0x03, 0xfe, [0x02]));
+                return;
+              }
+              if (r2Scenario === "zero_check") {
+                emitR2Frame(makeDfFrame(0x03, 0x00, [0x01, 0x00, 0xf0, 0x00, 0xf0]));
+                emitR2Frame(makeDfFrame(0x03, 0x00, [0x02, 0x00, 0x00]));
+                return;
+              }
+              // 1. Temperature packet (pkg=0x01: prism=24.1C, tank=24.1C)
+              emitR2Frame(makeDfFrame(0x03, 0x00, [0x01, 0x00, 0xf1, 0x00, 0xf1]));
+              // 2. 4-byte Refractive Index nD20 packet (pkg=0x03: u32=133550 -> MUST be ignored!)
+              emitR2Frame(makeDfFrame(0x03, 0x00, [0x03, 0x00, 0x02, 0x09, 0xae]));
+              // 3. True TDS packet (pkg=0x02: 142 -> 1.42%)
+              emitR2Frame(makeDfFrame(0x03, 0x00, [0x02, 0x00, 0x8e]));
+            });
+          }
+        },
       };
 
       let callCount = 0;
@@ -1283,7 +1333,9 @@ describe("xBloom App Orchestrator (Sprint 11 Hardware Seam)", () => {
         },
       });
 
-      const liveSeam = createBleHardwareSeam();
+      const liveSeam = createBleHardwareSeam({
+        timings: { settleMs: 1, notifySettleMs: 1, cmdDelayMs: 1, triggerDelayMs: 1, readTimeoutMs: 500 },
+      });
       const readings: Array<{ weightG: number; flowRateGps?: number }> = [];
       liveSeam.onScaleReading((r) => readings.push(r));
 
@@ -1298,10 +1350,26 @@ describe("xBloom App Orchestrator (Sprint 11 Hardware Seam)", () => {
       expect(readings).toHaveLength(1);
       expect(readings[0]?.weightG).toBeCloseTo(142.5, 1);
 
+      // WebBLE DiFluid R2 sends SetCelsius -> EnableAutoNotify -> TriggerSingle and skips 4-byte RI guard!
       const r2Res = await liveSeam.readBleRefractometer();
+      expect(r2WrittenHex).toEqual(["dfdf01000100c0", "dfdf01010101c2", "dfdf030000c1"]);
       expect(r2Res.ok).toBe(true);
       expect(r2Res.tdsPct).toBeCloseTo(1.42, 2);
       expect(r2Res.tempC).toBeCloseTo(24.1, 1);
+
+      // Dry-prism well error frame (func=0x03, cmd=0xFE, errCode=0x02) surfaces friendly message
+      r2Scenario = "dry_well";
+      const dryRes = await liveSeam.readBleRefractometer();
+      expect(dryRes.ok).toBe(false);
+      expect(dryRes.message).toContain("prism well is dry");
+
+      // Distilled-water 0.00% zero-check surfaces zeroCheck flag cleanly
+      r2Scenario = "zero_check";
+      const zeroRes = await liveSeam.readBleRefractometer();
+      expect(zeroRes.ok).toBe(false);
+      expect(zeroRes.zeroCheck).toBe(true);
+      expect(zeroRes.tdsPct).toBe(0);
+      expect(zeroRes.message).toContain("zero-check OK");
 
       await liveSeam.disconnectBleScale();
       liveSeam.dispose();
@@ -1643,6 +1711,7 @@ describe("xBloom App Orchestrator (Sprint 11 Hardware Seam)", () => {
       const otaCalls: Array<{ bundleUrl: string; buildId: string }> = [];
       let otaShouldSucceed = true;
       let nativeNotifyActive = true;
+      let nativeScaleTares = 0;
 
       // Build realistic 40521 machine_info + 8023 status frames emitted DURING plugin.connect()
       const infoPayload = new Uint8Array(55);
@@ -1703,6 +1772,25 @@ describe("xBloom App Orchestrator (Sprint 11 Hardware Seam)", () => {
           return otaShouldSucceed
             ? { ok: true, buildId: opts.buildId }
             : { ok: false, error: "Simulated OTA network drop" };
+        },
+        async readDiFluidR2() {
+          return {
+            ok: true,
+            deviceName: "DiFluid R2 Extract",
+            tdsPct: 1.39,
+            tempC: 23.8,
+            zeroCheck: false,
+          };
+        },
+        async connectScale() {
+          return { ok: true, deviceName: "DiFluid Microbalance" };
+        },
+        async disconnectScale() {
+          return { ok: true };
+        },
+        async tareScale() {
+          nativeScaleTares += 1;
+          return { ok: true };
         },
         addListener(eventName, listener) {
           if (!nativeListeners.has(eventName)) nativeListeners.set(eventName, new Set());
@@ -1788,6 +1876,36 @@ describe("xBloom App Orchestrator (Sprint 11 Hardware Seam)", () => {
       expect(nfcvDecoded.uid).toBe("05:0B:AA:DC:02:3C:77:E0");
       expect(nfcvDecoded.xid).toBe("NFCV9");
       expect(nfcvDecoded.ndefDebugSummary).toContain("native-nfcv:");
+
+      // S16: Native Android APK DiFluid R2 & BLE Scale bridge works when navigator.bluetooth is undefined!
+      Object.defineProperty(globalThis.navigator, "bluetooth", {
+        configurable: true,
+        writable: true,
+        value: undefined,
+      });
+      const nativeSeam = createBleHardwareSeam();
+      expect(nativeSeam.isSupported()).toBe(true);
+      const nativeR2 = await nativeSeam.readBleRefractometer();
+      expect(nativeR2.ok).toBe(true);
+      expect(nativeR2.deviceName).toBe("DiFluid R2 Extract");
+      expect(nativeR2.tdsPct).toBeCloseTo(1.39, 2);
+      expect(nativeR2.tempC).toBeCloseTo(23.8, 1);
+      expect(nativeR2.message).not.toContain("Web Bluetooth is unavailable");
+
+      const nativeScaleWeights: number[] = [];
+      nativeSeam.onScaleReading((r) => nativeScaleWeights.push(r.weightG));
+      const nativeScaleConn = await nativeSeam.connectBleScale();
+      expect(nativeScaleConn.ok).toBe(true);
+      expect(nativeScaleConn.deviceName).toBe("DiFluid Microbalance");
+      // DiFluid Microbalance 0xDF 0xDF 0x03 0x00 frame: int32 BE 1564 -> 156.4g
+      const mbBody = [0xdf, 0xdf, 0x03, 0x00, 0x05, 0x00, 0x00, 0x06, 0x1c, 0x00];
+      const mbCs = mbBody.reduce((acc, v) => (acc + v) & 0xff, 0);
+      emitNative("bleScaleRaw", { hex: bytesToHex(Uint8Array.from([...mbBody, mbCs])) });
+      expect(nativeScaleWeights).toEqual([156.4]);
+      await nativeSeam.tareScale();
+      expect(nativeScaleTares).toBe(1);
+      await nativeSeam.disconnectBleScale();
+      nativeSeam.dispose();
 
       // Native APK updateCheck fetches GitHub Pages version.json & applies 1-tap OTA bundle via bridge.setServerBasePath
       let fetchedUrl = "";

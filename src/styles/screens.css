@@ -911,30 +911,43 @@
 .bt-tactile-select__popover {
   position: fixed;
   left: 50%;
-  top: 50%;
-  transform: translate(-50%, -50%);
+  top: calc(var(--bt-safe-top, 0px) + 56px);
+  transform: translateX(-50%);
   z-index: 220;
   width: min(460px, calc(100vw - 24px));
-  max-height: min(82dvh, 520px);
+  max-height: calc(100dvh - var(--bt-safe-top, 0px) - var(--bt-safe-bottom, 0px) - 72px);
   display: flex;
   flex-direction: column;
   gap: 10px;
-  padding: 14px 16px;
+  padding: 14px 16px calc(12px + var(--bt-safe-bottom, 0px));
   border-radius: var(--radius-lg);
   background-color: var(--surface-canvas);
   color: var(--ink-primary);
   box-shadow:
     0 0 0 1.5px var(--surface-forest-band),
     0 20px 44px rgba(13, 32, 23, 0.34);
+  overflow: hidden;
 }
 
 .bt-tactile-select__head {
   display: flex;
   flex-wrap: nowrap;
-  align-items: flex-start;
+  align-items: center;
   justify-content: space-between;
   gap: 8px;
   min-width: 0;
+}
+
+.bt-tactile-select__head [data-tsel-close] {
+  min-width: 48px;
+  min-height: 48px;
+  background-color: var(--surface-well);
+  color: var(--ink-primary);
+}
+
+.bt-tactile-select__foot {
+  padding-top: 8px;
+  box-shadow: inset 0 1px 0 var(--hairline);
 }
 
 .bt-tactile-select__head-actions {
@@ -966,8 +979,9 @@
 
 @media (max-height: 520px) {
   .bt-tactile-select__popover {
+    top: calc(var(--bt-safe-top, 0px) + 52px);
     width: min(500px, calc(100vw - 16px));
-    max-height: calc(100dvh - 16px);
+    max-height: calc(100dvh - var(--bt-safe-top, 0px) - 60px);
     padding: 8px 12px;
     gap: 6px;
   }
@@ -6687,8 +6701,11 @@
   z-index: 2;
   width: 100%;
   max-width: 460px;
-  max-height: 86dvh;
+  margin-top: calc(var(--bt-safe-top, 0px) + 56px);
+  max-height: calc(100dvh - var(--bt-safe-top, 0px) - 56px);
   overflow-y: auto;
+  overflow-x: hidden;
+  overscroll-behavior: contain;
   display: flex;
   flex-direction: column;
   border-radius: 10px 10px 0 0;
@@ -6699,18 +6716,40 @@
 
 @media (min-width: 720px) {
   .bt-shelf-manage-sheet {
+    margin-top: 0;
+    max-height: 84dvh;
     border-radius: var(--radius-lg);
   }
 }
 
 .bt-shelf-manage-sheet__head {
+  position: sticky;
+  top: 0;
+  z-index: 5;
   display: flex;
   align-items: flex-start;
   justify-content: space-between;
   gap: 10px;
   padding: 12px 14px 10px;
-  background-color: var(--bag-foil, var(--surface-well));
-  box-shadow: inset 0 -1px 0 rgba(38, 22, 12, 0.12);
+  background-color: var(--bag-surface, var(--surface-card));
+  box-shadow: inset 0 -1px 0 rgba(38, 22, 12, 0.14);
+}
+
+.bt-shelf-manage-sheet__head [data-shelf-manage-close] {
+  min-width: 48px;
+  min-height: 48px;
+  flex: 0 0 48px;
+  background-color: var(--surface-well);
+  color: var(--ink-primary);
+}
+
+.bt-shelf-manage-sheet__foot {
+  position: sticky;
+  bottom: 0;
+  z-index: 5;
+  padding: 10px 16px calc(12px + var(--bt-safe-bottom, 0px));
+  background-color: var(--bag-surface, var(--surface-card));
+  box-shadow: inset 0 1px 0 rgba(38, 22, 12, 0.14);
 }
 
 .bt-shelf-manage-sheet__title-wrap {
@@ -9909,10 +9948,11 @@
 .bt-concierge-host {
   position: fixed;
   inset: 0;
-  z-index: 65;
+  z-index: var(--z-drawer);
   display: flex;
   align-items: flex-end;
   justify-content: center;
+  padding-top: calc(var(--bt-safe-top, 0px) + 56px);
 }
 
 .bt-concierge-backdrop {
@@ -9926,16 +9966,52 @@
   z-index: 1;
   width: 100%;
   max-width: 520px;
-  max-height: 82dvh;
-  overflow-y: auto;
+  max-height: calc(100dvh - var(--bt-safe-top, 0px) - 56px);
+  overflow: hidden;
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  padding: 16px 16px calc(20px + env(safe-area-inset-bottom, 0px));
   border-radius: 14px 14px 0 0;
   background-color: var(--surface-canvas);
   color: var(--ink-primary);
   box-shadow: 0 -14px 36px rgba(18, 13, 10, 0.34);
+}
+
+.bt-concierge-sheet__head {
+  flex: 0 0 auto;
+  padding: 14px 16px 10px;
+  background-color: var(--surface-canvas);
+  box-shadow: inset 0 -1px 0 var(--hairline);
+}
+
+.bt-concierge-sheet__close {
+  min-width: 48px;
+  min-height: 48px;
+  background-color: var(--surface-well);
+  color: var(--ink-primary);
+}
+
+.bt-concierge-sheet__body {
+  flex: 1 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px 16px;
+}
+
+.bt-concierge-sheet__foot {
+  flex: 0 0 auto;
+  padding: 10px 16px calc(var(--bt-safe-bottom, 0px) + 14px);
+  background-color: var(--surface-canvas);
+  box-shadow: inset 0 1px 0 var(--hairline);
+}
+
+.bt-concierge-sheet__done {
+  width: 100%;
+  min-height: 46px;
+  justify-content: center;
 }
 
 .bt-concierge-sheet__head,
@@ -10569,4 +10645,1352 @@
   color: #f7d994;
   font-size: 0.76rem;
   font-weight: 700;
+}
+
+/* ==========================================================================
+   Sprint 16 (v2.3.0) — Living 3D Extraction & Palate Observatory, In-Place
+   Tasting & TDS Editor, My Tastings Explorer & BT-205 Touch-Scroll Ergonomics
+   ========================================================================== */
+
+/* BT-205: Smooth vertical touch scrolling on #/cupping without pad/wheel hijack */
+[data-screen='cupping'] {
+  overflow-x: clip;
+  touch-action: pan-y;
+}
+
+[data-screen='cupping'] .bt-star-track,
+[data-screen='cupping'] [data-wheel-slot],
+[data-screen='cupping'] [data-wheel-slot] svg {
+  touch-action: pan-y;
+}
+
+@media (max-width: 640px) {
+  [data-screen='cupping'] .bt-taste-pad-frame {
+    max-width: min(296px, calc(100vw - 76px));
+    margin-inline: auto;
+  }
+}
+
+.bt-cup-head {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 10px;
+}
+
+.bt-cup-mode-track {
+  display: grid;
+  grid-template-columns: minmax(0, 0.96fr) minmax(0, 0.76fr) minmax(0, 1.54fr) minmax(0, 0.74fr);
+  width: 100%;
+  gap: 3px;
+}
+
+.bt-cup-mode-track .bt-sliding-track__opt {
+  min-width: 0;
+  padding: 6px 3px;
+  font-size: 0.75rem;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+@media (max-width: 420px) {
+  .bt-cup-mode-track .bt-sliding-track__opt {
+    padding: 6px 2px;
+    font-size: 0.71rem;
+  }
+}
+
+@media (max-width: 395px) {
+  [data-screen='cupping'] {
+    gap: 6px;
+  }
+
+  [data-screen='cupping'] .bt-page-header h1 {
+    font-size: 1.5rem;
+    line-height: 1.12;
+  }
+
+  [data-screen='cupping'] .bt-cq-main {
+    gap: 6px;
+    padding: 8px 12px;
+  }
+
+  [data-screen='cupping'] .bt-quick-symptom-grid {
+    gap: 4px;
+  }
+
+  [data-screen='cupping'] .bt-taste-section-sep {
+    padding-top: 4px;
+  }
+
+  [data-screen='cupping'] .bt-inline-fix-card--flat {
+    gap: 4px;
+    padding-top: 4px;
+  }
+}
+
+.bt-cup-edit-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 12px 14px;
+  border-radius: var(--radius-md);
+  background-color: #fff3d6;
+  color: #3d2407;
+  box-shadow: inset 0 0 0 1.5px #c88a1b;
+}
+
+.bt-cup-edit-banner__copy {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1 1 200px;
+}
+
+.bt-cup-edit-banner__kicker {
+  font-size: 0.72rem;
+  font-weight: 800;
+  letter-spacing: 0.04em;
+  color: #8a5608;
+}
+
+.bt-cup-saved-banner {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 10px 14px;
+  border-radius: var(--radius-md);
+  background-color: #e6efe9;
+  color: #183628;
+  font-weight: 700;
+  box-shadow: inset 0 0 0 1.5px #2e6a4f;
+}
+
+.bt-quick-tds-strip {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  background-color: #f6f3ec;
+  box-shadow: inset 0 0 0 1px rgba(24, 54, 40, 0.16);
+}
+
+.bt-quick-tds-strip__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+}
+
+.bt-quick-tds-verdict {
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: #183628;
+  background-color: #e6efe9;
+  padding: 3px 8px;
+  border-radius: var(--radius-xs);
+}
+
+.bt-quick-tds-strip__controls {
+  display: grid;
+  grid-template-columns: minmax(74px, 88px) minmax(0, 1fr) auto;
+  align-items: stretch;
+  gap: 6px;
+}
+
+.bt-quick-tds-strip__controls .kp-btn {
+  padding-inline: 10px;
+  white-space: nowrap;
+}
+
+.bt-quick-tds-input {
+  width: 100%;
+  min-width: 0;
+  padding-inline: 8px;
+  text-align: center;
+}
+
+/* ---- My Tastings & Best Coffees Explorer (#/cupping -> My Tastings) ---- */
+.bt-reviews-explorer {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+.bt-reviews-quick-strip {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 6px;
+}
+
+@media (min-width: 780px) {
+  .bt-reviews-quick-strip {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+
+.bt-rev-quick-tile {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 2px;
+  min-height: 58px;
+  padding: 7px 9px;
+  border: 0;
+  border-radius: var(--radius-md);
+  background-color: var(--surface-card);
+  color: var(--ink-primary);
+  text-align: left;
+  cursor: pointer;
+  touch-action: manipulation;
+  box-shadow: inset 0 0 0 1px rgba(24, 54, 40, 0.14), var(--shadow-xs);
+  transition: background-color var(--dur-ui) var(--ease-tactile);
+}
+
+.bt-rev-quick-tile:hover {
+  background-color: #fff8e7;
+}
+
+.bt-rev-quick-tile__k {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 0.72rem;
+  font-weight: 700;
+  color: var(--ink-muted);
+}
+
+.bt-rev-quick-tile__v {
+  font-family: var(--font-display);
+  font-size: 0.9rem;
+  font-weight: 700;
+  color: #183628;
+  line-height: 1.18;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  display: -webkit-box;
+  -webkit-line-clamp: 1;
+  -webkit-box-orient: vertical;
+  width: 100%;
+}
+
+.bt-rev-quick-tile__sub {
+  font-size: 0.72rem;
+  font-weight: 600;
+  color: #a23718;
+}
+
+.bt-reviews-toolbar {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 8px 10px;
+  border-radius: var(--radius-card);
+  background-color: var(--surface-card);
+  box-shadow: inset 0 0 0 1px rgba(24, 54, 40, 0.12);
+}
+
+.bt-reviews-controls-top {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
+}
+
+@media (min-width: 680px) {
+  .bt-reviews-controls-top {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.bt-reviews-filter-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+}
+
+.bt-reviews-filter-row .kp-rocker__key {
+  flex: 1 1 auto;
+  min-width: 0;
+  padding: 4px 6px;
+  font-size: 0.72rem;
+  min-height: 44px;
+  white-space: nowrap;
+}
+
+.bt-reviews-sort-search {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.bt-reviews-sort-row,
+.bt-shelf-sort-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+  overflow: visible;
+  padding-bottom: 2px;
+}
+
+.bt-reviews-sort-label {
+  flex: 0 0 auto;
+  font-size: 0.76rem;
+  font-weight: 700;
+  color: var(--ink-muted);
+}
+
+.bt-rev-sort-btn {
+  flex: 0 0 auto;
+  min-height: 44px;
+  padding: 5px 9px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background-color: var(--surface-well);
+  color: var(--ink-primary);
+  font-size: 0.76rem;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  touch-action: manipulation;
+  transition: background-color var(--dur-ui) var(--ease-tactile), color var(--dur-ui) var(--ease-tactile);
+}
+
+.bt-rev-sort-btn[aria-pressed='true'] {
+  background-color: #183628;
+  color: #fffdf8;
+}
+
+.bt-reviews-summary-bar {
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: var(--ink-secondary);
+}
+
+.bt-reviews-list {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+}
+
+.bt-review-card {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 14px;
+  border-radius: var(--radius-card);
+  background-color: var(--surface-card);
+  box-shadow: inset 0 0 0 1px rgba(24, 54, 40, 0.14), var(--shadow-xs);
+}
+
+.bt-review-card__head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.bt-review-card__titles {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+  flex: 1 1 auto;
+}
+
+.bt-review-card__titles h3 {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 1.08rem;
+  line-height: 1.24;
+  color: #183628;
+}
+
+.bt-review-card__kicker {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--ink-muted);
+}
+
+.bt-rev-rank {
+  font-weight: 800;
+  color: #c84620;
+}
+
+.bt-rev-match {
+  padding: 2px 6px;
+  border-radius: var(--radius-xs);
+  background-color: #e6efe9;
+  color: #183628;
+  font-weight: 700;
+}
+
+.bt-review-card__terroir,
+.bt-review-card__specs,
+.bt-review-card__prog {
+  font-size: 0.8rem;
+  color: var(--ink-secondary);
+}
+
+.bt-review-card__prog {
+  font-weight: 700;
+  color: #183628;
+}
+
+.bt-review-card__top-score {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 2px;
+  flex: 0 0 auto;
+}
+
+.bt-rev-score-big {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-family: var(--font-display);
+  font-size: 1.12rem;
+  font-weight: 700;
+  color: #183628;
+}
+
+.bt-rev-score-sub {
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: #2e6a4f;
+}
+
+.bt-rev-badges {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.bt-rev-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 3px 8px;
+  border-radius: var(--radius-xs);
+  font-size: 0.76rem;
+  font-weight: 700;
+}
+
+.bt-rev-badge--star {
+  background-color: #fff3d6;
+  color: #6b4104;
+}
+
+.bt-rev-badge--sca {
+  background-color: #e6efe9;
+  color: #183628;
+}
+
+.bt-rev-badge--gold {
+  background-color: #183628;
+  color: #f5be4f;
+}
+
+.bt-rev-badge--tds {
+  background-color: #e7f0f5;
+  color: #1e3f54;
+}
+
+.bt-rev-badge--low {
+  background-color: #fbe9e3;
+  color: #9e2d14;
+}
+
+.bt-rev-try-stepper {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 8px;
+  border-radius: var(--radius-sm);
+  background-color: var(--surface-well);
+}
+
+.bt-rev-step-dots {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  width: 100%;
+}
+
+.bt-rev-step-pill {
+  flex: 0 0 auto;
+  min-height: 44px;
+  padding: 4px 11px;
+  border: 0;
+  border-radius: var(--radius-xs);
+  background-color: var(--surface-card);
+  color: var(--ink-primary);
+  font-size: 0.78rem;
+  font-weight: 700;
+  cursor: pointer;
+  box-shadow: inset 0 0 0 1px rgba(24, 54, 40, 0.14);
+}
+
+.bt-rev-step-pill.is-active {
+  background-color: #183628;
+  color: #f5be4f;
+  box-shadow: none;
+}
+
+.bt-rev-try-active-head {
+  font-size: 0.78rem;
+  font-weight: 800;
+  color: #183628;
+  padding-top: 2px;
+}
+
+.bt-review-card__flavors {
+  font-size: 0.82rem;
+  font-weight: 600;
+  color: #183628;
+}
+
+.bt-review-card__notes {
+  margin: 0;
+  font-size: 0.86rem;
+  font-style: italic;
+  color: var(--ink-secondary);
+  line-height: 1.4;
+}
+
+.bt-rev-inline-tds {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 8px;
+  border-radius: var(--radius-sm);
+  background-color: #fff8e7;
+  box-shadow: inset 0 0 0 1px rgba(200, 138, 27, 0.35);
+}
+
+.bt-rev-inline-tds__input {
+  flex: 1 1 96px;
+  min-width: 90px;
+}
+
+.bt-review-card__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding-top: 4px;
+}
+
+/* ---- Shelf Try TDS & Dual Action Row ---- */
+.bt-shelf-try-tds {
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: #1e3f54;
+}
+
+.bt-shelf-try-row__foot--split {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.bt-shelf-edit-try-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  padding: 6px 12px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background-color: #fff8e7;
+  color: #6b4104;
+  font-size: 0.8rem;
+  font-weight: 700;
+  cursor: pointer;
+  box-shadow: inset 0 0 0 1px rgba(200, 138, 27, 0.4);
+}
+
+/* ---- Calc 2 Refractometer "Save TDS to Cup" Bar ---- */
+.bt-c2-save-strip {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  margin-top: 12px;
+  padding: 12px;
+  border-radius: var(--radius-md);
+  background-color: #fff8e7;
+  box-shadow: inset 0 0 0 1px rgba(200, 138, 27, 0.35);
+}
+
+.bt-c2-save-strip__row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: stretch;
+  gap: 8px;
+}
+
+.bt-c2-save-strip__picker {
+  flex: 1 1 200px;
+  min-width: 0;
+}
+
+/* ---- Coffee Lab Sprint 16: 3D Observatory, Elevation Mountain, Why You Love It & Drill-Down ---- */
+.bt-lab-plain-guide {
+  margin: 0;
+  font-size: 0.84rem;
+  line-height: 1.45;
+  color: rgba(246, 243, 236, 0.88);
+}
+
+.bt-lab-card-sub {
+  margin: 4px 0 0;
+  font-size: 0.82rem;
+  line-height: 1.42;
+  color: var(--ink-secondary);
+}
+
+#bt-lab-observatory,
+#bt-lab-elevation-section,
+#bt-lab-drilldown-drawer {
+  scroll-margin-top: 72px;
+}
+
+.bt-lab-camera-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 5px;
+}
+
+.bt-lab-camera-bar__label {
+  font-size: 0.78rem;
+  font-weight: 700;
+  color: #f5be4f;
+  margin-right: 4px;
+}
+
+.bt-lab-cam-btn {
+  min-width: 44px;
+  min-height: 44px;
+  padding: 6px 10px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background-color: #10261c;
+  color: #f6f3ec;
+  font-size: 0.78rem;
+  font-weight: 700;
+  white-space: nowrap;
+  cursor: pointer;
+  touch-action: manipulation;
+  box-shadow: inset 0 0 0 1px rgba(246, 243, 236, 0.22);
+}
+
+@media (max-width: 520px) {
+  .bt-lab-camera-bar__label {
+    flex: 1 0 100%;
+    margin: 0 0 2px;
+  }
+
+  .bt-lab-cam-btn {
+    flex: 0 1 auto;
+    min-width: 44px;
+    padding: 6px 8px;
+    font-size: 0.74rem;
+  }
+}
+
+.bt-lab-cam-btn[aria-pressed='true'] {
+  background-color: #f5be4f;
+  color: #0d2017;
+  box-shadow: none;
+}
+
+.bt-lab-scope-stage {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.bt-lab-3d-host {
+  width: 100%;
+  height: 360px;
+  border-radius: var(--radius-md);
+  overflow: hidden;
+  background-color: #0f251b;
+  box-shadow: inset 0 0 0 1px rgba(245, 190, 79, 0.24);
+}
+
+@media (min-width: 960px) {
+  .bt-lab-3d-host {
+    height: 420px;
+  }
+}
+
+.bt-lab-svg.is-zoomed {
+  cursor: grab;
+  touch-action: none;
+}
+
+.bt-lab-cluster-bar {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px;
+  margin-bottom: 10px;
+  border-radius: var(--radius-sm);
+  background-color: #fff3d6;
+  box-shadow: inset 0 0 0 1px rgba(200, 138, 27, 0.48);
+}
+
+.bt-lab-cluster-bar__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 0.82rem;
+  font-weight: 700;
+  color: #6b4104;
+}
+
+.bt-lab-cluster-arrows {
+  display: inline-flex;
+  gap: 4px;
+}
+
+.bt-lab-cluster-arrow {
+  min-width: 44px;
+  min-height: 44px;
+  border: 0;
+  border-radius: var(--radius-xs);
+  background-color: #10261c;
+  color: #fffdf8;
+  font-size: 1.15rem;
+  font-weight: 700;
+  cursor: pointer;
+}
+
+.bt-lab-cluster-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.bt-lab-cluster-chip {
+  min-height: 44px;
+  padding: 6px 10px;
+  border: 0;
+  border-radius: var(--radius-xs);
+  background-color: #10261c;
+  color: #f6f3ec;
+  font-size: 0.78rem;
+  font-weight: 600;
+  cursor: pointer;
+  box-shadow: inset 0 0 0 1px rgba(246, 243, 236, 0.22);
+}
+
+.bt-lab-cluster-chip.is-active {
+  background-color: #f5be4f;
+  color: #0d2017;
+  font-weight: 800;
+  box-shadow: none;
+}
+
+.bt-lab-inspect-strip__terroir {
+  display: block;
+  margin-top: 2px;
+  font-size: 0.78rem;
+  font-weight: 600;
+  color: var(--ink-secondary);
+}
+
+.bt-lab-inspect-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: 8px;
+}
+
+/* ---- Elevation Mountain Cross-Section ---- */
+.bt-lab-elevation-layout {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 14px;
+  align-items: start;
+}
+
+@media (min-width: 900px) {
+  .bt-lab-elevation-layout {
+    grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+  }
+}
+
+.bt-lab-elevation-bands {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.bt-elev-band-btn {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  width: 100%;
+  min-height: 48px;
+  padding: 8px 12px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background-color: #10261c;
+  color: #f6f3ec;
+  text-align: left;
+  cursor: pointer;
+  touch-action: manipulation;
+  box-shadow: inset 0 0 0 1px rgba(246, 243, 236, 0.16);
+}
+
+.bt-elev-band-btn.is-selected {
+  background-color: #214a37;
+  box-shadow: inset 0 0 0 1.5px #f5be4f;
+}
+
+.bt-elev-band-btn.is-empty {
+  opacity: 0.72;
+}
+
+.bt-elev-band-btn__top {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 0.82rem;
+}
+
+.bt-elev-band-btn__top strong {
+  color: #f5be4f;
+}
+
+.bt-elev-band-btn__flavors {
+  font-size: 0.76rem;
+  color: rgba(246, 243, 236, 0.78);
+}
+
+/* ---- BT-207: "Why You Love It" Palate Driver Comparison Card ---- */
+.bt-lab-why-love {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 16px;
+  border-radius: var(--radius-card);
+  background-color: var(--surface-card);
+  box-shadow: inset 0 0 0 1px rgba(24, 54, 40, 0.14), var(--shadow-xs);
+}
+
+.bt-lab-why-love__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.bt-lab-why-love__head h2 {
+  margin: 2px 0 0;
+  font-family: var(--font-display);
+  font-size: 1.18rem;
+  color: #183628;
+}
+
+.bt-lab-domain-toggle {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-left: auto;
+}
+
+.bt-elev-band-btn.is-top-winner {
+  background-color: #183a2a;
+  box-shadow: inset 0 0 0 1.5px rgba(245, 190, 79, 0.72);
+}
+
+.bt-driver-bars {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.bt-driver-bar-row {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  background-color: var(--surface-canvas);
+  box-shadow: inset 0 0 0 1px rgba(24, 54, 40, 0.12);
+}
+
+.bt-driver-bar-row__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 0.84rem;
+  color: #183628;
+}
+
+.bt-driver-delta-tag {
+  font-size: 0.74rem;
+  font-weight: 700;
+  color: #6b4104;
+  background-color: #fff3d6;
+  padding: 2px 7px;
+  border-radius: var(--radius-xs);
+}
+
+.bt-driver-bar-pair {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 7px;
+}
+
+@media (min-width: 720px) {
+  .bt-driver-bar-pair {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px;
+  }
+}
+
+.bt-driver-bar-lane {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.bt-driver-bar-lane__meta {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 0.8rem;
+}
+
+.bt-driver-lane-k {
+  font-size: 0.72rem;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  flex: 0 0 auto;
+}
+
+.bt-driver-lane-k--top {
+  color: #1f5c3f;
+}
+
+.bt-driver-lane-k--low {
+  color: #9e2d14;
+}
+
+.bt-driver-lane-v {
+  font-weight: 700;
+  color: var(--ink-primary);
+  text-align: right;
+}
+
+.bt-driver-track {
+  height: 7px;
+  width: 100%;
+  border-radius: 3px;
+  background-color: rgba(24, 54, 40, 0.1);
+  overflow: hidden;
+}
+
+.bt-driver-fill {
+  display: block;
+  height: 100%;
+  border-radius: 3px;
+}
+
+.bt-driver-fill--top {
+  background-color: #1f5c3f;
+}
+
+.bt-driver-fill--low {
+  background-color: #c84620;
+}
+
+.bt-driver-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+}
+
+@media (min-width: 720px) {
+  .bt-lab-domain-toggle {
+  display: inline-flex;
+  flex-wrap: wrap;
+  gap: 5px;
+  margin-left: auto;
+}
+
+.bt-elev-band-btn.is-top-winner {
+  background-color: #183a2a;
+  box-shadow: inset 0 0 0 1.5px rgba(245, 190, 79, 0.72);
+}
+
+.bt-driver-bars {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.bt-driver-bar-row {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 10px 12px;
+  border-radius: var(--radius-md);
+  background-color: var(--surface-canvas);
+  box-shadow: inset 0 0 0 1px rgba(24, 54, 40, 0.12);
+}
+
+.bt-driver-bar-row__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 0.84rem;
+  color: #183628;
+}
+
+.bt-driver-delta-tag {
+  font-size: 0.74rem;
+  font-weight: 700;
+  color: #6b4104;
+  background-color: #fff3d6;
+  padding: 2px 7px;
+  border-radius: var(--radius-xs);
+}
+
+.bt-driver-bar-pair {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 7px;
+}
+
+@media (min-width: 720px) {
+  .bt-driver-bar-pair {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px;
+  }
+}
+
+.bt-driver-bar-lane {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}
+
+.bt-driver-bar-lane__meta {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 0.8rem;
+}
+
+.bt-driver-lane-k {
+  font-size: 0.72rem;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  flex: 0 0 auto;
+}
+
+.bt-driver-lane-k--top {
+  color: #1f5c3f;
+}
+
+.bt-driver-lane-k--low {
+  color: #9e2d14;
+}
+
+.bt-driver-lane-v {
+  font-weight: 700;
+  color: var(--ink-primary);
+  text-align: right;
+}
+
+.bt-driver-track {
+  height: 7px;
+  width: 100%;
+  border-radius: 3px;
+  background-color: rgba(24, 54, 40, 0.1);
+  overflow: hidden;
+}
+
+.bt-driver-fill {
+  display: block;
+  height: 100%;
+  border-radius: 3px;
+}
+
+.bt-driver-fill--top {
+  background-color: #1f5c3f;
+}
+
+.bt-driver-fill--low {
+  background-color: #c84620;
+}
+
+.bt-driver-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.bt-driver-col {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 12px;
+  border-radius: var(--radius-md);
+}
+
+.bt-driver-col--top {
+  background-color: #eef5f0;
+  box-shadow: inset 0 0 0 1.5px rgba(46, 106, 79, 0.35);
+}
+
+.bt-driver-col--low {
+  background-color: #fdf2ee;
+  box-shadow: inset 0 0 0 1.5px rgba(200, 70, 32, 0.28);
+}
+
+.bt-driver-col__head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.bt-driver-dl {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  margin: 0;
+}
+
+.bt-driver-dl > div {
+  display: flex;
+  justify-content: space-between;
+  gap: 10px;
+  font-size: 0.82rem;
+  padding-bottom: 4px;
+  box-shadow: inset 0 -1px 0 rgba(24, 54, 40, 0.08);
+}
+
+.bt-driver-dl dt {
+  color: var(--ink-muted);
+  font-weight: 600;
+}
+
+.bt-driver-dl dd {
+  margin: 0;
+  font-weight: 700;
+  color: #183628;
+  text-align: right;
+}
+
+/* ---- Universal Live Drill-Down Drawer ---- */
+.bt-lab-drilldown {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px;
+  border-radius: var(--radius-card);
+  background-color: #fff8e7;
+  box-shadow: inset 0 0 0 1.5px #c88a1b, var(--shadow-sm);
+}
+
+.bt-lab-drilldown__head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.bt-lab-drilldown__head h3 {
+  margin: 2px 0 0;
+  font-family: var(--font-display);
+  font-size: 1.2rem;
+  color: #183628;
+}
+
+.bt-lab-drilldown__stats {
+  margin: 4px 0 0;
+  font-size: 0.84rem;
+  font-weight: 700;
+  color: #8a5608;
+}
+
+.bt-lab-drilldown__head-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.bt-lab-drilldown__grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 10px;
+}
+
+@media (min-width: 780px) {
+  .bt-lab-drilldown__grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.bt-drill-card {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 12px;
+  border-radius: var(--radius-md);
+  background-color: var(--surface-card);
+  box-shadow: inset 0 0 0 1px rgba(24, 54, 40, 0.14);
+}
+
+.bt-drill-card__head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.bt-drill-card__titles {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.bt-drill-card__titles h4 {
+  margin: 0;
+  font-family: var(--font-display);
+  font-size: 1rem;
+  color: #183628;
+}
+
+.bt-drill-card__roaster,
+.bt-drill-card__terroir,
+.bt-drill-card__specs {
+  font-size: 0.78rem;
+  color: var(--ink-secondary);
+}
+
+.bt-drill-card__scores {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: 4px;
+}
+
+.bt-drill-card__tds {
+  font-size: 0.8rem;
+  font-weight: 700;
+  color: #1e3f54;
+}
+
+.bt-drill-card__flavors {
+  font-size: 0.8rem;
+  font-weight: 600;
+  color: #183628;
+}
+
+.bt-drill-card__actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: auto;
+  padding-top: 4px;
+}
+
+.bt-lab-drilldown__foot {
+  padding-top: 6px;
+}
+
+/* ---- Interactive 5-Tab Win-Rate Leaderboards & Clickable Chart Rows ---- */
+.bt-lab-card__head--stack {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.bt-lab-lb-tabs {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 3px;
+  padding: 3px;
+  border-radius: var(--radius-sm);
+  background-color: var(--surface-well);
+}
+
+.bt-lab-lb-tabs .bt-sliding-track__opt {
+  min-width: 0;
+  min-height: 44px;
+  padding: 6px 2px;
+  font-size: 0.74rem;
+  white-space: nowrap;
+}
+
+.bt-lab-lb-row--btn,
+.bt-lab-caliper-row--btn,
+.bt-lab-note-row--btn,
+.bt-lab-spark-row--btn,
+.bt-lab-dna-score-row--btn {
+  width: 100%;
+  min-height: 44px;
+  border: 0;
+  background-color: transparent;
+  text-align: left;
+  cursor: pointer;
+  touch-action: manipulation;
+  border-radius: var(--radius-sm);
+  padding: 6px 8px;
+  transition: background-color var(--dur-ui) var(--ease-tactile);
+}
+
+.bt-lab-lb-row--btn:hover,
+.bt-lab-caliper-row--btn:hover,
+.bt-lab-note-row--btn:hover,
+.bt-lab-spark-row--btn:hover,
+.bt-lab-dna-score-row--btn:hover {
+  background-color: #f6f3ec;
+}
+
+.bt-lab-lb-row--btn.is-selected,
+.bt-lab-caliper-row--btn.is-selected,
+.bt-lab-note-row--btn.is-selected,
+.bt-lab-spark-row--btn.is-selected {
+  background-color: #fff8e7;
+  box-shadow: inset 0 0 0 1.5px #c88a1b;
+}
+
+.bt-lab-drill-arrow {
+  color: #c84620;
+  font-weight: 800;
 }

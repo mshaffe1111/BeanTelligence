@@ -3179,7 +3179,7 @@ async function main() {
                     const hexEl = document.querySelector('[data-xb-ndef-hex]');
                     return {
                       cockpitVisible: Boolean(cockpit && !cockpit.classList.contains('kp-hidden')),
-                      ndefHexLen: (hexEl?.textContent || '').trim().length,
+                      ndefHexRemoved: hexEl === null,
                     };
                   })()`,
                   returnByValue: true,
@@ -3199,8 +3199,8 @@ async function main() {
               if (!gearSelectRes?.result?.value?.selected || !inspInfo?.cockpitVisible) {
                 hardFailures.push(`[${gxTag}] Selecting [data-select-method="xbloom"] did not show .bt-xbloom-cockpit.`);
               }
-              if ((inspInfo?.ndefHexLen ?? 0) < 20) {
-                hardFailures.push(`[${gxTag}] NDEF Hex Inspector ([data-xb-ndef-hex]) empty or too short (${inspInfo?.ndefHexLen ?? 0} chars).`);
+              if (inspInfo?.ndefHexRemoved !== true) {
+                hardFailures.push(`[${gxTag}] BT-208 violation: phone NFC NDEF Hex Inspector ([data-xb-ndef-hex]) must be removed from xBloom Cockpit.`);
               }
               if (gearXb && gearXb.horizontalOverflowPx > 1) {
                 hardFailures.push(`[${gxTag}] Horizontal overflow: +${gearXb.horizontalOverflowPx}px`);
@@ -3291,7 +3291,10 @@ async function main() {
                   "Runtime.evaluate",
                   {
                     expression: `(() => {
-                      const el = document.querySelector('#bt-xbloom-bind-uid-input');
+                      const el =
+                        document.querySelector('#bt-xbloom-bind-uid-input') ||
+                        document.querySelector('#bt-xb-temp-0') ||
+                        document.querySelector('[data-xb-cockpit] input, .bt-xb-cockpit input');
                       if (el instanceof HTMLElement) {
                         el.scrollIntoView({ block: 'center', behavior: 'instant' });
                         el.focus();
@@ -3346,12 +3349,13 @@ async function main() {
                 results.push({ vp: "mobile-390", route: "gear-kb-xbloom", labKeyboard: gxKb });
                 const gxKbTag = "mobile-390 (390x460 KB) #/gear-xbloom";
                 if (!gxKb || gxKb.activeTag !== "INPUT") {
-                  hardFailures.push(`[${gxKbTag}] Could not focus #bt-xbloom-bind-uid-input.`);
+                  hardFailures.push(`[${gxKbTag}] Could not focus xBloom cockpit input.`);
                 } else {
-                  if (gxKb.fontPx < 15.9) hardFailures.push(`[${gxKbTag}] #bt-xbloom-bind-uid-input fontPx=${gxKb.fontPx} < 16px.`);
+                  const targetLabel = gxKb.id || "xBloom input";
+                  if (gxKb.fontPx < 15.9) hardFailures.push(`[${gxKbTag}] ${targetLabel} fontPx=${gxKb.fontPx} < 16px.`);
                   if (!gxKb.navHidden) hardFailures.push(`[${gxKbTag}] .bt-nav not hidden during keyboard focus.`);
                   if (gxKb.inputTop < 46 || gxKb.inputBottom > 452) {
-                    hardFailures.push(`[${gxKbTag}] #bt-xbloom-bind-uid-input outside 46..452px (${gxKb.inputTop}..${gxKb.inputBottom}).`);
+                    hardFailures.push(`[${gxKbTag}] ${targetLabel} outside 46..452px (${gxKb.inputTop}..${gxKb.inputBottom}).`);
                   }
                 }
                 await cdp.send("Emulation.setDeviceMetricsOverride", {

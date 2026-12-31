@@ -12,6 +12,7 @@ import android.os.Build
 import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
+import app.beantelligence.studio.ble.CoffeeGearBleManager
 import app.beantelligence.studio.ble.XBloomBleManager
 import com.getcapacitor.JSArray
 import com.getcapacitor.JSObject
@@ -110,6 +111,7 @@ class XBloomNativePlugin : Plugin() {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val mainHandler = Handler(Looper.getMainLooper())
     private var bleManager: XBloomBleManager? = null
+    private var gearBleManager: CoffeeGearBleManager? = null
     @Volatile private var nfcScanning = false
 
     override fun load() {
@@ -337,6 +339,27 @@ class XBloomNativePlugin : Plugin() {
         return created
     }
 
+    private fun ensureGearBleManager(): CoffeeGearBleManager {
+        val existing = gearBleManager
+        if (existing != null) return existing
+        val created = CoffeeGearBleManager(
+            context = context.applicationContext,
+            onScaleRawHex = { hex ->
+                val data = JSObject()
+                data.put("hex", hex)
+                notifyListeners("bleScaleRaw", data)
+            },
+            onScaleStateChange = { state, error ->
+                val data = JSObject()
+                data.put("state", state)
+                if (error != null) data.put("error", error)
+                notifyListeners("bleScaleState", data)
+            },
+        )
+        gearBleManager = created
+        return created
+    }
+
     private fun hasBlePermissions(): Boolean {
         return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             getPermissionState("ble") == PermissionState.GRANTED
@@ -365,7 +388,11 @@ class XBloomNativePlugin : Plugin() {
             call.resolve(ret)
             return
         }
-        runConnect(call)
+        when (call.methodName) {
+            "readDiFluidR2" -> runReadDiFluidR2(call)
+            "connectScale" -> runConnectScale(call)
+            else -> runConnect(call)
+        }
     }
 
     private fun runConnect(call: PluginCall) {
@@ -431,6 +458,89 @@ class XBloomNativePlugin : Plugin() {
         ret.put("deviceName", mgr?.getDeviceName() ?: "")
         ret.put("diagLog", toJsArray(mgr?.getDiagSnapshot() ?: emptyList()))
         call.resolve(ret)
+    }
+
+    @PluginMethod
+    fun readDiFluidR2(call: PluginCall) {
+        if (!hasBlePermissions()) {
+            val alias = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) "ble" else "location"
+            requestPermissionForAlias(alias, call, "blePermissionCallback")
+            return
+        }
+        runReadDiFluidR2(call)
+    }
+
+    private fun runReadDiFluidR2(call: PluginCall) {
+        val timeoutMs = call.getInt("timeoutMs", 12000)?.toLong() ?: 12000L
+        val mgr = ensureGearBleManager()
+        scope.launch {
+            val result = mgr.readDiFluidR2Suspend(timeoutMs)
+            val ret = JSObject()
+            ret.put("ok", result.ok)
+            ret.put("deviceName", result.deviceName)
+            if (result.tdsPct != null) ret.put("tdsPct", result.tdsPct)
+            if (result.tempC != null) ret.put("tempC", result.tempC)
+            ret.put("zeroCheck", result.zeroCheck)
+            if (result.error != null) ret.put("error", result.error)
+            call.resolve(ret)
+        }
+    }
+
+    @PluginMethod
+    fun connectScale(call: PluginCall) {
+        if (!hasBlePermissions()) {
+            val alias = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) "ble" else "location"
+            requestPermissionForAlias(alias, call, "blePermissionCallback")
+            return
+        }
+        runConnectScale(call)
+    }
+
+    private fun runConnectScale(call: PluginCall) {
+        val timeoutMs = call.getInt("timeoutMs", 10000)?.toLong() ?: 10000L
+        val mgr = ensureGearBleManager()
+        scope.launch {
+            val result = mgr.connectScaleSuspend(timeoutMs)
+            val ret = JSObject()
+            ret.put("ok", result.ok)
+            ret.put("deviceName", result.deviceName)
+            if (result.error != null) ret.put("error", result.error)
+            call.resolve(ret)
+        }
+    }
+
+    @PluginMethod
+    fun disconnectScale(call: PluginCall) {
+        val mgr = gearBleManager
+        if (mgr == null) {
+            val ret = JSObject()
+            ret.put("ok", true)
+            call.resolve(ret)
+            return
+        }
+        scope.launch {
+            mgr.disconnectScaleSuspend()
+            val ret = JSObject()
+            ret.put("ok", true)
+            call.resolve(ret)
+        }
+    }
+
+    @PluginMethod
+    fun tareScale(call: PluginCall) {
+        val mgr = gearBleManager
+        if (mgr == null) {
+            val ret = JSObject()
+            ret.put("ok", false)
+            call.resolve(ret)
+            return
+        }
+        scope.launch {
+            val ok = mgr.tareScaleSuspend()
+            val ret = JSObject()
+            ret.put("ok", ok)
+            call.resolve(ret)
+        }
     }
 
     @PluginMethod
@@ -648,6 +758,8 @@ class XBloomNativePlugin : Plugin() {
         disableNfcReaderMode()
         bleManager?.dispose()
         bleManager = null
+        gearBleManager?.dispose()
+        gearBleManager = null
         scope.cancel()
         super.handleOnDestroy()
     }

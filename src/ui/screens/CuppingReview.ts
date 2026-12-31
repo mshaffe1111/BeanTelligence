@@ -9,10 +9,12 @@
  */
 
 import type {
+  BrewMethodId,
   CoffeeBag,
   CoolingShift,
   DialInSymptomId,
   MakeAgainChoice,
+  TastingRecord,
 } from '../../core/contracts.ts';
 import { solveRefractometerExtraction } from '../../core/index.ts';
 import { createCoffeePickerDropdown } from '../components/CoffeePickerDropdown.ts';
@@ -28,6 +30,7 @@ import type {
 import {
   computeCvaTotalScore,
   escapeHtml,
+  formatProcessLabel,
   formatRatio,
   formatTemp,
   normalizeBagNotes,
@@ -44,9 +47,39 @@ import {
   renderGoldRecipeTradingCardPng,
   renderRoasteryFoilSealSvg,
 } from '../utils/sprint15Instruments.ts';
+import {
+  buildChronologicalTryNumberMap,
+  buildCountryRegionLabel,
+  CUPPING_TARGET_TAB_SESSION_KEY,
+  describeTdsEyZone,
+  EDIT_TASTING_SESSION_KEY,
+  getTastingCvaScore,
+  getTastingEffectiveEyPct,
+  getTastingFlavors,
+  getTastingMeasuredTdsPct,
+  getTastingStarRating,
+  getTastingUnifiedScore0to100,
+  parseElevationMeters,
+  resolveBagOriginClean,
+  resolveBagRegionClean,
+  sortTastingsChronologicallyAsc,
+  summarizeBagReviews,
+} from '../utils/sprint16PalateHelpers.ts';
 import { mapTastePadToDialIn } from '../utils/uiCraftHelpers.ts';
 
-type CupMode = 'quick' | 'cva';
+type CupMode = 'quick' | 'cva' | 'reviews';
+type ReviewLensId = 'both' | 'stars' | 'sca';
+type ReviewGroupingId = 'by_coffee' | 'all_cups';
+type ReviewFilterId = 'all' | 'measured_tds' | 'gold' | 'untasted';
+type ReviewSortId =
+  | 'high_stars'
+  | 'low_stars'
+  | 'high_sca'
+  | 'low_sca'
+  | 'recent'
+  | 'origin'
+  | 'most_tasted'
+  | 'high_tds';
 
 const CVA_FIELDS = [
   { key: 'fragrance', label: 'Fragrance (Dry)' },
@@ -170,6 +203,18 @@ export function createCuppingReviewScreen(
   let setupOverrideDirty = false;
   let latestCupVm: UiViewModel | null = null;
   let lastSyncedHwTds: number | null = null;
+  // Sprint 16: True In-Place Tasting Editor & My Reviews Explorer state (never wiped on update!)
+  let editingTastingId: string | null = null;
+  let editingBannerLabel = '';
+  let lastSavedTdsSummary = '';
+  let reviewLens: ReviewLensId = 'both';
+  let reviewGrouping: ReviewGroupingId = 'by_coffee';
+  let reviewFilter: ReviewFilterId = 'all';
+  let reviewSort: ReviewSortId = 'high_stars';
+  let reviewSearchQuery = '';
+  let inlineTdsEditId: string | null = null;
+  let confirmDeleteTastingId: string | null = null;
+  const reviewTryIndexByCoffeeId = new Map<string, number>();
 
   const coffeePicker = createCoffeePickerDropdown({
     label: 'Which coffee are you tasting?',
@@ -194,20 +239,38 @@ export function createCuppingReviewScreen(
   });
 
   root.innerHTML = `
-    <div class="bt-screen-head">
+    <div class="bt-screen-head bt-cup-head">
       <div class="bt-screen-head__copy">
         <h1>Taste + Tune Next Cup</h1>
       </div>
-      <div class="bt-sliding-track" role="group" aria-label="Taste mode">
+      <div class="bt-sliding-track bt-cup-mode-track" role="group" aria-label="Taste mode">
         <button type="button" class="bt-sliding-track__opt" data-cup-mode="quick" aria-pressed="true">Quick Taste</button>
-        <button type="button" class="bt-sliding-track__opt" data-cup-mode="cva" aria-pressed="false">Full SCA Cupping</button>
-        <button type="button" class="bt-sliding-track__opt" data-cup-mode="dial" aria-pressed="false">Dial-In Trail</button>
+        <button type="button" class="bt-sliding-track__opt" data-cup-mode="cva" aria-pressed="false">Full SCA</button>
+        <button type="button" class="bt-sliding-track__opt" data-cup-mode="reviews" aria-pressed="false" data-cup-reviews-tab="1">My Tastings</button>
+        <button type="button" class="bt-sliding-track__opt" data-cup-mode="dial" aria-pressed="false">Dial-In</button>
       </div>
+    </div>
+
+    <div id="bt-cup-saved-banner" class="bt-cup-saved-banner kp-hidden" data-cup-saved-banner="1" role="status" aria-live="polite">
+      <span class="bt-tnum" data-cup-saved-banner-text="1">Tasting Saved</span>
+      <button type="button" class="bt-btn bt-btn--compact bt-btn--forest" data-cup-jump-reviews="1">
+        <span>View or Edit in My Tastings &rarr;</span>
+      </button>
+    </div>
+
+    <div id="bt-cup-edit-banner" class="bt-cup-edit-banner kp-hidden" data-cup-edit-banner="1" role="status" aria-live="polite">
+      <div class="bt-cup-edit-banner__copy">
+        <span class="bt-cup-edit-banner__kicker">IN-PLACE EDIT MODE &middot; WON'T CREATE A DUPLICATE CUP</span>
+        <strong data-cup-edit-banner-text="1">Editing Saved Cup</strong>
+      </div>
+      <button type="button" id="bt-cup-cancel-edit" class="bt-btn bt-btn--compact bt-btn--mist" data-cup-cancel-edit="1">
+        <span>Cancel Edit (Start New Cup)</span>
+      </button>
     </div>
 
     <div data-cup-picker-slot="1"></div>
 
-    <div class="bt-taste-setup-wrap">
+    <div class="bt-taste-setup-wrap" data-cup-form-chrome="1">
       <button type="button" id="bt-taste-setup-pill" class="bt-taste-setup-pill bt-tnum" data-taste-setup-toggle="1" aria-expanded="false">
         <span class="bt-taste-setup-pill__summary" data-taste-setup-summary="1">V60 &middot; Medium-Fine &middot; 18g / 288g &middot; 201&deg;F &middot; 03:10</span>
         <span class="bt-taste-setup-pill__cta" data-taste-setup-cta="1">Edit Setup &#9662;</span>
@@ -279,6 +342,23 @@ export function createCuppingReviewScreen(
             <button type="button" class="bt-btn bt-btn--clay bt-btn--compact bt-taste-cta-secondary" data-cup-save-mode="save_only">
               <span>Save Only</span>
             </button>
+          </div>
+          <div id="bt-cup-quick-tds-strip" class="bt-quick-tds-strip" data-quick-tds-strip="1">
+            <div class="bt-quick-tds-strip__head">
+              <label class="kp-label" for="bt-cup-quick-tds">Refractometer TDS % (Optional &middot; Auto-Saves EY%)</label>
+              <span class="bt-quick-tds-verdict bt-tnum kp-hidden" data-quick-tds-verdict="1" aria-live="polite"></span>
+            </div>
+            <div class="bt-quick-tds-strip__controls">
+              <input id="bt-cup-quick-tds" class="kp-input kp-tnum bt-quick-tds-input" type="number" min="0.4" max="20" step="0.01" placeholder="e.g. 1.38" aria-label="Measured TDS percentage" />
+              <button type="button" id="bt-cup-quick-difluid" class="bt-btn bt-btn--compact bt-btn--clay" data-cup-difluid="real" aria-label="Read DiFluid R2 Refractometer">
+                ${renderUiIcon('refractometerPrism', { size: 16 })}
+                <span>Read R2</span>
+              </button>
+              <button type="button" class="bt-btn bt-btn--compact bt-btn--mist kp-hidden" data-cup-clear-tds="1">
+                <span>Clear</span>
+              </button>
+            </div>
+            <p class="kp-hint bt-tnum kp-hidden" data-cup-saved-tds-notice="1" role="status"></p>
           </div>
           <div class="bt-gold-share-trigger-row">
             <button type="button" id="bt-taste-gold-share-toggle" class="bt-quiet-link" data-taste-gold-share-toggle="1" aria-expanded="false">Share Gold Recipe Card / Import Recipe Code &#9662;</button>
@@ -471,7 +551,54 @@ export function createCuppingReviewScreen(
       </div>
     </div>
 
-    <div class="kp-panel bt-stack">
+    <section id="bt-cup-reviews-pane" class="bt-reviews-explorer kp-hidden" data-pane-reviews="1" aria-label="My Tastings and Best Coffees Explorer">
+      <div class="bt-reviews-quick-strip" data-rev-quick-strip="1" aria-label="Favorite, Least Favorite, Top Region and Highest Cupping Score summary"></div>
+
+      <div class="bt-reviews-toolbar">
+        <div class="bt-reviews-controls-top">
+          <div class="bt-sliding-track" role="group" aria-label="Grouping view">
+            <button type="button" class="bt-sliding-track__opt" data-rev-group="by_coffee" aria-pressed="true">Group by Coffee</button>
+            <button type="button" class="bt-sliding-track__opt" data-rev-group="all_cups" aria-pressed="false" data-rev-count-all="1">All Cups (0)</button>
+          </div>
+          <div class="bt-sliding-track" role="group" aria-label="Rating lens">
+            <button type="button" class="bt-sliding-track__opt" data-rev-lens="both" aria-pressed="true">Both</button>
+            <button type="button" class="bt-sliding-track__opt" data-rev-lens="stars" aria-pressed="false">Stars</button>
+            <button type="button" class="bt-sliding-track__opt" data-rev-lens="sca" aria-pressed="false">SCA Score</button>
+          </div>
+        </div>
+
+        <div class="bt-reviews-filter-row" role="group" aria-label="Filter tastings">
+          <button type="button" class="kp-rocker__key" data-rev-filter="all" aria-pressed="true" data-rev-count-tasted="1">Tasted (0)</button>
+          <button type="button" class="kp-rocker__key" data-rev-filter="measured_tds" aria-pressed="false" data-rev-count-tds="1">TDS% (0)</button>
+          <button type="button" class="kp-rocker__key" data-rev-filter="gold" aria-pressed="false">Gold</button>
+          <button type="button" class="kp-rocker__key kp-hidden" data-rev-filter="untasted" aria-pressed="false" data-rev-count-untasted="1">Untasted (0)</button>
+        </div>
+
+        <div class="bt-reviews-sort-search">
+          <div class="bt-search-bar bt-reviews-search">
+            <span class="bt-search-bar__icon">${renderUiIcon('search', { size: 17 })}</span>
+            <label class="kp-sr-only" for="bt-reviews-search">Search tastings and coffees</label>
+            <input id="bt-reviews-search" class="kp-input" type="search" placeholder="Search coffee, roaster, flavor..." autocomplete="off" />
+          </div>
+          <div class="bt-reviews-sort-row" role="group" aria-label="Sort tastings">
+            <span class="bt-reviews-sort-label">Sort:</span>
+            <button type="button" class="bt-rev-sort-btn" data-rev-sort="high_stars" aria-pressed="true">Favorite &starf;</button>
+            <button type="button" class="bt-rev-sort-btn" data-rev-sort="low_stars" aria-pressed="false">Least &starf;</button>
+            <button type="button" class="bt-rev-sort-btn" data-rev-sort="high_sca" aria-pressed="false">High SCA</button>
+            <button type="button" class="bt-rev-sort-btn" data-rev-sort="low_sca" aria-pressed="false">Low SCA</button>
+            <button type="button" class="bt-rev-sort-btn" data-rev-sort="recent" aria-pressed="false">Newest</button>
+            <button type="button" class="bt-rev-sort-btn" data-rev-sort="origin" aria-pressed="false">Region</button>
+            <button type="button" class="bt-rev-sort-btn" data-rev-sort="most_tasted" aria-pressed="false">Most Tasted</button>
+            <button type="button" class="bt-rev-sort-btn" data-rev-sort="high_tds" aria-pressed="false">High TDS</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="bt-reviews-summary-bar bt-tnum" data-rev-summary="1"></div>
+      <div class="bt-reviews-list" data-rev-list="1"></div>
+    </section>
+
+    <div class="kp-panel bt-stack" data-cup-form-chrome="1">
       <div class="kp-field">
         <label class="kp-label" for="bt-cup-notes">Tasting Notes</label>
         <textarea id="bt-cup-notes" class="kp-textarea" style="min-height:84px;" placeholder="What stood out hot vs. warm? Sweetness, florals, finish..."></textarea>
@@ -479,16 +606,16 @@ export function createCuppingReviewScreen(
       <div class="bt-row">
         <button type="button" class="bt-btn bt-btn--terracotta kp-btn--lg" data-cup-save="dial">
           ${renderUiIcon('dialIn', { size: 20 })}
-          <span>Save &amp; Perfect Next Cup</span>
+          <span data-cup-save-dial-label="1">Save &amp; Perfect Next Cup</span>
         </button>
         <button type="button" class="bt-btn kp-btn--lg" data-cup-save="stay">
           ${renderUiIcon('check', { size: 18 })}
-          <span>Save Tasting</span>
+          <span data-cup-save-stay-label="1">Save Tasting</span>
         </button>
       </div>
     </div>
 
-    <div class="bt-stack bt-stack--sm" data-cup-past-wrap="1">
+    <div class="bt-stack bt-stack--sm" data-cup-past-wrap="1" data-cup-form-chrome="1">
       <button type="button" class="bt-drawer-toggle" data-cup-past-toggle="1" aria-expanded="false">
         <span data-cup-past-heading="1">Past Tastings &amp; Notes (0)</span>
         ${renderUiIcon('chevronDown', { size: 18 })}
@@ -502,6 +629,26 @@ export function createCuppingReviewScreen(
 
   const paneQuick = root.querySelector('[data-pane-quick]') as HTMLElement;
   const paneCva = root.querySelector('[data-pane-cva]') as HTMLElement;
+  const paneReviews = root.querySelector('[data-pane-reviews]') as HTMLElement;
+  const savedBannerEl = root.querySelector('[data-cup-saved-banner]') as HTMLElement;
+  const savedBannerTextEl = root.querySelector('[data-cup-saved-banner-text]') as HTMLElement;
+  const editBannerEl = root.querySelector('[data-cup-edit-banner]') as HTMLElement;
+  const editBannerTextEl = root.querySelector('[data-cup-edit-banner-text]') as HTMLElement;
+  const quickTdsInput = root.querySelector('#bt-cup-quick-tds') as HTMLInputElement;
+  const quickTdsVerdictEl = root.querySelector('[data-quick-tds-verdict]') as HTMLElement;
+  const quickTdsClearBtn = root.querySelector('[data-cup-clear-tds]') as HTMLButtonElement;
+  const savedTdsNoticeEl = root.querySelector('[data-cup-saved-tds-notice]') as HTMLElement;
+  const saveDialLabelEl = root.querySelector('[data-cup-save-dial-label]') as HTMLElement;
+  const saveStayLabelEl = root.querySelector('[data-cup-save-stay-label]') as HTMLElement;
+  const reviewsTabBtn = root.querySelector('[data-cup-reviews-tab]') as HTMLButtonElement;
+  const revQuickStripEl = root.querySelector('[data-rev-quick-strip]') as HTMLElement;
+  const revCountAllBtn = root.querySelector('[data-rev-count-all]') as HTMLButtonElement;
+  const revCountTastedBtn = root.querySelector('[data-rev-count-tasted]') as HTMLButtonElement;
+  const revCountTdsBtn = root.querySelector('[data-rev-count-tds]') as HTMLButtonElement;
+  const revCountUntastedBtn = root.querySelector('[data-rev-count-untasted]') as HTMLButtonElement;
+  const revSearchInput = root.querySelector('#bt-reviews-search') as HTMLInputElement;
+  const revSummaryEl = root.querySelector('[data-rev-summary]') as HTMLElement;
+  const revListEl = root.querySelector('[data-rev-list]') as HTMLElement;
   const starReadoutEl = root.querySelector('[data-star-readout]') as HTMLElement;
   const starTrackEl = root.querySelector('[data-star-track]') as HTMLElement;
   const padEl = root.querySelector('[data-taste-pad]') as HTMLElement;
@@ -656,11 +803,90 @@ export function createCuppingReviewScreen(
       inlineFixDeltasEl.classList.add('kp-hidden');
     }
 
-    inlineFixBtnEl.classList.toggle('bt-btn--sprout', isGold);
-    inlineFixBtnEl.classList.toggle('bt-btn--terracotta', !isGold);
-    inlineFixCtaEl.textContent = isGold
-      ? 'Save & Lock Gold Recipe'
-      : 'Save Taste & Apply Fix';
+    inlineFixBtnEl.classList.toggle('bt-btn--sprout', isGold && !editingTastingId);
+    inlineFixBtnEl.classList.toggle('bt-btn--terracotta', !isGold || Boolean(editingTastingId));
+    if (editingTastingId) {
+      inlineFixCtaEl.textContent = isGold
+        ? 'Update Saved Cup In-Place'
+        : 'Update & Tune Next Brew';
+      saveDialLabelEl.textContent = 'Update & Tune Next Cup';
+      saveStayLabelEl.textContent = 'Update Saved Cup In-Place';
+    } else {
+      inlineFixCtaEl.textContent = isGold
+        ? 'Save & Lock Gold Recipe'
+        : 'Save Taste & Apply Fix';
+      saveDialLabelEl.textContent = 'Save & Perfect Next Cup';
+      saveStayLabelEl.textContent = 'Save Tasting';
+    }
+  };
+
+  const syncEditBannerUi = (): void => {
+    if (editingTastingId) {
+      editBannerEl.classList.remove('kp-hidden');
+      editBannerTextEl.textContent = editingBannerLabel || 'Editing Saved Cup';
+    } else {
+      editBannerEl.classList.add('kp-hidden');
+    }
+    syncInlineFixPreview();
+  };
+
+  // BT-203: Live EY% recalculation on EVERY keystroke in EITHER #bt-cup-quick-tds OR #bt-cup-tds!
+  const syncLiveTdsReadout = (
+    source: 'quick' | 'cva' | 'ey_manual' | 'sync',
+    rawVal?: string,
+  ): void => {
+    const valStr =
+      rawVal !== undefined
+        ? rawVal
+        : source === 'quick'
+          ? quickTdsInput.value
+          : tdsInput.value;
+    if (source === 'quick') {
+      tdsInput.value = valStr;
+    } else if (source === 'cva') {
+      quickTdsInput.value = valStr;
+    } else if (source === 'sync') {
+      quickTdsInput.value = valStr;
+      tdsInput.value = valStr;
+    }
+    const parsed = Number(valStr.trim());
+    if (valStr.trim() && Number.isFinite(parsed) && parsed > 0) {
+      quickTdsClearBtn.classList.remove('kp-hidden');
+      const rec = latestCupVm?.activeRecipe;
+      const doseG = ovDoseInput.value.trim() ? Number(ovDoseInput.value) : rec?.doseG ?? 18;
+      const waterG = ovWaterInput.value.trim() ? Number(ovWaterInput.value) : rec?.waterG ?? 288;
+      const methodId = (rec?.methodId ?? latestCupVm?.activeMethodId ?? 'v60') as BrewMethodId;
+      const solved = solveRefractometerExtraction({
+        methodId,
+        doseG: Number.isFinite(doseG) && doseG > 0 ? doseG : 18,
+        waterPouredG: Number.isFinite(waterG) && waterG > 0 ? waterG : 288,
+        tdsPct: parsed,
+      });
+      const computedEy =
+        Number.isFinite(solved.primaryEyPct) && solved.primaryEyPct > 0
+          ? solved.primaryEyPct
+          : 0;
+      if (computedEy > 0 && source !== 'ey_manual') {
+        eyInput.value = computedEy.toFixed(1);
+      }
+      const effEy =
+        source === 'ey_manual' && eyInput.value.trim() && Number.isFinite(Number(eyInput.value))
+          ? Number(eyInput.value)
+          : computedEy;
+      const verdict = effEy > 0 ? describeTdsEyZone(parsed, effEy, methodId === 'espresso') : 'Measured';
+      quickTdsVerdictEl.textContent =
+        effEy > 0
+          ? `${parsed.toFixed(2)}% TDS → ${effEy.toFixed(1)}% EY · ${verdict}`
+          : `${parsed.toFixed(2)}% TDS`;
+      quickTdsVerdictEl.classList.remove('kp-hidden');
+    } else {
+      quickTdsClearBtn.classList.add('kp-hidden');
+      quickTdsVerdictEl.classList.add('kp-hidden');
+      quickTdsVerdictEl.textContent = '';
+      if (!valStr.trim()) {
+        eyInput.value = '';
+      }
+    }
   };
 
   const syncPadUi = (notifySymptom: boolean, explicitSymptom?: DialInSymptomId): void => {
@@ -739,6 +965,14 @@ export function createCuppingReviewScreen(
     });
     paneQuick.classList.toggle('kp-hidden', mode !== 'quick');
     paneCva.classList.toggle('kp-hidden', mode !== 'cva');
+    paneReviews.classList.toggle('kp-hidden', mode !== 'reviews');
+    pickerSlot.classList.toggle('kp-hidden', mode === 'reviews');
+    root.querySelectorAll<HTMLElement>('[data-cup-form-chrome]').forEach((el) => {
+      el.classList.toggle('kp-hidden', mode === 'reviews');
+    });
+    if (mode === 'reviews' && latestCupVm) {
+      renderReviewsExplorer(latestCupVm);
+    }
   };
 
   const syncSetupSummaryPill = (): void => {
@@ -786,8 +1020,23 @@ export function createCuppingReviewScreen(
 
   const buildSubmission = (goToDialInAfter: boolean): UiCuppingSubmission => {
     const totalScore = computeCvaTotalScore({ ...cvaScores, defectDeduction });
-    const tdsNum = tdsInput.value.trim() ? Number(tdsInput.value) : undefined;
-    const eyNum = eyInput.value.trim() ? Number(eyInput.value) : undefined;
+    const rawTdsStr = tdsInput.value.trim() || quickTdsInput.value.trim();
+    const tdsNum = rawTdsStr ? Number(rawTdsStr) : undefined;
+    let eyNum = eyInput.value.trim() ? Number(eyInput.value) : undefined;
+    if (typeof tdsNum === 'number' && Number.isFinite(tdsNum) && tdsNum > 0 && (!eyNum || !Number.isFinite(eyNum))) {
+      const rec = latestCupVm?.activeRecipe;
+      const doseG = ovDoseInput.value.trim() ? Number(ovDoseInput.value) : rec?.doseG ?? 18;
+      const waterG = ovWaterInput.value.trim() ? Number(ovWaterInput.value) : rec?.waterG ?? 288;
+      const solved = solveRefractometerExtraction({
+        methodId: (rec?.methodId ?? latestCupVm?.activeMethodId ?? 'v60') as BrewMethodId,
+        doseG: Number.isFinite(doseG) && doseG > 0 ? doseG : 18,
+        waterPouredG: Number.isFinite(waterG) && waterG > 0 ? waterG : 288,
+        tdsPct: tdsNum,
+      });
+      if (Number.isFinite(solved.primaryEyPct) && solved.primaryEyPct > 0) {
+        eyNum = Number(solved.primaryEyPct.toFixed(1));
+      }
+    }
     const combinedNote = notesInput.value.trim() || quickNoteInput.value.trim();
 
     const ovDose = ovDoseInput.value.trim() ? Number(ovDoseInput.value) : undefined;
@@ -840,20 +1089,50 @@ export function createCuppingReviewScreen(
             }
           : undefined,
       cooling: { ...cooling },
-      measuredTdsPct: Number.isFinite(tdsNum) ? tdsNum : undefined,
-      measuredEyPct: Number.isFinite(eyNum) ? eyNum : undefined,
+      measuredTdsPct: typeof tdsNum === 'number' && Number.isFinite(tdsNum) && tdsNum > 0 ? tdsNum : undefined,
+      measuredEyPct: typeof eyNum === 'number' && Number.isFinite(eyNum) && eyNum > 0 ? eyNum : undefined,
       generalNotes: combinedNote,
       goToDialInAfter,
+      editingTastingId: editingTastingId ?? undefined,
       setupOverride,
     };
   };
 
-  const submit = (goToDialInAfter: boolean): void => {
-    actions.onSaveTasting(buildSubmission(goToDialInAfter));
-    // BT-050: Clear written notes right after saving so they never carry over into the next tasting
+  const finalizePostSave = (sub: UiCuppingSubmission, wasEdit: boolean): void => {
+    const tdsPart =
+      sub.measuredTdsPct && sub.measuredTdsPct > 0
+        ? ` · ${sub.measuredTdsPct.toFixed(2)}% TDS${sub.measuredEyPct ? ` · ${sub.measuredEyPct.toFixed(1)}% EY` : ''}`
+        : '';
+    savedBannerTextEl.textContent = `${wasEdit ? 'Saved Cup Updated' : 'Tasting Saved'}${tdsPart}`;
+    savedBannerEl.classList.remove('kp-hidden');
+    if (sub.measuredTdsPct && sub.measuredTdsPct > 0) {
+      lastSavedTdsSummary = `${wasEdit ? 'Updated' : 'Saved'} ${sub.measuredTdsPct.toFixed(2)}% TDS${
+        sub.measuredEyPct ? ` · ${sub.measuredEyPct.toFixed(1)}% EY` : ''
+      } on this cup.`;
+      savedTdsNoticeEl.textContent = lastSavedTdsSummary;
+      savedTdsNoticeEl.classList.remove('kp-hidden');
+    }
+    editingTastingId = null;
+    editingBannerLabel = '';
     notesInput.value = '';
     quickNoteInput.value = '';
+    quickTdsInput.value = '';
+    tdsInput.value = '';
+    eyInput.value = '';
     setupOverrideDirty = false;
+    syncLiveTdsReadout('sync', '');
+    syncEditBannerUi();
+  };
+
+  const submit = (goToDialInAfter: boolean): void => {
+    const sub = buildSubmission(goToDialInAfter);
+    const editId = editingTastingId;
+    if (editId && actions.onUpdateTasting) {
+      actions.onUpdateTasting(editId, sub, goToDialInAfter ? 'save_and_dial' : 'save_only');
+    } else {
+      actions.onSaveTasting(sub);
+    }
+    finalizePostSave(sub, Boolean(editId));
   };
 
   const submitWithFixMode = (applyMode: SaveTastingApplyMode): void => {
@@ -861,7 +1140,10 @@ export function createCuppingReviewScreen(
       actions.onPlayPassportStampThud?.();
     }
     const sub = buildSubmission(applyMode === 'save_and_dial');
-    if (actions.onSaveTastingAndApplyDialIn) {
+    const editId = editingTastingId;
+    if (editId && actions.onUpdateTasting) {
+      actions.onUpdateTasting(editId, sub, applyMode);
+    } else if (actions.onSaveTastingAndApplyDialIn) {
       actions.onSaveTastingAndApplyDialIn(sub, applyMode);
     } else {
       actions.onSaveTasting(sub);
@@ -871,9 +1153,106 @@ export function createCuppingReviewScreen(
         actions.onApplyDialIn(quickSymptom);
       }
     }
-    notesInput.value = '';
-    quickNoteInput.value = '';
-    setupOverrideDirty = false;
+    finalizePostSave(sub, Boolean(editId));
+  };
+
+  const enterEditTastingMode = (tasting: TastingRecord, vm: UiViewModel): void => {
+    const bag = vm.coffees.find(
+      (c) =>
+        c.id === tasting.coffeeId ||
+        c.coffeeId === tasting.coffeeId ||
+        (c.legacyCoffeeIds ?? []).includes(tasting.coffeeId),
+    );
+    const bagId = bag?.id ?? tasting.coffeeId;
+    const tryMap = buildChronologicalTryNumberMap(vm.tastings);
+    const tryIndex = tryMap.get(tasting.id) ?? 1;
+    const dateStr = tasting.cuppingDate || tasting.savedAt.slice(0, 10);
+    const coffeeName = bag?.name || tasting.coffee.coffeeName || 'Saved Coffee';
+
+    editingTastingId = tasting.id;
+    editingBannerLabel = `${coffeeName} · Try #${tryIndex} (${dateStr})`;
+    activeCoffeeId = bagId;
+    lastActiveCoffeeId = bagId;
+    if (bagId && bagId !== vm.activeCoffeeId) {
+      actions.onSelectCoffee(bagId, 'cupping');
+    }
+
+    mode = tasting.scoreKind === 'cva_affective' ? 'cva' : 'quick';
+    ratingStars = getTastingStarRating(tasting) || 4;
+    makeAgain = tasting.quick.makeAgain || 'yes';
+    selectedFlavors = getTastingFlavors(tasting);
+    wheel.setSelected(selectedFlavors);
+
+    const padArr = tasting.cva.intensities?.padXY;
+    if (Array.isArray(padArr) && padArr.length === 2 && Number.isFinite(padArr[0]) && Number.isFinite(padArr[1])) {
+      padX = Number(padArr[0]);
+      padY = Number(padArr[1]);
+    } else {
+      const symChip = QUICK_SYMPTOM_CHIPS.find((c) => c.id === tasting.dialIn.symptom);
+      padX = symChip?.padX ?? 0;
+      padY = symChip?.padY ?? 0;
+    }
+    quickSymptom = tasting.dialIn.symptom || 'great';
+
+    for (const f of CVA_FIELDS) {
+      const val = Number((tasting.cva as unknown as Record<string, unknown>)[f.key] ?? 7);
+      const clamped = Number.isFinite(val) ? Math.max(1, Math.min(9, Math.round(val))) : 7;
+      cvaScores[f.key] = clamped;
+      const slider = root.querySelector<HTMLInputElement>(`[data-cva-slider="${f.key}"]`);
+      if (slider) {
+        slider.value = String(clamped);
+        slider.setAttribute('aria-valuetext', `${clamped} out of 9`);
+      }
+      const readout = root.querySelector(`[data-cva-val="${f.key}"]`);
+      if (readout) readout.textContent = `${clamped} / 9`;
+    }
+    defectDeduction = Number(tasting.cva.defectDeduction ?? 0) || 0;
+    cooling.sweetness = tasting.cva.cooling?.sweetness || 'same';
+
+    // Restore setup overrides cleanly
+    setupOverrideDirty = true;
+    ovMethodInput.value = tasting.brew.methodRaw || tasting.brew.methodId || '';
+    ovGrindInput.value = tasting.brew.grindSetting || (tasting.brew.grindTargetUm ? `${Math.round(tasting.brew.grindTargetUm)} µm` : '');
+    ovDoseInput.value = typeof tasting.brew.doseG === 'number' ? tasting.brew.doseG.toFixed(1) : '';
+    ovWaterInput.value = typeof tasting.brew.waterG === 'number' ? String(Math.round(tasting.brew.waterG)) : '';
+    ovTempInput.value = typeof tasting.brew.tempF === 'number' ? String(Math.round(tasting.brew.tempF)) : '';
+    ovTimeInput.value = typeof tasting.brew.actualTimeS === 'number'
+      ? String(Math.round(tasting.brew.actualTimeS))
+      : typeof tasting.brew.targetTimeS === 'number'
+        ? String(Math.round(tasting.brew.targetTimeS))
+        : '';
+
+    const noteVal = (tasting.generalNotes ?? '').trim();
+    notesInput.value = noteVal;
+    quickNoteInput.value = noteVal;
+
+    const measuredTds = getTastingMeasuredTdsPct(tasting);
+    const measuredEy = getTastingEffectiveEyPct(tasting);
+    if (measuredTds !== null) {
+      eyInput.value = measuredEy !== null ? measuredEy.toFixed(1) : '';
+      syncLiveTdsReadout('sync', measuredTds.toFixed(2));
+    } else {
+      syncLiveTdsReadout('sync', '');
+    }
+
+    root.querySelectorAll<HTMLElement>('[data-make-again]').forEach((b) => {
+      b.setAttribute('aria-pressed', b.dataset.makeAgain === makeAgain ? 'true' : 'false');
+    });
+    root.querySelectorAll<HTMLElement>('[data-cool-sweet]').forEach((b) => {
+      b.setAttribute('aria-pressed', b.dataset.coolSweet === cooling.sweetness ? 'true' : 'false');
+    });
+    root.querySelectorAll<HTMLElement>('[data-defect-deduct]').forEach((b) => {
+      b.setAttribute('aria-pressed', Number(b.dataset.defectDeduct) === defectDeduction ? 'true' : 'false');
+    });
+
+    renderStars();
+    syncPadUi(false, (quickSymptom || 'great') as DialInSymptomId);
+    syncQuickFlavorTickets();
+    refreshCvaTotal();
+    syncSetupSummaryPill();
+    syncEditBannerUi();
+    syncModeUi();
+    editBannerEl.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' });
   };
 
   const resetCuppingDraftState = (): void => {
@@ -899,7 +1278,9 @@ export function createCuppingReviewScreen(
     cooling.sweetness = 'same';
     cooling.bitterness = 'same';
     tdsInput.value = '';
+    quickTdsInput.value = '';
     eyInput.value = '';
+    syncLiveTdsReadout('sync', '');
     notesInput.value = '';
     quickNoteInput.value = '';
     setupOverrideDirty = false;
@@ -931,9 +1312,31 @@ export function createCuppingReviewScreen(
       quickNoteInput.value = target.value;
       return;
     }
+    if (target.id === 'bt-cup-quick-tds') {
+      syncLiveTdsReadout('quick', target.value);
+      return;
+    }
+    if (target.id === 'bt-cup-tds') {
+      syncLiveTdsReadout('cva', target.value);
+      return;
+    }
+    if (target.id === 'bt-cup-ey') {
+      if (quickTdsInput.value.trim() || tdsInput.value.trim()) {
+        syncLiveTdsReadout('ey_manual', tdsInput.value || quickTdsInput.value);
+      }
+      return;
+    }
+    if (target.id === 'bt-reviews-search') {
+      reviewSearchQuery = target.value;
+      if (latestCupVm) renderReviewsExplorer(latestCupVm);
+      return;
+    }
     if (target.id.startsWith('bt-cup-ov-')) {
       setupOverrideDirty = true;
       syncSetupSummaryPill();
+      if (quickTdsInput.value.trim()) {
+        syncLiveTdsReadout('quick', quickTdsInput.value);
+      }
       return;
     }
     const cvaKey = target.dataset.cvaSlider as CvaKey | undefined;
@@ -976,6 +1379,183 @@ export function createCuppingReviewScreen(
   const onClick = (ev: Event): void => {
     const target = ev.target as HTMLElement | null;
     if (!target) return;
+
+    if (target.closest('[data-cup-jump-reviews]')) {
+      mode = 'reviews';
+      savedBannerEl.classList.add('kp-hidden');
+      syncModeUi();
+      return;
+    }
+
+    const quickJumpBtn = target.closest<HTMLElement>('[data-rev-quick-jump]');
+    if (quickJumpBtn?.dataset.revQuickJump && latestCupVm) {
+      const actionType = quickJumpBtn.dataset.revQuickJump;
+      const qVal = quickJumpBtn.dataset.revQuickQuery ?? '';
+      if (actionType === 'favorite') {
+        reviewGrouping = 'by_coffee';
+        reviewSort = 'high_stars';
+        reviewFilter = 'all';
+        reviewSearchQuery = qVal;
+      } else if (actionType === 'least') {
+        reviewGrouping = 'by_coffee';
+        reviewSort = 'low_stars';
+        reviewFilter = 'all';
+        reviewSearchQuery = qVal;
+      } else if (actionType === 'region') {
+        reviewGrouping = 'by_coffee';
+        reviewSort = 'high_stars';
+        reviewFilter = 'all';
+        reviewSearchQuery = qVal;
+      } else if (actionType === 'sca') {
+        reviewGrouping = 'by_coffee';
+        reviewLens = 'sca';
+        reviewSort = 'high_sca';
+        reviewFilter = 'all';
+        reviewSearchQuery = qVal;
+      }
+      revSearchInput.value = reviewSearchQuery;
+      renderReviewsExplorer(latestCupVm);
+      return;
+    }
+
+    const revGroupBtn = target.closest<HTMLElement>('[data-rev-group]');
+    if (revGroupBtn?.dataset.revGroup && latestCupVm) {
+      reviewGrouping = revGroupBtn.dataset.revGroup as ReviewGroupingId;
+      inlineTdsEditId = null;
+      confirmDeleteTastingId = null;
+      renderReviewsExplorer(latestCupVm);
+      return;
+    }
+
+    const revLensBtn = target.closest<HTMLElement>('[data-rev-lens]');
+    if (revLensBtn?.dataset.revLens && latestCupVm) {
+      reviewLens = revLensBtn.dataset.revLens as ReviewLensId;
+      renderReviewsExplorer(latestCupVm);
+      return;
+    }
+
+    if (target.closest('[data-cup-cancel-edit]')) {
+      editingTastingId = null;
+      editingBannerLabel = '';
+      resetCuppingDraftState();
+      syncEditBannerUi();
+      return;
+    }
+
+    if (target.closest('[data-cup-clear-tds]')) {
+      syncLiveTdsReadout('sync', '');
+      return;
+    }
+
+    const editPastBtn = target.closest<HTMLElement>('[data-cup-edit-tasting]');
+    if (editPastBtn?.dataset.cupEditTasting && latestCupVm) {
+      const found = latestCupVm.tastings.find((x) => x.id === editPastBtn.dataset.cupEditTasting);
+      if (found) enterEditTastingMode(found, latestCupVm);
+      return;
+    }
+
+    const revFilterBtn = target.closest<HTMLElement>('[data-rev-filter]');
+    if (revFilterBtn?.dataset.revFilter && latestCupVm) {
+      reviewFilter = revFilterBtn.dataset.revFilter as ReviewFilterId;
+      inlineTdsEditId = null;
+      confirmDeleteTastingId = null;
+      renderReviewsExplorer(latestCupVm);
+      return;
+    }
+
+    const revSortBtn = target.closest<HTMLElement>('[data-rev-sort]');
+    if (revSortBtn?.dataset.revSort && latestCupVm) {
+      reviewSort = revSortBtn.dataset.revSort as ReviewSortId;
+      renderReviewsExplorer(latestCupVm);
+      return;
+    }
+
+    const revTryStepBtn = target.closest<HTMLElement>('[data-rev-try-step]');
+    if (revTryStepBtn?.dataset.revTryStep && revTryStepBtn.dataset.revTryCoffee && latestCupVm) {
+      const cid = revTryStepBtn.dataset.revTryCoffee;
+      const nextIdx = Number(revTryStepBtn.dataset.revTryStep);
+      if (Number.isFinite(nextIdx) && nextIdx >= 0) {
+        reviewTryIndexByCoffeeId.set(cid, nextIdx);
+        inlineTdsEditId = null;
+        renderReviewsExplorer(latestCupVm);
+      }
+      return;
+    }
+
+    const inlineTdsToggle = target.closest<HTMLElement>('[data-rev-inline-tds-open]');
+    if (inlineTdsToggle?.dataset.revInlineTdsOpen && latestCupVm) {
+      const tid = inlineTdsToggle.dataset.revInlineTdsOpen;
+      inlineTdsEditId = inlineTdsEditId === tid ? null : tid;
+      renderReviewsExplorer(latestCupVm);
+      return;
+    }
+
+    const inlineR2Btn = target.closest<HTMLElement>('[data-rev-inline-r2]');
+    if (inlineR2Btn?.dataset.revInlineR2 && latestCupVm) {
+      const tid = inlineR2Btn.dataset.revInlineR2;
+      const inp = root.querySelector<HTMLInputElement>(`[data-rev-inline-tds-input="${tid}"]`);
+      if (actions.onReadBleRefractometer) {
+        void Promise.resolve(actions.onReadBleRefractometer(false)).then((val) => {
+          const v = typeof val === 'number' && val > 0 ? val : latestCupVm?.hardware?.lastMeasuredTdsPct;
+          if (typeof v === 'number' && Number.isFinite(v) && v > 0 && inp) {
+            inp.value = v.toFixed(2);
+          }
+        });
+      }
+      return;
+    }
+
+    const inlineTdsSaveBtn = target.closest<HTMLElement>('[data-rev-inline-tds-save]');
+    if (inlineTdsSaveBtn?.dataset.revInlineTdsSave && latestCupVm) {
+      const tid = inlineTdsSaveBtn.dataset.revInlineTdsSave;
+      const inp = root.querySelector<HTMLInputElement>(`[data-rev-inline-tds-input="${tid}"]`);
+      const tdsVal = inp ? Number(inp.value.trim()) : NaN;
+      if (Number.isFinite(tdsVal) && tdsVal > 0 && tdsVal <= 22) {
+        const tasting = latestCupVm.tastings.find((x) => x.id === tid);
+        let eyPct: number | undefined;
+        if (tasting) {
+          const solved = solveRefractometerExtraction({
+            methodId: (tasting.brew.methodId || 'v60') as BrewMethodId,
+            doseG: tasting.brew.doseG && tasting.brew.doseG > 0 ? tasting.brew.doseG : 18,
+            waterPouredG: tasting.brew.waterG && tasting.brew.waterG > 0 ? tasting.brew.waterG : 288,
+            beverageWeightG: tasting.brew.outG && tasting.brew.outG > 0 ? tasting.brew.outG : undefined,
+            tdsPct: tdsVal,
+          });
+          if (Number.isFinite(solved.primaryEyPct) && solved.primaryEyPct > 0) {
+            eyPct = Number(solved.primaryEyPct.toFixed(1));
+          }
+        }
+        actions.onQuickSaveTastingTds?.(tid, Number(tdsVal.toFixed(2)), eyPct);
+        actions.onPlayPassportStampThud?.();
+        inlineTdsEditId = null;
+        renderReviewsExplorer(latestCupVm);
+      }
+      return;
+    }
+
+    const revBrewBtn = target.closest<HTMLElement>('[data-rev-brew-again]');
+    if (revBrewBtn?.dataset.revBrewAgain) {
+      const tid = revBrewBtn.dataset.revBrewTasting;
+      if (tid && actions.onLoadHistoricalTryToBrew) {
+        actions.onLoadHistoricalTryToBrew(tid);
+      } else {
+        actions.onSelectCoffee(revBrewBtn.dataset.revBrewAgain, 'brew');
+      }
+      return;
+    }
+
+    const revDelBtn = target.closest<HTMLElement>('[data-rev-delete-tasting]');
+    if (revDelBtn?.dataset.revDeleteTasting && latestCupVm) {
+      const tid = revDelBtn.dataset.revDeleteTasting;
+      if (confirmDeleteTastingId === tid) {
+        confirmDeleteTastingId = null;
+        actions.onDeleteTasting?.(tid);
+      } else {
+        confirmDeleteTastingId = tid;
+        renderReviewsExplorer(latestCupVm);
+      }
+      return;
+    }
 
     if (target.closest('[data-taste-blind-toggle]')) {
       blindMode = !blindMode;
@@ -1092,7 +1672,11 @@ export function createCuppingReviewScreen(
         actions.onNavigate('dial-in');
         return;
       }
-      if (modeBtn.dataset.cupMode === 'quick' || modeBtn.dataset.cupMode === 'cva') {
+      if (
+        modeBtn.dataset.cupMode === 'quick' ||
+        modeBtn.dataset.cupMode === 'cva' ||
+        modeBtn.dataset.cupMode === 'reviews'
+      ) {
         mode = modeBtn.dataset.cupMode;
         syncModeUi();
         return;
@@ -1199,17 +1783,7 @@ export function createCuppingReviewScreen(
       const applyMeasuredTds = (tdsVal: number | null | undefined): void => {
         if (typeof tdsVal === 'number' && Number.isFinite(tdsVal) && tdsVal > 0) {
           const cleanTds = Number(tdsVal.toFixed(2));
-          tdsInput.value = cleanTds.toFixed(2);
-          const rec = latestCupVm?.activeRecipe;
-          const solved = solveRefractometerExtraction({
-            methodId: rec?.methodId ?? 'v60',
-            doseG: rec?.doseG ?? 18,
-            waterPouredG: rec?.waterG ?? 300,
-            tdsPct: cleanTds,
-          });
-          if (Number.isFinite(solved.primaryEyPct) && solved.primaryEyPct > 0) {
-            eyInput.value = solved.primaryEyPct.toFixed(1);
-          }
+          syncLiveTdsReadout('quick', cleanTds.toFixed(2));
         }
       };
       if (actions.onReadBleRefractometer) {
@@ -1244,12 +1818,474 @@ export function createCuppingReviewScreen(
   syncPadUi(false);
   refreshCvaTotal();
 
+  const renderReviewsExplorer = (vm: UiViewModel): void => {
+    const measuredTdsCount = vm.tastings.filter((t) => getTastingMeasuredTdsPct(t) !== null).length;
+    reviewsTabBtn.textContent =
+      vm.tastings.length > 0 ? `My Tastings (${vm.tastings.length})` : 'My Tastings';
+    revCountAllBtn.textContent = `All Cups (${vm.tastings.length})`;
+    revCountTdsBtn.textContent = `TDS% (${measuredTdsCount})`;
+    if (revSearchInput.value !== reviewSearchQuery) {
+      revSearchInput.value = reviewSearchQuery;
+    }
+
+    root.querySelectorAll<HTMLElement>('[data-rev-group]').forEach((b) => {
+      b.setAttribute('aria-pressed', b.dataset.revGroup === reviewGrouping ? 'true' : 'false');
+    });
+    root.querySelectorAll<HTMLElement>('[data-rev-lens]').forEach((b) => {
+      b.setAttribute('aria-pressed', b.dataset.revLens === reviewLens ? 'true' : 'false');
+    });
+    root.querySelectorAll<HTMLElement>('[data-rev-filter]').forEach((b) => {
+      b.setAttribute('aria-pressed', b.dataset.revFilter === reviewFilter ? 'true' : 'false');
+    });
+    root.querySelectorAll<HTMLElement>('[data-rev-sort]').forEach((b) => {
+      b.setAttribute('aria-pressed', b.dataset.revSort === reviewSort ? 'true' : 'false');
+    });
+
+    const bagById = new Map<string, CoffeeBag>();
+    for (const c of vm.coffees) {
+      bagById.set(c.id, c);
+      bagById.set(c.coffeeId, c);
+      for (const leg of c.legacyCoffeeIds ?? []) bagById.set(leg, c);
+    }
+
+    // BT-204 & BT-213: Top 4 Quick-Answer Summary Strip (Favorite, Least Favorite, Bayesian #1 Region, Highest SCA)
+    const allBagSummaries = vm.coffees.map((b) => summarizeBagReviews(b, vm.coffees, vm.tastings));
+    const tastedSummaries = allBagSummaries.filter((s) => s.tastingCount >= 1);
+    const untastedSummaries = allBagSummaries.filter((s) => s.tastingCount === 0);
+    revCountTastedBtn.textContent = `Tasted (${tastedSummaries.length})`;
+    revCountUntastedBtn.textContent = `Untasted (${untastedSummaries.length})`;
+    revCountUntastedBtn.classList.toggle('kp-hidden', untastedSummaries.length === 0);
+
+    const ratedSummaries = tastedSummaries.filter((s) => s.bestScore0to100 > 0);
+    const favSummary = [...ratedSummaries].sort(
+      (a, b) => b.bestStars - a.bestStars || b.bestScore0to100 - a.bestScore0to100,
+    )[0] ?? null;
+    const leastSummary =
+      ratedSummaries.length >= 2
+        ? [...ratedSummaries].sort(
+            (a, b) =>
+              (a.bestStars > 0 ? a.bestStars : a.bestScore0to100 / 20) -
+              (b.bestStars > 0 ? b.bestStars : b.bestScore0to100 / 20),
+          )[0] ?? null
+        : null;
+    const topScaSummary =
+      [...tastedSummaries]
+        .filter((s) => s.bestCva !== null)
+        .sort((a, b) => (b.bestCva ?? 0) - (a.bestCva ?? 0))[0] ?? null;
+
+    // BT-213: Bayesian shrinkage winner (n * avgStars + 2.5 * 3.6) / (n + 2.5), preferring n >= 2 when available
+    const regionTotals = new Map<string, { starSum: number; n: number }>();
+    for (const t of vm.tastings) {
+      const st = getTastingStarRating(t);
+      const sc = getTastingUnifiedScore0to100(t);
+      const starsEq = st > 0 ? st : sc > 0 ? sc / 20 : 0;
+      if (starsEq <= 0) continue;
+      const b = bagById.get(t.coffeeId);
+      const regLbl = buildCountryRegionLabel(b, t.coffee.origin, t.coffee.region);
+      if (!regLbl) continue;
+      const prev = regionTotals.get(regLbl) ?? { starSum: 0, n: 0 };
+      prev.starSum += starsEq;
+      prev.n += 1;
+      regionTotals.set(regLbl, prev);
+    }
+    const allRegCandidates = [...regionTotals.entries()].map(([lbl, v]) => {
+      const avgStars = v.starSum / v.n;
+      const bayesStars = (v.n * avgStars + 2.5 * 3.6) / (v.n + 2.5);
+      return { lbl, avgStars, bayesStars, n: v.n };
+    });
+    const multiCupRegs = allRegCandidates.filter((r) => r.n >= 2);
+    const regPool = multiCupRegs.length > 0 ? multiCupRegs : allRegCandidates;
+    const topRegionEntry =
+      [...regPool].sort((a, b) => b.bayesStars - a.bayesStars || b.n - a.n)[0] ?? null;
+
+    revQuickStripEl.innerHTML = `
+      <button type="button" class="bt-rev-quick-tile" data-rev-quick-jump="favorite" data-rev-quick-query="${escapeHtml(favSummary?.bag.name ?? '')}">
+        <span class="bt-rev-quick-tile__k">${renderUiIcon('starFilled', { size: 13 })} Favorite Coffee</span>
+        <strong class="bt-rev-quick-tile__v">${escapeHtml(favSummary ? favSummary.bag.name : 'Rate a cup')}</strong>
+        <span class="bt-rev-quick-tile__sub bt-tnum">${favSummary ? `${favSummary.bestStars > 0 ? `★ ${favSummary.bestStars.toFixed(1)}` : `${Math.round(favSummary.bestScore0to100)} pts`} · ${favSummary.tastingCount} ${favSummary.tastingCount === 1 ? 'cup' : 'cups'}` : 'Highest rated'}</span>
+      </button>
+      <button type="button" class="bt-rev-quick-tile" data-rev-quick-jump="least" data-rev-quick-query="${escapeHtml(leastSummary?.bag.name ?? '')}">
+        <span class="bt-rev-quick-tile__k">${renderUiIcon('dialIn', { size: 13 })} Least Favorite</span>
+        <strong class="bt-rev-quick-tile__v">${escapeHtml(leastSummary ? leastSummary.bag.name : 'Needs 2+ rated')}</strong>
+        <span class="bt-rev-quick-tile__sub bt-tnum">${leastSummary ? `${leastSummary.bestStars > 0 ? `★ ${leastSummary.bestStars.toFixed(1)}` : `${Math.round(leastSummary.bestScore0to100)} pts`} · Review` : 'Lowest rated'}</span>
+      </button>
+      <button type="button" class="bt-rev-quick-tile" data-rev-quick-jump="region" data-rev-quick-query="${escapeHtml(topRegionEntry?.lbl.split(' · ')[0] ?? '')}">
+        <span class="bt-rev-quick-tile__k">${renderUiIcon('brewer', { size: 13 })} #1 Loved Region</span>
+        <strong class="bt-rev-quick-tile__v">${escapeHtml(topRegionEntry ? topRegionEntry.lbl : 'Add origins')}</strong>
+        <span class="bt-rev-quick-tile__sub bt-tnum">${topRegionEntry ? `★ ${topRegionEntry.avgStars.toFixed(1)} · ${topRegionEntry.n} ${topRegionEntry.n === 1 ? 'cup' : 'cups'}` : 'Top terroir'}</span>
+      </button>
+      <button type="button" class="bt-rev-quick-tile" data-rev-quick-jump="sca" data-rev-quick-query="${escapeHtml(topScaSummary?.bag.name ?? '')}">
+        <span class="bt-rev-quick-tile__k">${renderUiIcon('refractometerPrism', { size: 13 })} Highest Cupping</span>
+        <strong class="bt-rev-quick-tile__v">${escapeHtml(topScaSummary ? topScaSummary.bag.name : 'Log SCA score')}</strong>
+        <span class="bt-rev-quick-tile__sub bt-tnum">${topScaSummary?.bestCva ? `SCA ${topScaSummary.bestCva.toFixed(1)} / 100` : '100-pt CVA'}</span>
+      </button>
+    `;
+
+    const q = reviewSearchQuery.trim().toLowerCase();
+
+    const renderInlineTdsBox = (t: TastingRecord): string => {
+      if (inlineTdsEditId !== t.id) return '';
+      const curTds = getTastingMeasuredTdsPct(t);
+      return `
+        <div class="bt-rev-inline-tds" data-rev-inline-tds-box="${escapeHtml(t.id)}">
+          <input class="kp-input kp-tnum bt-rev-inline-tds__input" type="number" min="0.4" max="20" step="0.01" placeholder="e.g. 1.38" value="${curTds !== null ? curTds.toFixed(2) : ''}" data-rev-inline-tds-input="${escapeHtml(t.id)}" aria-label="Enter measured TDS percentage" />
+          <button type="button" class="bt-btn bt-btn--compact bt-btn--clay" data-rev-inline-r2="${escapeHtml(t.id)}">Read R2</button>
+          <button type="button" class="bt-btn bt-btn--compact bt-btn--terracotta" data-rev-inline-tds-save="${escapeHtml(t.id)}">Save TDS</button>
+        </div>
+      `;
+    };
+
+    const renderTastingMetricsRow = (t: TastingRecord): string => {
+      const stars = getTastingStarRating(t);
+      const cva = getTastingCvaScore(t);
+      const tds = getTastingMeasuredTdsPct(t);
+      const ey = getTastingEffectiveEyPct(t);
+      const isEsp = t.brew.methodId === 'espresso' || (tds !== null && tds >= 4.5);
+      const zone = tds !== null && ey !== null ? describeTdsEyZone(tds, ey, isEsp) : '';
+      const showStars = reviewLens === 'both' || reviewLens === 'stars';
+      const showSca = reviewLens === 'both' || reviewLens === 'sca';
+      return `
+        <div class="bt-rev-badges bt-tnum">
+          ${showStars && stars > 0 ? `<span class="bt-rev-badge bt-rev-badge--star">${renderUiIcon('starFilled', { size: 12 })} ${stars.toFixed(1)} / 5</span>` : ''}
+          ${showSca && cva !== null ? `<span class="bt-rev-badge bt-rev-badge--sca">SCA ${cva.toFixed(1)}</span>` : ''}
+          ${t.dialIn.locked ? '<span class="bt-rev-badge bt-rev-badge--gold">GOLD</span>' : ''}
+          ${
+            tds !== null
+              ? `<span class="bt-rev-badge bt-rev-badge--tds">&#9670; ${tds.toFixed(2)}% TDS${ey !== null ? ` &middot; ${ey.toFixed(1)}% EY` : ''}${zone ? ` &middot; ${escapeHtml(zone)}` : ''}</span>`
+              : ''
+          }
+        </div>
+      `;
+    };
+
+    if (reviewGrouping === 'by_coffee') {
+      const basePool = reviewFilter === 'untasted' ? untastedSummaries : tastedSummaries;
+      const summaries = basePool.filter((s) => {
+        if (reviewFilter === 'measured_tds' && s.latestMeasuredTdsPct === null) return false;
+        if (reviewFilter === 'gold' && !s.hasGold) return false;
+        if (reviewFilter !== 'untasted') {
+          if (reviewLens === 'sca' && s.bestCva === null) return false;
+          if (reviewLens === 'stars' && s.bestStars <= 0) return false;
+        }
+        if (!q) return true;
+        const hay = [
+          s.bag.name,
+          s.bag.roaster,
+          s.originClean,
+          s.regionClean,
+          s.bag.process,
+          s.bag.bagNotesRaw,
+          ...s.tastings.flatMap((t) => [t.brew.methodRaw, t.generalNotes ?? '', ...getTastingFlavors(t)]),
+        ]
+          .filter(Boolean)
+          .join(' ')
+          .toLowerCase();
+        return hay.includes(q);
+      });
+
+      summaries.sort((a, b) => {
+        if (reviewSort === 'low_stars') {
+          const sa = a.bestStars > 0 ? a.bestStars : 99;
+          const sb = b.bestStars > 0 ? b.bestStars : 99;
+          return sa - sb || a.bestScore0to100 - b.bestScore0to100;
+        }
+        if (reviewSort === 'high_sca') {
+          return (b.bestCva ?? -1) - (a.bestCva ?? -1) || b.bestScore0to100 - a.bestScore0to100;
+        }
+        if (reviewSort === 'low_sca') {
+          const ca = a.bestCva ?? 999;
+          const cb = b.bestCva ?? 999;
+          return ca - cb || a.bestScore0to100 - b.bestScore0to100;
+        }
+        if (reviewSort === 'high_tds') {
+          return (b.latestMeasuredTdsPct ?? -1) - (a.latestMeasuredTdsPct ?? -1) || b.bestScore0to100 - a.bestScore0to100;
+        }
+        if (reviewSort === 'recent') {
+          return b.latestDate.localeCompare(a.latestDate);
+        }
+        if (reviewSort === 'origin') {
+          return `${a.originClean} ${a.regionClean}`.localeCompare(`${b.originClean} ${b.regionClean}`);
+        }
+        if (reviewSort === 'most_tasted') {
+          return b.tastingCount - a.tastingCount || b.bestScore0to100 - a.bestScore0to100;
+        }
+        // high_stars default (Favorite)
+        return (
+          b.bestStars - a.bestStars ||
+          b.bestScore0to100 - a.bestScore0to100 ||
+          Number(b.hasGold) - Number(a.hasGold) ||
+          b.tastingCount - a.tastingCount
+        );
+      });
+
+      revSummaryEl.textContent =
+        reviewFilter === 'untasted'
+          ? `Showing ${summaries.length} untasted ${summaries.length === 1 ? 'bag' : 'bags'} waiting for their first cup`
+          : `Showing ${summaries.length} tasted ${summaries.length === 1 ? 'coffee' : 'coffees'} across ${vm.tastings.length} tastings · ${measuredTdsCount} with TDS%`;
+
+      if (summaries.length === 0) {
+        revListEl.innerHTML =
+          '<p class="kp-hint">No saved coffees match your filter yet. Clear search or switch lens above to view all coffees.</p>';
+        return;
+      }
+
+      revListEl.innerHTML = summaries
+        .map((s, rankIdx) => {
+          const terroir = [
+            buildCountryRegionLabel(s.bag),
+            s.elevationM ? `${s.elevationM.toLocaleString()}m` : '',
+            s.bag.process && s.bag.process !== 'unknown' ? formatProcessLabel(s.bag.process) : '',
+          ]
+            .filter(Boolean)
+            .join(' · ');
+
+          // s.tastings is already chronologically sorted earliest -> latest (`Try #1 .. Try #N`)!
+          const tryList = s.tastings;
+          const savedIdx = reviewTryIndexByCoffeeId.get(s.bag.id);
+          const activeTryIdx =
+            tryList.length === 0
+              ? -1
+              : savedIdx !== undefined && savedIdx < tryList.length
+                ? savedIdx
+                : tryList.length - 1;
+          const activeTry = activeTryIdx >= 0 ? tryList[activeTryIdx] : null;
+          const trySpecs = activeTry
+            ? [
+                activeTry.brew.methodRaw || activeTry.brew.methodId,
+                activeTry.brew.grindSetting || (activeTry.brew.grindTargetUm ? `${Math.round(activeTry.brew.grindTargetUm)} µm` : ''),
+                typeof activeTry.brew.tempF === 'number'
+                  ? formatTemp(activeTry.brew.tempF, activeTry.brew.tempC ?? ((activeTry.brew.tempF - 32) * 5) / 9, vm.tempUnit)
+                  : '',
+                activeTry.cuppingDate || activeTry.savedAt.slice(0, 10),
+              ]
+                .filter(Boolean)
+                .join(' · ')
+            : '';
+          const flavors = activeTry
+            ? getTastingFlavors(activeTry)
+            : normalizeBagNotes(s.bag.bagNotes, s.bag.bagNotesRaw, 4);
+
+          const progSummary =
+            tryList.length > 1
+              ? (() => {
+                  const firstS = getTastingStarRating(tryList[0]);
+                  const lastS = getTastingStarRating(tryList[tryList.length - 1]);
+                  return firstS > 0 && lastS > 0
+                    ? `Try #1 (${firstS.toFixed(1)}★) → Try #${tryList.length} (${lastS.toFixed(1)}★)`
+                    : `${tryList.length} chronological tries`;
+                })()
+              : '';
+
+          return `
+            <article class="bt-review-card" data-rev-coffee-card="${escapeHtml(s.bag.id)}">
+              <div class="bt-review-card__head">
+                <div class="bt-review-card__titles">
+                  <div class="bt-review-card__kicker bt-tnum">
+                    <span class="bt-rev-rank">#${rankIdx + 1}</span>
+                    <span>${escapeHtml(s.bag.roaster || 'Specialty Roaster')}</span>
+                    <span>&middot; ${s.tastingCount} ${s.tastingCount === 1 ? 'tasting' : 'tastings'}</span>
+                    ${s.palateMatchPct !== null ? `<span class="bt-rev-match">${s.palateMatchPct}% Match</span>` : ''}
+                  </div>
+                  <h3>${escapeHtml(s.bag.name || 'Untitled Coffee')}</h3>
+                  ${terroir ? `<div class="bt-review-card__terroir bt-tnum">${escapeHtml(terroir)}</div>` : ''}
+                </div>
+                <div class="bt-review-card__top-score bt-tnum">
+                  ${(reviewLens === 'both' || reviewLens === 'stars') && s.bestStars > 0 ? `<span class="bt-rev-score-big">${renderUiIcon('starFilled', { size: 14 })} ${s.bestStars.toFixed(1)}</span>` : ''}
+                  ${(reviewLens === 'both' || reviewLens === 'sca') && s.bestCva !== null ? `<span class="bt-rev-score-sub">SCA ${s.bestCva.toFixed(1)}</span>` : ''}
+                  ${s.avgStars > 0 && s.tastingCount > 1 ? `<span class="kp-hint">Avg ${s.avgStars.toFixed(1)}</span>` : ''}
+                  ${s.bestStars === 0 && s.bestCva === null ? '<span class="kp-hint">Unrated</span>' : ''}
+                </div>
+              </div>
+
+              ${progSummary ? `<div class="bt-review-card__prog bt-tnum">${escapeHtml(progSummary)}</div>` : ''}
+
+              ${
+                tryList.length > 1
+                  ? `<div class="bt-rev-try-stepper bt-tnum" role="group" aria-label="Switch between ${tryList.length} chronological tastings for ${escapeHtml(s.bag.name || 'coffee')}">
+                      <div class="bt-rev-step-dots">
+                        ${tryList
+                          .map(
+                            (_t, ti) =>
+                              `<button type="button" class="bt-rev-step-pill ${ti === activeTryIdx ? 'is-active' : ''}" data-rev-try-step="${ti}" data-rev-try-coffee="${escapeHtml(s.bag.id)}" aria-pressed="${ti === activeTryIdx ? 'true' : 'false'}">Try #${ti + 1}</button>`,
+                          )
+                          .join('')}
+                      </div>
+                      <div class="bt-rev-try-active-head">
+                        Try #${activeTryIdx + 1} of ${tryList.length} &middot; ${escapeHtml(activeTry?.cuppingDate || activeTry?.savedAt.slice(0, 10) || '')}
+                      </div>
+                    </div>`
+                  : ''
+              }
+
+              ${activeTry ? renderTastingMetricsRow(activeTry) : ''}
+              ${trySpecs ? `<div class="bt-review-card__specs bt-tnum">${escapeHtml(trySpecs)}</div>` : ''}
+              ${flavors.length > 0 ? `<div class="bt-review-card__flavors">Notes: ${escapeHtml(flavors.join(' · '))}</div>` : ''}
+              ${activeTry?.generalNotes?.trim() ? `<p class="bt-review-card__notes">&ldquo;${escapeHtml(activeTry.generalNotes.trim())}&rdquo;</p>` : ''}
+              ${activeTry ? renderInlineTdsBox(activeTry) : ''}
+
+              <div class="bt-review-card__actions">
+                ${
+                  activeTry
+                    ? `<button type="button" class="bt-btn bt-btn--compact bt-btn--clay" data-rev-inline-tds-open="${escapeHtml(activeTry.id)}">${getTastingMeasuredTdsPct(activeTry) !== null ? 'Edit TDS %' : '+ Add TDS %'}</button>
+                       <button type="button" class="bt-btn bt-btn--compact bt-btn--mist" data-cup-edit-tasting="${escapeHtml(activeTry.id)}">Edit Full Cup</button>`
+                    : ''
+                }
+                <button type="button" class="bt-btn bt-btn--compact bt-btn--terracotta" data-rev-brew-again="${escapeHtml(s.bag.id)}" ${activeTry ? `data-rev-brew-tasting="${escapeHtml(activeTry.id)}"` : ''}>Brew Again &rarr;</button>
+                ${
+                  activeTry && actions.onDeleteTasting
+                    ? `<button type="button" class="bt-btn bt-btn--compact ${confirmDeleteTastingId === activeTry.id ? 'bt-btn--danger-confirm' : 'bt-btn--text'}" data-rev-delete-tasting="${escapeHtml(activeTry.id)}">${confirmDeleteTastingId === activeTry.id ? 'Confirm Delete?' : 'Delete'}</button>`
+                    : ''
+                }
+              </div>
+            </article>
+          `;
+        })
+        .join('');
+      return;
+    }
+
+    // All individual cups view (chronologically numbered Try #1 = earliest .. Try #N = latest!)
+    const tryIndexMap = buildChronologicalTryNumberMap(vm.tastings);
+    const totalByCoffee = new Map<string, number>();
+    for (const t of vm.tastings) {
+      totalByCoffee.set(t.coffeeId, (totalByCoffee.get(t.coffeeId) ?? 0) + 1);
+    }
+
+    const enriched = vm.tastings
+      .map((t) => {
+        const bag = bagById.get(t.coffeeId) ?? null;
+        const originClean = resolveBagOriginClean(bag) || (t.coffee.origin && t.coffee.origin !== 'unknown' ? t.coffee.origin : '');
+        const regionClean = resolveBagRegionClean(bag) || t.coffee.region || '';
+        const elevationM = parseElevationMeters(bag) ?? (typeof t.coffee.elevationM === 'number' ? t.coffee.elevationM : null);
+        return {
+          t,
+          bag,
+          tryNum: tryIndexMap.get(t.id) ?? 1,
+          coffeeCupCount: totalByCoffee.get(t.coffeeId) ?? 1,
+          stars: getTastingStarRating(t),
+          cva: getTastingCvaScore(t),
+          score: getTastingUnifiedScore0to100(t),
+          tds: getTastingMeasuredTdsPct(t),
+          originClean,
+          regionClean,
+          elevationM,
+          dateStr: t.cuppingDate || t.savedAt.slice(0, 10),
+        };
+      })
+      .filter((item) => {
+        if (reviewLens === 'stars' && item.stars <= 0) return false;
+        if (reviewLens === 'sca' && item.cva === null) return false;
+        if (reviewFilter === 'measured_tds' && item.tds === null) return false;
+        if (reviewFilter === 'gold' && !item.t.dialIn.locked) return false;
+        if (!q) return true;
+        const hay = [
+          item.bag?.name ?? item.t.coffee.coffeeName,
+          item.bag?.roaster ?? item.t.coffee.roaster,
+          item.originClean,
+          item.regionClean,
+          item.t.brew.methodRaw,
+          item.t.brew.methodId,
+          item.t.generalNotes ?? '',
+          ...getTastingFlavors(item.t),
+        ]
+          .filter(Boolean)
+          .join(' ')
+          .toLowerCase();
+        return hay.includes(q);
+      });
+
+    enriched.sort((a, b) => {
+      if (reviewSort === 'low_stars') {
+        const sa = a.stars > 0 ? a.stars : 99;
+        const sb = b.stars > 0 ? b.stars : 99;
+        return sa - sb || a.score - b.score;
+      }
+      if (reviewSort === 'high_sca') return (b.cva ?? -1) - (a.cva ?? -1) || b.score - a.score;
+      if (reviewSort === 'low_sca') return (a.cva ?? 999) - (b.cva ?? 999) || a.score - b.score;
+      if (reviewSort === 'high_tds') return (b.tds ?? -1) - (a.tds ?? -1) || b.dateStr.localeCompare(a.dateStr);
+      if (reviewSort === 'recent') return b.dateStr.localeCompare(a.dateStr) || b.t.savedAt.localeCompare(a.t.savedAt);
+      if (reviewSort === 'origin') return `${a.originClean} ${a.regionClean}`.localeCompare(`${b.originClean} ${b.regionClean}`);
+      if (reviewSort === 'most_tasted') return b.coffeeCupCount - a.coffeeCupCount || b.score - a.score;
+      return b.stars - a.stars || b.score - a.score || b.dateStr.localeCompare(a.dateStr);
+    });
+
+    revSummaryEl.textContent = `Showing ${enriched.length} of ${vm.tastings.length} individual tastings · ${measuredTdsCount} with measured TDS%`;
+
+    if (enriched.length === 0) {
+      revListEl.innerHTML =
+        '<p class="kp-hint">No tastings match that filter yet. Log a Quick Taste or Full SCA Cupping, or switch filters above.</p>';
+      return;
+    }
+
+    revListEl.innerHTML = enriched
+      .slice(0, 60)
+      .map((item) => {
+        const { t, bag } = item;
+        const name = bag?.name || t.coffee.coffeeName || 'Untitled Coffee';
+        const roaster = bag?.roaster || t.coffee.roaster || 'Specialty Roaster';
+        const terroir = [
+          buildCountryRegionLabel(bag, t.coffee.origin, t.coffee.region),
+          item.elevationM ? `${item.elevationM.toLocaleString()}m` : '',
+          t.coffee.process && t.coffee.process !== 'unknown' ? formatProcessLabel(t.coffee.process) : '',
+        ]
+          .filter(Boolean)
+          .join(' · ');
+        const brewLine = [
+          t.brew.methodRaw || t.brew.methodId,
+          t.brew.grindSetting || (t.brew.grindTargetUm ? `${Math.round(t.brew.grindTargetUm)} µm` : ''),
+          typeof t.brew.tempF === 'number'
+            ? formatTemp(t.brew.tempF, t.brew.tempC ?? ((t.brew.tempF - 32) * 5) / 9, vm.tempUnit)
+            : '',
+          typeof t.brew.doseG === 'number' && typeof t.brew.waterG === 'number'
+            ? `${t.brew.doseG.toFixed(1)}g : ${Math.round(t.brew.waterG)}g`
+            : '',
+        ]
+          .filter(Boolean)
+          .join(' · ');
+        const flavors = getTastingFlavors(t);
+
+        return `
+          <article class="bt-review-card" data-rev-tasting-card="${escapeHtml(t.id)}">
+            <div class="bt-review-card__head">
+              <div class="bt-review-card__titles">
+                <div class="bt-review-card__kicker bt-tnum">
+                  <span>${escapeHtml(roaster)}</span>
+                  <span>&middot; Try #${item.tryNum}</span>
+                  <span>&middot; ${escapeHtml(item.dateStr)}</span>
+                </div>
+                <h3>${escapeHtml(name)}</h3>
+                ${terroir ? `<div class="bt-review-card__terroir bt-tnum">${escapeHtml(terroir)}</div>` : ''}
+              </div>
+            </div>
+            ${renderTastingMetricsRow(t)}
+            ${brewLine ? `<div class="bt-review-card__specs bt-tnum">${escapeHtml(brewLine)}</div>` : ''}
+            ${flavors.length > 0 ? `<div class="bt-review-card__flavors">Notes: ${escapeHtml(flavors.join(' · '))}</div>` : ''}
+            ${t.generalNotes?.trim() ? `<p class="bt-review-card__notes">&ldquo;${escapeHtml(t.generalNotes.trim())}&rdquo;</p>` : ''}
+            ${renderInlineTdsBox(t)}
+            <div class="bt-review-card__actions">
+              <button type="button" class="bt-btn bt-btn--compact bt-btn--clay" data-rev-inline-tds-open="${escapeHtml(t.id)}">${item.tds !== null ? 'Edit TDS %' : '+ Add TDS %'}</button>
+              <button type="button" class="bt-btn bt-btn--compact bt-btn--mist" data-cup-edit-tasting="${escapeHtml(t.id)}">Edit Cup / Add TDS</button>
+              <button type="button" class="bt-btn bt-btn--compact bt-btn--terracotta" data-rev-brew-again="${escapeHtml(bag?.id ?? t.coffeeId)}" data-rev-brew-tasting="${escapeHtml(t.id)}">Brew Again &rarr;</button>
+              ${
+                actions.onDeleteTasting
+                  ? `<button type="button" class="bt-btn bt-btn--compact ${confirmDeleteTastingId === t.id ? 'bt-btn--danger-confirm' : 'bt-btn--text'}" data-rev-delete-tasting="${escapeHtml(t.id)}">${confirmDeleteTastingId === t.id ? 'Confirm Delete?' : 'Delete'}</button>`
+                  : ''
+              }
+            </div>
+          </article>
+        `;
+      })
+      .join('');
+  };
+
   const renderPastTastings = (vm: UiViewModel): void => {
     const coffee = vm.coffees.find((c) => c.id === vm.activeCoffeeId || c.coffeeId === vm.activeCoffeeId);
     const ids = new Set<string>(
       coffee ? [coffee.id, coffee.coffeeId, ...(coffee.legacyCoffeeIds ?? [])] : [],
     );
-    const matching = vm.tastings.filter((t) => ids.has(t.coffeeId));
+    const matching = sortTastingsChronologicallyAsc(
+      vm.tastings.filter((t) => ids.has(t.coffeeId)),
+    );
     pastHeadingEl.textContent = `Past Tastings & Notes (${matching.length})`;
 
     if (matching.length === 0) {
@@ -1288,18 +2324,17 @@ export function createCuppingReviewScreen(
 
     pastBodyEl.innerHTML = recent
       .map(({ t, tryNum }) => {
-        const flavors = [
-          ...(t.quick.flavorsLiked ?? []),
-          ...(t.cva.flavorWords?.flavor ?? []),
-        ].filter((v, i, arr) => Boolean(v) && arr.indexOf(v) === i);
+        const flavors = getTastingFlavors(t);
         const noteText = (t.generalNotes ?? '').trim();
+        const tds = getTastingMeasuredTdsPct(t);
+        const ey = getTastingEffectiveEyPct(t);
         return `
           <div class="bt-shop-entry" style="padding:10px 4px;">
             <div class="bt-row bt-row--between">
               <strong class="bt-tnum">Try #${tryNum} &middot; ${escapeHtml(t.brew.methodRaw || t.brew.methodId)}</strong>
               <span class="kp-hint bt-tnum">${escapeHtml(t.cuppingDate || t.savedAt.slice(0, 10))}</span>
             </div>
-            <div class="bt-row">
+            <div class="bt-row" style="flex-wrap:wrap;">
               ${
                 typeof t.quick.ratingStars === 'number' && t.quick.ratingStars > 0
                   ? `<span class="kp-ticket bt-tnum">${renderUiIcon('starFilled', { size: 13 })} ${t.quick.ratingStars.toFixed(1)} / 5</span>`
@@ -1307,13 +2342,21 @@ export function createCuppingReviewScreen(
               }
               ${
                 typeof t.cva.totalScore === 'number' && t.cva.totalScore > 0
-                  ? `<span class="kp-ticket kp-ticket--matcha bt-tnum">CVA ${t.cva.totalScore.toFixed(1)}</span>`
+                  ? `<span class="kp-ticket kp-ticket--matcha bt-tnum">SCA ${t.cva.totalScore.toFixed(1)}</span>`
+                  : ''
+              }
+              ${
+                tds !== null
+                  ? `<span class="kp-ticket kp-ticket--cobalt bt-tnum">&#9670; ${tds.toFixed(2)}% TDS${ey !== null ? ` &middot; ${ey.toFixed(1)}% EY` : ''}</span>`
                   : ''
               }
               ${t.dialIn.symptom ? `<span class="kp-ticket">${escapeHtml(t.dialIn.symptom)}</span>` : ''}
             </div>
             ${flavors.length > 0 ? `<div class="kp-hint">Flavors: ${escapeHtml(flavors.join(', '))}</div>` : ''}
             ${noteText ? `<p class="bt-shop-entry__notes">${escapeHtml(noteText)}</p>` : ''}
+            <div class="bt-row" style="margin-top:6px;">
+              <button type="button" class="bt-btn bt-btn--compact bt-btn--clay" data-cup-edit-tasting="${escapeHtml(t.id)}">Edit Cup / Add TDS</button>
+            </div>
           </div>
         `;
       })
@@ -1322,10 +2365,31 @@ export function createCuppingReviewScreen(
 
   const update = (vm: UiViewModel): void => {
     latestCupVm = vm;
+
+    // Sprint 16: Honor cross-screen "Edit Cup / Add TDS" & tab-switch handoffs
+    try {
+      const targetTab = sessionStorage.getItem(CUPPING_TARGET_TAB_SESSION_KEY);
+      if (targetTab === 'quick' || targetTab === 'cva' || targetTab === 'reviews') {
+        sessionStorage.removeItem(CUPPING_TARGET_TAB_SESSION_KEY);
+        mode = targetTab;
+        syncModeUi();
+      }
+      const pendingEditId = sessionStorage.getItem(EDIT_TASTING_SESSION_KEY);
+      if (pendingEditId) {
+        sessionStorage.removeItem(EDIT_TASTING_SESSION_KEY);
+        const match = vm.tastings.find((x) => x.id === pendingEditId);
+        if (match) {
+          enterEditTastingMode(match, vm);
+        }
+      }
+    } catch {
+      // ignore storage errors
+    }
+
     const coffee = vm.coffees.find((c) => c.id === vm.activeCoffeeId);
     const nextCoffeeId = coffee?.id ?? vm.activeCoffeeId ?? '';
-    // BT-050: Reset cupping draft state cleanly when switching to a different coffee
-    if (lastActiveCoffeeId && nextCoffeeId && nextCoffeeId !== lastActiveCoffeeId) {
+    // BT-050: Reset cupping draft state cleanly when switching to a different coffee (unless actively editing a saved cup)
+    if (!editingTastingId && lastActiveCoffeeId && nextCoffeeId && nextCoffeeId !== lastActiveCoffeeId) {
       resetCuppingDraftState();
     }
     activeCoffeeId = nextCoffeeId;
@@ -1333,7 +2397,7 @@ export function createCuppingReviewScreen(
       lastActiveCoffeeId = nextCoffeeId;
     }
     coffeePicker.update(vm.coffees, vm.tastings, vm.activeCoffeeId);
-    if (!setupOverrideDirty) {
+    if (!setupOverrideDirty && !editingTastingId) {
       const rec = vm.activeRecipe;
       const snap =
         vm.lastCompletedBrewSetup &&
@@ -1358,6 +2422,8 @@ export function createCuppingReviewScreen(
     }
     syncSetupSummaryPill();
     renderPastTastings(vm);
+    renderReviewsExplorer(vm);
+    syncEditBannerUi();
     syncInlineFixPreview();
 
     const noteKey = `${activeCoffeeId}|${coffee?.bagNotesRaw ?? ''}`;
@@ -1369,7 +2435,10 @@ export function createCuppingReviewScreen(
       syncQuickFlavorTickets();
     }
 
+    const activeEl = document.activeElement;
+    const userTypingTds = activeEl === quickTdsInput || activeEl === tdsInput || activeEl === eyInput;
     if (
+      !userTypingTds &&
       typeof vm.hardware?.lastMeasuredTdsPct === 'number' &&
       Number.isFinite(vm.hardware.lastMeasuredTdsPct) &&
       vm.hardware.lastMeasuredTdsPct > 0 &&
@@ -1377,17 +2446,7 @@ export function createCuppingReviewScreen(
     ) {
       lastSyncedHwTds = vm.hardware.lastMeasuredTdsPct;
       const cleanTds = Number(vm.hardware.lastMeasuredTdsPct.toFixed(2));
-      tdsInput.value = cleanTds.toFixed(2);
-      const rec = vm.activeRecipe;
-      const solved = solveRefractometerExtraction({
-        methodId: rec?.methodId ?? 'v60',
-        doseG: rec?.doseG ?? 18,
-        waterPouredG: rec?.waterG ?? 300,
-        tdsPct: cleanTds,
-      });
-      if (Number.isFinite(solved.primaryEyPct) && solved.primaryEyPct > 0) {
-        eyInput.value = solved.primaryEyPct.toFixed(1);
-      }
+      syncLiveTdsReadout('quick', cleanTds.toFixed(2));
     }
   };
 

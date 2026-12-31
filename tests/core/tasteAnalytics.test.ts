@@ -10,6 +10,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
+  ALL_ELEVATION_BAND_IDS,
   BAG_TASTING_NOTE_GROUPS,
   BAG_WEIGHT_PRESET_OPTIONS,
   BAG_WEIGHT_PRESETS_G,
@@ -19,18 +20,28 @@ import {
   buildTasteBalanceScatterAndControlDataset,
   buildWorkspaceTasteAnalytics,
   canonicalizeOriginCountry,
+  classifyElevationBandId,
   COFFEE_ORIGIN_CATALOG,
+  computeBagPalateMatchPct,
+  computeJoyPerDollarHallOfFame,
   computeTastingEnjoyment0to100,
+  computeTastingStarEquivalent,
   createBlankCoffeeBagDraft,
+  cvaToStarEquivalent,
+  ELEVATION_MOUNTAIN_BANDS,
   ELEVATION_PRESETS_M,
   exportHistoryCsv,
+  exportMultiPartBackup,
+  exportNb1BackupCode,
   exportSaveV6Json,
   filterAnalyticsWorkspace,
   findOriginCatalogEntry,
   formatSensoryNoteDisplay,
   getRegionsForOrigin,
   importSaveData,
+  inferCoffeeElevationMeters,
   inferCountryFromRegion,
+  isTastingMeasuredTds,
   matchNoteToFlavorFamilies,
   parseAiCoffeeReply,
   parseHistoryCsv,
@@ -833,5 +844,645 @@ describe('Taste Analytics Engine (Sprint 9 Chart View-Models)', () => {
     const v6Pass2 = exportSaveV6Json(reimported);
     expect(v6Pass2).toBe(v6Pass1);
     expect(exportHistoryCsv(reimported)).toBe(exportHistoryCsv(snapshot));
+  });
+
+  it('Sprint 16: enforces truthful brew.tdsMeasured persistence across CSV/v6/#PART/NB1 and excludes unmeasured physics TDS guesses from refractometer metrics', () => {
+    const bag = makeCoffee({
+      id: 'bag-peru-r2',
+      coffeeId: 'bag-peru-r2',
+      roaster: 'Heart Roasters',
+      name: 'Peru El Diamante',
+      origin: 'Peru',
+      region: 'Cajamarca',
+      elevationM: 1920,
+    });
+
+    // Brew 1: Modeled recipe TDS was stored in tdsPct, explicitly marked tdsMeasured: false
+    const unmeasuredTasting = makeTasting({
+      id: 't-modeled-only',
+      coffeeId: 'bag-peru-r2',
+      rawRow: undefined,
+      coffee: {
+        ...makeTasting().coffee,
+        roaster: 'Heart Roasters',
+        coffeeName: 'Peru El Diamante',
+        origin: 'Peru',
+        region: 'Cajamarca',
+      },
+      brew: {
+        ...makeTasting().brew,
+        tdsPct: 1.34,
+        tdsMeasured: false,
+        eyPct: undefined,
+        eyModelPct: 19.9,
+      },
+    });
+
+    // Brew 2: Real DiFluid R2 refractometer reading (tdsMeasured: true)
+    const measuredR2Tasting = makeTasting({
+      id: 't-difluid-r2',
+      coffeeId: 'bag-peru-r2',
+      rawRow: undefined,
+      coffee: {
+        ...makeTasting().coffee,
+        roaster: 'Heart Roasters',
+        coffeeName: 'Peru El Diamante',
+        origin: 'Peru',
+        region: 'Cajamarca',
+      },
+      brew: {
+        ...makeTasting().brew,
+        tdsPct: 1.42,
+        tdsMeasured: true,
+        eyPct: 20.8,
+      },
+    });
+
+    expect(isTastingMeasuredTds(unmeasuredTasting)).toBe(false);
+    expect(isTastingMeasuredTds(measuredR2Tasting)).toBe(true);
+
+    // CSV -> v6 JSON -> #PART -> NB1 round-trip preserves tdsMeasured: false ("0") and true ("1")
+    const csv1 = serializeHistoryCsv([unmeasuredTasting, measuredR2Tasting]);
+    const parsedCsv = parseHistoryCsv(csv1);
+    expect(parsedCsv.tastings[0]!.rawExtra['__bt_tds_measured']).toBe('0');
+    expect(parsedCsv.tastings[0]!.brew.tdsMeasured).toBe(false);
+    expect(parsedCsv.tastings[1]!.rawExtra['__bt_tds_measured']).toBe('1');
+    expect(parsedCsv.tastings[1]!.brew.tdsMeasured).toBe(true);
+
+    const snap = importSaveData(csv1);
+    const fromV6 = importSaveData(exportSaveV6Json(snap));
+    const fromPart = importSaveData(exportMultiPartBackup(fromV6));
+    const fromNb1 = importSaveData(exportNb1BackupCode(fromPart));
+    expect(fromNb1.tastings[0]!.brew.tdsMeasured).toBe(false);
+    expect(fromNb1.tastings[1]!.brew.tdsMeasured).toBe(true);
+
+    // In-place edit: user later measures Brew 1 on DiFluid R2 (false -> true, 1.39% TDS)
+    const editedInPlace: TastingRecord = {
+      ...fromNb1.tastings[0]!,
+      brew: {
+        ...fromNb1.tastings[0]!.brew,
+        tdsPct: 1.39,
+        tdsMeasured: true,
+      },
+    };
+    const afterInPlaceCsv = serializeHistoryCsv([
+      editedInPlace,
+      fromNb1.tastings[1]!,
+    ]);
+    const reparsedAfterEdit = parseHistoryCsv(afterInPlaceCsv);
+    expect(reparsedAfterEdit.headers).toHaveLength(129);
+    expect(reparsedAfterEdit.tastings[0]!.brew.tdsPct).toBe(1.39);
+    expect(reparsedAfterEdit.tastings[0]!.brew.tdsMeasured).toBe(true);
+    expect(reparsedAfterEdit.tastings[1]!.brew.tdsMeasured).toBe(true);
+
+    // Analytics separates measured (1) from modeled (1) and computes personalTdsSweetSpot ONLY from measured R2 data
+    const bc = buildTasteBalanceScatterAndControlDataset(
+      [bag],
+      [unmeasuredTasting, measuredR2Tasting],
+    );
+    expect(bc.idealZoneSummary.measuredCount).toBe(1);
+    expect(bc.idealZoneSummary.modeledCount).toBe(1);
+    expect(
+      bc.controlPoints.find((p) => p.tastingId === 't-modeled-only')?.isMeasured,
+    ).toBe(false);
+    expect(
+      bc.controlPoints.find((p) => p.tastingId === 't-difluid-r2')?.isMeasured,
+    ).toBe(true);
+
+    const prog = buildRoastAgeAndProgressionAnalytics(
+      [bag],
+      [unmeasuredTasting, measuredR2Tasting],
+    );
+    expect(prog.personalTdsSweetSpot).not.toBeNull();
+    expect(prog.personalTdsSweetSpot?.measuredSampleCount).toBe(1);
+    expect(prog.personalTdsSweetSpot?.idealTdsPct).toBe(1.42);
+    expect(prog.personalTdsSweetSpot?.summary).not.toContain('—');
+  });
+
+  it('Sprint 16: correlates Peru multi-bag drill-downs (including unbrewed shelf bags), Region/Roast/Elevation Mountain bands, scoreMode filters, and computeBagPalateMatchPct', () => {
+    expect(ALL_ELEVATION_BAND_IDS).toEqual([
+      'low_under_1200',
+      'mid_1200_1500',
+      'high_1500_1800',
+      'shg_1800_2000',
+      'cloud_2000_plus',
+    ]);
+    expect(ELEVATION_MOUNTAIN_BANDS).toHaveLength(5);
+    expect(
+      inferCoffeeElevationMeters({ elevationClass: 'low', origin: '' }, null),
+    ).toBe(1050);
+    expect(
+      inferCoffeeElevationMeters({ elevationClass: 'mid', origin: '' }, null),
+    ).toBe(1350);
+    expect(
+      inferCoffeeElevationMeters({ elevationClass: 'high', origin: '' }, null),
+    ).toBe(1650);
+    expect(
+      inferCoffeeElevationMeters(
+        { elevationClass: 'very_high', origin: '' },
+        null,
+      ),
+    ).toBe(1950);
+    expect(classifyElevationBandId(2120)).toBe('cloud_2000_plus');
+
+    // 3 Peru bags on shelf (2 brewed, 1 unbrewed!) + 1 low-elevation dark Brazil bag
+    const peru1 = makeCoffee({
+      id: 'peru-1',
+      coffeeId: 'peru-1',
+      roaster: 'Sey Coffee',
+      name: 'La Palestina',
+      origin: 'Peru',
+      region: 'Cajamarca',
+      roastLevel: 'light',
+      process: 'washed',
+      elevationM: 1920, // shg_1800_2000
+      bagNotes: ['White Peach', 'Mandarin', 'Honey'],
+    });
+    const peru2 = makeCoffee({
+      id: 'peru-2',
+      coffeeId: 'peru-2',
+      roaster: 'Passenger',
+      name: 'divino nino',
+      origin: 'Peru',
+      region: 'Cusco',
+      roastLevel: 'light',
+      process: 'washed',
+      elevationM: 2150, // cloud_2000_plus
+      bagNotes: ['Jasmine', 'Nectarine'],
+    });
+    const peru3Unbrewed = makeCoffee({
+      id: 'peru-3',
+      coffeeId: 'peru-3',
+      roaster: 'Heart',
+      name: 'Sol & Cafe Unbrewed',
+      origin: 'Peru',
+      region: 'Jaen',
+      roastLevel: 'medium_light',
+      process: 'washed',
+      elevationM: 1740, // high_1500_1800
+      bagNotes: ['Red Apple', 'Caramel'],
+      brewCount: 0,
+    });
+    const brazilDark = makeCoffee({
+      id: 'bra-dark',
+      coffeeId: 'bra-dark',
+      roaster: 'Classic Roast',
+      name: 'Smoky Dark',
+      origin: 'Brazil',
+      region: 'Cerrado',
+      roastLevel: 'dark',
+      process: 'natural',
+      elevationM: 1020, // low_under_1200
+      bagNotes: ['Smoke', 'Dark Chocolate'],
+    });
+
+    const tPeru1 = makeTasting({
+      id: 't-peru-1',
+      coffeeId: 'peru-1',
+      scoreKind: 'cva_affective',
+      coffee: {
+        ...makeTasting().coffee,
+        roaster: 'Sey Coffee',
+        coffeeName: 'La Palestina',
+        origin: 'Peru',
+        region: 'Cajamarca',
+        elevationM: 1920,
+      },
+      brew: {
+        ...makeTasting().brew,
+        tdsPct: 1.38,
+        tdsMeasured: true,
+        eyPct: 20.4,
+      },
+      quick: {
+        ...makeTasting().quick,
+        ratingStars: 4.9,
+        flavorsLiked: ['White Peach', 'Mandarin'],
+      },
+      cva: { ...makeTasting().cva, totalScore: 91 },
+    });
+    const tPeru2 = makeTasting({
+      id: 't-peru-2',
+      coffeeId: 'peru-2',
+      scoreKind: 'quick',
+      coffee: {
+        ...makeTasting().coffee,
+        roaster: 'Passenger',
+        coffeeName: 'divino nino',
+        origin: 'Peru',
+        region: 'Cusco',
+        elevationM: 2150,
+      },
+      brew: {
+        ...makeTasting().brew,
+        tdsPct: 1.34,
+        tdsMeasured: false, // unmeasured physics estimate
+      },
+      quick: {
+        ...makeTasting().quick,
+        ratingStars: 4.7,
+        flavorsLiked: ['Jasmine', 'Nectarine'],
+      },
+      cva: {
+        totalScore: undefined,
+        fragrance: undefined,
+        aroma: undefined,
+        flavor: undefined,
+        aftertaste: undefined,
+        acidity: undefined,
+        sweetness: undefined,
+        body: undefined,
+        overall: undefined,
+        flavorWords: {
+          fragranceAroma: [],
+          flavor: [],
+          aftertaste: [],
+          acidity: [],
+          body: [],
+        },
+        sectionNotes: {},
+        aromaVials: [],
+        aromaKit: [],
+      },
+    });
+    const tBrazilLow = makeTasting({
+      id: 't-bra-1',
+      coffeeId: 'bra-dark',
+      scoreKind: 'quick',
+      coffee: {
+        ...makeTasting().coffee,
+        roaster: 'Classic Roast',
+        coffeeName: 'Smoky Dark',
+        origin: 'Brazil',
+        region: 'Cerrado',
+        roastLevel: 'dark',
+        process: 'natural',
+        elevationM: 1020,
+      },
+      brew: {
+        ...makeTasting().brew,
+        tdsPct: undefined,
+        tdsMeasured: false,
+      },
+      quick: {
+        ...makeTasting().quick,
+        ratingStars: 2.5,
+        makeAgain: 'no',
+        taste: 'notgood',
+        flavorsLiked: [],
+        flavorsNotLiked: ['Smoke'],
+        symptom: 'burnt',
+      },
+      cva: {
+        totalScore: undefined,
+        fragrance: undefined,
+        aroma: undefined,
+        flavor: undefined,
+        aftertaste: undefined,
+        acidity: undefined,
+        sweetness: undefined,
+        body: undefined,
+        overall: undefined,
+        flavorWords: {
+          fragranceAroma: [],
+          flavor: [],
+          aftertaste: [],
+          acidity: [],
+          body: [],
+        },
+        sectionNotes: {},
+        aromaVials: [],
+        aromaKit: [],
+      },
+      dialIn: { symptom: 'burnt', locked: false },
+    });
+
+    const allCoffees = [peru1, peru2, peru3Unbrewed, brazilDark];
+    const allTastings = [tPeru1, tPeru2, tBrazilLow];
+
+    const ws = buildWorkspaceTasteAnalytics({
+      coffees: allCoffees,
+      tastings: allTastings,
+    });
+
+    // 1. Clicking Peru on originLeaderboard returns ALL 3 Peru bags (including unbrewed peru-3!) + both Peru tastings!
+    const peruEntry = ws.progression.originLeaderboard.find(
+      (e) => e.label === 'Peru',
+    )!;
+    expect(peruEntry).toBeDefined();
+    expect(peruEntry.bagCount).toBe(3);
+    expect(peruEntry.brewCount).toBe(2);
+    expect(peruEntry.coffeeIds).toEqual(
+      expect.arrayContaining(['peru-1', 'peru-2', 'peru-3']),
+    );
+    expect(peruEntry.tastingIds).toEqual(
+      expect.arrayContaining(['t-peru-1', 't-peru-2']),
+    );
+    expect(peruEntry.meanStars).toBeCloseTo(4.8, 2);
+    expect(peruEntry.meanCvaScore).toBe(91);
+    expect(peruEntry.meanMeasuredTdsPct).toBe(1.38); // ignores unmeasured t-peru-2!
+    expect(peruEntry.topFlavors).toContain('White Peach');
+
+    // 2. Region, Roast & Elevation Mountain bands correlate exact coffeeIds & tastingIds ("Country · Sub-Region", brewCount > 0 only, zero bare country duplicates)
+    expect(
+      ws.progression.regionLeaderboard?.map((r) => r.label),
+    ).toEqual(
+      expect.arrayContaining([
+        'Peru · Cajamarca',
+        'Peru · Cusco',
+        'Brazil · Cerrado',
+      ]),
+    );
+    // Unbrewed 0-cup 'Peru · Jaen' is excluded from winner leaderboards (while its bagId 'peru-3' still enriches brewed 'Peru' origin!)
+    expect(
+      ws.progression.regionLeaderboard?.some((r) => r.label === 'Peru · Jaen'),
+    ).toBe(false);
+    expect(
+      ws.progression.roastLevelLeaderboard?.map((r) => r.key),
+    ).toEqual(expect.arrayContaining(['light', 'dark']));
+
+    const cloudBand = (ws.progression.elevationBands ?? []).find(
+      (b) => b.bandId === 'cloud_2000_plus',
+    );
+    expect(cloudBand).toBeDefined();
+    expect(cloudBand?.bagCount).toBe(1);
+    expect(cloudBand?.coffeeIds).toEqual(['peru-2']);
+    expect(cloudBand?.tastingIds).toEqual(['t-peru-2']);
+
+    const fruityFam = ws.sensory.flavorFamilies.find(
+      (f) => f.familyId === 'fruity',
+    )!;
+    expect(fruityFam.coffeeIds).toEqual(
+      expect.arrayContaining(['peru-1', 'peru-2', 'peru-3']),
+    );
+    expect(fruityFam.tastingIds).toEqual(
+      expect.arrayContaining(['t-peru-1', 't-peru-2']),
+    );
+
+    // 3. New filter dimensions: region, elevationBand, flavorNote, scoreMode
+    expect(
+      filterAnalyticsWorkspace(
+        { coffees: allCoffees, tastings: allTastings },
+        { region: 'Peru · Cajamarca' },
+      ).coffees.map((c) => c.id),
+    ).toEqual(['peru-1']);
+    expect(
+      filterAnalyticsWorkspace(
+        { coffees: allCoffees, tastings: allTastings },
+        { region: 'Cajamarca' },
+      ).coffees.map((c) => c.id),
+    ).toEqual(['peru-1']);
+
+    expect(
+      filterAnalyticsWorkspace(
+        { coffees: allCoffees, tastings: allTastings },
+        { elevationBand: 'high_1500_1800' },
+      ).coffees.map((c) => c.id),
+    ).toEqual(['peru-3']);
+
+    expect(
+      filterAnalyticsWorkspace(
+        { coffees: allCoffees, tastings: allTastings },
+        { flavorNote: 'Mandarin' },
+      ).tastings.map((t) => t.id),
+    ).toEqual(['t-peru-1']);
+
+    expect(
+      filterAnalyticsWorkspace(
+        { coffees: allCoffees, tastings: allTastings },
+        { scoreMode: 'measured_tds' },
+      ).tastings.map((t) => t.id),
+    ).toEqual(['t-peru-1']);
+
+    expect(
+      filterAnalyticsWorkspace(
+        { coffees: allCoffees, tastings: allTastings },
+        { scoreMode: 'sca_cva' },
+      ).tastings.map((t) => t.id),
+    ).toEqual(['t-peru-1']);
+
+    // 4. Vivino-style computeBagPalateMatchPct: 50% cold-start baseline -> strong Wheelhouse match for Peru vs low match for Smoky Dark
+    const coldStart = computeBagPalateMatchPct(peru3Unbrewed, allCoffees, []);
+    expect(coldStart.matchPct).toBe(50);
+
+    const newHighAltWashedPeru = makeCoffee({
+      id: 'peru-new',
+      coffeeId: 'peru-new',
+      roaster: 'Prodigal',
+      name: 'El Cedro Washed',
+      origin: 'Peru',
+      region: 'Cajamarca',
+      roastLevel: 'light',
+      process: 'washed',
+      elevationM: 1960,
+      bagNotes: ['White Peach', 'Jasmine', 'Bergamot'],
+    });
+    const peruMatch = computeBagPalateMatchPct(
+      newHighAltWashedPeru,
+      allCoffees,
+      allTastings,
+    );
+    const darkMatch = computeBagPalateMatchPct(
+      brazilDark,
+      allCoffees,
+      allTastings,
+    );
+    expect(peruMatch.matchPct).toBeGreaterThanOrEqual(82);
+    expect(peruMatch.matchPct).toBeLessThanOrEqual(99);
+    expect(peruMatch.matchPct).toBeGreaterThan(darkMatch.matchPct + 18);
+    expect(peruMatch.headline).not.toContain('—');
+    expect(peruMatch.reasons.length).toBeGreaterThanOrEqual(2);
+
+    // 5. BT-209 Data-Integrity Guards:
+    //    (a) SCA cupping bowl ('cupping') is excluded from brewerLeaderboard
+    //    (b) 46d+ stale bucket is NEVER crowned empiricalPeakWindow
+    //    (c) computeJoyPerDollarHallOfFame excludes unrated/0-tasting bags and normalizes to unified 18g dose
+    const cuppingEval = makeTasting({
+      id: 't-cupping-bowl',
+      coffeeId: 'peru-1',
+      cuppingDate: '2026-12-30',
+      coffee: {
+        ...tPeru1.coffee,
+        daysSinceRoast: 62, // 46d+ stale bucket
+      },
+      brew: {
+        ...tPeru1.brew,
+        methodId: 'cupping',
+        methodRaw: 'SCA cupping',
+      },
+      cva: { ...tPeru1.cva, totalScore: 96 },
+    });
+    const agedOnlyProg = buildRoastAgeAndProgressionAnalytics(
+      [peru1],
+      [cuppingEval],
+    );
+    expect(
+      agedOnlyProg.brewerLeaderboard.some((b) => b.key === 'cupping'),
+    ).toBe(false);
+    expect(agedOnlyProg.empiricalPeakWindow).toBeNull();
+
+    const hallWithUnbrewed = computeJoyPerDollarHallOfFame({
+      coffees: [
+        { ...peru1, price: 25, bagWeightG: 250 },
+        { ...peru3Unbrewed, price: 12, bagWeightG: 340 }, // unbrewed cheap bag must be excluded!
+      ],
+      priceBags: [
+        {
+          coffee: 'La Palestina',
+          roaster: 'Sey Coffee',
+          currency: '$',
+          bagPrice: 25,
+          bagSize: 250,
+          sizeUnit: 'g',
+          doseG: 15.9, // BT-217.3: honors priceBag.doseG ($25 * 15.9 / 250 = $1.59/cup matching shelfSelectors!)
+          date: '2026-12-15',
+          kind: 'bag',
+          roastDate: '2026-12-01',
+          finished: false,
+          finishedRaw: 'no',
+          city: '',
+          state: '',
+          roastLevel: 'Light',
+          rawExtra: {},
+        },
+      ],
+      tastings: [tPeru1],
+      standardDoseG: 18,
+    });
+    expect(hallWithUnbrewed.map((h) => h.coffeeId)).toEqual(['peru-1']);
+    expect(hallWithUnbrewed[0]!.trueCostPerCup).toBeCloseTo(1.59, 2);
+
+    // 6. BT-215 & BT-217 Real-Vault Mathematical Truth Guards:
+    //    - BT-215: Synthetic 99,999m elevation rejected from 2,000m+ Peak Cloud Forest
+    expect(
+      inferCoffeeElevationMeters(
+        { elevationM: 99999, elevationClass: 'mid', origin: 'Brazil' },
+        null,
+      ),
+    ).toBe(1350);
+    expect(classifyElevationBandId(99999)).toBeNull();
+    expect(cvaToStarEquivalent(60)).toBeCloseTo(2.0, 2);
+    expect(cvaToStarEquivalent(95)).toBeCloseTo(5.0, 2);
+
+    //    - BT-217.2: Unified starEq Bayesian shrinkage:
+    //      Ethiopia (8 cups, ★ 3.9) MUST outrank Guatemala (4 cups, ★ 3.8) AND 1-cup CVA-boosted Tanzania (1 cup, ★ 4.0 + CVA 90)!
+    const eth8 = Array.from({ length: 8 }, (_, i) =>
+      makeTasting({
+        id: `t-eth-8-${i}`,
+        coffeeId: 'cid-eth-8',
+        scoreKind: 'quick',
+        coffee: { ...makeTasting().coffee, origin: 'Ethiopia', region: '' },
+        quick: { ...makeTasting().quick, ratingStars: 3.9 },
+        cva: { ...tBrazilLow.cva },
+      }),
+    );
+    const gua4 = Array.from({ length: 4 }, (_, i) =>
+      makeTasting({
+        id: `t-gua-4-${i}`,
+        coffeeId: 'cid-gua-4',
+        scoreKind: 'quick',
+        coffee: { ...makeTasting().coffee, origin: 'Guatemala', region: 'Antigua' },
+        quick: { ...makeTasting().quick, ratingStars: 3.8 },
+        cva: { ...tBrazilLow.cva },
+      }),
+    );
+    const tan1 = [
+      makeTasting({
+        id: 't-tan-1',
+        coffeeId: 'cid-tan-1',
+        scoreKind: 'cva_affective',
+        coffee: { ...makeTasting().coffee, origin: 'Tanzania', region: '' },
+        quick: { ...makeTasting().quick, ratingStars: 4.0 },
+        cva: { ...makeTasting().cva, totalScore: 90 },
+      }),
+    ];
+    expect(computeTastingStarEquivalent(tan1[0]!)).toBe(4.0);
+    const vaultProg = buildRoastAgeAndProgressionAnalytics(
+      [],
+      [...eth8, ...gua4, ...tan1],
+    );
+    expect(vaultProg.originLeaderboard.map((e) => e.label)).toEqual([
+      'Ethiopia',
+      'Guatemala',
+      'Tanzania',
+    ]);
+    // Region leaderboard ONLY contains Antigua (Guatemala), NEVER bare country-only Ethiopia or Tanzania!
+    expect(vaultProg.regionLeaderboard?.map((r) => r.label)).toEqual([
+      'Guatemala · Antigua',
+    ]);
+
+    //    - BT-217.1: dialInSeries unified scale & chronological scoreDeltaFirstToLast:
+    //      Try #1 (4.5★ / SCA 88.33) -> Try #2 (4.8★ / SCA 91) -> Try #3 (3.0★ / SCA 83.50) has negative scoreDeltaFirstToLast (-30)!
+    const yeyeSeries = buildRoastAgeAndProgressionAnalytics(
+      [],
+      [
+        makeTasting({
+          id: 'yeye-1',
+          coffeeId: 'yeye',
+          cuppingDate: '2026-12-01',
+          coffee: { ...makeTasting().coffee, coffeeName: 'Ethiopia YeYe' },
+          quick: { ...makeTasting().quick, ratingStars: 4.5 },
+          cva: { ...makeTasting().cva, totalScore: 88.33 },
+        }),
+        makeTasting({
+          id: 'yeye-2',
+          coffeeId: 'yeye',
+          cuppingDate: '2026-12-05',
+          coffee: { ...makeTasting().coffee, coffeeName: 'Ethiopia YeYe' },
+          quick: { ...makeTasting().quick, ratingStars: 4.8 },
+          cva: { ...makeTasting().cva, totalScore: 91 },
+        }),
+        makeTasting({
+          id: 'yeye-3',
+          coffeeId: 'yeye',
+          cuppingDate: '2026-12-10',
+          coffee: { ...makeTasting().coffee, coffeeName: 'Ethiopia YeYe' },
+          quick: { ...makeTasting().quick, ratingStars: 3.0 },
+          cva: { ...makeTasting().cva, totalScore: 83.5 },
+        }),
+      ],
+    ).dialInSeries[0]!;
+    expect(yeyeSeries.attempts.map((a) => a.enjoyment0to100)).toEqual([
+      90, 96, 60,
+    ]);
+    expect(yeyeSeries.scoreDeltaFirstToLast).toBe(-30);
+
+    //    - RC3 empiricalPeakWindow: crowns actual highest 0-45d meanEnjoyment0to100 bucket (29-45d @ 80 > 15-28d @ 73)
+    //      even when 46d+ neighbor is low, and requires >= 5 winning-bucket brews & >= 10 0-45d brews for 'high' confidence!
+    const peakCurveProg = buildRoastAgeAndProgressionAnalytics(
+      [],
+      [
+        makeTasting({
+          id: 'ra-10',
+          coffee: { ...makeTasting().coffee, daysSinceRoast: 10 },
+          quick: { ...makeTasting().quick, ratingStars: 3.7 },
+          cva: { ...tBrazilLow.cva, totalScore: 73.5 },
+          dialIn: { symptom: 'great', locked: false },
+        }),
+        makeTasting({
+          id: 'ra-20',
+          coffee: { ...makeTasting().coffee, daysSinceRoast: 20 },
+          quick: { ...makeTasting().quick, ratingStars: 3.6 },
+          cva: { ...tBrazilLow.cva, totalScore: 73.0 },
+          dialIn: { symptom: 'great', locked: false },
+        }),
+        makeTasting({
+          id: 'ra-34a',
+          coffee: { ...makeTasting().coffee, daysSinceRoast: 34 },
+          quick: { ...makeTasting().quick, ratingStars: 4.5 },
+          cva: { ...tBrazilLow.cva, totalScore: 86 },
+          dialIn: { symptom: 'great', locked: false },
+        }),
+        makeTasting({
+          id: 'ra-55-low',
+          coffee: { ...makeTasting().coffee, daysSinceRoast: 55 },
+          quick: { ...makeTasting().quick, ratingStars: 2.0, taste: 'notgood' },
+          cva: { ...tBrazilLow.cva, totalScore: 48 },
+          dialIn: { symptom: 'stale', locked: false },
+        }),
+      ],
+    );
+    expect(peakCurveProg.empiricalPeakWindow?.bucketId).toBe('29_45d');
+    expect(peakCurveProg.empiricalPeakWindow?.confidence).toBe('low');
   });
 });

@@ -825,9 +825,48 @@ export interface ComputeJoyPerDollarInput {
   readonly standardDoseG?: number;
 }
 
+function hasExplicitTastingScore(t: TastingRecord): boolean {
+  if (
+    typeof t.quick.ratingStars === 'number' &&
+    Number.isFinite(t.quick.ratingStars) &&
+    t.quick.ratingStars > 0
+  ) {
+    return true;
+  }
+  if (
+    typeof t.cva.totalScore === 'number' &&
+    Number.isFinite(t.cva.totalScore) &&
+    t.cva.totalScore > 0
+  ) {
+    return true;
+  }
+  if (t.dialIn.locked) return true;
+  return [
+    t.cva.fragrance,
+    t.cva.aroma,
+    t.cva.fragranceAroma,
+    t.cva.flavor,
+    t.cva.aftertaste,
+    t.cva.acidity,
+    t.cva.body,
+    t.cva.overall,
+  ].some((n) => typeof n === 'number' && Number.isFinite(n) && n > 0);
+}
+
+function isTastingRecordLike(item: unknown): item is TastingRecord {
+  return (
+    typeof item === 'object' &&
+    item !== null &&
+    'cva' in item &&
+    'quick' in item &&
+    'brew' in item
+  );
+}
+
 /**
  * Build the ranked `"Worth Re-Buying?"` Joy-per-Dollar Hall of Fame combining empirical
- * tasting enjoyment (`0..100`) with spouse-proof true cost-per-cup (`price * doseG / bagWeightG`).
+ * tasting enjoyment (`0..100`) with spouse-proof dose-aware cost-per-cup matching `shelfSelectors.ts`
+ * (`priceBag.doseG > 0` else `18g`, with `priceBag.costPerCup` fallback).
  */
 export function computeJoyPerDollarHallOfFame(
   input: ComputeJoyPerDollarInput,
@@ -839,21 +878,33 @@ export function computeJoyPerDollarHallOfFame(
   standardDoseG?: number,
 ): readonly JoyPerDollarEntry[];
 export function computeJoyPerDollarHallOfFame(
+  coffees: readonly CoffeeBag[],
+  tastings: readonly TastingRecord[],
+  priceBags?: readonly PriceBagRecord[],
+  standardDoseG?: number,
+): readonly JoyPerDollarEntry[];
+export function computeJoyPerDollarHallOfFame(
   arg1: ComputeJoyPerDollarInput | readonly CoffeeBag[],
-  arg2?: readonly PriceBagRecord[],
-  arg3?: readonly TastingRecord[],
+  arg2?: readonly PriceBagRecord[] | readonly TastingRecord[],
+  arg3?: readonly TastingRecord[] | readonly PriceBagRecord[],
   arg4?: number,
 ): readonly JoyPerDollarEntry[] {
   const isObj = !Array.isArray(arg1);
   const coffees = isObj
     ? (arg1 as ComputeJoyPerDollarInput).coffees
     : (arg1 as readonly CoffeeBag[]);
-  const priceBags = isObj
+  const arg2IsTastings =
+    Array.isArray(arg2) && arg2.length > 0 && isTastingRecordLike(arg2[0]);
+  const priceBags: readonly PriceBagRecord[] = isObj
     ? ((arg1 as ComputeJoyPerDollarInput).priceBags ?? [])
-    : (arg2 ?? []);
-  const tastings = isObj
+    : arg2IsTastings
+      ? ((arg3 as readonly PriceBagRecord[] | undefined) ?? [])
+      : ((arg2 as readonly PriceBagRecord[] | undefined) ?? []);
+  const tastings: readonly TastingRecord[] = isObj
     ? ((arg1 as ComputeJoyPerDollarInput).tastings ?? [])
-    : (arg3 ?? []);
+    : arg2IsTastings
+      ? (arg2 as readonly TastingRecord[])
+      : ((arg3 as readonly TastingRecord[] | undefined) ?? []);
   const rawDose = isObj
     ? (arg1 as ComputeJoyPerDollarInput).standardDoseG
     : arg4;
@@ -864,24 +915,51 @@ export function computeJoyPerDollarHallOfFame(
 
   const priceByIdentity = new Map<
     string,
-    { bagPrice: number; weightG: number; doseG: number }
+    {
+      bagPrice: number;
+      weightG: number;
+      doseG: number;
+      costPerCup?: number;
+    }
   >();
   for (const pb of priceBags) {
     if (
-      typeof pb.bagPrice !== 'number' ||
-      !Number.isFinite(pb.bagPrice) ||
-      pb.bagPrice <= 0
+      (typeof pb.bagPrice !== 'number' ||
+        !Number.isFinite(pb.bagPrice) ||
+        pb.bagPrice <= 0) &&
+      (typeof pb.costPerCup !== 'number' ||
+        !Number.isFinite(pb.costPerCup) ||
+        pb.costPerCup <= 0)
     ) {
       continue;
     }
     const key = normalizeCoffeeIdentityKey(pb.roaster, pb.coffee);
     if (key === '||') continue;
-    const weightG = convertBagSizeToGrams(pb.bagSize, pb.sizeUnit) ?? 340;
+    const weightG =
+      (typeof pb.bagWeightG === 'number' &&
+      Number.isFinite(pb.bagWeightG) &&
+      pb.bagWeightG > 0
+        ? pb.bagWeightG
+        : convertBagSizeToGrams(pb.bagSize, pb.sizeUnit)) ?? 340;
     const doseG =
       typeof pb.doseG === 'number' && Number.isFinite(pb.doseG) && pb.doseG > 0
         ? pb.doseG
         : standardDoseG;
-    priceByIdentity.set(key, { bagPrice: pb.bagPrice, weightG, doseG });
+    priceByIdentity.set(key, {
+      bagPrice:
+        typeof pb.bagPrice === 'number' &&
+        Number.isFinite(pb.bagPrice) &&
+        pb.bagPrice > 0
+          ? pb.bagPrice
+          : Number(((pb.costPerCup ?? 0) * (weightG / doseG)).toFixed(2)),
+      weightG,
+      doseG,
+      ...(typeof pb.costPerCup === 'number' &&
+      Number.isFinite(pb.costPerCup) &&
+      pb.costPerCup > 0
+        ? { costPerCup: pb.costPerCup }
+        : {}),
+    });
   }
 
   const tastingsByKey = new Map<string, TastingRecord[]>();
@@ -923,12 +1001,13 @@ export function computeJoyPerDollarHallOfFame(
       bag.bagWeightG > 0
         ? bag.bagWeightG
         : (matchedPrice?.weightG ?? 340);
+    // BT-217.3: Match shelfSelectors.ts dose-aware cost-per-cup (priceBag.doseG when > 0, else standardDoseG 18g, with priceBag.costPerCup fallback)
     const doseForCost = matchedPrice?.doseG ?? standardDoseG;
-    const trueCostPerCup = computeBagCostPerCup(
-      bagPrice,
-      purchasedWeightG,
-      doseForCost,
-    );
+    const trueCostPerCup =
+      computeBagCostPerCup(bagPrice, purchasedWeightG, doseForCost) ??
+      (matchedPrice?.costPerCup !== undefined
+        ? Number(matchedPrice.costPerCup.toFixed(2))
+        : null);
     if (trueCostPerCup === null || trueCostPerCup <= 0) continue;
 
     const seenTIds = new Set<string>();
@@ -947,20 +1026,24 @@ export function computeJoyPerDollarHallOfFame(
       }
     }
 
+    // BT-209: Strictly exclude unrated / unbrewed bags so 0-tasting bags never rank as Re-Buys
+    const ratedTastings = bagTastings.filter(hasExplicitTastingScore);
     let enjoyment0to100: number | null = null;
-    if (bagTastings.length > 0) {
-      const sum = bagTastings.reduce(
+    if (ratedTastings.length > 0) {
+      const sum = ratedTastings.reduce(
         (acc, t) => acc + computeTastingEnjoyment0to100(t),
         0,
       );
-      enjoyment0to100 = round1(sum / bagTastings.length);
+      enjoyment0to100 = round1(sum / ratedTastings.length);
     } else if (
+      (bag.brewCount ?? 0) > 0 &&
       typeof bag.bestCvaScore === 'number' &&
       Number.isFinite(bag.bestCvaScore) &&
       bag.bestCvaScore > 0
     ) {
       enjoyment0to100 = round1(clamp(bag.bestCvaScore, 0, 100));
     } else if (
+      (bag.brewCount ?? 0) > 0 &&
       typeof bag.bestRatingStars === 'number' &&
       Number.isFinite(bag.bestRatingStars) &&
       bag.bestRatingStars > 0

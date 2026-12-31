@@ -6,32 +6,39 @@
  * SCA 2024 CVA Affective (1-9) logs, and legacy SCA 2004 / `home_1cup` (6-10) logs.
  */
 
-import type {
-  CafePassportSummary,
-  CategoryWinRateEntry,
-  CoffeeBag,
-  CoffeeDialInProgression,
-  ControlChartBrewPoint,
-  ControlChartZoneClass,
-  DialInSymptomId,
-  FlavorFamilyDistributionItem,
-  LegacyRecordMethodId,
-  PalateInsightItem,
-  PalateVsBagOverlay,
-  QuickAreaRating,
-  RoastAgeAndProgressionReport,
-  RoastAgeBucketPoint,
-  SensoryRadarAndFamiliesReport,
-  SensoryRadarAxis,
-  ShopDrinkRecord,
-  TasteAnalyticsFilter,
-  TasteBalanceAndControlReport,
-  TasteBalancePoint,
-  TastingRecord,
-  WorkspaceTasteAnalytics,
+import {
+  ALL_ELEVATION_BAND_IDS,
+  type BagPalateMatchResult,
+  type CafePassportSummary,
+  type CategoryWinRateEntry,
+  type CoffeeBag,
+  type CoffeeDialInProgression,
+  type ControlChartBrewPoint,
+  type ControlChartZoneClass,
+  type DialInSymptomId,
+  type ElevationBandAnalyticsItem,
+  type ElevationBandId,
+  type ElevationClass,
+  type FlavorFamilyDistributionItem,
+  type LegacyRecordMethodId,
+  type PalateInsightItem,
+  type PalateVsBagOverlay,
+  type QuickAreaRating,
+  type RoastAgeAndProgressionReport,
+  type RoastAgeBucketPoint,
+  type SensoryRadarAndFamiliesReport,
+  type SensoryRadarAxis,
+  type ShopDrinkRecord,
+  type TasteAnalyticsFilter,
+  type TasteBalanceAndControlReport,
+  type TasteBalancePoint,
+  type TastingCoffeeSnapshot,
+  type TastingRecord,
+  type WorkspaceTasteAnalytics,
 } from '../contracts';
 import {
   canonicalizeOriginCountry,
+  findOriginCatalogEntry,
   inferCountryFromRegion,
   splitCombinedOriginAndRegion,
 } from '../coffeeCatalogs';
@@ -46,6 +53,7 @@ import { computeCo2Freshness, computeExtractionYield } from '../physics/brewEngi
 import {
   formatMethodDisplayName,
   formatProcessMethodCsv,
+  formatRoastLevelCsv,
   normalizeCoffeeIdentityKey,
   normalizeCoffeeSearchText,
 } from '../storage/schema';
@@ -161,6 +169,290 @@ function isGoldTasting(t: TastingRecord): boolean {
   );
 }
 
+/**
+ * Truthful Measured Refractometer TDS predicate (`v2.3.0` Sprint 16):
+ * Returns `true` ONLY when `brew.tdsPct` is a positive finite reading AND `brew.tdsMeasured !== false`
+ * (preventing physics-modeled `predictedTdsPct` values from masquerading as refractometer data).
+ */
+export function isTastingMeasuredTds(
+  t: Pick<TastingRecord, 'brew'> | null | undefined,
+): boolean {
+  if (!t) return false;
+  return (
+    typeof t.brew.tdsPct === 'number' &&
+    Number.isFinite(t.brew.tdsPct) &&
+    t.brew.tdsPct > 0 &&
+    t.brew.tdsMeasured !== false
+  );
+}
+
+export const ELEVATION_MOUNTAIN_BANDS: ReadonlyArray<{
+  readonly bandId: ElevationBandId;
+  readonly label: string;
+  readonly shortLabel: string;
+  readonly minM: number;
+  readonly maxM: number;
+}> = [
+  {
+    bandId: ALL_ELEVATION_BAND_IDS[0],
+    label: 'Lowland & Valley (<1,200 m)',
+    shortLabel: '<1,200 m',
+    minM: 0,
+    maxM: 1199,
+  },
+  {
+    bandId: ALL_ELEVATION_BAND_IDS[1],
+    label: 'Mid-Mountain Foothills (1,200-1,500 m)',
+    shortLabel: '1,200-1,500 m',
+    minM: 1200,
+    maxM: 1499,
+  },
+  {
+    bandId: ALL_ELEVATION_BAND_IDS[2],
+    label: 'High Mountain Slope (1,500-1,800 m)',
+    shortLabel: '1,500-1,800 m',
+    minM: 1500,
+    maxM: 1799,
+  },
+  {
+    bandId: ALL_ELEVATION_BAND_IDS[3],
+    label: 'Strictly High Grown (1,800-2,000 m)',
+    shortLabel: '1,800-2,000 m',
+    minM: 1800,
+    maxM: 1999,
+  },
+  {
+    bandId: ALL_ELEVATION_BAND_IDS[4],
+    label: 'Cloud Forest Peak (2,000 m+)',
+    shortLabel: '2,000 m+',
+    minM: 2000,
+    maxM: 3500,
+  },
+];
+
+function mapElevationClassToFallbackMeters(
+  cls: ElevationClass | string | undefined,
+): number | null {
+  switch (cls) {
+    case 'low':
+      return 1050;
+    case 'mid':
+    case 'medium':
+      return 1350;
+    case 'high':
+      return 1650;
+    case 'very_high':
+      return 1950;
+    default:
+      return null;
+  }
+}
+
+function isPlaceholderGeoToken(val: string | undefined | null): boolean {
+  if (!val) return true;
+  return /^(?:unknown|n\/?a|none|unspecified|blend|multi-?origin|-+|\?)$/i.test(
+    val.trim(),
+  );
+}
+
+function resolveCanonicalCountry(
+  bag?: Partial<CoffeeBag> | null,
+  tastingCoffee?: Partial<TastingCoffeeSnapshot> | null,
+): string {
+  const bagOrig = (bag?.origin ?? '').trim();
+  const tastOrig = (tastingCoffee?.origin ?? '').trim();
+  const rawOrig = !isPlaceholderGeoToken(bagOrig)
+    ? bagOrig
+    : !isPlaceholderGeoToken(tastOrig)
+      ? tastOrig
+      : '';
+  const rawReg = (bag?.region || tastingCoffee?.region || '').trim();
+  if (rawOrig) {
+    const split = splitCombinedOriginAndRegion(rawOrig);
+    const country = split
+      ? split.country
+      : canonicalizeOriginCountry(rawOrig) || inferCountryFromRegion(rawOrig) || '';
+    if (country && !isPlaceholderGeoToken(country)) return country;
+  }
+  if (rawReg && !isPlaceholderGeoToken(rawReg)) {
+    const inferred = inferCountryFromRegion(rawReg);
+    if (inferred && !isPlaceholderGeoToken(inferred)) return inferred;
+  }
+  return '';
+}
+
+function formatCountryAndRegionGroup(
+  originLabel: string,
+  regionRaw: string,
+): { key: string; label: string } | null {
+  const cleanOrigin = originLabel.trim();
+  const cleanRegion = regionRaw.trim();
+  // BT-217.2: Only include entries with an actual non-empty sub-region (never bare country-only rows duplicating Origins)
+  if (!cleanRegion) return null;
+  if (
+    cleanOrigin &&
+    normalizeCoffeeSearchText(cleanOrigin) !==
+      normalizeCoffeeSearchText(cleanRegion)
+  ) {
+    return {
+      key: normalizeCoffeeSearchText(`${cleanOrigin} ${cleanRegion}`),
+      label: `${cleanOrigin} · ${cleanRegion}`,
+    };
+  }
+  if (cleanOrigin) {
+    // Region string merely repeated the country name
+    return null;
+  }
+  return {
+    key: normalizeCoffeeSearchText(cleanRegion),
+    label: cleanRegion,
+  };
+}
+
+function resolveCleanRegion(
+  bag?: Partial<CoffeeBag> | null,
+  tastingCoffee?: Partial<TastingCoffeeSnapshot> | null,
+): string {
+  const directBagReg = (bag?.region ?? '').trim();
+  if (directBagReg && !isPlaceholderGeoToken(directBagReg)) return directBagReg;
+  const directTastReg = (tastingCoffee?.region ?? '').trim();
+  if (directTastReg && !isPlaceholderGeoToken(directTastReg)) {
+    return directTastReg;
+  }
+  const splitBag = splitCombinedOriginAndRegion((bag?.origin ?? '').trim());
+  if (splitBag?.region && !isPlaceholderGeoToken(splitBag.region)) {
+    return splitBag.region.trim();
+  }
+  const splitTast = splitCombinedOriginAndRegion(
+    (tastingCoffee?.origin ?? '').trim(),
+  );
+  if (splitTast?.region && !isPlaceholderGeoToken(splitTast.region)) {
+    return splitTast.region.trim();
+  }
+  return '';
+}
+
+/**
+ * Infer effective growing elevation in meters from `bag.elevationM`, `tasting.coffee.elevationM`
+ * (`BT-215`: strictly bounded to real agricultural elevations `150..3,500 m` so synthetic `99,999 m`
+ * test records never pollute `2,000 m+` Peak Cloud Forest), `elevationClass` (`low -> 1050`,
+ * `mid/medium -> 1350`, `high -> 1650`, `very_high -> 1950`), or producing-country botanical midpoint.
+ */
+export function inferCoffeeElevationMeters(
+  bag?: Partial<CoffeeBag> | null,
+  tastingCoffee?: Partial<TastingCoffeeSnapshot> | null,
+): number | null {
+  if (
+    typeof bag?.elevationM === 'number' &&
+    Number.isFinite(bag.elevationM) &&
+    bag.elevationM >= 150 &&
+    bag.elevationM <= 3500
+  ) {
+    return Math.round(bag.elevationM);
+  }
+  if (
+    typeof tastingCoffee?.elevationM === 'number' &&
+    Number.isFinite(tastingCoffee.elevationM) &&
+    tastingCoffee.elevationM >= 150 &&
+    tastingCoffee.elevationM <= 3500
+  ) {
+    return Math.round(tastingCoffee.elevationM);
+  }
+  const bagClsMeters = mapElevationClassToFallbackMeters(bag?.elevationClass);
+  if (bagClsMeters !== null) return bagClsMeters;
+  const tastClsMeters = mapElevationClassToFallbackMeters(
+    tastingCoffee?.elevationClass,
+  );
+  if (tastClsMeters !== null) return tastClsMeters;
+
+  const country = resolveCanonicalCountry(bag, tastingCoffee);
+  if (country) {
+    const entry = findOriginCatalogEntry(country);
+    if (entry) {
+      return Math.round(
+        (entry.typicalElevationM[0] + entry.typicalElevationM[1]) / 2,
+      );
+    }
+  }
+  return null;
+}
+
+/**
+ * Classify an elevation in meters (`150..3,500 m`) into one of the 5 Elevation Mountain strata.
+ */
+export function classifyElevationBandId(
+  elevationM: number | null | undefined,
+): ElevationBandId | null {
+  if (
+    typeof elevationM !== 'number' ||
+    !Number.isFinite(elevationM) ||
+    elevationM < 150 ||
+    elevationM > 3500
+  ) {
+    return null;
+  }
+  if (elevationM < 1200) return 'low_under_1200';
+  if (elevationM < 1500) return 'mid_1200_1500';
+  if (elevationM < 1800) return 'high_1500_1800';
+  if (elevationM < 2000) return 'shg_1800_2000';
+  return 'cloud_2000_plus';
+}
+
+/**
+ * Map a `0..100` SCA / CVA cupping score linearly onto a unified `1.0..5.0` star-equivalent
+ * (`CVA 60 -> 2.0★`, `CVA 83.33 -> 4.0★`, `CVA 95 -> 5.0★`, clamped `1.0..5.0`).
+ */
+export function cvaToStarEquivalent(cvaScore: number): number {
+  if (!Number.isFinite(cvaScore)) return 3.6;
+  return clamp(2.0 + ((cvaScore - 60) / 35) * 3.0, 1.0, 5.0);
+}
+
+/**
+ * Convert any `TastingRecord` onto a single consistent `1.0..5.0` star-equivalent scale (`BT-217.2`)
+ * so Quick-Taste `★` ratings and SCA CVA sheets compete on identical footing without `+9 pt` scale bias.
+ */
+export function computeTastingStarEquivalent(t: TastingRecord): number {
+  if (
+    typeof t.quick.ratingStars === 'number' &&
+    Number.isFinite(t.quick.ratingStars) &&
+    t.quick.ratingStars > 0
+  ) {
+    return clamp(t.quick.ratingStars, 1.0, 5.0);
+  }
+  const cva = extractTastingCvaScore0to100(t);
+  if (cva !== null) {
+    return cvaToStarEquivalent(cva);
+  }
+  return clamp(computeTastingEnjoyment0to100(t) / 20, 1.0, 5.0);
+}
+
+function extractTastingCvaScore0to100(t: TastingRecord): number | null {
+  if (
+    typeof t.cva.totalScore === 'number' &&
+    Number.isFinite(t.cva.totalScore) &&
+    t.cva.totalScore > 0
+  ) {
+    return round1(clamp(t.cva.totalScore, 0, 100));
+  }
+  const hasCvaSections = [
+    t.cva.fragrance,
+    t.cva.aroma,
+    t.cva.fragranceAroma,
+    t.cva.flavor,
+    t.cva.aftertaste,
+    t.cva.acidity,
+    t.cva.body,
+    t.cva.overall,
+  ].some((n) => typeof n === 'number' && Number.isFinite(n) && n > 0);
+  if (hasCvaSections && t.scoreKind !== 'quick') {
+    const computed = computeCvaTotal(t.cva, t.scoreKind).totalScore;
+    if (Number.isFinite(computed) && computed > 0) {
+      return round1(clamp(computed, 0, 100));
+    }
+  }
+  return null;
+}
+
 // ---------------------------------------------------------------------------
 // 2. Workspace Filtering (`filterAnalyticsWorkspace`)
 // ---------------------------------------------------------------------------
@@ -228,6 +520,21 @@ export function filterAnalyticsWorkspace(
 
   const roasterNorm = normalizeCoffeeSearchText(filter.roaster);
   const originNorm = normalizeCoffeeSearchText(filter.origin);
+  const regionNorm = normalizeCoffeeSearchText(filter.region);
+  const elevationBandFilter =
+    filter.elevationBand && filter.elevationBand !== 'all'
+      ? filter.elevationBand
+      : null;
+  const flavorNorm = normalizeCoffeeSearchText(filter.flavorNote);
+  const matchedFlavorFamilyId = flavorNorm
+    ? (FLAVOR_WHEEL_FAMILIES.find(
+        (f) =>
+          f.id.toLowerCase() === (filter.flavorNote ?? '').trim().toLowerCase() ||
+          normalizeCoffeeSearchText(f.label) === flavorNorm,
+      )?.id ?? null)
+    : null;
+  const scoreModeFilter =
+    filter.scoreMode && filter.scoreMode !== 'all' ? filter.scoreMode : null;
   const processFilter =
     filter.process && filter.process !== 'all' ? filter.process : null;
   const roastFilter =
@@ -240,6 +547,22 @@ export function filterAnalyticsWorkspace(
     filter.dateRangeDays > 0
       ? filter.dateRangeDays
       : null;
+
+  const notesMatchFlavorFilter = (rawNotes: ReadonlyArray<string | undefined>): boolean => {
+    if (!flavorNorm) return true;
+    const joinedNorm = normalizeCoffeeSearchText(
+      rawNotes.filter(Boolean).join(' '),
+    );
+    if (joinedNorm.includes(flavorNorm)) return true;
+    if (matchedFlavorFamilyId) {
+      for (const note of splitSensoryNotesList(rawNotes)) {
+        if (matchNoteToFlavorFamilies(note).includes(matchedFlavorFamilyId)) {
+          return true;
+        }
+      }
+    }
+    return false;
+  };
 
   const filteredTastings = input.tastings.filter((t) => {
     const tKey = normalizeCoffeeIdentityKey(
@@ -270,12 +593,66 @@ export function filterAnalyticsWorkspace(
           canonicalizeOriginCountry(t.coffee.origin),
           t.coffee.region,
           linkedBag?.origin,
+          linkedBag ? canonicalizeOriginCountry(linkedBag.origin) : '',
           linkedBag?.region,
+          resolveCanonicalCountry(linkedBag, t.coffee),
         ]
           .filter(Boolean)
           .join(' '),
       );
       if (!oNorm.includes(originNorm)) return false;
+    }
+
+    if (regionNorm) {
+      const resolvedCountry = resolveCanonicalCountry(linkedBag, t.coffee);
+      const resolvedReg = resolveCleanRegion(linkedBag, t.coffee);
+      const regHaystack = normalizeCoffeeSearchText(
+        [
+          resolvedCountry && resolvedReg
+            ? `${resolvedCountry} ${resolvedReg}`
+            : '',
+          t.coffee.region,
+          splitCombinedOriginAndRegion(t.coffee.origin)?.region,
+          linkedBag?.region,
+          linkedBag ? splitCombinedOriginAndRegion(linkedBag.origin)?.region : '',
+          !resolvedReg ? resolvedCountry : '',
+        ]
+          .filter(Boolean)
+          .join(' '),
+      );
+      if (!regHaystack.includes(regionNorm)) return false;
+    }
+
+    if (elevationBandFilter) {
+      const elevM = inferCoffeeElevationMeters(linkedBag, t.coffee);
+      if (classifyElevationBandId(elevM) !== elevationBandFilter) return false;
+    }
+
+    if (flavorNorm) {
+      const hasFlavor = notesMatchFlavorFilter([
+        ...t.quick.flavorsLiked,
+        ...t.cva.flavorWords.fragranceAroma,
+        ...t.cva.flavorWords.flavor,
+        ...t.cva.flavorWords.aftertaste,
+        ...t.cva.flavorWords.acidity,
+        ...t.cva.flavorWords.body,
+        ...(linkedBag?.bagNotes ?? []),
+        linkedBag?.bagNotesRaw,
+        t.coffee.bagNotesRaw,
+      ]);
+      if (!hasFlavor) return false;
+    }
+
+    if (scoreModeFilter === 'quick_stars') {
+      if (!((t.quick.ratingStars ?? 0) > 0)) return false;
+    } else if (scoreModeFilter === 'sca_cva') {
+      const hasCva =
+        (t.cva.totalScore ?? 0) > 0 ||
+        t.mode === 'cva' ||
+        extractTastingCvaScore0to100(t) !== null;
+      if (!hasCva) return false;
+    } else if (scoreModeFilter === 'measured_tds') {
+      if (!isTastingMeasuredTds(t)) return false;
     }
 
     if (processFilter) {
@@ -320,10 +697,21 @@ export function filterAnalyticsWorkspace(
   }
 
   const hasBrewSpecificFilter =
-    methodFilter !== null || rangeDays !== null || Boolean(filter.onlyGold);
+    methodFilter !== null ||
+    rangeDays !== null ||
+    Boolean(filter.onlyGold) ||
+    scoreModeFilter !== null;
 
   const filteredCoffees = input.coffees.filter((bag) => {
     const bKey = normalizeCoffeeIdentityKey(bag.roaster, bag.name);
+    const matchedViaTasting =
+      activeBagKeysFromTastings.has(bKey) ||
+      activeBagKeysFromTastings.has(bag.id.trim().toLowerCase()) ||
+      activeBagKeysFromTastings.has(bag.coffeeId.trim().toLowerCase()) ||
+      (bag.legacyCoffeeIds ?? []).some((lid) =>
+        activeBagKeysFromTastings.has(lid.trim().toLowerCase()),
+      );
+
     if (wantedCid) {
       const cidMatch =
         targetBagIdSet.has(bag.id.trim().toLowerCase()) ||
@@ -339,11 +727,49 @@ export function filterAnalyticsWorkspace(
     }
     if (
       originNorm &&
-      !normalizeCoffeeSearchText(`${bag.origin} ${bag.region ?? ''}`).includes(
-        originNorm,
-      )
+      !normalizeCoffeeSearchText(
+        [
+          bag.origin,
+          canonicalizeOriginCountry(bag.origin),
+          bag.region,
+          resolveCanonicalCountry(bag, null),
+        ]
+          .filter(Boolean)
+          .join(' '),
+      ).includes(originNorm)
     ) {
       return false;
+    }
+    if (regionNorm) {
+      const bagCountry = resolveCanonicalCountry(bag, null);
+      const bagReg = resolveCleanRegion(bag, null);
+      const bagRegNorm = normalizeCoffeeSearchText(
+        [
+          bagCountry && bagReg ? `${bagCountry} ${bagReg}` : '',
+          bag.region,
+          splitCombinedOriginAndRegion(bag.origin)?.region,
+          !bagReg ? bagCountry : '',
+        ]
+          .filter(Boolean)
+          .join(' '),
+      );
+      if (!bagRegNorm.includes(regionNorm) && !matchedViaTasting) return false;
+    }
+    if (elevationBandFilter) {
+      const bagElevM = inferCoffeeElevationMeters(bag, null);
+      if (
+        classifyElevationBandId(bagElevM) !== elevationBandFilter &&
+        !matchedViaTasting
+      ) {
+        return false;
+      }
+    }
+    if (flavorNorm) {
+      const bagHasFlavor = notesMatchFlavorFilter([
+        ...(bag.bagNotes ?? []),
+        bag.bagNotesRaw,
+      ]);
+      if (!bagHasFlavor && !matchedViaTasting) return false;
     }
     if (processFilter && bag.process !== processFilter) return false;
     if (roastFilter && bag.roastLevel !== roastFilter) return false;
@@ -352,14 +778,10 @@ export function filterAnalyticsWorkspace(
         Boolean(bag.goldLockedTastingId) ||
         (bag.bestRatingStars ?? 0) >= 4.5 ||
         (bag.bestCvaScore ?? 0) >= 87 ||
-        activeBagKeysFromTastings.has(bKey);
+        matchedViaTasting;
       if (!bagIsGold) return false;
     }
-    if (
-      hasBrewSpecificFilter &&
-      !activeBagKeysFromTastings.has(bKey) &&
-      !activeBagKeysFromTastings.has(bag.coffeeId.trim().toLowerCase())
-    ) {
+    if (hasBrewSpecificFilter && !matchedViaTasting) {
       return false;
     }
     return true;
@@ -934,6 +1356,17 @@ export function buildSensoryRadarAndFamilies(
   });
 
   // 2. 9-Family Flavor Wheel Distribution & Top Note Frequencies
+  const bagByLookup = new Map<string, CoffeeBag>();
+  for (const b of coffees) {
+    const k = normalizeCoffeeIdentityKey(b.roaster, b.name);
+    if (k !== '||') bagByLookup.set(k, b);
+    bagByLookup.set(b.id.trim().toLowerCase(), b);
+    bagByLookup.set(b.coffeeId.trim().toLowerCase(), b);
+    for (const lid of b.legacyCoffeeIds ?? []) {
+      bagByLookup.set(lid.trim().toLowerCase(), b);
+    }
+  }
+
   const famAcc = new Map<
     string,
     {
@@ -941,6 +1374,8 @@ export function buildSensoryRadarAndFamilies(
       likedHits: number;
       dislikedHits: number;
       notesCount: Map<string, { display: string; count: number }>;
+      coffeeIds: Set<string>;
+      tastingIds: Set<string>;
     }
   >();
   for (const fam of FLAVOR_WHEEL_FAMILIES) {
@@ -949,6 +1384,8 @@ export function buildSensoryRadarAndFamilies(
       likedHits: 0,
       dislikedHits: 0,
       notesCount: new Map(),
+      coffeeIds: new Set(),
+      tastingIds: new Set(),
     });
   }
 
@@ -969,6 +1406,7 @@ export function buildSensoryRadarAndFamilies(
     famId: string,
     rawNote: string,
     kind: 'bag' | 'liked' | 'disliked',
+    sourceIds?: { coffeeId?: string; tastingId?: string },
   ) => {
     const bucket = famAcc.get(famId);
     if (!bucket) return;
@@ -988,12 +1426,15 @@ export function buildSensoryRadarAndFamilies(
       const prev = bucket.notesCount.get(normKey);
       if (prev) prev.count++;
       else bucket.notesCount.set(normKey, { display, count: 1 });
+      if (sourceIds?.coffeeId) bucket.coffeeIds.add(sourceIds.coffeeId);
+      if (sourceIds?.tastingId) bucket.tastingIds.add(sourceIds.tastingId);
     }
   };
 
   const recordGlobalSentimentNote = (
     rawNote: string,
     sentiment: 'liked' | 'disliked',
+    sourceIds?: { coffeeId?: string; tastingId?: string },
   ) => {
     const display = formatSensoryNoteDisplay(rawNote);
     if (!display) return;
@@ -1015,7 +1456,7 @@ export function buildSensoryRadarAndFamilies(
       });
     }
     for (const famId of fams) {
-      recordFamilyNote(famId, display, sentiment);
+      recordFamilyNote(famId, display, sentiment, sourceIds);
     }
   };
 
@@ -1033,13 +1474,19 @@ export function buildSensoryRadarAndFamilies(
       }
       unique.add(low);
       for (const famId of matchNoteToFlavorFamilies(display)) {
-        recordFamilyNote(famId, display, 'bag');
+        recordFamilyNote(famId, display, 'bag', { coffeeId: bag.id });
       }
     }
   }
 
   for (const t of scoped.tastings) {
     const enjoyment = computeTastingEnjoyment0to100(t);
+    const linkedBag =
+      bagByLookup.get(t.coffeeId.trim().toLowerCase()) ??
+      bagByLookup.get(
+        normalizeCoffeeIdentityKey(t.coffee.roaster, t.coffee.coffeeName),
+      );
+    const resolvedCid = linkedBag?.id ?? t.coffeeId;
     const seenPositiveNotesInCup = new Set<string>();
     const seenDislikedNotesInCup = new Set<string>();
 
@@ -1058,7 +1505,10 @@ export function buildSensoryRadarAndFamilies(
       } else {
         seenDislikedNotesInCup.add(key);
       }
-      recordGlobalSentimentNote(display, sentiment);
+      recordGlobalSentimentNote(display, sentiment, {
+        coffeeId: resolvedCid,
+        tastingId: t.id,
+      });
     };
 
     for (const note of splitSensoryNotesList(t.quick.flavorsNotLiked)) {
@@ -1135,6 +1585,8 @@ export function buildSensoryRadarAndFamilies(
         sharePct:
           sumFamWeight > 0 ? round1((w / sumFamWeight) * 100) : 0,
         topNotes,
+        coffeeIds: Array.from(acc.coffeeIds),
+        tastingIds: Array.from(acc.tastingIds),
       };
     });
 
@@ -1316,10 +1768,11 @@ function estimateControlPointForTasting(t: TastingRecord): {
 } {
   // BT-158: Philips 5500 LatteGo super-automatic true multi-puck + bypass accounting
   if (t.brew.methodId === 'philips5500') {
+    const hasMeasuredTds = isTastingMeasuredTds(t);
     const parsedPhilips = parseLegacyPhilipsTechniqueDetail(
       t.brew.techniqueDetail || t.brew.pourNotes || '',
       t.brew.outG,
-      t.brew.tdsPct,
+      hasMeasuredTds ? t.brew.tdsPct : undefined,
       t.brew.grindSetting,
     );
     const doseG =
@@ -1345,11 +1798,7 @@ function estimateControlPointForTasting(t: TastingRecord): {
         ? round2(clamp(t.brew.ratio, 0.5, 40))
         : round2(clamp(outG / Math.max(1, doseG), 0.5, 40));
 
-    if (
-      t.brew.tdsPct !== undefined &&
-      Number.isFinite(t.brew.tdsPct) &&
-      t.brew.tdsPct > 0
-    ) {
+    if (hasMeasuredTds && t.brew.tdsPct !== undefined) {
       const tdsPct = round2(clamp(t.brew.tdsPct, 0.05, 28));
       const rawLoggedEy =
         t.brew.eyPct !== undefined &&
@@ -1423,12 +1872,8 @@ function estimateControlPointForTasting(t: TastingRecord): {
       ? round2(clamp(safeBrewRatio, 0.5, 40))
       : round2(clamp(waterG / Math.max(1, doseG), 0.5, 40));
 
-  // Measured refractometer TDS% path
-  if (
-    t.brew.tdsPct !== undefined &&
-    Number.isFinite(t.brew.tdsPct) &&
-    t.brew.tdsPct > 0
-  ) {
+  // Measured refractometer TDS% path (truthful: skips unmeasured physics guesses where tdsMeasured === false)
+  if (isTastingMeasuredTds(t) && t.brew.tdsPct !== undefined) {
     const tdsPct = round2(clamp(t.brew.tdsPct, 0.05, 28));
     const rawLoggedEy =
       t.brew.eyPct !== undefined && Number.isFinite(t.brew.eyPct) && t.brew.eyPct > 0
@@ -1741,36 +2186,164 @@ function resolveTastingRoastAgeDays(
   return freshness.days;
 }
 
+interface LeaderboardDrillAccumulator {
+  label: string;
+  scores: number[];
+  starEquivalents: number[];
+  goldCount: number;
+  coffeeIds: Set<string>;
+  tastingIds: Set<string>;
+  stars: number[];
+  cvaScores: number[];
+  measuredTds: number[];
+  flavorCounts: Map<string, { display: string; count: number }>;
+}
+
+function getOrCreateDrillAcc(
+  groups: Map<string, LeaderboardDrillAccumulator>,
+  key: string,
+  label: string,
+): LeaderboardDrillAccumulator {
+  let acc = groups.get(key);
+  if (!acc) {
+    acc = {
+      label,
+      scores: [],
+      starEquivalents: [],
+      goldCount: 0,
+      coffeeIds: new Set(),
+      tastingIds: new Set(),
+      stars: [],
+      cvaScores: [],
+      measuredTds: [],
+      flavorCounts: new Map(),
+    };
+    groups.set(key, acc);
+  }
+  return acc;
+}
+
+function addFlavorsToDrillAcc(
+  acc: LeaderboardDrillAccumulator,
+  rawNotes: ReadonlyArray<string | undefined>,
+): void {
+  const seen = new Set<string>();
+  for (const raw of splitSensoryNotesList(rawNotes)) {
+    const display = formatSensoryNoteDisplay(raw);
+    const low = display.toLowerCase();
+    if (!low || seen.has(low) || isSensoryDefectOrFrictionNote(display)) {
+      continue;
+    }
+    seen.add(low);
+    const prev = acc.flavorCounts.get(low);
+    if (prev) prev.count++;
+    else acc.flavorCounts.set(low, { display, count: 1 });
+  }
+}
+
+function recordTastingIntoDrillAcc(
+  acc: LeaderboardDrillAccumulator,
+  t: TastingRecord,
+  enjoyment: number,
+  gold: boolean,
+  resolvedCoffeeId: string,
+  linkedBag?: CoffeeBag,
+): void {
+  acc.scores.push(enjoyment);
+  acc.starEquivalents.push(computeTastingStarEquivalent(t));
+  if (gold) acc.goldCount++;
+  acc.tastingIds.add(t.id);
+  if (resolvedCoffeeId) acc.coffeeIds.add(resolvedCoffeeId);
+  if (
+    typeof t.quick.ratingStars === 'number' &&
+    Number.isFinite(t.quick.ratingStars) &&
+    t.quick.ratingStars > 0
+  ) {
+    acc.stars.push(t.quick.ratingStars);
+  }
+  const cva = extractTastingCvaScore0to100(t);
+  if (cva !== null) acc.cvaScores.push(cva);
+  if (isTastingMeasuredTds(t) && t.brew.tdsPct !== undefined) {
+    acc.measuredTds.push(t.brew.tdsPct);
+  }
+  addFlavorsToDrillAcc(acc, [
+    ...t.quick.flavorsLiked,
+    ...t.cva.flavorWords.fragranceAroma,
+    ...t.cva.flavorWords.flavor,
+    ...t.cva.flavorWords.aftertaste,
+    ...(linkedBag?.bagNotes ?? []),
+    linkedBag?.bagNotesRaw,
+    t.coffee.bagNotesRaw,
+  ]);
+}
+
 function buildBayesianLeaderboard(
-  groups: Map<string, { label: string; scores: number[]; goldCount: number }>,
-  globalMean: number,
+  groups: Map<string, LeaderboardDrillAccumulator>,
 ): CategoryWinRateEntry[] {
-  const priorWeight = 2.0;
-  const entries: CategoryWinRateEntry[] = [];
+  // BT-217.2: Unified 1..5 star-equivalent Empirical-Bayes shrinkage (priorMeanStars = 3.60, priorWeight = 2.5)
+  const priorMeanStars = 3.6;
+  const priorWeight = 2.5;
+  const ranked: Array<{ entry: CategoryWinRateEntry; exactBayesianStars: number }> =
+    [];
 
   for (const [key, g] of groups.entries()) {
-    const n = g.scores.length;
+    const n = g.starEquivalents.length;
+    // Exclude 0-cup unrated rows from winner leaderboards (pre-seeded shelf bags still enrich bagCount/coffeeIds on n >= 1 entries)
     if (n === 0) continue;
-    const sum = g.scores.reduce((a, b) => a + b, 0);
-    const rawMean = sum / n;
-    const bayesian = (sum + priorWeight * globalMean) / (n + priorWeight);
-    entries.push({
-      key,
-      label: g.label,
-      brewCount: n,
-      goldCount: g.goldCount,
-      goldRatePct: round1((g.goldCount / n) * 100),
-      rawMean0to100: round1(rawMean),
-      bayesianScore0to100: round1(bayesian),
+
+    const starSum = g.starEquivalents.reduce((a, b) => a + b, 0);
+    const meanStarEq = starSum / n;
+    const bayesianStars =
+      (starSum + priorWeight * priorMeanStars) / (n + priorWeight);
+    const topFlavors = Array.from(g.flavorCounts.values())
+      .sort((a, b) => b.count - a.count || a.display.localeCompare(b.display))
+      .slice(0, 4)
+      .map((x) => x.display);
+
+    ranked.push({
+      exactBayesianStars: bayesianStars,
+      entry: {
+        key,
+        label: g.label,
+        brewCount: n,
+        goldCount: g.goldCount,
+        goldRatePct: round1((g.goldCount / n) * 100),
+        rawMean0to100: round1(meanStarEq * 20),
+        bayesianScore0to100: round1(bayesianStars * 20),
+        coffeeIds: Array.from(g.coffeeIds),
+        tastingIds: Array.from(g.tastingIds),
+        bagCount: g.coffeeIds.size,
+        meanStars:
+          g.stars.length > 0
+            ? round2(g.stars.reduce((a, b) => a + b, 0) / g.stars.length)
+            : null,
+        meanCvaScore:
+          g.cvaScores.length > 0
+            ? round1(
+                g.cvaScores.reduce((a, b) => a + b, 0) / g.cvaScores.length,
+              )
+            : null,
+        meanMeasuredTdsPct:
+          g.measuredTds.length > 0
+            ? round2(
+                g.measuredTds.reduce((a, b) => a + b, 0) /
+                  g.measuredTds.length,
+              )
+            : null,
+        topFlavors,
+      },
     });
   }
 
-  return entries.sort(
-    (a, b) =>
-      b.bayesianScore0to100 - a.bayesianScore0to100 ||
-      b.brewCount - a.brewCount ||
-      a.label.localeCompare(b.label),
-  );
+  return ranked
+    .sort(
+      (a, b) =>
+        b.exactBayesianStars - a.exactBayesianStars ||
+        b.entry.brewCount - a.entry.brewCount ||
+        (b.entry.bagCount ?? 0) - (a.entry.bagCount ?? 0) ||
+        a.entry.label.localeCompare(b.entry.label),
+    )
+    .map((x) => x.entry);
 }
 
 function buildCafePassportSummary(
@@ -1918,14 +2491,22 @@ export function buildRoastAgeAndProgressionAnalytics(
     if (k !== '||') bagByKey.set(k, b);
     bagById.set(b.id.trim().toLowerCase(), b);
     bagById.set(b.coffeeId.trim().toLowerCase(), b);
+    for (const lid of b.legacyCoffeeIds ?? []) {
+      bagById.set(lid.trim().toLowerCase(), b);
+    }
   }
 
-  // 1. Roast-Age Bucketed Curve + 3-Tap Gaussian Smoothing
+  // 1. Roast-Age Bucketed Curve + 3-Tap Gaussian Smoothing + Drill-Down IDs
   const bucketScores: number[][] = ROAST_AGE_BUCKETS.map(() => []);
   const bucketGolds: number[] = ROAST_AGE_BUCKETS.map(() => 0);
-  let totalDatedSamples = 0;
+  const bucketCoffeeIds: Array<Set<string>> = ROAST_AGE_BUCKETS.map(
+    () => new Set(),
+  );
+  const bucketTastingIds: Array<Set<string>> = ROAST_AGE_BUCKETS.map(
+    () => new Set(),
+  );
 
-  // 2. Per-coffee dial-in progression & category accumulators
+  // 2. Per-coffee dial-in progression & category / elevation mountain accumulators
   const byCoffeeGroup = new Map<
     string,
     {
@@ -1935,24 +2516,80 @@ export function buildRoastAgeAndProgressionAnalytics(
       records: Array<{ t: TastingRecord; enjoyment: number }>;
     }
   >();
-  const originGroups = new Map<
-    string,
-    { label: string; scores: number[]; goldCount: number }
-  >();
-  const processGroups = new Map<
-    string,
-    { label: string; scores: number[]; goldCount: number }
-  >();
-  const brewerGroups = new Map<
-    string,
-    { label: string; scores: number[]; goldCount: number }
-  >();
+  const originGroups = new Map<string, LeaderboardDrillAccumulator>();
+  const regionGroups = new Map<string, LeaderboardDrillAccumulator>();
+  const processGroups = new Map<string, LeaderboardDrillAccumulator>();
+  const roastGroups = new Map<string, LeaderboardDrillAccumulator>();
+  const brewerGroups = new Map<string, LeaderboardDrillAccumulator>();
+  const elevationGroups = new Map<ElevationBandId, LeaderboardDrillAccumulator>();
+  for (const band of ELEVATION_MOUNTAIN_BANDS) {
+    getOrCreateDrillAcc(elevationGroups, band.bandId, band.label);
+  }
 
-  let enjoymentSum = 0;
+  // Pre-seed bean/shelf dimensions from ALL scoped shelf bags so unbrewed Peru/Cajamarca/2000m+ bags
+  // appear in `bagCount` & `coffeeIds` on drill-down even before their first brew!
+  for (const bag of scoped.coffees) {
+    const bagNotes = [...(bag.bagNotes ?? []), bag.bagNotesRaw];
+    const originLabel = resolveCanonicalCountry(bag, null);
+    if (originLabel) {
+      const oKey = normalizeCoffeeSearchText(originLabel);
+      const oAcc = getOrCreateDrillAcc(originGroups, oKey, originLabel);
+      oAcc.coffeeIds.add(bag.id);
+      addFlavorsToDrillAcc(oAcc, bagNotes);
+    }
+
+    const regionRaw = resolveCleanRegion(bag, null);
+    const regionGroup = formatCountryAndRegionGroup(originLabel, regionRaw);
+    if (regionGroup) {
+      const rAcc = getOrCreateDrillAcc(
+        regionGroups,
+        regionGroup.key,
+        regionGroup.label,
+      );
+      rAcc.coffeeIds.add(bag.id);
+      addFlavorsToDrillAcc(rAcc, bagNotes);
+    }
+
+    if (bag.process !== 'unknown') {
+      const pAcc = getOrCreateDrillAcc(
+        processGroups,
+        bag.process,
+        formatProcessMethodCsv(bag.process),
+      );
+      pAcc.coffeeIds.add(bag.id);
+      addFlavorsToDrillAcc(pAcc, bagNotes);
+    }
+
+    if (bag.roastLevel !== 'unknown') {
+      const rlAcc = getOrCreateDrillAcc(
+        roastGroups,
+        bag.roastLevel,
+        formatRoastLevelCsv(bag.roastLevel),
+      );
+      rlAcc.coffeeIds.add(bag.id);
+      addFlavorsToDrillAcc(rlAcc, bagNotes);
+    }
+
+    const bagElevBand = classifyElevationBandId(
+      inferCoffeeElevationMeters(bag, null),
+    );
+    if (bagElevBand) {
+      const eAcc = elevationGroups.get(bagElevBand)!;
+      eAcc.coffeeIds.add(bag.id);
+      addFlavorsToDrillAcc(eAcc, bagNotes);
+    }
+  }
+
+  const measuredControlSamples: Array<{
+    tdsPct: number;
+    eyPct: number;
+    enjoyment: number;
+    locked: boolean;
+    isEspressoOrConcentrate: boolean;
+  }> = [];
 
   for (const t of scoped.tastings) {
     const enjoyment = computeTastingEnjoyment0to100(t);
-    enjoymentSum += enjoyment;
     const gold = isGoldTasting(t);
 
     const tKey = normalizeCoffeeIdentityKey(
@@ -1961,10 +2598,26 @@ export function buildRoastAgeAndProgressionAnalytics(
     );
     const linkedBag =
       bagById.get(t.coffeeId.trim().toLowerCase()) ?? bagByKey.get(tKey);
+    const resolvedCoffeeId = linkedBag?.id ?? t.coffeeId;
+
+    if (isTastingMeasuredTds(t)) {
+      const ctrl = estimateControlPointForTasting(t);
+      if (ctrl.isMeasured) {
+        measuredControlSamples.push({
+          tdsPct: ctrl.tdsPct,
+          eyPct: ctrl.eyPct,
+          enjoyment,
+          locked: t.dialIn.locked,
+          isEspressoOrConcentrate:
+            ctrl.tdsPct >= 3.2 ||
+            t.brew.methodId === 'espresso' ||
+            t.brew.methodId === 'flair_58',
+        });
+      }
+    }
 
     const ageDays = resolveTastingRoastAgeDays(t, linkedBag);
     if (ageDays !== null && ageDays >= 0) {
-      totalDatedSamples++;
       const bIdx = ROAST_AGE_BUCKETS.findIndex(
         (b) =>
           ageDays >= b.minDays &&
@@ -1973,6 +2626,8 @@ export function buildRoastAgeAndProgressionAnalytics(
       if (bIdx >= 0) {
         bucketScores[bIdx]!.push(enjoyment);
         if (gold) bucketGolds[bIdx]!++;
+        bucketCoffeeIds[bIdx]!.add(resolvedCoffeeId);
+        bucketTastingIds[bIdx]!.add(t.id);
       }
     }
 
@@ -1982,41 +2637,43 @@ export function buildRoastAgeAndProgressionAnalytics(
       existingGrp.records.push({ t, enjoyment });
     } else {
       byCoffeeGroup.set(groupKey, {
-        coffeeId: linkedBag?.id ?? t.coffeeId,
+        coffeeId: resolvedCoffeeId,
         coffeeName: linkedBag?.name || t.coffee.coffeeName,
         roaster: linkedBag?.roaster || t.coffee.roaster,
         records: [{ t, enjoyment }],
       });
     }
 
-    const bagOriginRaw = (linkedBag?.origin || '').trim();
-    const tastingOriginRaw = (t.coffee.origin || '').trim();
-    const isOriginPlaceholder = (val: string): boolean =>
-      !val || /^(?:unknown|n\/?a|none|unspecified|-|\?)$/i.test(val.trim());
-    const rawOriginText = !isOriginPlaceholder(bagOriginRaw)
-      ? bagOriginRaw
-      : !isOriginPlaceholder(tastingOriginRaw)
-        ? tastingOriginRaw
-        : '';
-    const originSplit = splitCombinedOriginAndRegion(rawOriginText);
-    const originLabel = originSplit
-      ? originSplit.country
-      : canonicalizeOriginCountry(rawOriginText) ||
-        inferCountryFromRegion(rawOriginText) ||
-        '';
-    if (originLabel && !isOriginPlaceholder(originLabel)) {
+    const originLabel = resolveCanonicalCountry(linkedBag, t.coffee);
+    if (originLabel) {
       const oKey = normalizeCoffeeSearchText(originLabel);
-      const oGrp = originGroups.get(oKey);
-      if (oGrp) {
-        oGrp.scores.push(enjoyment);
-        if (gold) oGrp.goldCount++;
-      } else {
-        originGroups.set(oKey, {
-          label: originLabel,
-          scores: [enjoyment],
-          goldCount: gold ? 1 : 0,
-        });
-      }
+      const oAcc = getOrCreateDrillAcc(originGroups, oKey, originLabel);
+      recordTastingIntoDrillAcc(
+        oAcc,
+        t,
+        enjoyment,
+        gold,
+        resolvedCoffeeId,
+        linkedBag,
+      );
+    }
+
+    const regionRaw = resolveCleanRegion(linkedBag, t.coffee);
+    const regionGroup = formatCountryAndRegionGroup(originLabel, regionRaw);
+    if (regionGroup) {
+      const rAcc = getOrCreateDrillAcc(
+        regionGroups,
+        regionGroup.key,
+        regionGroup.label,
+      );
+      recordTastingIntoDrillAcc(
+        rAcc,
+        t,
+        enjoyment,
+        gold,
+        resolvedCoffeeId,
+        linkedBag,
+      );
     }
 
     const proc =
@@ -2024,32 +2681,72 @@ export function buildRoastAgeAndProgressionAnalytics(
         ? t.coffee.process
         : linkedBag?.process ?? 'unknown';
     if (proc !== 'unknown') {
-      const pLabel = formatProcessMethodCsv(proc);
-      const pGrp = processGroups.get(proc);
-      if (pGrp) {
-        pGrp.scores.push(enjoyment);
-        if (gold) pGrp.goldCount++;
-      } else {
-        processGroups.set(proc, {
-          label: pLabel,
-          scores: [enjoyment],
-          goldCount: gold ? 1 : 0,
-        });
-      }
+      const pAcc = getOrCreateDrillAcc(
+        processGroups,
+        proc,
+        formatProcessMethodCsv(proc),
+      );
+      recordTastingIntoDrillAcc(
+        pAcc,
+        t,
+        enjoyment,
+        gold,
+        resolvedCoffeeId,
+        linkedBag,
+      );
+    }
+
+    const roastLvl =
+      t.coffee.roastLevel !== 'unknown'
+        ? t.coffee.roastLevel
+        : linkedBag?.roastLevel ?? 'unknown';
+    if (roastLvl !== 'unknown') {
+      const rlAcc = getOrCreateDrillAcc(
+        roastGroups,
+        roastLvl,
+        formatRoastLevelCsv(roastLvl),
+      );
+      recordTastingIntoDrillAcc(
+        rlAcc,
+        t,
+        enjoyment,
+        gold,
+        resolvedCoffeeId,
+        linkedBag,
+      );
+    }
+
+    const elevBand = classifyElevationBandId(
+      inferCoffeeElevationMeters(linkedBag, t.coffee),
+    );
+    if (elevBand) {
+      const eAcc = elevationGroups.get(elevBand)!;
+      recordTastingIntoDrillAcc(
+        eAcc,
+        t,
+        enjoyment,
+        gold,
+        resolvedCoffeeId,
+        linkedBag,
+      );
     }
 
     const methodId = t.brew.methodId;
-    const mLabel = formatMethodDisplayName(methodId);
-    const mGrp = brewerGroups.get(methodId);
-    if (mGrp) {
-      mGrp.scores.push(enjoyment);
-      if (gold) mGrp.goldCount++;
-    } else {
-      brewerGroups.set(methodId, {
-        label: mLabel,
-        scores: [enjoyment],
-        goldCount: gold ? 1 : 0,
-      });
+    // BT-209: SCA cupping bowl evaluation is a sensory protocol, not a brewer; exclude from brewerLeaderboard
+    if (methodId !== 'cupping') {
+      const mAcc = getOrCreateDrillAcc(
+        brewerGroups,
+        methodId,
+        formatMethodDisplayName(methodId),
+      );
+      recordTastingIntoDrillAcc(
+        mAcc,
+        t,
+        enjoyment,
+        gold,
+        resolvedCoffeeId,
+        linkedBag,
+      );
     }
   }
 
@@ -2092,33 +2789,46 @@ export function buildRoastAgeAndProgressionAnalytics(
         meanEnjoyment0to100: mean,
         smoothedEnjoyment0to100: wSum > 0 ? round1(valSum / wSum) : null,
         goldCount: bucketGolds[idx]!,
+        coffeeIds: Array.from(bucketCoffeeIds[idx]!),
+        tastingIds: Array.from(bucketTastingIds[idx]!),
       };
     },
   );
 
   let empiricalPeakWindow: RoastAgeAndProgressionReport['empiricalPeakWindow'] =
     null;
+  // BT-209 & RC3: Pick the true highest-scoring populated 0-45d bucket by meanEnjoyment0to100 (never 46d+ stale tail,
+  // and never a Gaussian-smoothed valley below an adjacent plotted 0-45d bucket!)
   const populatedBuckets = roastAgeCurve.filter(
-    (pt) => pt.sampleCount > 0 && pt.smoothedEnjoyment0to100 !== null,
+    (pt) =>
+      pt.sampleCount > 0 &&
+      pt.meanEnjoyment0to100 !== null &&
+      pt.maxDays !== null &&
+      pt.minDays <= 42,
   );
   if (populatedBuckets.length > 0) {
+    const datedSamples0to45 = populatedBuckets.reduce(
+      (sum, pt) => sum + pt.sampleCount,
+      0,
+    );
     const best = [...populatedBuckets].sort(
       (a, b) =>
-        (b.smoothedEnjoyment0to100 ?? 0) - (a.smoothedEnjoyment0to100 ?? 0) ||
+        (b.meanEnjoyment0to100 ?? 0) - (a.meanEnjoyment0to100 ?? 0) ||
         b.sampleCount - a.sampleCount,
     )[0]!;
+    const confidence: 'high' | 'medium' | 'low' =
+      best.sampleCount >= 5 && datedSamples0to45 >= 10
+        ? 'high'
+        : best.sampleCount >= 3
+          ? 'medium'
+          : 'low';
     empiricalPeakWindow = {
       bucketId: best.bucketId,
       label: best.label,
       minDays: best.minDays,
       maxDays: best.maxDays,
-      peakScore0to100: best.smoothedEnjoyment0to100!,
-      confidence:
-        totalDatedSamples >= 10
-          ? 'high'
-          : totalDatedSamples >= 4
-            ? 'medium'
-            : 'low',
+      peakScore0to100: best.meanEnjoyment0to100!,
+      confidence,
     };
   }
 
@@ -2128,16 +2838,45 @@ export function buildRoastAgeAndProgressionAnalytics(
   )
     .map((grp) => {
       const sorted = [...grp.records].sort((a, b) => {
-        const da = a.t.cuppingDate || a.t.savedAt;
-        const db = b.t.cuppingDate || b.t.savedAt;
-        if (da !== db) return da.localeCompare(db);
+        const dayA = parseIsoDayMs(a.t.cuppingDate || a.t.savedAt);
+        const dayB = parseIsoDayMs(b.t.cuppingDate || b.t.savedAt);
+        if (dayA !== null && dayB !== null && dayA !== dayB) {
+          return dayA - dayB;
+        }
+        const savedA = a.t.savedAt ? Date.parse(a.t.savedAt) : Number.NaN;
+        const savedB = b.t.savedAt ? Date.parse(b.t.savedAt) : Number.NaN;
+        if (
+          Number.isFinite(savedA) &&
+          Number.isFinite(savedB) &&
+          savedA !== savedB
+        ) {
+          return savedA - savedB;
+        }
         if (a.t.brew.attempt !== b.t.brew.attempt) {
           return a.t.brew.attempt - b.t.brew.attempt;
         }
+        const da = a.t.cuppingDate || a.t.savedAt;
+        const db = b.t.cuppingDate || b.t.savedAt;
+        if (da !== db) return da.localeCompare(db);
         return a.t.id.localeCompare(b.t.id);
       });
 
-      const attempts = sorted.map(({ t, enjoyment }, idx) => {
+      // BT-217.1: Keep every attempt of a coffee on a single unified scale (starEq * 20 when any attempt has stars;
+      // pure CVA 0..100 only when all attempts are pure CVA) so sparkline direction & printed Last-First delta never contradict!
+      const anyAttemptHasStars = sorted.some(
+        ({ t }) =>
+          typeof t.quick.ratingStars === 'number' &&
+          Number.isFinite(t.quick.ratingStars) &&
+          t.quick.ratingStars > 0,
+      );
+      const allAttemptsHavePureCva =
+        !anyAttemptHasStars &&
+        sorted.every(({ t }) => extractTastingCvaScore0to100(t) !== null);
+
+      const attempts = sorted.map(({ t }, idx) => {
+        const consistentEnjoyment = allAttemptsHavePureCva
+          ? extractTastingCvaScore0to100(t)!
+          : round1(computeTastingStarEquivalent(t) * 20);
         const philipsParsed =
           t.brew.methodId === 'philips5500'
             ? parseLegacyPhilipsTechniqueDetail(
@@ -2152,7 +2891,7 @@ export function buildRoastAgeAndProgressionAnalytics(
           tastingId: t.id,
           cuppingDate: t.cuppingDate || t.savedAt.slice(0, 10),
           methodId: t.brew.methodId,
-          enjoyment0to100: enjoyment,
+          enjoyment0to100: consistentEnjoyment,
           grindUm:
             t.brew.grindTargetUm !== undefined &&
             Number.isFinite(t.brew.grindTargetUm)
@@ -2173,6 +2912,8 @@ export function buildRoastAgeAndProgressionAnalytics(
       });
 
       const firstScore = attempts[0]?.enjoyment0to100 ?? 0;
+      const lastScore =
+        attempts[attempts.length - 1]?.enjoyment0to100 ?? firstScore;
       const bestScore = Math.max(
         ...attempts.map((a) => a.enjoyment0to100),
         firstScore,
@@ -2192,6 +2933,7 @@ export function buildRoastAgeAndProgressionAnalytics(
         attemptCount: attempts.length,
         locked: attempts.some((a) => a.locked),
         scoreDeltaFirstToBest: round1(bestScore - firstScore),
+        scoreDeltaFirstToLast: round1(lastScore - firstScore),
         grindConvergenceSpanUm,
         attempts,
       };
@@ -2203,16 +2945,131 @@ export function buildRoastAgeAndProgressionAnalytics(
         a.coffeeName.localeCompare(b.coffeeName),
     );
 
-  const globalMean =
-    scoped.tastings.length > 0 ? enjoymentSum / scoped.tastings.length : 75;
+  const elevationBands: ElevationBandAnalyticsItem[] =
+    ELEVATION_MOUNTAIN_BANDS.map((band) => {
+      const acc = elevationGroups.get(band.bandId)!;
+      const n = acc.scores.length;
+      const topFlavors = Array.from(acc.flavorCounts.values())
+        .sort((a, b) => b.count - a.count || a.display.localeCompare(b.display))
+        .slice(0, 4)
+        .map((x) => x.display);
+      return {
+        bandId: band.bandId,
+        label: band.label,
+        shortLabel: band.shortLabel,
+        minM: band.minM,
+        maxM: band.maxM,
+        bagCount: acc.coffeeIds.size,
+        brewCount: n,
+        meanEnjoyment0to100:
+          n > 0
+            ? round1(acc.scores.reduce((a, b) => a + b, 0) / n)
+            : null,
+        meanStars:
+          acc.stars.length > 0
+            ? round2(acc.stars.reduce((a, b) => a + b, 0) / acc.stars.length)
+            : null,
+        meanCvaScore:
+          acc.cvaScores.length > 0
+            ? round1(
+                acc.cvaScores.reduce((a, b) => a + b, 0) / acc.cvaScores.length,
+              )
+            : null,
+        meanMeasuredTdsPct:
+          acc.measuredTds.length > 0
+            ? round2(
+                acc.measuredTds.reduce((a, b) => a + b, 0) /
+                  acc.measuredTds.length,
+              )
+            : null,
+        topFlavors,
+        coffeeIds: Array.from(acc.coffeeIds),
+        tastingIds: Array.from(acc.tastingIds),
+      };
+    });
+
+  let personalTdsSweetSpot: RoastAgeAndProgressionReport['personalTdsSweetSpot'] =
+    null;
+  if (measuredControlSamples.length > 0) {
+    const filterSamples = measuredControlSamples.filter(
+      (s) => !s.isEspressoOrConcentrate,
+    );
+    const espressoSamples = measuredControlSamples.filter(
+      (s) => s.isEspressoOrConcentrate,
+    );
+    const regimePool =
+      filterSamples.length >= espressoSamples.length
+        ? filterSamples
+        : espressoSamples;
+    const isEspressoRegime = regimePool === espressoSamples && filterSamples.length === 0 || espressoSamples.length > filterSamples.length;
+
+    const lovedPool = regimePool.filter((s) => s.enjoyment >= 78 || s.locked);
+    const sortedByEnjoyment = [...regimePool].sort(
+      (a, b) => b.enjoyment - a.enjoyment,
+    );
+    const activePool =
+      lovedPool.length > 0
+        ? lovedPool
+        : sortedByEnjoyment.slice(0, Math.max(1, Math.ceil(regimePool.length / 2)));
+
+    let wSum = 0;
+    let tdsWSum = 0;
+    let eyWSum = 0;
+    for (const s of activePool) {
+      const w = Math.max(0.25, (s.enjoyment - 55) / 45) + (s.locked ? 0.4 : 0);
+      wSum += w;
+      tdsWSum += s.tdsPct * w;
+      eyWSum += s.eyPct * w;
+    }
+
+    const idealTdsPct = round2(tdsWSum / Math.max(1e-6, wSum));
+    const idealEyPct = round1(eyWSum / Math.max(1e-6, wSum));
+    const sortedTds = activePool.map((s) => s.tdsPct).sort((a, b) => a - b);
+    const sortedEy = activePool.map((s) => s.eyPct).sort((a, b) => a - b);
+    const minSpanTds = isEspressoRegime ? 0.35 : 0.04;
+    const minSpanEy = 0.6;
+    const rawMinTds = sortedTds[0]!;
+    const rawMaxTds = sortedTds[sortedTds.length - 1]!;
+    const minTdsPct = round2(
+      Math.max(0.05, Math.min(rawMinTds, idealTdsPct - minSpanTds)),
+    );
+    const maxTdsPct = round2(
+      Math.min(28, Math.max(rawMaxTds, idealTdsPct + minSpanTds)),
+    );
+    const rawMinEy = sortedEy[0]!;
+    const rawMaxEy = sortedEy[sortedEy.length - 1]!;
+    const minEyPct = round1(
+      Math.max(10, Math.min(rawMinEy, idealEyPct - minSpanEy)),
+    );
+    const maxEyPct = round1(
+      Math.min(32, Math.max(rawMaxEy, idealEyPct + minSpanEy)),
+    );
+    const regimeWord = isEspressoRegime ? 'espresso' : 'filter';
+    const totalMeasured = measuredControlSamples.length;
+
+    personalTdsSweetSpot = {
+      minTdsPct,
+      maxTdsPct,
+      idealTdsPct,
+      minEyPct,
+      maxEyPct,
+      idealEyPct,
+      measuredSampleCount: totalMeasured,
+      summary: `Across ${totalMeasured} refractometer-measured ${totalMeasured === 1 ? 'cup' : 'cups'}, your highest-rated ${regimeWord} brews center around ${idealTdsPct.toFixed(2)}% TDS (${minTdsPct.toFixed(2)}-${maxTdsPct.toFixed(2)}%) and ${idealEyPct.toFixed(1)}% EY.`,
+    };
+  }
 
   return {
     roastAgeCurve,
     empiricalPeakWindow,
     dialInSeries,
-    originLeaderboard: buildBayesianLeaderboard(originGroups, globalMean),
-    processLeaderboard: buildBayesianLeaderboard(processGroups, globalMean),
-    brewerLeaderboard: buildBayesianLeaderboard(brewerGroups, globalMean),
+    originLeaderboard: buildBayesianLeaderboard(originGroups),
+    regionLeaderboard: buildBayesianLeaderboard(regionGroups),
+    processLeaderboard: buildBayesianLeaderboard(processGroups),
+    roastLevelLeaderboard: buildBayesianLeaderboard(roastGroups),
+    brewerLeaderboard: buildBayesianLeaderboard(brewerGroups),
+    elevationBands,
+    personalTdsSweetSpot,
     cafePassport: buildCafePassportSummary(scoped.shopDrinks),
   };
 }
@@ -2309,8 +3166,10 @@ export function synthesizePalateInsights(
   }
 
   // 3. Top Process / Origin & Sensory Family Insight
-  const topProcess = progression.processLeaderboard[0];
-  const topOrigin = progression.originLeaderboard[0];
+  const topProcess = progression.processLeaderboard.find(
+    (e) => e.brewCount > 0,
+  );
+  const topOrigin = progression.originLeaderboard.find((e) => e.brewCount > 0);
   const topFamilies = [...sensory.flavorFamilies]
     .filter((f) => f.score0to100 > 0)
     .sort((a, b) => b.score0to100 - a.score0to100)
@@ -2447,5 +3306,300 @@ export function buildWorkspaceTasteAnalytics(
   return {
     ...base,
     insights: synthesizePalateInsights(base),
+  };
+}
+
+/**
+ * Compute a personal Vivino-style `% Palate Match` (`0..99`, `50` baseline when 0 tastings)
+ * combining 9-family sensory cosine affinity, liked/disliked descriptor overlap, and
+ * Empirical-Bayes shrunk historical enjoyment across origin/region, process, elevation band, and roast level.
+ */
+export function computeBagPalateMatchPct(
+  bag: CoffeeBag,
+  coffees: readonly CoffeeBag[],
+  tastings: readonly TastingRecord[],
+): BagPalateMatchResult {
+  if (tastings.length === 0) {
+    return {
+      matchPct: 50,
+      headline: '50% Baseline · Log Your First Tasting to Personalize',
+      reasons: [
+        'Once you rate your first few cups, every bag on your shelf gets a personal match score across flavors, origins, processes, and elevations you enjoy most.',
+      ],
+    };
+  }
+
+  const bagByLookup = new Map<string, CoffeeBag>();
+  for (const b of coffees) {
+    const k = normalizeCoffeeIdentityKey(b.roaster, b.name);
+    if (k !== '||') bagByLookup.set(k, b);
+    bagByLookup.set(b.id.trim().toLowerCase(), b);
+    bagByLookup.set(b.coffeeId.trim().toLowerCase(), b);
+    for (const lid of b.legacyCoffeeIds ?? []) {
+      bagByLookup.set(lid.trim().toLowerCase(), b);
+    }
+  }
+
+  const targetIdentityKey = normalizeCoffeeIdentityKey(bag.roaster, bag.name);
+  const targetIdSet = new Set<string>([
+    bag.id.trim().toLowerCase(),
+    bag.coffeeId.trim().toLowerCase(),
+    ...(bag.legacyCoffeeIds ?? []).map((x) => x.trim().toLowerCase()),
+  ]);
+
+  const bagTastings: TastingRecord[] = [];
+  let globalSum = 0;
+
+  const targetCountry = resolveCanonicalCountry(bag, null);
+  const targetCountryKey = normalizeCoffeeSearchText(targetCountry);
+  const targetRegion = resolveCleanRegion(bag, null);
+  const targetRegionKey = normalizeCoffeeSearchText(targetRegion);
+  const targetElevM = inferCoffeeElevationMeters(bag, null);
+  const targetElevBand = classifyElevationBandId(targetElevM);
+
+  const countryScores: number[] = [];
+  const regionScores: number[] = [];
+  const processScores: number[] = [];
+  const elevScores: number[] = [];
+  const roastScores: number[] = [];
+  const likedDescriptorCounts = new Map<string, number>();
+  const dislikedDescriptorCounts = new Map<string, number>();
+
+  for (const t of tastings) {
+    const enj = computeTastingEnjoyment0to100(t);
+    globalSum += enj;
+
+    const tKey = normalizeCoffeeIdentityKey(
+      t.coffee.roaster,
+      t.coffee.coffeeName,
+    );
+    const linked =
+      bagByLookup.get(t.coffeeId.trim().toLowerCase()) ?? bagByLookup.get(tKey);
+
+    if (
+      targetIdSet.has(t.coffeeId.trim().toLowerCase()) ||
+      (targetIdentityKey !== '||' && tKey === targetIdentityKey)
+    ) {
+      bagTastings.push(t);
+    }
+
+    const cCountry = resolveCanonicalCountry(linked, t.coffee);
+    if (
+      targetCountryKey &&
+      normalizeCoffeeSearchText(cCountry) === targetCountryKey
+    ) {
+      countryScores.push(enj);
+    }
+
+    const cReg = resolveCleanRegion(linked, t.coffee);
+    if (targetRegionKey && normalizeCoffeeSearchText(cReg) === targetRegionKey) {
+      regionScores.push(enj);
+    }
+
+    const cProc =
+      t.coffee.process !== 'unknown'
+        ? t.coffee.process
+        : (linked?.process ?? 'unknown');
+    if (bag.process !== 'unknown' && cProc === bag.process) {
+      processScores.push(enj);
+    }
+
+    const cElevBand = classifyElevationBandId(
+      inferCoffeeElevationMeters(linked, t.coffee),
+    );
+    if (targetElevBand && cElevBand === targetElevBand) {
+      elevScores.push(enj);
+    }
+
+    const cRoast =
+      t.coffee.roastLevel !== 'unknown'
+        ? t.coffee.roastLevel
+        : (linked?.roastLevel ?? 'unknown');
+    if (bag.roastLevel !== 'unknown' && cRoast === bag.roastLevel) {
+      roastScores.push(enj);
+    }
+
+    if (enj >= 75) {
+      for (const w of splitSensoryNotesList([
+        ...t.quick.flavorsLiked,
+        ...t.cva.flavorWords.flavor,
+        ...t.cva.flavorWords.fragranceAroma,
+      ])) {
+        const low = formatSensoryNoteDisplay(w).toLowerCase();
+        if (low && !isSensoryDefectOrFrictionNote(w)) {
+          likedDescriptorCounts.set(
+            low,
+            (likedDescriptorCounts.get(low) ?? 0) + 1,
+          );
+        }
+      }
+    }
+    for (const d of splitSensoryNotesList(t.quick.flavorsNotLiked)) {
+      const low = formatSensoryNoteDisplay(d).toLowerCase();
+      if (low) {
+        dislikedDescriptorCounts.set(
+          low,
+          (dislikedDescriptorCounts.get(low) ?? 0) + 1,
+        );
+      }
+    }
+  }
+
+  const globalMean = clamp(globalSum / tastings.length, 45, 94);
+  const shrink = (arr: readonly number[], priorW = 2.0): number => {
+    if (arr.length === 0) return globalMean;
+    const sum = arr.reduce((a, b) => a + b, 0);
+    return (sum + priorW * globalMean) / (arr.length + priorW);
+  };
+
+  const personalVec = buildPersonalPalateVector0to100(coffees, tastings);
+  const bagVec = buildBagFamilyVector0to100(bag, bagTastings);
+  let flavorAffinity = cosineSimilarityPct(personalVec, bagVec);
+
+  const seenBagDescLow = new Set<string>();
+  const bagDescriptors: string[] = [];
+  for (const rawDesc of splitSensoryNotesList([
+    ...(bag.bagNotes ?? []),
+    bag.bagNotesRaw,
+  ])) {
+    const formatted = formatSensoryNoteDisplay(rawDesc);
+    const low = formatted.toLowerCase();
+    if (
+      !formatted ||
+      !low ||
+      seenBagDescLow.has(low) ||
+      isSensoryDefectOrFrictionNote(formatted)
+    ) {
+      continue;
+    }
+    seenBagDescLow.add(low);
+    bagDescriptors.push(formatted);
+  }
+
+  const matchedLikedNotes: string[] = [];
+  let descriptorDelta = 0;
+  for (const desc of bagDescriptors) {
+    const low = desc.toLowerCase();
+    if ((likedDescriptorCounts.get(low) ?? 0) > 0) {
+      matchedLikedNotes.push(desc);
+      descriptorDelta += 4;
+    }
+    if ((dislikedDescriptorCounts.get(low) ?? 0) > 0) {
+      descriptorDelta -= 5;
+    }
+  }
+  flavorAffinity = clamp(flavorAffinity + clamp(descriptorDelta, -10, 10), 15, 99);
+
+  const originShrink = shrink(countryScores);
+  const regionBonus =
+    regionScores.length > 0 && shrink(regionScores, 1.5) >= 84 ? 3 : 0;
+  const originAffinity = clamp(originShrink + regionBonus, 20, 99);
+  const processAffinity = clamp(shrink(processScores), 20, 99);
+  const elevAffinity = clamp(shrink(elevScores), 20, 99);
+  const roastAffinity = clamp(shrink(roastScores), 20, 99);
+
+  let composite =
+    0.38 * flavorAffinity +
+    0.2 * originAffinity +
+    0.16 * processAffinity +
+    0.14 * elevAffinity +
+    0.12 * roastAffinity;
+
+  if (bagTastings.length > 0) {
+    const ownMean =
+      bagTastings.reduce((s, t) => s + computeTastingEnjoyment0to100(t), 0) /
+      bagTastings.length;
+    composite = 0.68 * composite + 0.32 * ownMean;
+    if (
+      Boolean(bag.goldLockedTastingId) ||
+      bagTastings.some((t) => t.dialIn.locked)
+    ) {
+      composite += 4;
+    }
+    if (
+      bagTastings.some(
+        (t) =>
+          t.dialIn.symptom === 'notforme' || t.quick.symptom === 'notforme',
+      )
+    ) {
+      composite -= 10;
+    }
+  }
+
+  const matchPct = Math.round(clamp(composite, 18, 99));
+
+  const reasons: string[] = [];
+  if (matchedLikedNotes.length > 0) {
+    reasons.push(
+      `Carries ${matchedLikedNotes.slice(0, 2).join(' and ')}, matching specific flavor notes you rated highly in past cups.`,
+    );
+  } else {
+    const topBagFamIdx = bagVec.indexOf(Math.max(...bagVec));
+    const topFamLabel =
+      FLAVOR_WHEEL_FAMILIES[Math.max(0, topBagFamIdx)]?.label ?? 'Specialty';
+    reasons.push(
+      `${flavorAffinity}% flavor-wheel overlap with your palate around ${topFamLabel} notes.`,
+    );
+  }
+
+  if (countryScores.length > 0 && targetCountry) {
+    const countryAvg = round1(
+      countryScores.reduce((a, b) => a + b, 0) / countryScores.length,
+    );
+    const regClause =
+      regionScores.length > 0 && targetRegion ? ` (${targetRegion})` : '';
+    reasons.push(
+      `Your ${countryScores.length} past ${targetCountry}${regClause} ${countryScores.length === 1 ? 'cup' : 'cups'} averaged ${countryAvg}/100 enjoyment.`,
+    );
+  } else if (processScores.length > 0 && bag.process !== 'unknown') {
+    const procAvg = round1(
+      processScores.reduce((a, b) => a + b, 0) / processScores.length,
+    );
+    reasons.push(
+      `${formatProcessMethodCsv(bag.process)} coffees average ${procAvg}/100 across ${processScores.length} logged ${processScores.length === 1 ? 'brew' : 'brews'}.`,
+    );
+  }
+
+  if (elevScores.length > 0 && targetElevBand) {
+    const bandSpec = ELEVATION_MOUNTAIN_BANDS.find(
+      (b) => b.bandId === targetElevBand,
+    );
+    const elevAvg = round1(
+      elevScores.reduce((a, b) => a + b, 0) / elevScores.length,
+    );
+    if (bandSpec) {
+      reasons.push(
+        `Grown in the ${bandSpec.shortLabel} elevation band where your brews average ${elevAvg}/100.`,
+      );
+    }
+  }
+
+  const traitTokens: string[] = [];
+  if (targetElevM !== null && targetElevM >= 1800) {
+    traitTokens.push('High-Altitude');
+  } else if (targetCountry) {
+    traitTokens.push(targetCountry);
+  }
+  if (bag.process !== 'unknown') {
+    traitTokens.push(formatProcessMethodCsv(bag.process));
+  }
+  if (bagDescriptors[0]) {
+    traitTokens.push(bagDescriptors[0]);
+  }
+  const styleDescriptor =
+    traitTokens.slice(0, 3).join(' ') || 'Specialty Lot';
+
+  const tierWord =
+    matchPct >= 86
+      ? 'Wheelhouse'
+      : matchPct >= 74
+        ? 'Strong Palate Fit'
+        : 'Contrast Explorer';
+  const headline = `${matchPct}% Match · ${styleDescriptor} ${tierWord}`;
+
+  return {
+    matchPct,
+    headline,
+    reasons: reasons.slice(0, 3),
   };
 }

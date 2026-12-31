@@ -5,6 +5,14 @@
 export { BrewStage3D } from './BrewStage3D.ts';
 export type { BrewStage3DOptions } from './BrewStage3D.ts';
 
+export { createLabExtraction3DCanvas } from './LabExtraction3DCanvas.ts';
+export type {
+  Lab3DBrewBeacon,
+  LabExtraction3DController,
+  LabExtractionDomainMode,
+  LabExtractionDomainRequest,
+} from './LabExtraction3DCanvas.ts';
+
 export { loadBeanjaminV2Asset } from './effects/BeanjaminV2Rig.ts';
 
 export {

@@ -12,6 +12,7 @@
 
 import { renderUiIcon } from '../icons/customIcons.ts';
 import { escapeHtml } from '../utils/formatters.ts';
+import { setModalOverlayState } from '../utils/sprint16PalateHelpers.ts';
 
 function foldDiacritics(input: string): string {
   return input
@@ -119,6 +120,12 @@ export function createTactileSelectDropdown(
       </div>
 
       <div id="${listId}" class="bt-tactile-select__list" role="listbox" ${opts.multi ? 'aria-multiselectable="true"' : ''} aria-label="${escapeHtml(opts.label)}" data-tsel-list="1"></div>
+
+      <div class="bt-tactile-select__foot">
+        <button type="button" class="bt-btn bt-btn--forest bt-btn--compact" style="width:100%;" data-tsel-close="1">
+          <span>Done</span>
+        </button>
+      </div>
     </div>
   `;
 
@@ -239,17 +246,29 @@ export function createTactileSelectDropdown(
     }
   };
 
+  const modalOwnerId = `tactile-select-${uid}`;
+
   const setOpenState = (next: boolean, restoreFocus = false): void => {
     isOpen = next;
     triggerBtn.setAttribute('aria-expanded', next ? 'true' : 'false');
     panelEl.classList.toggle('kp-hidden', !next);
     backdropEl.classList.toggle('kp-hidden', !next);
+    setModalOverlayState(modalOwnerId, next, () => {
+      isOpen = false;
+      triggerBtn.setAttribute('aria-expanded', 'false');
+      panelEl.classList.add('kp-hidden');
+      backdropEl.classList.add('kp-hidden');
+      unmountPortal();
+    });
     if (next) {
       mountPortal();
       query = '';
       searchInput.value = '';
       renderList();
-      searchInput.focus();
+      // BT-206: Never auto-focus search on mobile phones so Gboard doesn't crush the dialog
+      if (typeof window !== 'undefined' && window.innerWidth > 820) {
+        searchInput.focus();
+      }
     } else {
       unmountPortal();
       if (restoreFocus && triggerBtn.isConnected) {

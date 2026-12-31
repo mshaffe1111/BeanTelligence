@@ -54,6 +54,7 @@ import {
   validateCoffeeBag,
   XBLOOM_CUP_DOSE_LIMITS_G,
 } from "../core/index.ts";
+import { solveRefractometerExtraction } from "../core/calculators/index.ts";
 import type {
   AiPromptOptions,
   BagFlavorPalette,
@@ -68,6 +69,7 @@ import type {
   CupCoolingCurveResult,
   CupCoolingTimelinePoint,
   CustomPourPulseInput,
+  CvaAffectiveData,
   DialInAdvice,
   DialInSymptomId,
   DialInTrailEntry,
@@ -206,6 +208,51 @@ export interface ExtendedUiViewModel extends UiViewModel {
   readonly activeGoldShareCode: string | null;
 }
 
+export type ExtendedCuppingSubmission = UiCuppingSubmission & {
+  readonly editingTastingId?: string | null;
+  readonly clearMeasuredTds?: boolean;
+};
+
+type TastingBrewWithMeasured = TastingRecord["brew"] & {
+  tdsMeasured?: boolean;
+};
+
+function computeMeasuredEyPct(params: {
+  methodId: BrewMethodId;
+  doseG?: number;
+  waterG?: number;
+  outG?: number;
+  tdsPct: number;
+}): number | undefined {
+  const doseG =
+    typeof params.doseG === "number" && Number.isFinite(params.doseG) && params.doseG > 0
+      ? params.doseG
+      : 18;
+  const waterPouredG =
+    typeof params.waterG === "number" && Number.isFinite(params.waterG) && params.waterG > 0
+      ? params.waterG
+      : 288;
+  const isPressure =
+    params.methodId === "espresso" ||
+    params.methodId === "moka" ||
+    params.methodId === "philips5500";
+  const hasDistinctOutG =
+    typeof params.outG === "number" &&
+    Number.isFinite(params.outG) &&
+    params.outG > 0 &&
+    (isPressure || params.outG < waterPouredG * 0.96);
+  const solved = solveRefractometerExtraction({
+    methodId: params.methodId,
+    doseG,
+    waterPouredG,
+    ...(hasDistinctOutG ? { beverageWeightG: params.outG } : {}),
+    tdsPct: params.tdsPct,
+  });
+  return solved.ok && Number.isFinite(solved.primaryEyPct) && solved.primaryEyPct > 0
+    ? Number(solved.primaryEyPct.toFixed(2))
+    : undefined;
+}
+
 export interface ExtendedUiActions extends UiActions {
   onNavigate(route: AppRoute): void;
   onSelectCoffee(coffeeId: string, nextRoute?: AppRoute): void;
@@ -224,9 +271,16 @@ export interface ExtendedUiActions extends UiActions {
   onToggleMidBrewStallRescue(active?: boolean): void;
   onSelectBrewPreviewStep(stepIndex: number | null): void;
   onSaveTastingAndApplyDialIn(
-    submission: UiCuppingSubmission,
+    submission: ExtendedCuppingSubmission,
     mode: SaveTastingApplyMode,
   ): void;
+  onUpdateTasting(
+    tastingId: string,
+    submission: ExtendedCuppingSubmission,
+    applyMode?: SaveTastingApplyMode,
+  ): void;
+  onQuickSaveTastingTds(tastingId: string, tdsPct: number, eyPct?: number): void;
+  onDeleteTasting(tastingId: string): void;
   onLogUsualCafeOrder(presetId: string): void;
   onSetKettleHeatingMode(mode: KettleHeatingMode): void;
   onSelectKalitaVariant(variantId: KalitaVariantId): void;
@@ -837,6 +891,56 @@ function buildTastingFromSubmission(
       ? resolvedWaterG
       : measuredScaleOutG ?? recipe?.expectedYieldG;
 
+  const hasMeasuredTds =
+    typeof submission.measuredTdsPct === "number" &&
+    Number.isFinite(submission.measuredTdsPct) &&
+    submission.measuredTdsPct > 0;
+  const resolvedMeasuredTdsPct = hasMeasuredTds
+    ? Number(submission.measuredTdsPct!.toFixed(2))
+    : undefined;
+  const resolvedMeasuredEyPct = hasMeasuredTds
+    ? typeof submission.measuredEyPct === "number" &&
+      Number.isFinite(submission.measuredEyPct) &&
+      submission.measuredEyPct > 0
+      ? Number(submission.measuredEyPct.toFixed(2))
+      : computeMeasuredEyPct({
+          methodId,
+          doseG: resolvedDoseG,
+          waterG: resolvedWaterG,
+          outG: resolvedOutG,
+          tdsPct: resolvedMeasuredTdsPct!,
+        })
+    : undefined;
+
+  const brewSnapshot: TastingBrewWithMeasured = {
+    methodId,
+    methodRaw:
+      setupOverride?.brewMethod && !resolvedOverrideMethod
+        ? setupOverride.brewMethod.trim()
+        : BREW_METHODS[methodId].name,
+    techniqueId: recipe?.techniqueId ?? "standard",
+    ...(philipsTechniqueDetail ? { techniqueDetail: philipsTechniqueDetail } : {}),
+    attempt: priorAttemptCount + 1,
+    doseG: resolvedDoseG,
+    waterG: resolvedWaterG,
+    ratio: resolvedRatio,
+    ratioRecommended: recipe?.ratio,
+    tempF: resolvedTempF,
+    tempC: resolvedTempC,
+    tempRecommendedF: recipe?.tempF,
+    grindTargetUm: recipe?.grindUm,
+    grindSetting: resolvedGrindSetting,
+    grinderName: recipe?.grinderName,
+    targetTimeS: recipe?.totalTimeS,
+    actualTimeS: resolvedActualTimeS,
+    outG: resolvedOutG,
+    tdsPct: resolvedMeasuredTdsPct,
+    tdsMeasured: hasMeasuredTds,
+    eyPct: resolvedMeasuredEyPct,
+    eyModelPct: recipe?.predictedEyPct,
+    eyTotalPct: recipe?.predictedEyTotalWaterPct,
+  };
+
   return {
     id,
     coffeeId: coffee.coffeeId,
@@ -865,33 +969,7 @@ function buildTastingFromSubmission(
       blend: coffee.blend,
       species: coffee.species,
     },
-    brew: {
-      methodId,
-      methodRaw:
-        setupOverride?.brewMethod && !resolvedOverrideMethod
-          ? setupOverride.brewMethod.trim()
-          : BREW_METHODS[methodId].name,
-      techniqueId: recipe?.techniqueId ?? "standard",
-      ...(philipsTechniqueDetail ? { techniqueDetail: philipsTechniqueDetail } : {}),
-      attempt: priorAttemptCount + 1,
-      doseG: resolvedDoseG,
-      waterG: resolvedWaterG,
-      ratio: resolvedRatio,
-      ratioRecommended: recipe?.ratio,
-      tempF: resolvedTempF,
-      tempC: resolvedTempC,
-      tempRecommendedF: recipe?.tempF,
-      grindTargetUm: recipe?.grindUm,
-      grindSetting: resolvedGrindSetting,
-      grinderName: recipe?.grinderName,
-      targetTimeS: recipe?.totalTimeS,
-      actualTimeS: resolvedActualTimeS,
-      outG: resolvedOutG,
-      tdsPct: submission.measuredTdsPct ?? recipe?.predictedTdsPct,
-      eyPct: submission.measuredEyPct ?? recipe?.predictedEyPct,
-      eyModelPct: recipe?.predictedEyPct,
-      eyTotalPct: recipe?.predictedEyTotalWaterPct,
-    },
+    brew: brewSnapshot,
     quick: {
       ratingStars: submission.ratingStars,
       makeAgain: submission.makeAgain,
@@ -4397,10 +4475,347 @@ export function createUiActions(params: {
         toast: pushToast("matcha", `Logged ${preset.label}${shopPart}`),
       });
     },
+    onUpdateTasting(
+      tastingId: string,
+      submission: ExtendedCuppingSubmission,
+      applyMode: SaveTastingApplyMode = "save_only",
+    ): void {
+      const state = store.getState();
+      const existing = state.workspace.tastings.find((t) => t.id === tastingId);
+      if (!existing) {
+        store.setState({
+          statusMessage: "Could not find that tasting entry to update.",
+          toast: pushToast("yuzu", "Tasting entry not found"),
+        });
+        return;
+      }
+
+      const setupOverride = submission.setupOverride as
+        | (NonNullable<UiCuppingSubmission["setupOverride"]> & { methodId?: BrewMethodId })
+        | undefined;
+      const overrideMethod =
+        resolveOverrideMethodId(setupOverride?.methodId) ??
+        resolveOverrideMethodId(setupOverride?.brewMethod);
+      const nextMethodId = overrideMethod ?? existing.brew.methodId;
+      const solverMethodId: BrewMethodId =
+        nextMethodId in BREW_METHODS ? (nextMethodId as BrewMethodId) : "v60";
+
+      const nextDoseG =
+        typeof setupOverride?.doseG === "number" &&
+        Number.isFinite(setupOverride.doseG) &&
+        setupOverride.doseG > 0
+          ? Number(setupOverride.doseG.toFixed(1))
+          : existing.brew.doseG;
+      const nextWaterG =
+        typeof setupOverride?.waterG === "number" &&
+        Number.isFinite(setupOverride.waterG) &&
+        setupOverride.waterG > 0
+          ? Math.round(setupOverride.waterG)
+          : existing.brew.waterG;
+      const nextRatio =
+        nextDoseG && nextWaterG && (setupOverride?.doseG || setupOverride?.waterG)
+          ? Number((nextWaterG / nextDoseG).toFixed(2))
+          : existing.brew.ratio;
+      const nextTempF =
+        typeof setupOverride?.tempF === "number" &&
+        Number.isFinite(setupOverride.tempF) &&
+        setupOverride.tempF >= 32 &&
+        setupOverride.tempF <= 215
+          ? Number(setupOverride.tempF.toFixed(1))
+          : existing.brew.tempF;
+      const nextTempC =
+        typeof setupOverride?.tempF === "number" && Number.isFinite(setupOverride.tempF)
+          ? Number((((nextTempF! - 32) * 5) / 9).toFixed(1))
+          : existing.brew.tempC;
+      const nextGrindSetting =
+        typeof setupOverride?.grindSetting === "string" && setupOverride.grindSetting.trim()
+          ? setupOverride.grindSetting.trim()
+          : existing.brew.grindSetting;
+      const nextActualTimeS =
+        typeof setupOverride?.brewTimeS === "number" &&
+        Number.isFinite(setupOverride.brewTimeS) &&
+        setupOverride.brewTimeS > 0
+          ? Math.round(setupOverride.brewTimeS)
+          : existing.brew.actualTimeS;
+
+      const rawTdsVal = submission.measuredTdsPct as number | null | undefined;
+      const wantsClearTds =
+        submission.clearMeasuredTds === true || rawTdsVal === null || rawTdsVal === 0;
+      const hasNewTds =
+        typeof rawTdsVal === "number" && Number.isFinite(rawTdsVal) && rawTdsVal > 0;
+
+      const existingBrewWithMeasured = existing.brew as TastingBrewWithMeasured;
+      let nextTdsPct: number | undefined = existing.brew.tdsPct;
+      let nextEyPct: number | undefined = existing.brew.eyPct;
+      let nextTdsMeasured: boolean =
+        existingBrewWithMeasured.tdsMeasured ??
+        (existing.rawExtra?.["__bt_tds_measured"] === "1" ||
+          (typeof existing.brew.tdsPct === "number" && existing.brew.tdsPct > 0));
+
+      if (wantsClearTds) {
+        nextTdsPct = undefined;
+        nextEyPct = undefined;
+        nextTdsMeasured = false;
+      } else if (hasNewTds) {
+        nextTdsPct = Number(rawTdsVal.toFixed(2));
+        nextTdsMeasured = true;
+        nextEyPct =
+          typeof submission.measuredEyPct === "number" &&
+          Number.isFinite(submission.measuredEyPct) &&
+          submission.measuredEyPct > 0
+            ? Number(submission.measuredEyPct.toFixed(2))
+            : computeMeasuredEyPct({
+                methodId: solverMethodId,
+                doseG: nextDoseG,
+                waterG: nextWaterG,
+                outG: existing.brew.outG,
+                tdsPct: nextTdsPct,
+              });
+      } else if (
+        nextTdsMeasured &&
+        typeof nextTdsPct === "number" &&
+        nextTdsPct > 0 &&
+        (setupOverride?.doseG || setupOverride?.waterG || overrideMethod)
+      ) {
+        nextEyPct = computeMeasuredEyPct({
+          methodId: solverMethodId,
+          doseG: nextDoseG,
+          waterG: nextWaterG,
+          outG: existing.brew.outG,
+          tdsPct: nextTdsPct,
+        });
+      }
+
+      const nextCvaBase: CvaAffectiveData = {
+        ...existing.cva,
+        ...submission.cva,
+        cooling: submission.cooling ?? submission.cva?.cooling ?? existing.cva.cooling,
+        flavorWords: submission.cva?.flavorWords ?? {
+          ...existing.cva.flavorWords,
+          flavor: [...submission.flavorsLiked],
+        },
+        sectionNotes: submission.cva?.sectionNotes ?? existing.cva.sectionNotes,
+        aromaVials: submission.cva?.aromaVials ?? existing.cva.aromaVials,
+        aromaKit: submission.cva?.aromaKit ?? existing.cva.aromaKit,
+      };
+      const cvaCalc =
+        submission.scoreKind === "cva_affective" ? computeCvaTotal(nextCvaBase) : null;
+      const nextTotalScore = cvaCalc ? cvaCalc.totalScore : nextCvaBase.totalScore;
+      const nextLocked =
+        applyMode === "save_and_lock_gold"
+          ? true
+          : existing.dialIn.locked ||
+            (submission.symptom === "great" && submission.ratingStars >= 4.5);
+
+      const updatedBrew: TastingBrewWithMeasured = {
+        ...existing.brew,
+        methodId: nextMethodId,
+        methodRaw:
+          setupOverride?.brewMethod && !overrideMethod
+            ? setupOverride.brewMethod.trim()
+            : overrideMethod
+              ? BREW_METHODS[overrideMethod].name
+              : existing.brew.methodRaw,
+        doseG: nextDoseG,
+        waterG: nextWaterG,
+        ratio: nextRatio,
+        tempF: nextTempF,
+        tempC: nextTempC,
+        grindSetting: nextGrindSetting,
+        actualTimeS: nextActualTimeS,
+        tdsPct: nextTdsPct,
+        tdsMeasured: nextTdsMeasured,
+        eyPct: nextEyPct,
+      };
+
+      const nextWorkspace = workspace.updateTastingRecord(tastingId, (prevRec) => {
+        const nextRawExtra: Record<string, string> = { ...prevRec.rawExtra };
+        const hasPositiveTds = typeof nextTdsPct === "number" && nextTdsPct > 0;
+        if (Boolean(nextTdsMeasured) === hasPositiveTds) {
+          delete nextRawExtra["__bt_tds_measured"];
+        } else {
+          nextRawExtra["__bt_tds_measured"] = nextTdsMeasured ? "1" : "0";
+        }
+        return {
+          ...prevRec,
+          mode: submission.scoreKind === "cva_affective" ? "cva" : "quick",
+          scoreKind: submission.scoreKind,
+          brew: updatedBrew,
+          quick: {
+            ...prevRec.quick,
+            ratingStars: submission.ratingStars,
+            makeAgain: submission.makeAgain,
+            smell: submission.quickAreas.smell,
+            taste: submission.quickAreas.taste,
+            aftertaste: submission.quickAreas.aftertaste,
+            acidity: submission.quickAreas.acidity,
+            sweetness: submission.quickAreas.sweetness,
+            body: submission.quickAreas.body,
+            flavorsLiked: [...submission.flavorsLiked],
+            flavorsNotLiked: [...submission.flavorsNotLiked],
+            symptom: submission.symptom,
+          },
+          cva: {
+            ...nextCvaBase,
+            totalScore: nextTotalScore,
+          },
+          dialIn: {
+            ...prevRec.dialIn,
+            symptom: submission.symptom,
+            locked: nextLocked,
+          },
+          generalNotes: submission.generalNotes,
+          rawExtra: nextRawExtra,
+        };
+      });
+
+      if (applyMode === "save_and_lock_gold") {
+        workspace.setDialInOverride(existing.coffeeId, null);
+        audio.playPassportStampThud();
+        audio.playCue("finish");
+        store.setState({
+          workspace: nextWorkspace,
+          selectedSymptom: "great",
+          statusMessage: `Updated Try #${existing.brew.attempt} & locked Gold Cup for "${existing.coffee.coffeeName}".`,
+          toast: pushToast("yuzu", `Updated & locked Gold Cup for ${existing.coffee.coffeeName}!`),
+        });
+        return;
+      }
+
+      if (applyMode === "save_and_dial" && submission.symptom && submission.symptom !== "great") {
+        store.setState({ workspace: nextWorkspace });
+        actions.onApplyDialIn(submission.symptom);
+        const advice = diagnoseBrew(submission.symptom, store.getState().activeRecipe ?? undefined, {
+          methodId: store.getState().activeMethodId,
+          techniqueId: store.getState().activeTechniqueId,
+        });
+        store.setState({
+          statusMessage: `Updated Try #${existing.brew.attempt} (${submission.ratingStars}★) & tuned next brew for "${advice.symptomLabel}".`,
+          toast: pushToast("matcha", `Updated cup & tuned next brew: ${advice.symptomLabel}`),
+        });
+        return;
+      }
+
+      const tdsPart =
+        nextTdsMeasured && typeof nextTdsPct === "number"
+          ? ` · ${nextTdsPct.toFixed(2)}% TDS${nextEyPct ? ` (${nextEyPct.toFixed(1)}% EY)` : ""}`
+          : "";
+      audio.playCue("step");
+      store.setState({
+        workspace: nextWorkspace,
+        ...(nextTdsMeasured && typeof nextTdsPct === "number"
+          ? {
+              hardwareUi: {
+                ...state.hardwareUi,
+                lastMeasuredTdsPct: nextTdsPct,
+              },
+            }
+          : {}),
+        statusMessage: `Updated ${existing.coffee.coffeeName} · Try #${existing.brew.attempt} (${submission.ratingStars}★${tdsPart}).`,
+        toast: pushToast("matcha", `Updated Try #${existing.brew.attempt}${tdsPart}`),
+      });
+    },
+    onQuickSaveTastingTds(tastingId: string, tdsPct: number, eyPct?: number): void {
+      if (!Number.isFinite(tdsPct) || tdsPct <= 0 || tdsPct > 35) {
+        store.setState({
+          statusMessage: "Enter a valid TDS% between 0.01 and 35.00.",
+          toast: pushToast("yuzu", "Enter a valid TDS% (e.g. 1.38%)"),
+        });
+        return;
+      }
+      const state = store.getState();
+      const targetId = String(tastingId ?? "").trim();
+      let target: TastingRecord | undefined;
+      if (!targetId || targetId === "latest") {
+        const activeBag = state.workspace.coffees.find(
+          (c) => c.id === state.activeCoffeeId || c.coffeeId === state.activeCoffeeId,
+        );
+        if (activeBag) {
+          const bagIds = new Set([
+            activeBag.id,
+            activeBag.coffeeId,
+            ...(activeBag.legacyCoffeeIds ?? []),
+          ]);
+          target = state.workspace.tastings.find((t) => bagIds.has(t.coffeeId));
+        }
+        target = target ?? state.workspace.tastings[0];
+      } else {
+        target = state.workspace.tastings.find((t) => t.id === targetId);
+      }
+
+      if (!target) {
+        store.setState({
+          statusMessage: "Log a tasting cup first, then attach your TDS% reading.",
+          toast: pushToast("yuzu", "Log a tasting first to attach TDS%"),
+        });
+        return;
+      }
+
+      const roundedTds = Number(tdsPct.toFixed(2));
+      const solverMethodId: BrewMethodId =
+        target.brew.methodId in BREW_METHODS ? (target.brew.methodId as BrewMethodId) : "v60";
+      const resolvedEy =
+        typeof eyPct === "number" && Number.isFinite(eyPct) && eyPct > 0
+          ? Number(eyPct.toFixed(2))
+          : computeMeasuredEyPct({
+              methodId: solverMethodId,
+              doseG: target.brew.doseG,
+              waterG: target.brew.waterG,
+              outG: target.brew.outG,
+              tdsPct: roundedTds,
+            });
+
+      const nextWorkspace = workspace.updateTastingRecord(target.id, (existing) => {
+        const updatedBrew: TastingBrewWithMeasured = {
+          ...existing.brew,
+          tdsPct: roundedTds,
+          tdsMeasured: true,
+          eyPct: resolvedEy,
+        };
+        const nextRawExtra: Record<string, string> = { ...existing.rawExtra };
+        delete nextRawExtra["__bt_tds_measured"];
+        return {
+          ...existing,
+          brew: updatedBrew,
+          rawExtra: nextRawExtra,
+        };
+      });
+
+      audio.playCue("step");
+      const eyText = resolvedEy !== undefined ? ` (${resolvedEy.toFixed(1)}% EY)` : "";
+      const summary = `Saved ${roundedTds.toFixed(2)}% TDS${eyText} to ${target.coffee.coffeeName} · Try #${target.brew.attempt}`;
+      store.setState((prev) => ({
+        ...prev,
+        workspace: nextWorkspace,
+        hardwareUi: {
+          ...prev.hardwareUi,
+          lastMeasuredTdsPct: roundedTds,
+        },
+        statusMessage: summary,
+        toast: pushToast("matcha", summary),
+      }));
+    },
+    onDeleteTasting(tastingId: string): void {
+      const state = store.getState();
+      const target = state.workspace.tastings.find((t) => t.id === tastingId);
+      if (!target) return;
+      const nextWorkspace = workspace.deleteTastingRecord(tastingId);
+      audio.playDialDetentTick();
+      store.setState({
+        workspace: nextWorkspace,
+        statusMessage: `Removed tasting entry for ${target.coffee.coffeeName} (coffee bag kept on shelf).`,
+        toast: pushToast("yuzu", "Removed tasting entry (coffee bag kept on shelf)"),
+      });
+    },
     onSaveTastingAndApplyDialIn(
-      submission: UiCuppingSubmission,
+      submission: ExtendedCuppingSubmission,
       mode: SaveTastingApplyMode,
     ): void {
+      const editId = submission.editingTastingId?.trim();
+      if (editId) {
+        actions.onUpdateTasting(editId, submission, mode);
+        return;
+      }
       const state = store.getState();
       const isQuickBrew =
         state.quickBrew.active &&
@@ -4524,7 +4939,12 @@ export function createUiActions(params: {
         toast: pushToast("matcha", `Tasting saved (${submission.ratingStars}★)`),
       });
     },
-    onSaveTasting(submission: UiCuppingSubmission): void {
+    onSaveTasting(submission: ExtendedCuppingSubmission): void {
+      const editId = submission.editingTastingId?.trim();
+      if (editId) {
+        actions.onUpdateTasting(editId, submission, "save_only");
+        return;
+      }
       const state = store.getState();
       const isQuickBrew =
         state.quickBrew.active &&

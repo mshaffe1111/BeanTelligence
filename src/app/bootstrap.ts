@@ -184,7 +184,9 @@ function attachMobileKeyboardViewportGuard(
       : 0;
     const layoutShrink = Math.max(0, Math.round(baselineHeight - layoutH));
     const keyboardHeight = Math.max(vvOverlayInset, layoutShrink);
-    const textFocused = isTextEntryElement(doc.activeElement);
+    const activeEl = doc.activeElement;
+    const activeInThisApp = activeEl instanceof HTMLElement && appHostEl.contains(activeEl);
+    const textFocused = activeInThisApp && isTextEntryElement(activeEl);
     const isMobileViewport = layoutW > 0 && layoutW <= 768;
 
     let kbOpen = false;
@@ -213,8 +215,8 @@ function attachMobileKeyboardViewportGuard(
     appHostEl.querySelector<HTMLElement>(".bt-app")?.classList.toggle("bt-kb-open", kbOpen);
     rootEl.style.setProperty("--kb-inset", `${cssInsetPx}px`);
 
-    if (kbOpen && doc.activeElement instanceof HTMLElement) {
-      scheduleScrollIntoViewIfObscured(doc.activeElement);
+    if (kbOpen && activeInThisApp && activeEl instanceof HTMLElement) {
+      scheduleScrollIntoViewIfObscured(activeEl);
     }
   };
 
@@ -224,7 +226,11 @@ function attachMobileKeyboardViewportGuard(
 
   const onFocusIn = (): void => {
     clearFocusOutTimer();
-    if (isTextEntryElement(doc.activeElement)) {
+    if (
+      doc.activeElement instanceof HTMLElement &&
+      appHostEl.contains(doc.activeElement) &&
+      isTextEntryElement(doc.activeElement)
+    ) {
       keyboardWasMeasuredOpen = false;
       keyboardDismissedWhileFocused = false;
       syncKeyboardState();
@@ -816,7 +822,7 @@ export function bootstrapApp(rootEl: HTMLElement): AppRuntime {
 
   if (globalThis.window) {
     globalThis.window.__BEANTELLIGENCE_READY__ = {
-      version: "2.2.0",
+      version: "2.3.0",
       buildId: getCurrentBuildId(),
       mountedAt: new Date().toISOString(),
       qaSandbox: persistence.isSandboxed(),

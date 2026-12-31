@@ -24,6 +24,10 @@ import {
   renderThermalShiftBarSvg,
   renderTimeShiftMeterSvg,
 } from '../utils/tactileInstruments.ts';
+import {
+  CUPPING_TARGET_TAB_SESSION_KEY,
+  sortTastingsChronologicallyAsc,
+} from '../utils/sprint16PalateHelpers.ts';
 
 interface SensoryPlateMeta {
   readonly id: DialInSymptomId;
@@ -193,14 +197,16 @@ export function createPerfectDialInScreen(
   });
 
   root.innerHTML = `
-    <div class="bt-screen-head">
+    <div class="bt-screen-head bt-cup-head">
       <div class="bt-screen-head__copy">
-        <h1>Taste &amp; Dial-In Trail</h1>
+        <h1>Dial-In Trail</h1>
         <p class="kp-hint kp-hidden" data-dial-coffee-label="1"></p>
       </div>
-      <div class="bt-sliding-track" role="group" aria-label="Taste mode">
-        <button type="button" class="bt-sliding-track__opt" data-dial-go-taste="1" aria-pressed="false">Quick Taste &amp; Fix</button>
-        <button type="button" class="bt-sliding-track__opt" data-dial-go-dial="1" aria-pressed="true">Dial-In &amp; Trail</button>
+      <div class="bt-sliding-track bt-cup-mode-track" role="group" aria-label="Taste mode">
+        <button type="button" class="bt-sliding-track__opt" data-dial-go-tab="quick" aria-pressed="false">Quick Taste</button>
+        <button type="button" class="bt-sliding-track__opt" data-dial-go-tab="cva" aria-pressed="false">Full SCA</button>
+        <button type="button" class="bt-sliding-track__opt" data-dial-go-tab="reviews" aria-pressed="false" data-dial-reviews-tab="1">My Tastings</button>
+        <button type="button" class="bt-sliding-track__opt" data-dial-go-dial="1" aria-pressed="true">Dial-In</button>
       </div>
     </div>
 
@@ -223,6 +229,7 @@ export function createPerfectDialInScreen(
   pickerSlot.appendChild(coffeePicker.element);
 
   const coffeeLabelEl = root.querySelector('[data-dial-coffee-label]') as HTMLElement;
+  const dialReviewsTabBtn = root.querySelector('[data-dial-reviews-tab]') as HTMLButtonElement;
   const moreBtn = root.querySelector('[data-toggle-more-sym]') as HTMLButtonElement;
   const symGridEl = root.querySelector('[data-symptom-grid]') as HTMLElement;
   const advicePanelEl = root.querySelector('[data-advice-panel]') as HTMLElement;
@@ -499,7 +506,9 @@ export function createPerfectDialInScreen(
     const matchingIds = new Set<string>(
       coffee ? [coffee.id, coffee.coffeeId, ...(coffee.legacyCoffeeIds ?? [])] : [],
     );
-    const chronological = vm.tastings.filter((t) => matchingIds.has(t.coffeeId));
+    const chronological = sortTastingsChronologicallyAsc(
+      vm.tastings.filter((t) => matchingIds.has(t.coffeeId)),
+    );
     const numbered = chronological.map((t, idx) => ({ t, tryNum: idx + 1 }));
     const history = numbered.slice(-8).reverse();
 
@@ -553,6 +562,8 @@ export function createPerfectDialInScreen(
 
   const update = (vm: UiViewModel): void => {
     latestVm = vm;
+    dialReviewsTabBtn.textContent =
+      vm.tastings.length > 0 ? `My Tastings (${vm.tastings.length})` : 'My Tastings';
     coffeePicker.update(vm.coffees, vm.tastings, vm.activeCoffeeId);
     const coffee = vm.coffees.find((c) => c.id === vm.activeCoffeeId);
     coffeeLabelEl.textContent = coffee
@@ -569,7 +580,13 @@ export function createPerfectDialInScreen(
     const target = ev.target as HTMLElement | null;
     if (!target) return;
 
-    if (target.closest('[data-dial-go-taste]')) {
+    const goTabBtn = target.closest<HTMLElement>('[data-dial-go-tab]');
+    if (goTabBtn?.dataset.dialGoTab) {
+      try {
+        sessionStorage.setItem(CUPPING_TARGET_TAB_SESSION_KEY, goTabBtn.dataset.dialGoTab);
+      } catch {
+        // ignore storage errors
+      }
       actions.onNavigate('cupping');
       return;
     }

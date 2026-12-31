@@ -556,6 +556,20 @@ Every gravity dripper forms a parallel hydraulic network between the coffee bed 
    - Encodes bean metadata, brewer, world-champion architecture, physical Kalita variant, mass/thermal targets, canonical optical particle target (`targetGrindUm` `D50 µm`), and compact per-pulse tuples into a pure-TypeScript IEEE 802.3 CRC-32 + Base64URL string (`BTGOLD1:<crc32>.<base64url>`).
    - `decodeGoldRecipeShareCode` verifies CRC-32 integrity without throwing on malformed input and translates `targetGrindUm` automatically across all `30` calibrated grinders (`invertOmniOpticalD50ToGrinderSetting` when a scoped DiFluid Omni anchor is active, otherwise piecewise-linear `micronsToGrinderSetting` including physical third-detents and tenth-dials).
 
+---
+
+## 16. Sprint 16 (`v2.3.0`) — Truthful Refractometer `tdsMeasured` Accounting, 5-Strata Elevation Mountain Analytics, Full Coffee/Tasting Drill-Down Correlation & Personal `% Palate Match`
+
+1. **Truthful Measured vs. Physics-Modeled Refractometer TDS (`brew.tdsMeasured` in `src/core/storage/codecs.ts` & `src/core/analytics/tasteAnalytics.ts`):**
+   - **Data-Integrity Law:** Separates physical optical refractometer measurements (DiFluid R2 / VST / Atago) from recipe physics estimates (`predictedTdsPct`) via `TastingBrewSnapshot.tdsMeasured` persisted losslessly in `rawExtra["__bt_tds_measured"]` (`"1"` = measured, `"0"` = physics-modeled; legacy rows without `__bt_tds_measured` default to `tdsPct > 0` with zero added columns on untouched legacy exports).
+   - `isTastingMeasuredTds` gates `estimateControlPointForTasting`, `scoreMode: 'measured_tds'`, `meanMeasuredTdsPct`, and `personalTdsSweetSpot` (which partitions filter/immersion `< 3.2%` TDS from espresso/concentrate `>= 3.2%` TDS so single `9.5%` espresso shots never skew filter `~1.37%` TDS sweet-spot centroids).
+
+2. **5-Strata Growing-Elevation Mountain, Shelf-Inclusive Drill-Down Correlation & Multi-Factor `% Palate Match` (`src/core/analytics/tasteAnalytics.ts`):**
+   - **Elevation Mountain Strata (`ELEVATION_MOUNTAIN_BANDS`):** Maps `elevationM`, parsed `elevationRaw`, `elevationClass` (`low -> 1050 m`, `mid -> 1350 m`, `high -> 1650 m`, `very_high -> 1950 m`), or producing-country botanical range midpoints onto `low_under_1200`, `mid_1200_1500`, `high_1500_1800`, `shg_1800_2000`, and `cloud_2000_plus`.
+   - **100% Drill-Down Correlation (`coffeeIds` & `tastingIds`):** Correlates every `originLeaderboard`, `regionLeaderboard`, `processLeaderboard`, `roastLevelLeaderboard`, `brewerLeaderboard`, `elevationBands`, `flavorFamilies`, and `roastAgeCurve` entry directly back to its exact `coffeeIds` (including unbrewed shelf bags so multi-bag origins like `Peru` surface all owned bags alongside logged brews) and `tastingIds`.
+   - **Empirical-Bayes Personal `% Palate Match` (`computeBagPalateMatchPct`):** Combines 9-family sensory cosine similarity (`38%`) + exact liked/disliked descriptor overlap with Empirical-Bayes shrunk historical enjoyment (`priorWeight = 2.0`) across origin/region (`20%`), processing method (`16%`), elevation stratum (`14%`), and roast level (`12%`).
+
+
 
 
 

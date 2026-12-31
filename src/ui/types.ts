@@ -140,6 +140,10 @@ export interface ShelfBagTryDiffEntry {
   readonly tempLabel: string;
   readonly ratioLabel: string;
   readonly ratingStars: number;
+  readonly cvaScore?: number;
+  readonly tdsPct?: number;
+  readonly eyPct?: number;
+  readonly tdsMeasured?: boolean;
   readonly symptom: DialInSymptomId | '';
   readonly summaryNotes: string;
   readonly deltaFromPrevLabel?: string;
@@ -360,6 +364,8 @@ export interface UiCuppingSubmission {
   measuredEyPct?: number;
   generalNotes: string;
   goToDialInAfter?: boolean;
+  /** Sprint 16: When set, updates the existing TastingRecord in-place instead of appending a duplicate cup. */
+  readonly editingTastingId?: string;
   /** BT-167: Optional inline brew setup overrides for brews made without the app timer. */
   setupOverride?: {
     brewMethod?: string;
@@ -599,6 +605,15 @@ export interface UiActions {
   onImportGoldRecipeCode?(
     code: string,
   ): { ok: boolean; message: string; grindLabel?: string } | void;
+
+  // Sprint 16 (v2.3.0) — In-Place Tasting Edit, Direct TDS Quick-Save & Tasting Delete
+  onUpdateTasting?(
+    tastingId: string,
+    submission: UiCuppingSubmission,
+    applyMode?: SaveTastingApplyMode,
+  ): void;
+  onQuickSaveTastingTds?(tastingId: string, tdsPct: number, eyPct?: number): void;
+  onDeleteTasting?(tastingId: string): void;
 }
 
 export interface UiShellController {

@@ -26,8 +26,6 @@ import type {
 import {
   boilingPointAtAltitudeC,
   BUILTIN_XBLOOM_REFERENCE_CARDS,
-  bytesToHex,
-  encodeXBloomNfcPayload,
   grinderSettingToMicrons,
   splitVolumeIntoFirmwareSubPackets,
   synthesizeXBloomCardFromRecipe,
@@ -219,7 +217,7 @@ export function createXBloomCockpit(actions: UiActions): XBloomCockpitController
       <div class="bt-xbloom-cardless-banner__copy">
         <span class="bt-lab-kicker">CUSTOM BEANS MODE &middot; CARDLESS AI ROASTMASTER</span>
         <p class="bt-xbloom-cardless-banner__text bt-tnum" data-xb-cardless-text="1">
-          No xPod NFC card needed. Tuned directly for your active beans. Brew cardless via Connect xBloom Bluetooth (BLE) or dial these settings on your Studio.
+          No xPod recipe card needed. Tuned directly for your active beans. Brew cardless via Connect xBloom Bluetooth (BLE) or dial these settings on your Studio.
         </p>
       </div>
       <button type="button" id="bt-xbloom-reoptimize-bean" class="bt-btn bt-btn--compact bt-btn--terracotta" data-xb-reset-science="1">
@@ -282,19 +280,15 @@ export function createXBloomCockpit(actions: UiActions): XBloomCockpitController
         <button type="button" id="bt-xbloom-dry-run" class="bt-xbloom-ghost-btn" data-xb-dry-run="1" aria-pressed="false">
           <span>Dry-Run Bench</span>
         </button>
-        <button type="button" id="bt-gear-scan-nfc" class="bt-xbloom-ghost-btn" data-xb-scan-nfc="1">
-          ${renderUiIcon('nfcCard', { size: 16 })}
-          <span>Scan NFC Card</span>
-        </button>
       </div>
       <p class="bt-xbloom-notice kp-hidden" data-xb-notice="1" role="status"></p>
       <div id="bt-xbloom-native-apk-badge" class="bt-xbloom-native-badge kp-hidden bt-tnum" data-xb-native-apk-badge="1">
-        Native Android BLE &amp; NFC Engine Active (TRANSPORT_LE &middot; MTU 185)
+        Native Android BLE Engine Active (TRANSPORT_LE &middot; MTU 185 &middot; xBloom &middot; DiFluid R2)
       </div>
       <div id="bt-xbloom-android-apk-bar" class="bt-xbloom-apk-bar" data-xb-android-apk-bar="1">
         <div class="bt-xbloom-apk-bar__copy">
           <strong class="bt-xbloom-apk-bar__title" data-xb-apk-title="1">Optional: Native Android App (.APK) for Direct xBloom BLE</strong>
-          <p class="bt-xbloom-apk-bar__desc" data-xb-apk-desc="1">BeanTelligence web works 100% without any APK for all 26 brewers, xBloom cardless recipes, and NFC. This optional Android App (.APK) is only needed for direct Android phone Bluetooth control of a physical xBloom (TRANSPORT_LE + MTU 185), and supports 1-tap in-app Check for Updates without reinstalling APKs.</p>
+          <p class="bt-xbloom-apk-bar__desc" data-xb-apk-desc="1">BeanTelligence web works 100% without any APK for all 26 brewers and xBloom cardless recipes. This optional Android App (.APK) enables direct Android phone Bluetooth for physical xBloom, DiFluid R2 &amp; BLE Scales (TRANSPORT_LE + MTU 185) and supports 1-tap in-app Check for Updates without reinstalling APKs.</p>
         </div>
         <a id="bt-xbloom-download-apk" class="bt-btn bt-btn--terracotta bt-xbloom-apk-btn" href="${DEFAULT_ANDROID_APK_URL}" target="_blank" rel="noopener noreferrer" data-xb-download-apk="1">
           ${renderUiIcon('downloadSave', { size: 16 })}
@@ -305,22 +299,13 @@ export function createXBloomCockpit(actions: UiActions): XBloomCockpitController
 
     <div class="bt-xbloom-inspector-wrap">
       <button type="button" id="bt-xbloom-inspector-toggle" class="bt-xbloom-inspector-toggle" data-xb-inspector-toggle="1" aria-expanded="false">
-        <span data-xb-inspector-label="1">NFC Card Vault &amp; NDEF Hex Inspector (0 Bound Cards)</span>
+        <span data-xb-inspector-label="1">Recipe Import, Presets &amp; BLE Diagnostic Log</span>
         ${renderUiIcon('chevronDown', { size: 16 })}
       </button>
 
       <div class="bt-xbloom-inspector-body kp-hidden" data-xb-inspector-body="1">
         <div class="bt-xbloom-inspector-block">
-          <label class="bt-xbloom-sublabel" for="bt-xbloom-bind-uid-input">Bind Physical Card UID to Current Recipe</label>
-          <div class="bt-xbloom-inline-form">
-            <input id="bt-xbloom-bind-uid-input" class="kp-input bt-xbloom-dark-input bt-tnum" type="text" placeholder="e.g. E0:04:01:00:55:AA:12:34" />
-            <button type="button" id="bt-xbloom-bind-uid-btn" class="bt-btn bt-btn--compact bt-btn--terracotta" data-xb-bind-uid="1">Bind UID</button>
-          </div>
-          <div class="bt-xbloom-bound-list bt-tnum" data-xb-bound-list="1"></div>
-        </div>
-
-        <div class="bt-xbloom-inspector-block">
-          <label class="bt-xbloom-sublabel" for="bt-gear-xbloom-import-input">Import xBloom Share Link, JSON, or NDEF Hex</label>
+          <label class="bt-xbloom-sublabel" for="bt-gear-xbloom-import-input">Import xBloom Share Link or Recipe JSON</label>
           <div class="bt-xbloom-inline-form">
             <input id="bt-gear-xbloom-import-input" class="kp-input bt-xbloom-dark-input" type="text" placeholder="https://share-h5.xbloom.com/?id=... or recipeVo JSON" />
             <button type="button" id="bt-gear-xbloom-import-btn" class="bt-btn bt-btn--compact bt-btn--clay" data-xb-import-btn="1">Import</button>
@@ -328,7 +313,7 @@ export function createXBloomCockpit(actions: UiActions): XBloomCockpitController
           <div class="bt-row" style="gap:6px;">
             <button type="button" id="bt-xbloom-copy-json" class="bt-xbloom-ghost-btn" data-xb-copy-json="1">
               ${renderUiIcon('copy', { size: 14 })}
-              <span>Copy Card JSON</span>
+              <span>Copy Recipe JSON</span>
             </button>
             <button type="button" id="bt-xbloom-copy-log" class="bt-xbloom-ghost-btn" data-xb-copy-log="1">
               ${renderUiIcon('copy', { size: 14 })}
@@ -337,11 +322,6 @@ export function createXBloomCockpit(actions: UiActions): XBloomCockpitController
             <span class="bt-xbloom-copy-status" data-xb-copy-status="1"></span>
           </div>
           <div class="bt-xbloom-presets-row" data-xb-presets="1"></div>
-        </div>
-
-        <div class="bt-xbloom-inspector-block">
-          <span class="bt-xbloom-sublabel">Binary NDEF Payload &amp; Maxim CRC-8 Hex</span>
-          <pre class="bt-xbloom-mono-box" data-xb-ndef-hex="1"></pre>
         </div>
 
         <div class="bt-xbloom-inspector-block">
@@ -370,14 +350,10 @@ export function createXBloomCockpit(actions: UiActions): XBloomCockpitController
   const apkTitleEl = root.querySelector('[data-xb-apk-title]') as HTMLElement;
   const apkDownloadLinkEl = root.querySelector('[data-xb-download-apk]') as HTMLAnchorElement;
   const inspectorToggleBtn = root.querySelector('#bt-xbloom-inspector-toggle') as HTMLButtonElement;
-  const inspectorLabelEl = root.querySelector('[data-xb-inspector-label]') as HTMLElement;
   const inspectorBodyEl = root.querySelector('[data-xb-inspector-body]') as HTMLElement;
-  const bindUidInput = root.querySelector('#bt-xbloom-bind-uid-input') as HTMLInputElement;
-  const boundListEl = root.querySelector('[data-xb-bound-list]') as HTMLElement;
   const importInput = root.querySelector('#bt-gear-xbloom-import-input') as HTMLInputElement;
   const copyStatusEl = root.querySelector('[data-xb-copy-status]') as HTMLElement;
   const presetsRowEl = root.querySelector('[data-xb-presets]') as HTMLElement;
-  const ndefHexEl = root.querySelector('[data-xb-ndef-hex]') as HTMLElement;
   const diagLogEl = root.querySelector('[data-xb-diag-log]') as HTMLElement;
 
   const resolveActiveCard = (vm: UiViewModel): XBloomRecipeCard => {
@@ -547,7 +523,7 @@ export function createXBloomCockpit(actions: UiActions): XBloomCockpitController
           : `${Math.round(firstTemp)}°C`
         : String(firstTemp ?? '93°C');
     const primaryPattern = formatPatternLabel(card.pours[Math.min(1, card.pours.length - 1)]?.pattern ?? 'spiral');
-    cardlessTextEl.textContent = `No xPod NFC card needed. Tuned directly for ${bagName}: ${isStudio ? `Omni Step ${card.grindSize ?? 46} (${card.rpm} RPM low-fines speed)` : `Step ${card.grindSize ?? 15}`} · ${tempStr} · ${card.pours.length}-Pour ${primaryPattern}. Brew cardless via Connect xBloom BLE or dial these settings on your Studio.`;
+    cardlessTextEl.textContent = `No xPod card needed. Tuned directly for ${bagName}: ${isStudio ? `Omni Step ${card.grindSize ?? 46} (${card.rpm} RPM low-fines speed)` : `Step ${card.grindSize ?? 15}`} · ${tempStr} · ${card.pours.length}-Pour ${primaryPattern}. Brew cardless via Connect xBloom BLE or dial these settings on your Studio.`;
 
     // BT-139: NEVER destroy a focused <input>/<textarea> inside pourListEl with innerHTML!
     const activeEl = document.activeElement;
@@ -587,11 +563,10 @@ export function createXBloomCockpit(actions: UiActions): XBloomCockpitController
       hwTextEl.textContent = `${hw?.xbloomDeviceName || 'xBloom Studio'} · ${phase.toUpperCase()}${tempPart}${wtPart}${stepPart}`;
     } else if (hw && !hw.webBluetoothSupported) {
       hwTextEl.textContent =
-        'Web Bluetooth unavailable on this browser. Use Dry-Run Bench, Android Chrome NFC, or Share Link import.';
+        'Web Bluetooth unavailable on this browser. Use Dry-Run Bench, Share Link import, or the optional Android APK.';
     } else {
-      hwTextEl.textContent = hw?.webNfcSupported
-        ? 'Web Bluetooth & Android NFC ready for xBloom Studio.'
-        : 'Web Bluetooth ready for xBloom Studio. Tap Connect BLE or Dry-Run Bench.';
+      hwTextEl.textContent =
+        'Bluetooth ready for xBloom Studio. Tap Connect xBloom BLE or Dry-Run Bench.';
     }
 
     if (hw?.lastHardwareNotice) {
@@ -619,27 +594,9 @@ export function createXBloomCockpit(actions: UiActions): XBloomCockpitController
         : 'Optional: Native Android App (.APK) for Direct xBloom BLE';
     }
 
-    // Inspector & Vault
-    const boundCount = hw?.boundCardCount ?? 0;
-    inspectorLabelEl.textContent = `NFC Card Vault & NDEF Hex Inspector (${boundCount} Bound ${boundCount === 1 ? 'Card' : 'Cards'})`;
+    // Recipe Import, Presets & BLE Diagnostic Log
     inspectorToggleBtn.setAttribute('aria-expanded', inspectorOpen ? 'true' : 'false');
     inspectorBodyEl.classList.toggle('kp-hidden', !inspectorOpen);
-
-    if (hw?.lastScannedNfcUid && !bindUidInput.value && document.activeElement !== bindUidInput) {
-      bindUidInput.value = hw.lastScannedNfcUid;
-    }
-
-    const boundCards = hw?.boundCards ?? [];
-    boundListEl.innerHTML =
-      boundCards.length === 0
-        ? '<span class="bt-xbloom-muted">No physical NFC UIDs bound yet.</span>'
-        : boundCards
-            .slice(0, 6)
-            .map(
-              (entry) =>
-                `<div class="bt-xbloom-bound-row"><span>${escapeHtml(entry.uid)}</span><span>${escapeHtml(entry.card.title)}</span></div>`,
-            )
-            .join('');
 
     const presets =
       hw?.builtinReferenceCards && hw.builtinReferenceCards.length > 0
@@ -652,29 +609,19 @@ export function createXBloomCockpit(actions: UiActions): XBloomCockpitController
       )
       .join('');
 
-    let ndefHex = hw?.activeCardNdefHex ?? '';
-    if (!ndefHex) {
-      try {
-        ndefHex = bytesToHex(encodeXBloomNfcPayload(card));
-      } catch {
-        ndefHex = '--';
-      }
-    }
-    ndefHexEl.textContent = ndefHex;
-
     const logs = hw?.diagnosticLog ?? [];
     diagLogEl.textContent =
       logs.length > 0
         ? logs.slice(-24).join('\n')
-        : 'No BLE/NFC frames recorded yet. Connect BLE, toggle Dry-Run Bench, or scan an NFC card.';
+        : 'No BLE frames recorded yet. Connect xBloom BLE or toggle Dry-Run Bench.';
 
     copyStatusEl.textContent = copyFeedback;
   };
 
   const syncStageInput = (input: HTMLInputElement, commitDom: boolean): void => {
     if (!latestVm) return;
-    // BT-139: Never intercept text-draft fields (Bind UID / Import) on change/focusout!
-    if (input === bindUidInput || input === importInput) return;
+    // BT-139: Never intercept text-draft fields (Import) on change/focusout!
+    if (input === importInput) return;
 
     const card = resolveActiveCard(latestVm);
     const maxTempC = computeMaxStageTempC(latestVm);
@@ -739,12 +686,6 @@ export function createXBloomCockpit(actions: UiActions): XBloomCockpitController
   const onKeyDown = (ev: KeyboardEvent): void => {
     if (ev.key !== 'Enter') return;
     if (!(ev.target instanceof HTMLInputElement)) return;
-    if (ev.target === bindUidInput) {
-      ev.preventDefault();
-      const uid = bindUidInput.value.trim();
-      if (uid) actions.onBindXBloomCardUid?.(uid);
-      return;
-    }
     if (ev.target === importInput) {
       ev.preventDefault();
       const raw = importInput.value.trim();
@@ -902,22 +843,9 @@ export function createXBloomCockpit(actions: UiActions): XBloomCockpitController
       return;
     }
 
-    if (target.closest('[data-xb-scan-nfc]')) {
-      void actions.onScanXBloomNfc?.();
-      return;
-    }
-
     if (target.closest('[data-xb-inspector-toggle]')) {
       inspectorOpen = !inspectorOpen;
       render(latestVm, true);
-      return;
-    }
-
-    if (target.closest('[data-xb-bind-uid]')) {
-      const uid = bindUidInput.value.trim();
-      if (uid) {
-        actions.onBindXBloomCardUid?.(uid);
-      }
       return;
     }
 
@@ -951,7 +879,7 @@ export function createXBloomCockpit(actions: UiActions): XBloomCockpitController
     }
 
     if (target.closest('[data-xb-copy-log]')) {
-      const logTxt = (latestVm.hardware?.diagnosticLog ?? []).join('\n') || 'No BLE/NFC logs yet.';
+      const logTxt = (latestVm.hardware?.diagnosticLog ?? []).join('\n') || 'No BLE logs yet.';
       void navigator.clipboard?.writeText(logTxt).then(
         () => {
           copyFeedback = 'BLE log copied';

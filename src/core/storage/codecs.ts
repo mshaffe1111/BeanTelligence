@@ -270,6 +270,17 @@ export function parseHistoryCsv(csvText: string): ParsedHistoryResult {
         ? aftertasteLenRaw
         : '';
 
+    const parsedTdsPct = parseOptNum(raw['brew_tds_pct']);
+    const rawTdsMeasuredToken = (rawExtra['__bt_tds_measured'] ?? '').trim();
+    const tdsMeasured: boolean =
+      rawTdsMeasuredToken === '0'
+        ? false
+        : rawTdsMeasuredToken === '1'
+          ? true
+          : typeof parsedTdsPct === 'number' &&
+            Number.isFinite(parsedTdsPct) &&
+            parsedTdsPct > 0;
+
     const record: TastingRecord = {
       id: raw['id'] || `legacy-row-${idx + 1}`,
       coffeeId: raw['coffee_id'] || `legacy-coffee-${idx + 1}`,
@@ -337,7 +348,8 @@ export function parseHistoryCsv(csvText: string): ParsedHistoryResult {
         targetTimeS: parseOptNum(raw['brew_time_s']),
         actualTimeS: parseOptNum(raw['brew_actual_time_s']),
         outG: parseOptNum(raw['brew_out_g']),
-        tdsPct: parseOptNum(raw['brew_tds_pct']),
+        tdsPct: parsedTdsPct,
+        tdsMeasured,
         eyPct: parseOptNum(raw['brew_ey_pct']),
         eyModelPct: parseOptNum(raw['brew_ey_model']),
         eyTotalPct: parseOptNum(raw['brew_ey_total_pct']),
@@ -470,16 +482,34 @@ export function serializeHistoryCsv(
   const headerSet = new Set(headerList);
   for (const t of tastings) {
     for (const extraKey of Object.keys(t.rawExtra)) {
+      if (extraKey === '__bt_tds_measured') continue;
       if (!headerSet.has(extraKey)) {
         headerSet.add(extraKey);
         headerList.push(extraKey);
       }
+    }
+    const hasPositiveTds =
+      typeof t.brew.tdsPct === 'number' &&
+      Number.isFinite(t.brew.tdsPct) &&
+      t.brew.tdsPct > 0;
+    const explicitMeasuredDivergesFromImplicit =
+      t.brew.tdsMeasured !== undefined &&
+      Boolean(t.brew.tdsMeasured) !== hasPositiveTds;
+    if (
+      explicitMeasuredDivergesFromImplicit &&
+      !headerSet.has('__bt_tds_measured')
+    ) {
+      headerSet.add('__bt_tds_measured');
+      headerList.push('__bt_tds_measured');
     }
   }
 
   const rows: Record<string, string>[] = tastings.map((t) => {
     const raw = t.rawRow;
     const out: Record<string, string> = { ...raw, ...t.rawExtra };
+    if (!headerSet.has('__bt_tds_measured')) {
+      delete out['__bt_tds_measured'];
+    }
 
     out['schema_version'] = resolveCell(raw, 'schema_version', t.schemaVersion, (v) => v || '6.0', fmtStr);
     out['id'] = resolveCell(raw, 'id', t.id, (v) => v ?? '', fmtStr);
@@ -581,6 +611,17 @@ export function serializeHistoryCsv(
     out['brew_pour_notes'] = resolveCell(raw, 'brew_pour_notes', t.brew.pourNotes, (v) => v || undefined, fmtStr);
     out['brew_out_g'] = resolveCell(raw, 'brew_out_g', t.brew.outG, parseOptNum, fmtNum);
     out['brew_tds_pct'] = resolveCell(raw, 'brew_tds_pct', t.brew.tdsPct, parseOptNum, fmtNum);
+    if (headerSet.has('__bt_tds_measured')) {
+      const hasPositiveTds =
+        typeof t.brew.tdsPct === 'number' &&
+        Number.isFinite(t.brew.tdsPct) &&
+        t.brew.tdsPct > 0;
+      const effectiveMeasured =
+        t.brew.tdsMeasured !== undefined
+          ? Boolean(t.brew.tdsMeasured)
+          : hasPositiveTds;
+      out['__bt_tds_measured'] = effectiveMeasured ? '1' : '0';
+    }
     out['brew_ey_pct'] = resolveCell(raw, 'brew_ey_pct', t.brew.eyPct, parseOptNum, fmtNum);
     out['brew_ey_model'] = resolveCell(raw, 'brew_ey_model', t.brew.eyModelPct, parseOptNum, fmtNum);
     out['brew_ey_total_pct'] = resolveCell(raw, 'brew_ey_total_pct', t.brew.eyTotalPct, parseOptNum, fmtNum);

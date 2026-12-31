@@ -175,6 +175,35 @@ export function runGracefulViewTransition(
   }
 }
 
+const OPEN_MODAL_SELECTOR =
+  '.bt-settings-drawer:not(.kp-hidden), .bt-shelf-manage-host:not(.kp-hidden), .bt-picker-modal:not(.kp-hidden), .bt-tactile-select-portal--open, .bt-coffee-picker__dropdown:not(.kp-hidden), .bt-tactile-select__popover:not(.kp-hidden), [data-modal-open="1"]';
+
+function hasOpenModalOrPopover(win: Window): boolean {
+  const doc = win.document;
+  if (!doc) return false;
+  return (
+    Boolean(doc.documentElement?.classList.contains("bt-modal-open")) ||
+    Boolean(doc.querySelector(OPEN_MODAL_SELECTOR))
+  );
+}
+
+function dispatchCloseTopModal(win: Window | undefined): void {
+  if (!win) return;
+  try {
+    win.dispatchEvent(new CustomEvent("bt:close-top-modal"));
+    win.document?.dispatchEvent(
+      new KeyboardEvent("keydown", {
+        key: "Escape",
+        code: "Escape",
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+  } catch {
+    // Ignore in minimal headless environments
+  }
+}
+
 export function createAppRouter(targetWindow: Window | undefined = globalThis.window): AppRouter {
   const listeners = new Set<(route: AppRoute, editCoffeeId: string | null) => void>();
   const initialParsed: ParsedHashRoute = targetWindow
@@ -182,9 +211,12 @@ export function createAppRouter(targetWindow: Window | undefined = globalThis.wi
     : { route: "home", editCoffeeId: null };
   let activeRoute: AppRoute = initialParsed.route;
   let activeEditCoffeeId: string | null = initialParsed.editCoffeeId;
+  let suppressingModalRestore = false;
 
   const emit = (next: ParsedHashRoute): void => {
     if (next.route === activeRoute && next.editCoffeeId === activeEditCoffeeId) return;
+    // BT-206.5: Zero modals/drawers/backdrops may ever survive a route transition
+    dispatchCloseTopModal(targetWindow);
     activeRoute = next.route;
     activeEditCoffeeId = next.editCoffeeId;
     for (const listener of listeners) {
@@ -194,7 +226,30 @@ export function createAppRouter(targetWindow: Window | undefined = globalThis.wi
 
   const handleHashChange = (): void => {
     if (!targetWindow) return;
-    emit(parseHashRoute(targetWindow.location.hash));
+    if (suppressingModalRestore) {
+      suppressingModalRestore = false;
+      return;
+    }
+    const parsed = parseHashRoute(targetWindow.location.hash);
+    if (
+      (parsed.route !== activeRoute || parsed.editCoffeeId !== activeEditCoffeeId) &&
+      hasOpenModalOrPopover(targetWindow)
+    ) {
+      // BT-206.5: Browser/Android Back while a modal/drawer is open closes the modal first
+      // and stays on the current route instead of stranding the backdrop over another screen!
+      dispatchCloseTopModal(targetWindow);
+      const stayHash =
+        activeRoute === "entry" ? formatEntryHash(activeEditCoffeeId) : `#/${activeRoute}`;
+      if (targetWindow.location.hash !== stayHash) {
+        suppressingModalRestore = true;
+        targetWindow.location.hash = stayHash;
+        queueMicrotask(() => {
+          suppressingModalRestore = false;
+        });
+      }
+      return;
+    }
+    emit(parsed);
   };
 
   if (targetWindow) {

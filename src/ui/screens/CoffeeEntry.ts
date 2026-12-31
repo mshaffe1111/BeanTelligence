@@ -635,12 +635,12 @@ export function createCoffeeEntryScreen(actions: UiActions): CoffeeEntryControll
 
     <section id="bt-entry-nfc-uid-banner" class="bt-entry-nfc-banner kp-hidden" data-entry-nfc-banner="1" role="region" aria-label="Scanned xBloom NFC card"></section>
 
-    <section class="bt-entry-xbloom-strip bt-entry-xbloom-body kp-hidden" data-entry-xbloom-body="1" aria-label="xBloom NFC card, Bluetooth pairing, and share link import">
+    <section class="bt-entry-xbloom-strip bt-entry-xbloom-body kp-hidden" data-entry-xbloom-body="1" aria-label="xBloom Bluetooth pairing and share link import">
       <div class="bt-entry-xbloom-custom-callout">
-        <p class="bt-entry-xbloom-custom-callout__copy">Using your own beans in the Omni Dripper without an xPod NFC card? Enter your bag below and BeanTelligence calculates your exact Omni Grinder Step, RPM burr speed, temp, and multi-pour recipe.</p>
+        <p class="bt-entry-xbloom-custom-callout__copy">Using your own beans in the Omni Dripper without an xPod card? Enter your bag below and BeanTelligence calculates your exact Omni Grinder Step, RPM burr speed, temp, and multi-pour recipe.</p>
         <button type="button" class="bt-btn bt-btn--compact bt-btn--terracotta" data-entry-optimize-xbloom="1">
           ${renderUiIcon('brewerXbloom', { size: 16 })}
-          <span>Optimize Custom Beans for xBloom (No Card Needed) &rarr;</span>
+          <span>Optimize Custom Beans for xBloom (Cardless) &rarr;</span>
         </button>
       </div>
       <div class="bt-entry-xbloom-strip__actions">
@@ -648,22 +648,18 @@ export function createCoffeeEntryScreen(actions: UiActions): CoffeeEntryControll
           ${renderUiIcon('bluetoothWave', { size: 17 })}
           <span data-entry-xbloom-ble-label="1">Connect xBloom Bluetooth</span>
         </button>
-        <button type="button" id="bt-entry-scan-nfc" class="bt-btn bt-btn--compact bt-btn--clay" data-entry-scan-nfc="1">
-          ${renderUiIcon('nfcCard', { size: 17 })}
-          <span>Scan xBloom NFC Card</span>
-        </button>
         <button type="button" id="bt-entry-xbloom-toggle" class="bt-btn bt-btn--compact bt-btn--mist" data-entry-xbloom-toggle="1" aria-expanded="false">
           ${renderUiIcon('brewerXbloom', { size: 17 })}
-          <span>Import xBloom Card</span>
+          <span>Import xBloom Share Link</span>
           ${renderUiIcon('chevronDown', { size: 15 })}
         </button>
       </div>
-      <p class="bt-entry-xbloom-cap" data-entry-nfc-cap="1">Desktop / iOS: Paste xBloom Share Link, JSON, or Pick Reference Card</p>
+      <p class="bt-entry-xbloom-cap" data-entry-nfc-cap="1">Paste an xBloom Share Link or Recipe JSON, snap your bag photo, or pick a Reference Recipe</p>
 
       <div class="bt-entry-xbloom-drawer kp-hidden" data-entry-xbloom-drawer="1">
         <div class="kp-field">
-          <label class="kp-label" for="bt-entry-xbloom-input">xBloom Share Link, Card JSON, or NDEF Hex</label>
-          <textarea id="bt-entry-xbloom-input" class="kp-textarea bt-entry-xbloom-input" rows="2" placeholder="Paste xBloom share link, JSON, or NDEF hex..."></textarea>
+          <label class="kp-label" for="bt-entry-xbloom-input">xBloom Share Link or Recipe JSON</label>
+          <textarea id="bt-entry-xbloom-input" class="kp-textarea bt-entry-xbloom-input" rows="2" placeholder="Paste xBloom share link or recipe JSON..."></textarea>
         </div>
         <div class="bt-row" style="gap:8px;">
           <button type="button" id="bt-entry-xbloom-apply" class="bt-btn bt-btn--compact bt-btn--terracotta" data-entry-xbloom-apply="1">
@@ -747,8 +743,8 @@ export function createCoffeeEntryScreen(actions: UiActions): CoffeeEntryControll
           </button>
           <button type="button" class="bt-btn bt-btn--text bt-btn--compact" data-ai-clear-paste="1">Clear</button>
           <button type="button" id="bt-entry-xbloom-bar" class="bt-btn bt-btn--compact bt-btn--mist" data-entry-xbloom-bar="1" aria-expanded="false">
-            ${renderUiIcon('nfcCard', { size: 15 })}
-            <span>xBloom NFC / Pod XID</span>
+            ${renderUiIcon('brewerXbloom', { size: 15 })}
+            <span>xBloom Share Link / Pod XID</span>
           </button>
         </div>
         <div class="bt-row" style="gap:8px;" data-ai-parse-feedback="1"></div>
@@ -2816,24 +2812,6 @@ export function createCoffeeEntryScreen(actions: UiActions): CoffeeEntryControll
       return;
     }
 
-    if (target.closest('[data-entry-scan-nfc]')) {
-      xbloomBarOpen = true;
-      xbloomDrawerOpen = true;
-      syncXBloomEntryUi();
-      if (actions.onScanXBloomNfc) {
-        void Promise.resolve(actions.onScanXBloomNfc()).then((res) => {
-          if (res && typeof res === 'object' && 'card' in res && 'coffee' in res) {
-            applyDecodedXBloomImport(res);
-          }
-        });
-      } else {
-        xbloomFeedbackEl.textContent =
-          'Web NFC scan requires Android Chrome. Paste a share link or pick a Reference Card below.';
-        xbloomFeedbackEl.classList.remove('kp-hidden');
-      }
-      return;
-    }
-
     if (target.closest('[data-entry-nfc-dismiss]')) {
       const activeUid =
         latestEntryVm?.hardware?.pendingNfcUid ||
@@ -2896,7 +2874,7 @@ export function createCoffeeEntryScreen(actions: UiActions): CoffeeEntryControll
     if (target.closest('[data-entry-xbloom-apply]')) {
       const raw = xbloomInputEl.value.trim();
       if (!raw) {
-        xbloomFeedbackEl.textContent = 'Paste an xBloom share link, recipe JSON, or NDEF hex first.';
+        xbloomFeedbackEl.textContent = 'Paste an xBloom share link or recipe JSON first.';
         xbloomFeedbackEl.classList.remove('kp-hidden');
         return;
       }
@@ -3072,10 +3050,8 @@ export function createCoffeeEntryScreen(actions: UiActions): CoffeeEntryControll
     xbloomToggleBtn.setAttribute('aria-expanded', xbloomDrawerOpen ? 'true' : 'false');
     xbloomDrawerEl.classList.toggle('kp-hidden', !xbloomDrawerOpen);
     const hw = latestEntryVm?.hardware;
-    const nfcSupported = hw ? hw.webNfcSupported : typeof window !== 'undefined' && 'NDEFReader' in window;
-    xbloomCapEl.textContent = nfcSupported
-      ? 'Android Chrome NFC Ready · Tap Scan xBloom NFC Card or paste a share link'
-      : 'Desktop / iOS: Paste xBloom Share Link, JSON, or Pick Reference Card';
+    xbloomCapEl.textContent =
+      'Paste an xBloom Share Link or Recipe JSON, snap your bag photo, or pick a Reference Recipe';
     const presets =
       hw?.builtinReferenceCards && hw.builtinReferenceCards.length > 0
         ? hw.builtinReferenceCards

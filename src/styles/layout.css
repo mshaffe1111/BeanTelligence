@@ -14,6 +14,14 @@
   --bt-safe-right: max(env(safe-area-inset-right, 0px), var(--bt-native-right, 0px));
 }
 
+/* BT-205: Single scroll container lock when any drawer/modal/picker is open (zero double scrollbars!) */
+html.bt-modal-open,
+html.bt-modal-open body,
+body.bt-modal-scroll-locked {
+  overflow: hidden !important;
+  overscroll-behavior: none;
+}
+
 .bt-app {
   display: flex;
   flex-direction: column;

@@ -5060,7 +5060,7 @@ describe("App Platform & Sprint 3 Integration", () => {
       let onyxId = "";
 
       try {
-        expect(window.__BEANTELLIGENCE_READY__?.version).toBe("2.2.0");
+        expect(window.__BEANTELLIGENCE_READY__?.version).toBe("2.3.0");
         expect(window.__BEANTELLIGENCE_READY__?.contractSummary.routes).toBe(9);
 
         // 1. Empty workspace 1-tap Brew Now routes cleanly to #/entry (never dead-ends)
@@ -6516,6 +6516,142 @@ describe("App Platform & Sprint 3 Integration", () => {
       }
     } finally {
       rt.dispose();
+      window.location.hash = prevHash;
+    }
+  });
+
+  it("S16-TRUTHFUL-TDS-IN-PLACE-EDIT-QUICK-TDS-AND-DELETE-E2E: never fakes unmeasured TDS, persists real TDS/EY across v6/CSV, updates in-place with 0 duplicate cups, and preserves coffee bag on tasting delete", async () => {
+    const prevHash = window.location.hash;
+    window.location.hash = "#/home";
+    const root = document.createElement("div");
+    document.body.appendChild(root);
+    const rt = bootstrapApp(root);
+
+    try {
+      const peruBag: CoffeeBag = {
+        id: "s16-peru-el-diamante",
+        coffeeId: "s16-peru-el-diamante",
+        roaster: "Onyx Coffee Lab",
+        name: "Peru El Diamante",
+        origin: "Peru",
+        species: "arabica",
+        blend: false,
+        roastLevel: "light",
+        process: "washed",
+        decaf: false,
+        elevationClass: "high",
+        bagNotes: ["White Peach", "Honey"],
+        finished: false,
+      };
+      rt.uiActions.onSaveCoffee(peruBag, false);
+      rt.uiActions.onSelectMethod("v60");
+
+      // 1. Save tasting WITHOUT measuredTdsPct -> tdsPct & eyPct MUST be undefined (NEVER fake predictedTdsPct!)
+      rt.uiActions.onSaveTasting({
+        scoreKind: "quick",
+        coffeeId: peruBag.id,
+        ratingStars: 4.0,
+        makeAgain: "yes",
+        quickAreas: { taste: "good", sweetness: "good" },
+        flavorsLiked: ["Peach"],
+        flavorsNotLiked: [],
+        symptom: "",
+        generalNotes: "Unmeasured morning cup",
+      });
+
+      let vm = rt.getUiViewModel();
+      expect(vm.tastings).toHaveLength(1);
+      const cup1 = vm.tastings[0]!;
+      expect(cup1.brew.tdsPct).toBeUndefined();
+      expect(cup1.brew.eyPct).toBeUndefined();
+      expect(cup1.brew.eyModelPct).toBeGreaterThan(15);
+      expect((cup1.brew as { tdsMeasured?: boolean }).tdsMeasured).toBe(false);
+      expect(cup1.rawExtra["__bt_tds_measured"]).toBeUndefined();
+      const shelfCard1 = vm.shelfBags.find((s) => s.bag.name === "Peru El Diamante");
+      expect(shelfCard1?.tryHistory[0]?.tdsMeasured).toBe(false);
+      expect(shelfCard1?.tryHistory[0]?.tdsPct).toBeUndefined();
+
+      // 2. Quick-save measured TDS% (1.38%) onto cup1 in-place -> ZERO duplicate cup, auto-solves EY%!
+      rt.uiActions.onQuickSaveTastingTds(cup1.id, 1.38);
+      vm = rt.getUiViewModel();
+      expect(vm.tastings).toHaveLength(1);
+      const cup1Updated = vm.tastings[0]!;
+      expect(cup1Updated.id).toBe(cup1.id);
+      expect(cup1Updated.brew.attempt).toBe(cup1.brew.attempt);
+      expect(cup1Updated.brew.tdsPct).toBe(1.38);
+      expect(cup1Updated.brew.eyPct).toBeGreaterThan(15);
+      expect((cup1Updated.brew as { tdsMeasured?: boolean }).tdsMeasured).toBe(true);
+      expect(cup1Updated.rawExtra["__bt_tds_measured"]).toBeUndefined();
+      expect(vm.toast?.text).toContain("Saved 1.38% TDS");
+      expect(vm.toast?.text).toContain("Peru El Diamante");
+      const shelfCardAfterQuickTds = vm.shelfBags.find((s) => s.bag.name === "Peru El Diamante");
+      expect(shelfCardAfterQuickTds?.tryHistory[0]?.tdsMeasured).toBe(true);
+      expect(shelfCardAfterQuickTds?.tryHistory[0]?.tdsPct).toBe(1.38);
+
+      // 3. Edit cup1 via onSaveTasting({ editingTastingId }) -> updates rating, notes & TDS (1.41%) IN-PLACE (0 duplicates!)
+      rt.uiActions.onSaveTasting({
+        scoreKind: "quick",
+        coffeeId: peruBag.id,
+        editingTastingId: cup1.id,
+        ratingStars: 4.5,
+        makeAgain: "yes",
+        quickAreas: { taste: "good", sweetness: "good" },
+        flavorsLiked: ["White Peach", "Honey"],
+        flavorsNotLiked: [],
+        symptom: "great",
+        measuredTdsPct: 1.41,
+        generalNotes: "Edited in-place with DiFluid R2 reading",
+      });
+      vm = rt.getUiViewModel();
+      expect(vm.tastings).toHaveLength(1);
+      expect(vm.tastings[0]!.id).toBe(cup1.id);
+      expect(vm.tastings[0]!.quick.ratingStars).toBe(4.5);
+      expect(vm.tastings[0]!.brew.tdsPct).toBe(1.41);
+      expect(vm.tastings[0]!.generalNotes).toBe("Edited in-place with DiFluid R2 reading");
+
+      // 4. Lossless v6 JSON & History CSV round-trip preserves 1.41% TDS, EY%, tdsMeasured & strict 129-col CSV!
+      const v6Text = exportSaveV6Json(rt.workspace.getWorkspace());
+      const v6Reimported = importSaveData(v6Text);
+      expect(v6Reimported.tastings).toHaveLength(1);
+      expect(v6Reimported.tastings[0]!.brew.tdsPct).toBe(1.41);
+      expect(v6Reimported.tastings[0]!.brew.eyPct).toBeGreaterThan(15);
+      expect((v6Reimported.tastings[0]!.brew as { tdsMeasured?: boolean }).tdsMeasured).toBe(true);
+      expect(v6Reimported.counts.historyColumnCount).toBe(129);
+
+      const csvText = exportHistoryCsv(rt.workspace.getWorkspace());
+      const csvReimported = importSaveData(csvText);
+      expect(csvReimported.tastings).toHaveLength(1);
+      expect(csvReimported.tastings[0]!.brew.tdsPct).toBe(1.41);
+      expect((csvReimported.tastings[0]!.brew as { tdsMeasured?: boolean }).tdsMeasured).toBe(true);
+      expect(csvReimported.counts.historyColumnCount).toBe(129);
+
+      // 5. Log a second accidental cup, then delete BOTH tastings -> bag stays safely on shelf with 0 tastings!
+      rt.uiActions.onSaveTasting({
+        scoreKind: "quick",
+        coffeeId: peruBag.id,
+        ratingStars: 3.0,
+        makeAgain: "maybe",
+        quickAreas: { taste: "okay" },
+        flavorsLiked: [],
+        flavorsNotLiked: [],
+        symptom: "sour",
+        measuredTdsPct: 1.15,
+        generalNotes: "Accidental duplicate entry",
+      });
+      expect(rt.getUiViewModel().tastings).toHaveLength(2);
+      const dupId = rt.getUiViewModel().tastings[0]!.id;
+      rt.uiActions.onDeleteTasting(dupId);
+      expect(rt.getUiViewModel().tastings).toHaveLength(1);
+      expect(rt.getUiViewModel().tastings[0]!.id).toBe(cup1.id);
+
+      // Deleting the final tasting for Peru El Diamante MUST keep Peru El Diamante on the shelf!
+      rt.uiActions.onDeleteTasting(cup1.id);
+      vm = rt.getUiViewModel();
+      expect(vm.tastings).toHaveLength(0);
+      expect(vm.coffees.some((c) => c.name === "Peru El Diamante")).toBe(true);
+    } finally {
+      rt.dispose();
+      root.remove();
       window.location.hash = prevHash;
     }
   });

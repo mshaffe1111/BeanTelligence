@@ -48,6 +48,10 @@ import {
   renderWaterMineralFlaskSvg,
   renderYieldBypassCarafeSvg,
 } from '../utils/labCalculatorInstruments.ts';
+import {
+  buildChronologicalTryNumberMap,
+  getTastingMeasuredTdsPct,
+} from '../utils/sprint16PalateHelpers.ts';
 
 export type LabCalculatorId = 'yield' | 'refractometer' | 'caffeine' | 'value' | 'water' | 'grinder';
 
@@ -140,6 +144,10 @@ export function createLabCalculatorsPanel(actions?: UiActions): LabSubPanelContr
   let c2Reading = 1.38;
   let c2TargetEy = 20.0;
   let c2LastSyncedHardwareTds: number | null = null;
+  let c2TargetTastingId = '';
+  let c2TastingOptionsKey = '';
+  const c2TastingLabelToId = new Map<string, string>();
+  let c2LastSavedTdsNotice = '';
 
   // ---- Calc 3 State (Caffeine 24h) ----
   let c3WakeMin = 420; // 7:00 AM
@@ -406,6 +414,17 @@ export function createLabCalculatorsPanel(actions?: UiActions): LabSubPanelContr
               <span>Sample R2 (Dry-Run)</span>
             </button>
           </div>
+        </div>
+
+        <div id="bt-c2-save-tds-strip" class="bt-c2-save-strip" data-c2-save-strip="1">
+          <span class="kp-label">Save This TDS% &amp; EY% Directly to a Cup</span>
+          <div class="bt-c2-save-strip__row">
+            <div class="bt-c2-save-strip__picker" data-c2-tasting-slot="1"></div>
+            <button type="button" id="bt-c2-save-tds-btn" class="bt-btn bt-btn--compact bt-btn--terracotta" data-c2-save-tds="1">
+              <span>Save TDS to Cup</span>
+            </button>
+          </div>
+          <p class="kp-hint bt-tnum kp-hidden" data-c2-save-status="1" role="status" aria-live="polite"></p>
         </div>
 
         <div class="kp-field kp-hidden" data-c2-wrap-targetey="1">
@@ -732,6 +751,20 @@ export function createLabCalculatorsPanel(actions?: UiActions): LabSubPanelContr
   c1MethodDropdown.setSelected(['Hario V60']);
   (root.querySelector('[data-c1-method-slot]') as HTMLElement).appendChild(c1MethodDropdown.element);
 
+  const c2TastingDropdown = createTactileSelectDropdown({
+    id: 'bt-c2-tasting-pick',
+    label: 'Target Tasting Cup',
+    placeholder: 'Latest logged tasting...',
+    searchPlaceholder: 'Search saved cups...',
+    allowCustom: false,
+    groups: [{ heading: 'Saved Tastings', options: [{ value: 'Log a cup on Taste first' }] }],
+    onChange: (vals) => {
+      const tid = c2TastingLabelToId.get(vals[0] ?? '') ?? '';
+      if (tid) c2TargetTastingId = tid;
+    },
+  });
+  (root.querySelector('[data-c2-tasting-slot]') as HTMLElement).appendChild(c2TastingDropdown.element);
+
   const c4BagADropdown = createTactileSelectDropdown({
     id: 'bt-c4-biga-pick',
     label: 'Pick Bag A',
@@ -1014,6 +1047,20 @@ export function createLabCalculatorsPanel(actions?: UiActions): LabSubPanelContr
       </div>
       <p class="bt-lab-calc-summary">${escapeHtml(res.summary)}</p>
     `;
+
+    const c2SaveStatusEl = root.querySelector('[data-c2-save-status]') as HTMLElement | null;
+    if (c2SaveStatusEl) {
+      if (c2LastSavedTdsNotice) {
+        c2SaveStatusEl.textContent = c2LastSavedTdsNotice;
+        c2SaveStatusEl.classList.remove('kp-hidden');
+      } else {
+        c2SaveStatusEl.classList.add('kp-hidden');
+      }
+    }
+    const c2SaveBtn = root.querySelector('#bt-c2-save-tds-btn') as HTMLButtonElement | null;
+    if (c2SaveBtn) {
+      c2SaveBtn.disabled = !c2TargetTastingId;
+    }
   };
 
   const renderCalc3 = (rebuildDrinkRows = true): void => {
@@ -1542,6 +1589,38 @@ export function createLabCalculatorsPanel(actions?: UiActions): LabSubPanelContr
       return;
     }
 
+    if (target.closest('[data-c2-save-tds]') && latestVm && c2TargetTastingId) {
+      const methodId: BrewMethodId = c2Physics === 'immersion' ? 'press' : 'v60';
+      const impliedWaterG =
+        c2InputBasis === 'pour_water'
+          ? c2PourWaterG
+          : Math.max(c2BeverageG, c2BeverageG + c2Retention * c2DoseG);
+      const solved = solveRefractometerExtraction({
+        methodId,
+        doseG: c2DoseG,
+        waterPouredG: impliedWaterG,
+        beverageWeightG: c2InputBasis === 'beverage' ? c2BeverageG : undefined,
+        retentionGPerG: c2Retention,
+        tdsPct: c2Dir === 'tds_to_ey' && c2Unit === 'tds' ? c2Reading : undefined,
+        brix: c2Dir === 'tds_to_ey' && c2Unit === 'brix' ? c2Reading : undefined,
+        targetEyPct: c2Dir === 'ey_to_tds' ? c2TargetEy : undefined,
+      });
+      const effectiveTds = Number(solved.tdsPct.toFixed(2));
+      const effectiveEy = Number(solved.primaryEyPct.toFixed(1));
+      if (Number.isFinite(effectiveTds) && effectiveTds > 0) {
+        actions?.onQuickSaveTastingTds?.(c2TargetTastingId, effectiveTds, effectiveEy);
+        actions?.onPlayPassportStampThud?.();
+        const tMatch = latestVm.tastings.find((t) => t.id === c2TargetTastingId);
+        const bagName =
+          latestVm.coffees.find((c) => c.id === tMatch?.coffeeId || c.coffeeId === tMatch?.coffeeId)?.name ??
+          tMatch?.coffee.coffeeName ??
+          'Saved Cup';
+        c2LastSavedTdsNotice = `Saved ${effectiveTds.toFixed(2)}% TDS · ${effectiveEy.toFixed(1)}% EY to ${bagName}!`;
+        renderCalc2();
+      }
+      return;
+    }
+
     const c2df = target.closest<HTMLElement>('[data-c2-difluid]');
     if (c2df?.dataset.c2Difluid) {
       const isDry = c2df.dataset.c2Difluid === 'dry';
@@ -1764,6 +1843,55 @@ export function createLabCalculatorsPanel(actions?: UiActions): LabSubPanelContr
         }
       }
 
+      // Sprint 16: Sync recent tastings into Calc 2 "Save TDS to Cup" picker (chronological Try #1..#N!)
+      const cupEntries: Array<{ id: string; label: string; hint?: string; isActive: boolean; sortKey: string }> = [];
+      const tryNumById = buildChronologicalTryNumberMap(vm.tastings);
+      for (const t of vm.tastings) {
+        const bag = vm.coffees.find((c) => c.id === t.coffeeId || c.coffeeId === t.coffeeId);
+        const isActive = Boolean(
+          vm.activeCoffeeId && (t.coffeeId === vm.activeCoffeeId || bag?.id === vm.activeCoffeeId),
+        );
+        const name = bag?.name || t.coffee.coffeeName || 'Saved Coffee';
+        const tryN = tryNumById.get(t.id) ?? 1;
+        const dt = t.cuppingDate || t.savedAt.slice(0, 10);
+        const existingTds = getTastingMeasuredTdsPct(t);
+        const label = `${name} · Try #${tryN} (${dt})`;
+        const hint = [
+          t.brew.methodRaw || t.brew.methodId,
+          existingTds !== null ? `${existingTds.toFixed(2)}% TDS` : 'No TDS yet',
+        ].join(' · ');
+        cupEntries.push({ id: t.id, label, hint, isActive, sortKey: `${dt}|${t.savedAt}` });
+      }
+      cupEntries.sort(
+        (a, b) => Number(b.isActive) - Number(a.isActive) || b.sortKey.localeCompare(a.sortKey),
+      );
+      const topEntries = cupEntries.slice(0, 30);
+      const c2Key = topEntries.map((e) => `${e.id}:${e.hint}`).join('|');
+      if (c2Key !== c2TastingOptionsKey) {
+        c2TastingOptionsKey = c2Key;
+        c2TastingLabelToId.clear();
+        for (const e of topEntries) c2TastingLabelToId.set(e.label, e.id);
+        if (topEntries.length > 0) {
+          c2TastingDropdown.setGroups([
+            {
+              heading: 'Recent Logged Cups',
+              options: topEntries.map((e) => ({ value: e.label, hint: e.hint })),
+            },
+          ]);
+          const stillValid = topEntries.find((e) => e.id === c2TargetTastingId);
+          const pick = stillValid ?? topEntries[0];
+          c2TargetTastingId = pick.id;
+          c2TastingDropdown.setSelected([pick.label]);
+        } else {
+          c2TargetTastingId = '';
+          c2TastingDropdown.setGroups([
+            { heading: 'Saved Tastings', options: [{ value: 'Log a cup on Taste first' }] },
+          ]);
+          c2TastingDropdown.setSelected([]);
+        }
+        renderCalc2();
+      }
+
       if (activeCalc === 'grinder') renderCalc6();
       if (
         typeof vm.hardware?.lastMeasuredTdsPct === 'number' &&
@@ -1780,6 +1908,7 @@ export function createLabCalculatorsPanel(actions?: UiActions): LabSubPanelContr
     },
     dispose(): void {
       c1MethodDropdown.dispose();
+      c2TastingDropdown.dispose();
       c4BagADropdown.dispose();
       c4BagBDropdown.dispose();
       c6SrcDropdown.dispose();

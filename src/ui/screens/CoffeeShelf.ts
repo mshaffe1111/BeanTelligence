@@ -36,8 +36,38 @@ import {
   recommendMorningConciergePicks,
   renderGoldRecipeTradingCardPng,
 } from '../utils/sprint15Instruments.ts';
+import {
+  EDIT_TASTING_SESSION_KEY,
+  getTastingCvaScore,
+  getTastingEffectiveEyPct,
+  getTastingMeasuredTdsPct,
+  setModalOverlayState,
+  sortTastingsChronologicallyAsc,
+  summarizeBagReviews,
+  type BagReviewSummary,
+} from '../utils/sprint16PalateHelpers.ts';
 
 type FlavorFilterId = 'all' | BagFlavorPaletteId;
+type ShelfSortId =
+  | 'best_rated'
+  | 'easy_stars'
+  | 'sca_score'
+  | 'palate_match'
+  | 'elevation'
+  | 'best_value'
+  | 'newest'
+  | 'name_az';
+
+const SHELF_SORT_OPTIONS: ReadonlyArray<{ readonly id: ShelfSortId; readonly label: string }> = [
+  { id: 'best_rated', label: 'Best Rated' },
+  { id: 'easy_stars', label: 'Easy Stars' },
+  { id: 'sca_score', label: 'SCA Score' },
+  { id: 'palate_match', label: 'Palate Match' },
+  { id: 'elevation', label: 'Elevation' },
+  { id: 'best_value', label: 'Best Value' },
+  { id: 'newest', label: 'Newest' },
+  { id: 'name_az', label: 'A–Z' },
+];
 
 const FLAVOR_FILTER_OPTIONS: ReadonlyArray<{ readonly id: FlavorFilterId; readonly label: string }> = [
   { id: 'all', label: 'All' },
@@ -201,7 +231,9 @@ function buildFallbackShelfCards(vm: UiViewModel): ShelfBagCardViewModel[] {
                 : `Day ${roastAgeDays} · Mature`;
 
     const idSet = new Set<string>([bag.id, bag.coffeeId, ...(bag.legacyCoffeeIds ?? [])]);
-    const matching = vm.tastings.filter((t) => idSet.has(t.coffeeId));
+    const matching = sortTastingsChronologicallyAsc(
+      vm.tastings.filter((t) => idSet.has(t.coffeeId)),
+    );
     let bestStars: number | null = null;
     let hasGoldLock = false;
     const tryHistory: ShelfBagTryDiffEntry[] = matching.map((t, idx) => {
@@ -237,6 +269,9 @@ function buildFallbackShelfCards(vm: UiViewModel): ShelfBagCardViewModel[] {
         typeof t.brew.tempF === 'number'
           ? formatTemp(t.brew.tempF, t.brew.tempC ?? ((t.brew.tempF - 32) * 5) / 9, vm.tempUnit)
           : '';
+      const measuredTds = getTastingMeasuredTdsPct(t);
+      const effectiveEy = getTastingEffectiveEyPct(t);
+      const cvaScore = getTastingCvaScore(t);
       return {
         tryNumber: idx + 1,
         tastingId: t.id,
@@ -246,6 +281,10 @@ function buildFallbackShelfCards(vm: UiViewModel): ShelfBagCardViewModel[] {
         tempLabel,
         ratioLabel: typeof t.brew.ratio === 'number' ? formatRatio(t.brew.ratio) : '',
         ratingStars: stars,
+        cvaScore: cvaScore ?? undefined,
+        tdsPct: measuredTds ?? undefined,
+        eyPct: effectiveEy ?? undefined,
+        tdsMeasured: measuredTds !== null,
         symptom: t.dialIn.symptom ?? '',
         summaryNotes: (t.generalNotes ?? '').trim(),
         deltaFromPrevLabel: deltas.length > 0 ? deltas.join(' · ') : undefined,
@@ -292,6 +331,7 @@ export function createCoffeeShelfScreen(
   let storageTab: ShelfFilterTab = 'active';
   let goldOnly = false;
   let flavorFilter: FlavorFilterId = 'all';
+  let sortMode: ShelfSortId = 'best_rated';
   let searchQuery = '';
   let confirmDeleteId: string | null = null;
   let managingBagId: string | null = null;
@@ -350,6 +390,13 @@ export function createCoffeeShelfScreen(
           ${FLAVOR_FILTER_OPTIONS.map(
             (opt) =>
               `<button type="button" class="kp-rocker__key" data-shelf-flavor="${opt.id}" aria-pressed="${opt.id === 'all' ? 'true' : 'false'}">${escapeHtml(opt.label)}</button>`,
+          ).join('')}
+        </div>
+        <div class="bt-shelf-sort-bar" role="group" aria-label="Sort saved coffees">
+          <span class="bt-reviews-sort-label">Sort:</span>
+          ${SHELF_SORT_OPTIONS.map(
+            (opt) =>
+              `<button type="button" class="bt-rev-sort-btn" data-shelf-sort="${opt.id}" aria-pressed="${opt.id === 'best_rated' ? 'true' : 'false'}">${escapeHtml(opt.label)}</button>`,
           ).join('')}
         </div>
       </div>
@@ -469,11 +516,11 @@ export function createCoffeeShelfScreen(
 
     discoveryPanelEl.innerHTML = `
       <div class="bt-discovery-head">
-        <strong>Import Friend's Universal BTGOLD1: Recipe Code</strong>
+        <strong>Import Friend&rsquo;s Recipe Code</strong>
       </div>
       <div class="bt-gold-share-panel__import">
-        <label class="kp-sr-only" for="bt-shelf-btgold-input">Paste BTGOLD1 share code</label>
-        <input id="bt-shelf-btgold-input" class="kp-input bt-tnum" type="text" placeholder="Paste BTGOLD1:... code to translate D50 µm onto your grinder" />
+        <label class="kp-sr-only" for="bt-shelf-btgold-input">Paste a friend's recipe code</label>
+        <input id="bt-shelf-btgold-input" class="kp-input bt-tnum" type="text" placeholder="Paste friend's recipe code to match your grinder" />
         <button type="button" class="bt-btn bt-btn--compact bt-btn--terracotta" data-shelf-import-btgold="1">Translate &rarr;</button>
       </div>
       ${shelfBtGoldStatus ? `<p class="kp-hint bt-tnum" style="margin-top:6px;">${escapeHtml(shelfBtGoldStatus)}</p>` : ''}
@@ -505,6 +552,16 @@ export function createCoffeeShelfScreen(
       .reverse()
       .slice(0, 8)
       .map((entry) => {
+        const rawTasting = latestVm?.tastings.find((t) => t.id === entry.tastingId);
+        const tdsVal =
+          entry.tdsMeasured && typeof entry.tdsPct === 'number' && entry.tdsPct > 0
+            ? entry.tdsPct
+            : getTastingMeasuredTdsPct(rawTasting);
+        const eyVal =
+          typeof entry.eyPct === 'number' && entry.eyPct > 0
+            ? entry.eyPct
+            : getTastingEffectiveEyPct(rawTasting);
+        const cvaVal = entry.cvaScore ?? getTastingCvaScore(rawTasting);
         const specs = [entry.methodName, entry.grindLabel, entry.tempLabel, entry.ratioLabel]
           .filter(Boolean)
           .join(' · ');
@@ -518,8 +575,18 @@ export function createCoffeeShelfScreen(
                   ? `<span class="bt-shelf-try-stars">${renderUiIcon('starFilled', { size: 12 })} ${entry.ratingStars.toFixed(1)}</span>`
                   : ''
               }
+              ${
+                cvaVal !== null && cvaVal !== undefined
+                  ? `<span class="bt-rev-badge bt-rev-badge--sca">SCA ${cvaVal.toFixed(1)}</span>`
+                  : ''
+              }
             </div>
             ${specs ? `<div class="bt-shelf-try-row__specs bt-tnum">${escapeHtml(specs)}</div>` : ''}
+            ${
+              tdsVal !== null && tdsVal !== undefined
+                ? `<div class="bt-shelf-try-tds bt-tnum">&#9670; ${tdsVal.toFixed(2)}% TDS${eyVal !== null && eyVal !== undefined ? ` &middot; ${eyVal.toFixed(1)}% EY` : ''}</div>`
+                : ''
+            }
             ${
               entry.deltaFromPrevLabel
                 ? `<div class="bt-shelf-try-delta bt-tnum">${escapeHtml(entry.deltaFromPrevLabel)}</div>`
@@ -535,9 +602,12 @@ export function createCoffeeShelfScreen(
                 ? `<p class="bt-shelf-try-notes">${escapeHtml(entry.summaryNotes)}</p>`
                 : ''
             }
-            <div class="bt-shelf-try-row__foot">
+            <div class="bt-shelf-try-row__foot bt-shelf-try-row__foot--split">
               <button type="button" class="bt-shelf-load-try-btn" data-shelf-load-try="${escapeHtml(entry.tastingId)}" data-shelf-load-coffee="${escapeHtml(item.bag.id)}">
-                <span>Load &amp; Brew This Exact Try &rarr;</span>
+                <span>Load Try &rarr;</span>
+              </button>
+              <button type="button" class="bt-shelf-edit-try-btn" data-shelf-edit-try="${escapeHtml(entry.tastingId)}">
+                <span>Edit / Add TDS</span>
               </button>
             </div>
           </div>
@@ -556,8 +626,15 @@ export function createCoffeeShelfScreen(
       managingBagId = null;
       manageHostEl.classList.add('kp-hidden');
       manageHostEl.innerHTML = '';
+      setModalOverlayState('shelf-manage-sheet', false);
       return;
     }
+    setModalOverlayState('shelf-manage-sheet', true, () => {
+      managingBagId = null;
+      confirmDeleteId = null;
+      manageHostEl.classList.add('kp-hidden');
+      manageHostEl.innerHTML = '';
+    });
     const { bag, palette } = item;
     const effectiveStatus: ShelfStorageStatus =
       localStatusOverrides.get(bag.id) ?? item.storageStatus;
@@ -652,7 +729,7 @@ export function createCoffeeShelfScreen(
             </button>
             <button type="button" class="bt-btn bt-btn--mist bt-btn--compact" data-shelf-copy-btgold="${escapeHtml(bag.id)}">
               ${renderUiIcon('copy', { size: 15 })}
-              <span>Copy BTGOLD1:</span>
+              <span>Copy Recipe Code</span>
             </button>
             <button type="button" class="bt-btn bt-btn--mist bt-btn--compact" data-shelf-status="${escapeHtml(bag.id)}" data-next-status="${freezeNextStatus}">
               ${renderUiIcon('freezerSnow', { size: 15 })}
@@ -674,6 +751,11 @@ export function createCoffeeShelfScreen(
               ${triesExpanded ? renderTryDiffSheet(item) : ''}
             </div>
           </div>
+        </div>
+        <div class="bt-shelf-manage-sheet__foot">
+          <button type="button" class="bt-btn bt-btn--forest" style="width:100%;" data-shelf-manage-close="1">
+            <span>Done</span>
+          </button>
         </div>
       </div>
     `;
@@ -732,6 +814,9 @@ export function createCoffeeShelfScreen(
     });
     root.querySelectorAll<HTMLElement>('[data-shelf-flavor]').forEach((b) => {
       b.setAttribute('aria-pressed', b.dataset.shelfFlavor === flavorFilter ? 'true' : 'false');
+    });
+    root.querySelectorAll<HTMLElement>('[data-shelf-sort]').forEach((b) => {
+      b.setAttribute('aria-pressed', b.dataset.shelfSort === sortMode ? 'true' : 'false');
     });
 
     if (latestCards.length === 0) {
@@ -809,9 +894,56 @@ export function createCoffeeShelfScreen(
       return;
     }
 
-    gridEl.innerHTML = visible
+    const reviewSummaryById = new Map<string, BagReviewSummary>();
+    if (latestVm) {
+      for (const item of visible) {
+        reviewSummaryById.set(
+          item.bag.id,
+          summarizeBagReviews(item.bag, latestVm.coffees, latestVm.tastings),
+        );
+      }
+    }
+
+    const sortedVisible = [...visible].sort((a, b) => {
+      const sa = reviewSummaryById.get(a.bag.id);
+      const sb = reviewSummaryById.get(b.bag.id);
+      const costA =
+        typeof a.bag.price === 'number' && a.bag.price > 0 && a.initialWeightG >= 18
+          ? (a.bag.price * 18) / a.initialWeightG
+          : Infinity;
+      const costB =
+        typeof b.bag.price === 'number' && b.bag.price > 0 && b.initialWeightG >= 18
+          ? (b.bag.price * 18) / b.initialWeightG
+          : Infinity;
+      switch (sortMode) {
+        case 'easy_stars':
+          return (sb?.bestStars ?? b.bestStars ?? 0) - (sa?.bestStars ?? a.bestStars ?? 0) || (sb?.bestScore0to100 ?? 0) - (sa?.bestScore0to100 ?? 0);
+        case 'sca_score':
+          return (sb?.bestCva ?? -1) - (sa?.bestCva ?? -1) || (sb?.bestScore0to100 ?? 0) - (sa?.bestScore0to100 ?? 0);
+        case 'palate_match':
+          return (sb?.palateMatchPct ?? -1) - (sa?.palateMatchPct ?? -1) || (sb?.bestScore0to100 ?? 0) - (sa?.bestScore0to100 ?? 0);
+        case 'elevation':
+          return (sb?.elevationM ?? -1) - (sa?.elevationM ?? -1);
+        case 'best_value':
+          return costA - costB;
+        case 'newest':
+          return (b.bag.roastDate || b.bag.createdAt || '').localeCompare(a.bag.roastDate || a.bag.createdAt || '');
+        case 'name_az':
+          return (a.bag.name || '').localeCompare(b.bag.name || '');
+        default: // best_rated
+          return (
+            Number(b.hasGoldLock) - Number(a.hasGoldLock) ||
+            (sb?.bestScore0to100 ?? 0) - (sa?.bestScore0to100 ?? 0) ||
+            (sb?.bestStars ?? b.bestStars ?? 0) - (sa?.bestStars ?? a.bestStars ?? 0) ||
+            Number(b.isActive) - Number(a.isActive)
+          );
+      }
+    });
+
+    gridEl.innerHTML = sortedVisible
       .map((item) => {
         const { bag, palette } = item;
+        const summary = reviewSummaryById.get(bag.id);
         const effStatus = getEffectiveStatus(item);
         const roasterLine = bag.roaster?.trim() || bag.origin?.trim() || palette.label;
         const costLabel =
@@ -819,10 +951,19 @@ export function createCoffeeShelfScreen(
           (typeof bag.price === 'number' && bag.price > 0 && item.initialWeightG >= 18
             ? `$${((bag.price * 18) / item.initialWeightG).toFixed(2)}/cup`
             : '');
+        const bestStarsVal = summary && summary.bestStars > 0 ? summary.bestStars : item.bestStars;
+        const tastingCount = summary ? summary.tastingCount : item.brewCount;
         const subMeta = [
-          typeof bag.price === 'number' && bag.price > 0 ? `$${bag.price.toFixed(0)} paid` : '',
-          costLabel,
-          item.bestStars !== null && item.bestStars > 0 ? `★ ${item.bestStars.toFixed(1)}` : '',
+          bestStarsVal !== null && bestStarsVal > 0 ? `★ ${bestStarsVal.toFixed(1)}` : '',
+          summary?.bestCva !== null && summary?.bestCva !== undefined ? `SCA ${summary.bestCva.toFixed(1)}` : '',
+          tastingCount > 0 ? `${tastingCount} ${tastingCount === 1 ? 'tasting' : 'tastings'}` : '',
+          summary?.latestMeasuredTdsPct !== null && summary?.latestMeasuredTdsPct !== undefined
+            ? `${summary.latestMeasuredTdsPct.toFixed(2)}% TDS`
+            : '',
+          summary?.palateMatchPct !== null && summary?.palateMatchPct !== undefined
+            ? `${summary.palateMatchPct}% Match`
+            : '',
+          costLabel || (typeof bag.price === 'number' && bag.price > 0 ? `$${bag.price.toFixed(0)}` : ''),
         ]
           .filter(Boolean)
           .join(' · ');
@@ -988,7 +1129,12 @@ export function createCoffeeShelfScreen(
         );
         const code = encodeGoldRecipeShareCode(payload);
         void navigator.clipboard?.writeText?.(code).catch(() => undefined);
-        copyGoldBtn.textContent = 'Copied BTGOLD1!';
+        const labelSpan = copyGoldBtn.querySelector('span');
+        if (labelSpan) labelSpan.textContent = 'Copied Recipe Code!';
+        else copyGoldBtn.textContent = 'Copied Recipe Code!';
+        window.setTimeout(() => {
+          if (labelSpan) labelSpan.textContent = 'Copy Recipe Code';
+        }, 1800);
       }
       return;
     }
@@ -1048,6 +1194,27 @@ export function createCoffeeShelfScreen(
       } else if (loadTryBtn.dataset.shelfLoadCoffee) {
         actions.onSelectCoffee(loadTryBtn.dataset.shelfLoadCoffee, 'brew');
       }
+      return;
+    }
+
+    const editTryBtn = target.closest<HTMLElement>('[data-shelf-edit-try]');
+    if (editTryBtn?.dataset.shelfEditTry) {
+      const tastingId = editTryBtn.dataset.shelfEditTry;
+      managingBagId = null;
+      renderManageSheet();
+      try {
+        sessionStorage.setItem(EDIT_TASTING_SESSION_KEY, tastingId);
+      } catch {
+        // ignore storage errors
+      }
+      actions.onNavigate('cupping');
+      return;
+    }
+
+    const sortBtn = target.closest<HTMLElement>('[data-shelf-sort]');
+    if (sortBtn?.dataset.shelfSort) {
+      sortMode = sortBtn.dataset.shelfSort as ShelfSortId;
+      renderGrid();
       return;
     }
 
@@ -1147,6 +1314,12 @@ export function createCoffeeShelfScreen(
 
   const update = (vm: UiViewModel): void => {
     latestVm = vm;
+    // BT-206: Never leave .bt-shelf-manage-backdrop stuck open if route changed away from #/shelf
+    if (vm.route !== 'shelf' && managingBagId !== null) {
+      managingBagId = null;
+      confirmDeleteId = null;
+      renderManageSheet();
+    }
     latestCards =
       vm.shelfBags && vm.shelfBags.length > 0 ? vm.shelfBags : buildFallbackShelfCards(vm);
     for (const card of latestCards) {
@@ -1163,6 +1336,7 @@ export function createCoffeeShelfScreen(
     element: root,
     update,
     dispose(): void {
+      setModalOverlayState('shelf-manage-sheet', false);
       searchInput.removeEventListener('input', onSearchInput);
       root.removeEventListener('click', onClick);
       window.removeEventListener('keydown', onKeyDown);

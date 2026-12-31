@@ -178,6 +178,11 @@ export interface WorkspaceController {
   setPersistedPhilips5500State(state: Philips5500MachineState | null): SavedWorkspaceSnapshot;
   deleteCoffeeBag(coffeeId: string): SavedWorkspaceSnapshot;
   addTastingRecord(record: TastingRecord): SavedWorkspaceSnapshot;
+  updateTastingRecord(
+    tastingId: string,
+    updater: (existing: TastingRecord) => TastingRecord,
+  ): SavedWorkspaceSnapshot;
+  deleteTastingRecord(tastingId: string): SavedWorkspaceSnapshot;
   lockGoldForCoffee(coffeeId: string, fallbackRecord?: TastingRecord): SavedWorkspaceSnapshot;
   addShopDrink(input: ShopDrinkInput): SavedWorkspaceSnapshot;
   updateShopDrink(rowId: string, input: ShopDrinkInput): SavedWorkspaceSnapshot;
@@ -1367,6 +1372,114 @@ export function createWorkspaceController(persistence: PersistenceAdapter): Work
           coffeesCount: coffees.length,
           tastings,
           priceBags: nextPriceBags,
+          shopDrinks: workspace.shopDrinks,
+          historyHeaders: workspace.historyHeaders,
+          pricesHeaders: workspace.pricesHeaders,
+          shopsHeaders: workspace.shopsHeaders,
+        }),
+      };
+      persistCurrent();
+      emit();
+      return workspace;
+    },
+    updateTastingRecord(
+      tastingId: string,
+      updater: (existing: TastingRecord) => TastingRecord,
+    ): SavedWorkspaceSnapshot {
+      const idx = workspace.tastings.findIndex((t) => t.id === tastingId);
+      if (idx < 0) return workspace;
+      const existing = workspace.tastings[idx]!;
+      const updatedRaw = updater(existing);
+      const updated: TastingRecord = {
+        ...updatedRaw,
+        id: existing.id,
+        savedAt: existing.savedAt,
+        brew: {
+          ...updatedRaw.brew,
+          attempt: updatedRaw.brew.attempt ?? existing.brew.attempt,
+        },
+      };
+      const now = new Date().toISOString();
+      const tastings = workspace.tastings.map((t, i) => (i === idx ? updated : t));
+      const overrides = parseBagOverridesFromExtra(workspace.preservedExtraKeys);
+      const deletedIds = parseDeletedBagIdsFromExtra(workspace.preservedExtraKeys);
+      const existingUnbrewed = parseUnbrewedBagsFromExtra(workspace.preservedExtraKeys);
+      const { coffees, unbrewed } = mergeShelfWithUnbrewed(
+        existingUnbrewed,
+        tastings,
+        workspace.priceBags,
+        overrides,
+        deletedIds,
+      );
+      workspace = {
+        ...workspace,
+        exportedAt: now,
+        coffees,
+        tastings,
+        preservedExtraKeys: syncUnbrewedExtraKey(workspace.preservedExtraKeys, unbrewed),
+        counts: computeWorkspaceCounts({
+          coffeesCount: coffees.length,
+          tastings,
+          priceBags: workspace.priceBags,
+          shopDrinks: workspace.shopDrinks,
+          historyHeaders: workspace.historyHeaders,
+          pricesHeaders: workspace.pricesHeaders,
+          shopsHeaders: workspace.shopsHeaders,
+        }),
+      };
+      persistCurrent();
+      emit();
+      return workspace;
+    },
+    deleteTastingRecord(tastingId: string): SavedWorkspaceSnapshot {
+      const target = workspace.tastings.find((t) => t.id === tastingId);
+      if (!target) return workspace;
+      const now = new Date().toISOString();
+      const tastings = workspace.tastings.filter((t) => t.id !== tastingId);
+      const overrides = parseBagOverridesFromExtra(workspace.preservedExtraKeys);
+      const deletedIds = parseDeletedBagIdsFromExtra(workspace.preservedExtraKeys);
+      const existingUnbrewed = parseUnbrewedBagsFromExtra(workspace.preservedExtraKeys);
+
+      // Never lose the user's coffee bag from the shelf if deleting an accidental cup leaves 0 tastings!
+      let candidateUnbrewed = existingUnbrewed;
+      if (target.coffeeId !== "__quick_brew__") {
+        const ownerBag = workspace.coffees.find((c) => matchesBagId(c, target.coffeeId));
+        if (ownerBag) {
+          const stillHasTastings = tastings.some((t) => matchesBagId(ownerBag, t.coffeeId));
+          const alreadyUnbrewed = existingUnbrewed.some(
+            (b) => b.id === ownerBag.id || b.coffeeId === ownerBag.coffeeId,
+          );
+          if (!stillHasTastings && !alreadyUnbrewed) {
+            const preservedBag: CoffeeBag = {
+              ...ownerBag,
+              brewCount: 0,
+              bestRatingStars: undefined,
+              bestCvaScore: undefined,
+              goldLockedTastingId: undefined,
+              updatedAt: now,
+            };
+            candidateUnbrewed = [preservedBag, ...existingUnbrewed];
+          }
+        }
+      }
+
+      const { coffees, unbrewed } = mergeShelfWithUnbrewed(
+        candidateUnbrewed,
+        tastings,
+        workspace.priceBags,
+        overrides,
+        deletedIds,
+      );
+      workspace = {
+        ...workspace,
+        exportedAt: now,
+        coffees,
+        tastings,
+        preservedExtraKeys: syncUnbrewedExtraKey(workspace.preservedExtraKeys, unbrewed),
+        counts: computeWorkspaceCounts({
+          coffeesCount: coffees.length,
+          tastings,
+          priceBags: workspace.priceBags,
           shopDrinks: workspace.shopDrinks,
           historyHeaders: workspace.historyHeaders,
           pricesHeaders: workspace.pricesHeaders,

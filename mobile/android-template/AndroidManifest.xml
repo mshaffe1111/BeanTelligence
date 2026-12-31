@@ -23,16 +23,12 @@
         android:name="android.permission.ACCESS_FINE_LOCATION"
         android:maxSdkVersion="30" />
 
-    <!-- Native Android NFC reader (NDEF + ISO-15693 NfcV raw blocks) and haptics -->
-    <uses-permission android:name="android.permission.NFC" />
+    <!-- Tactile haptics and brew-timer wake lock -->
     <uses-permission android:name="android.permission.VIBRATE" />
     <uses-permission android:name="android.permission.WAKE_LOCK" />
 
     <uses-feature
         android:name="android.hardware.bluetooth_le"
-        android:required="false" />
-    <uses-feature
-        android:name="android.hardware.nfc"
         android:required="false" />
     <uses-feature
         android:name="android.hardware.camera"

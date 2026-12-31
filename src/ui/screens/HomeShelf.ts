@@ -16,6 +16,7 @@ import { renderUiIcon } from '../icons/customIcons.ts';
 import type { ConciergeMood, ScreenController, UiActions, UiViewModel } from '../types.ts';
 import { escapeHtml, formatTemp } from '../utils/formatters.ts';
 import { recommendMorningConciergePicks } from '../utils/sprint15Instruments.ts';
+import { setModalOverlayState } from '../utils/sprint16PalateHelpers.ts';
 
 export interface HomeShelfController extends ScreenController {
   getHomeStageMount(): HTMLElement;
@@ -177,8 +178,15 @@ export function createHomeShelfScreen(
     if (!conciergeOpen || !vm) {
       conciergeHostEl.classList.add('kp-hidden');
       conciergeHostEl.innerHTML = '';
+      setModalOverlayState('home-concierge-sheet', false);
       return;
     }
+    setModalOverlayState('home-concierge-sheet', true, () => {
+      if (conciergeOpen) {
+        conciergeOpen = false;
+        renderConciergeSheet();
+      }
+    });
     const localHour =
       typeof vm.localHourOverride === 'number' ? vm.localHourOverride : new Date().getHours();
     const isEvening = localHour >= 16 || localHour < 5;
@@ -199,50 +207,57 @@ export function createHomeShelfScreen(
             <span class="bt-concierge-sheet__kicker">${isEvening ? 'EVENING BARISTA CONCIERGE' : 'MORNING BARISTA CONCIERGE'}</span>
             <h3>Pick My Cup For Me</h3>
           </div>
-          <button type="button" class="bt-icon-action" data-home-concierge-close="1" aria-label="Close Pick My Cup concierge">
-            ${renderUiIcon('close', { size: 19 })}
+          <button type="button" class="bt-icon-action bt-concierge-sheet__close" data-home-concierge-close="1" aria-label="Close Pick My Cup concierge">
+            ${renderUiIcon('close', { size: 20 })}
           </button>
         </div>
-        <div class="bt-concierge-moods" role="group" aria-label="Choose your cup mood">
-          <button type="button" class="bt-concierge-mood-btn" data-concierge-mood="bright_juicy" aria-pressed="${conciergeMood === 'bright_juicy' ? 'true' : 'false'}">Bright &amp; Juicy</button>
-          <button type="button" class="bt-concierge-mood-btn" data-concierge-mood="sweet_chocolate" aria-pressed="${conciergeMood === 'sweet_chocolate' ? 'true' : 'false'}">Sweet &amp; Cocoa</button>
-          <button type="button" class="bt-concierge-mood-btn" data-concierge-mood="fast_espresso" aria-pressed="${conciergeMood === 'fast_espresso' ? 'true' : 'false'}">Fast 60s Shot</button>
-          <button type="button" class="bt-concierge-mood-btn" data-concierge-mood="surprise" aria-pressed="${conciergeMood === 'surprise' ? 'true' : 'false'}">Surprise Me</button>
-        </div>
-        ${
-          isEvening
-            ? `<button type="button" class="bt-concierge-decaf-btn" data-concierge-decaf-toggle="1" aria-pressed="${conciergeEveningDecafOnly ? 'true' : 'false'}">Evening Sleep-Safe Decaf Only (${conciergeEveningDecafOnly ? 'On' : 'Off'})</button>`
-            : ''
-        }
-        <div class="bt-concierge-picks">
+        <div class="bt-concierge-sheet__body">
+          <div class="bt-concierge-moods" role="group" aria-label="Choose your cup mood">
+            <button type="button" class="bt-concierge-mood-btn" data-concierge-mood="bright_juicy" aria-pressed="${conciergeMood === 'bright_juicy' ? 'true' : 'false'}">Bright &amp; Juicy</button>
+            <button type="button" class="bt-concierge-mood-btn" data-concierge-mood="sweet_chocolate" aria-pressed="${conciergeMood === 'sweet_chocolate' ? 'true' : 'false'}">Sweet &amp; Cocoa</button>
+            <button type="button" class="bt-concierge-mood-btn" data-concierge-mood="fast_espresso" aria-pressed="${conciergeMood === 'fast_espresso' ? 'true' : 'false'}">Fast 60s Shot</button>
+            <button type="button" class="bt-concierge-mood-btn" data-concierge-mood="surprise" aria-pressed="${conciergeMood === 'surprise' ? 'true' : 'false'}">Surprise Me</button>
+          </div>
           ${
-            picks.length === 0
-              ? `<p class="kp-hint">No open coffees on your shelf yet. Start a Quick 1-Cup or add your first bag!</p>`
-              : picks
-                  .map(
-                    (p, idx) => `
-                      <article class="bt-concierge-pick ${idx === 0 ? 'is-top' : ''}">
-                        <div class="bt-concierge-pick__top">
-                          <div>
-                            <span class="bt-concierge-pick__rank">${idx === 0 ? 'TOP PICK FOR NOW' : `OPTION #${idx + 1}`}</span>
-                            <strong>${escapeHtml(p.bag.name || 'Coffee Bag')}</strong>
-                            ${p.bag.roaster ? `<span class="bt-concierge-pick__roaster">${escapeHtml(p.bag.roaster)}</span>` : ''}
-                          </div>
-                          <button type="button" class="bt-btn bt-btn--compact bt-btn--terracotta" data-concierge-brew="${escapeHtml(p.bag.id)}" data-concierge-method="${escapeHtml(p.suggestedMethodId ?? '')}">
-                            <span>Brew &rarr;</span>
-                          </button>
-                        </div>
-                        <p class="bt-concierge-pick__reason">${escapeHtml(p.headlineReason)}</p>
-                        ${
-                          p.badges.length > 0
-                            ? `<div class="bt-concierge-pick__badges">${p.badges.map((b) => `<span>${escapeHtml(b)}</span>`).join('')}</div>`
-                            : ''
-                        }
-                      </article>
-                    `,
-                  )
-                  .join('')
+            isEvening
+              ? `<button type="button" class="bt-concierge-decaf-btn" data-concierge-decaf-toggle="1" aria-pressed="${conciergeEveningDecafOnly ? 'true' : 'false'}">Evening Sleep-Safe Decaf Only (${conciergeEveningDecafOnly ? 'On' : 'Off'})</button>`
+              : ''
           }
+          <div class="bt-concierge-picks">
+            ${
+              picks.length === 0
+                ? `<p class="kp-hint">No open coffees on your shelf yet. Start a Quick 1-Cup or add your first bag!</p>`
+                : picks
+                    .map(
+                      (p, idx) => `
+                        <article class="bt-concierge-pick ${idx === 0 ? 'is-top' : ''}">
+                          <div class="bt-concierge-pick__top">
+                            <div>
+                              <span class="bt-concierge-pick__rank">${idx === 0 ? 'TOP PICK FOR NOW' : `OPTION #${idx + 1}`}</span>
+                              <strong>${escapeHtml(p.bag.name || 'Coffee Bag')}</strong>
+                              ${p.bag.roaster ? `<span class="bt-concierge-pick__roaster">${escapeHtml(p.bag.roaster)}</span>` : ''}
+                            </div>
+                            <button type="button" class="bt-btn bt-btn--compact bt-btn--terracotta" data-concierge-brew="${escapeHtml(p.bag.id)}" data-concierge-method="${escapeHtml(p.suggestedMethodId ?? '')}">
+                              <span>Brew &rarr;</span>
+                            </button>
+                          </div>
+                          <p class="bt-concierge-pick__reason">${escapeHtml(p.headlineReason)}</p>
+                          ${
+                            p.badges.length > 0
+                              ? `<div class="bt-concierge-pick__badges">${p.badges.map((b) => `<span>${escapeHtml(b)}</span>`).join('')}</div>`
+                              : ''
+                          }
+                        </article>
+                      `,
+                    )
+                    .join('')
+            }
+          </div>
+        </div>
+        <div class="bt-concierge-sheet__foot">
+          <button type="button" class="bt-btn bt-btn--forest bt-concierge-sheet__done" data-home-concierge-close="1">
+            <span>Close</span>
+          </button>
         </div>
       </div>
     `;
@@ -250,6 +265,10 @@ export function createHomeShelfScreen(
 
   const update = (vm: UiViewModel): void => {
     latestHomeVm = vm;
+    if (conciergeOpen && vm.route !== 'home') {
+      conciergeOpen = false;
+      renderConciergeSheet();
+    }
     const rawSub = (vm.homeGreetingLine?.trim() ?? '').replace(/\s*\u2014\s*/g, ' · ');
     const safeSub =
       rawSub.length > 0 && !/beanjamin|good morning|good afternoon|good evening/i.test(rawSub)
@@ -509,8 +528,24 @@ export function createHomeShelfScreen(
     }
   };
 
+  const onCloseTopModal = (): void => {
+    if (conciergeOpen) {
+      conciergeOpen = false;
+      renderConciergeSheet();
+    }
+  };
+
+  const onRouteHashChange = (): void => {
+    if (conciergeOpen) {
+      conciergeOpen = false;
+      renderConciergeSheet();
+    }
+  };
+
   root.addEventListener('click', onClick);
   window.addEventListener('keydown', onKeyDown);
+  window.addEventListener('bt:close-top-modal', onCloseTopModal);
+  window.addEventListener('hashchange', onRouteHashChange);
   choicesCol.addEventListener('pointerover', onFocusEnter);
   choicesCol.addEventListener('pointerout', onFocusLeave);
   choicesCol.addEventListener('focusin', onFocusEnter);
@@ -521,8 +556,12 @@ export function createHomeShelfScreen(
     update,
     getHomeStageMount: () => stageCanvasHost,
     dispose(): void {
+      conciergeOpen = false;
+      setModalOverlayState('home-concierge-sheet', false);
       root.removeEventListener('click', onClick);
       window.removeEventListener('keydown', onKeyDown);
+      window.removeEventListener('bt:close-top-modal', onCloseTopModal);
+      window.removeEventListener('hashchange', onRouteHashChange);
       choicesCol.removeEventListener('pointerover', onFocusEnter);
       choicesCol.removeEventListener('pointerout', onFocusLeave);
       choicesCol.removeEventListener('focusin', onFocusEnter);

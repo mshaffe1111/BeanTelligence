@@ -51,6 +51,21 @@ export interface XBloomNativePluginLike {
     readonly buildId: string;
   }): Promise<{ readonly ok?: boolean; readonly buildId?: string; readonly error?: string }>;
   resetOtaUpdate?(): Promise<{ readonly ok?: boolean }>;
+  readDiFluidR2?(opts?: { timeoutMs?: number }): Promise<{
+    readonly ok?: boolean;
+    readonly deviceName?: string;
+    readonly tdsPct?: number | null;
+    readonly tempC?: number | null;
+    readonly zeroCheck?: boolean;
+    readonly error?: string;
+  }>;
+  connectScale?(opts?: { timeoutMs?: number }): Promise<{
+    readonly ok?: boolean;
+    readonly deviceName?: string;
+    readonly error?: string;
+  }>;
+  disconnectScale?(): Promise<{ readonly ok?: boolean }>;
+  tareScale?(): Promise<{ readonly ok?: boolean }>;
   addListener(
     eventName: string,
     listener: (payload: Record<string, unknown>) => void,

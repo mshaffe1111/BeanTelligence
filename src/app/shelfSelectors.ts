@@ -35,6 +35,10 @@ export interface ShelfBagTryDiffEntry {
   readonly tempLabel: string;
   readonly ratioLabel: string;
   readonly ratingStars: number;
+  readonly cvaScore?: number;
+  readonly tdsPct?: number;
+  readonly eyPct?: number;
+  readonly tdsMeasured?: boolean;
   readonly symptom: DialInSymptomId | "";
   readonly summaryNotes: string;
   readonly deltaFromPrevLabel?: string;
@@ -363,8 +367,11 @@ export function buildShelfBagCards(
   const todayMs = parseIsoDayMs(todayIso) ?? Date.now();
 
   const tastingById = new Map<string, TastingRecord>();
-  for (const t of tastings) {
+  const tastingIndexById = new Map<string, number>();
+  for (let i = 0; i < tastings.length; i += 1) {
+    const t = tastings[i]!;
     tastingById.set(t.id, t);
+    tastingIndexById.set(t.id, i);
   }
   const priceBagByKey = new Map<string, PriceBagRecord>();
   for (const pb of priceBags) {
@@ -380,7 +387,23 @@ export function buildShelfBagCards(
       override?.storageStatus ??
       (bag.finished ? "finished" : bag.isFrozen ? "freezer" : "active");
 
-    const trail = buildDialInTrail(tastings, bag, undefined, "chronological");
+    const rawTrail = buildDialInTrail(tastings, bag, undefined, "chronological");
+    // BT-204: Strictly sort per-bag history chronologically ascending (oldest = Try #1, latest = Try #N)
+    const trail = [...rawTrail].sort((a, b) => {
+      const recA = tastingById.get(a.tastingId);
+      const recB = tastingById.get(b.tastingId);
+      const dateA = recA?.cuppingDate || a.date || recA?.savedAt?.slice(0, 10) || "";
+      const dateB = recB?.cuppingDate || b.date || recB?.savedAt?.slice(0, 10) || "";
+      if (dateA !== dateB) return dateA.localeCompare(dateB);
+      const savedA = recA?.savedAt || "";
+      const savedB = recB?.savedAt || "";
+      if (savedA !== savedB) return savedA.localeCompare(savedB);
+      const attA = recA?.brew.attempt ?? a.rawAttempt ?? a.attempt ?? 0;
+      const attB = recB?.brew.attempt ?? b.rawAttempt ?? b.attempt ?? 0;
+      if (attA !== attB) return attA - attB;
+      // workspace.tastings is newest-first -> higher source index is older
+      return (tastingIndexById.get(b.tastingId) ?? 0) - (tastingIndexById.get(a.tastingId) ?? 0);
+    });
 
     const initialWeightG =
       typeof bag.bagWeightG === "number" && Number.isFinite(bag.bagWeightG) && bag.bagWeightG > 0
@@ -505,6 +528,39 @@ export function buildShelfBagCards(
       const deltaFromPrevLabel =
         idx > 0 ? formatDeltaFromPrev(trail[idx - 1]!, entry, tempUnit) : undefined;
 
+      const cvaScore =
+        typeof record?.cva?.totalScore === "number" &&
+        Number.isFinite(record.cva.totalScore) &&
+        record.cva.totalScore > 0
+          ? Number(record.cva.totalScore.toFixed(1))
+          : undefined;
+      const rawTdsFlag = record?.rawExtra?.["__bt_tds_measured"];
+      const brewTdsMeasuredFlag = (
+        record?.brew as { tdsMeasured?: boolean } | undefined
+      )?.tdsMeasured;
+      const rawTdsVal =
+        typeof record?.brew?.tdsPct === "number" &&
+        Number.isFinite(record.brew.tdsPct) &&
+        record.brew.tdsPct > 0
+          ? Number(record.brew.tdsPct.toFixed(2))
+          : undefined;
+      const tdsMeasured =
+        rawTdsFlag === "0"
+          ? false
+          : rawTdsFlag === "1"
+            ? true
+            : brewTdsMeasuredFlag !== undefined
+              ? Boolean(brewTdsMeasuredFlag)
+              : rawTdsVal !== undefined;
+      const tdsPct = tdsMeasured ? rawTdsVal : undefined;
+      const eyPct =
+        tdsMeasured &&
+        typeof record?.brew?.eyPct === "number" &&
+        Number.isFinite(record.brew.eyPct) &&
+        record.brew.eyPct > 0
+          ? Number(record.brew.eyPct.toFixed(2))
+          : undefined;
+
       return {
         tryNumber: idx + 1,
         tastingId: entry.tastingId,
@@ -514,6 +570,10 @@ export function buildShelfBagCards(
         tempLabel,
         ratioLabel,
         ratingStars: stars,
+        ...(cvaScore !== undefined ? { cvaScore } : {}),
+        ...(tdsPct !== undefined ? { tdsPct } : {}),
+        ...(eyPct !== undefined ? { eyPct } : {}),
+        tdsMeasured,
         symptom: entry.symptom || "",
         summaryNotes,
         ...(deltaFromPrevLabel ? { deltaFromPrevLabel } : {}),

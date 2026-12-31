@@ -806,6 +806,8 @@ export interface TastingBrewSnapshot {
   actualTimeS?: number;
   outG?: number;
   tdsPct?: number;
+  /** True when `tdsPct` came from a physical refractometer/user entry; false when physics-modeled. */
+  readonly tdsMeasured?: boolean;
   eyPct?: number;
   eyModelPct?: number;
   eyTotalPct?: number;
@@ -1231,6 +1233,42 @@ export interface HardwareDevicePort {
 // 10. Taste Analytics, Barista Calculators & xBloom Smart Brewer Contracts
 // ---------------------------------------------------------------------------
 
+export const ALL_ELEVATION_BAND_IDS = [
+  'low_under_1200',
+  'mid_1200_1500',
+  'high_1500_1800',
+  'shg_1800_2000',
+  'cloud_2000_plus',
+] as const;
+
+export type ElevationBandId = (typeof ALL_ELEVATION_BAND_IDS)[number];
+
+export interface ElevationBandAnalyticsItem {
+  readonly bandId: ElevationBandId;
+  readonly label: string;
+  readonly shortLabel: string;
+  readonly minM: number;
+  readonly maxM: number;
+  readonly bagCount: number;
+  readonly brewCount: number;
+  readonly meanEnjoyment0to100: number | null;
+  readonly meanStars: number | null;
+  readonly meanCvaScore: number | null;
+  readonly meanMeasuredTdsPct: number | null;
+  readonly topFlavors: readonly string[];
+  readonly coffeeIds: readonly string[];
+  readonly tastingIds: readonly string[];
+}
+
+export interface BagPalateMatchResult {
+  /** Personal palate affinity percentage [0..99] (50 baseline when 0 tastings). */
+  readonly matchPct: number;
+  /** Concise wheelhouse headline (e.g. "92% Match · High-Altitude Washed Citrus Wheelhouse"). */
+  readonly headline: string;
+  /** Data-backed plain-English reasons explaining why this bag fits (or stretches) the user's palate. */
+  readonly reasons: readonly string[];
+}
+
 export interface TasteAnalyticsFilter {
   coffeeId?: string;
   /**
@@ -1240,6 +1278,10 @@ export interface TasteAnalyticsFilter {
   activeCoffeeId?: string | null;
   roaster?: string;
   origin?: string;
+  readonly region?: string;
+  readonly elevationBand?: ElevationBandId | 'all';
+  readonly flavorNote?: string;
+  readonly scoreMode?: 'all' | 'quick_stars' | 'sca_cva' | 'measured_tds';
   process?: ProcessMethod | 'all';
   roastLevel?: RoastLevel | 'all';
   methodId?: LegacyRecordMethodId | 'all';
@@ -1272,6 +1314,8 @@ export interface FlavorFamilyDistributionItem {
   /** Percentage share of all positive flavor mentions (sums to ~100% when non-empty). */
   sharePct: number;
   topNotes: Array<{ note: string; count: number }>;
+  readonly coffeeIds?: readonly string[];
+  readonly tastingIds?: readonly string[];
 }
 
 export interface PalateVsBagOverlay {
@@ -1386,6 +1430,8 @@ export interface RoastAgeBucketPoint {
   meanEnjoyment0to100: number | null;
   smoothedEnjoyment0to100: number | null;
   goldCount: number;
+  readonly coffeeIds?: readonly string[];
+  readonly tastingIds?: readonly string[];
 }
 
 export interface CoffeeDialInProgression {
@@ -1395,6 +1441,7 @@ export interface CoffeeDialInProgression {
   attemptCount: number;
   locked: boolean;
   scoreDeltaFirstToBest: number;
+  readonly scoreDeltaFirstToLast: number;
   grindConvergenceSpanUm: number | null;
   attempts: Array<{
     attemptIndex: number;
@@ -1420,6 +1467,13 @@ export interface CategoryWinRateEntry {
   rawMean0to100: number;
   /** Empirical-Bayes shrinkage score toward workspace prior mean so 1-cup flukes do not outrank 10-cup winners. */
   bayesianScore0to100: number;
+  readonly coffeeIds?: readonly string[];
+  readonly tastingIds?: readonly string[];
+  readonly bagCount?: number;
+  readonly meanStars?: number | null;
+  readonly meanCvaScore?: number | null;
+  readonly meanMeasuredTdsPct?: number | null;
+  readonly topFlavors?: readonly string[];
 }
 
 export interface CafePassportSummary {
@@ -1456,6 +1510,19 @@ export interface RoastAgeAndProgressionReport {
   originLeaderboard: CategoryWinRateEntry[];
   processLeaderboard: CategoryWinRateEntry[];
   brewerLeaderboard: CategoryWinRateEntry[];
+  readonly regionLeaderboard?: readonly CategoryWinRateEntry[];
+  readonly roastLevelLeaderboard?: readonly CategoryWinRateEntry[];
+  readonly elevationBands?: readonly ElevationBandAnalyticsItem[];
+  readonly personalTdsSweetSpot?: {
+    readonly minTdsPct: number;
+    readonly maxTdsPct: number;
+    readonly idealTdsPct: number;
+    readonly minEyPct: number;
+    readonly maxEyPct: number;
+    readonly idealEyPct: number;
+    readonly measuredSampleCount: number;
+    readonly summary: string;
+  } | null;
   cafePassport: CafePassportSummary;
 }
 

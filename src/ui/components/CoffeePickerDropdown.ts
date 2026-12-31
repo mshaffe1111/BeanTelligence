@@ -21,6 +21,7 @@ import {
   renderBotanicalFlavorMark,
   renderRoastToneBar,
 } from '../utils/formatters.ts';
+import { setModalOverlayState } from '../utils/sprint16PalateHelpers.ts';
 
 export interface CoffeePickerDropdownController {
   readonly element: HTMLElement;
@@ -123,23 +124,27 @@ export function createCoffeePickerDropdown(options: {
         <input id="${searchId}" class="kp-input" type="search" placeholder="Search coffee, roaster, origin..." autocomplete="off" />
       </div>
 
-      <div class="bt-underline-index" role="group" aria-label="Filter saved coffees">
+      <div class="bt-underline-index bt-cp-filter-strip" role="group" aria-label="Filter saved coffees">
         <button type="button" class="bt-underline-index__tab" data-cp-filter="all" aria-pressed="true">All</button>
         <button type="button" class="bt-underline-index__tab" data-cp-filter="active" aria-pressed="false">Active</button>
         <button type="button" class="bt-underline-index__tab" data-cp-filter="gold" aria-pressed="false">Gold</button>
         <button type="button" class="bt-underline-index__tab" data-cp-filter="light" aria-pressed="false">Light</button>
-        <button type="button" class="bt-underline-index__tab" data-cp-filter="medium" aria-pressed="false">Medium</button>
+        <button type="button" class="bt-underline-index__tab" data-cp-filter="medium" aria-pressed="false">Med</button>
         <button type="button" class="bt-underline-index__tab" data-cp-filter="dark" aria-pressed="false">Dark</button>
-        <button type="button" class="bt-underline-index__tab" data-cp-filter="unknown" aria-pressed="false">Unset</button>
       </div>
 
       <div class="bt-coffee-picker__list" role="listbox" aria-label="Saved coffees" data-cp-list="1"></div>
 
       <div class="bt-coffee-picker__footer">
         <span class="kp-hint bt-tnum" data-cp-count="1"></span>
-        <button type="button" class="bt-btn bt-btn--terracotta bt-btn--compact" data-cp-add="1">
-          <span>+ Add a new coffee</span>
-        </button>
+        <div class="bt-row" style="gap:6px;flex-wrap:nowrap;">
+          <button type="button" class="bt-btn bt-btn--terracotta bt-btn--compact" data-cp-add="1">
+            <span>+ Add Coffee</span>
+          </button>
+          <button type="button" class="bt-btn bt-btn--forest bt-btn--compact" data-cp-close="1">
+            <span>Done</span>
+          </button>
+        </div>
       </div>
     </div>
   `;
@@ -159,8 +164,21 @@ export function createCoffeePickerDropdown(options: {
   const listEl = root.querySelector('[data-cp-list]') as HTMLElement;
   const countEl = root.querySelector('[data-cp-count]') as HTMLElement;
 
+  const modalOwnerId = `coffee-picker-${searchId}`;
+
   const syncBackdrop = (): void => {
-    backdropEl.classList.toggle('kp-hidden', !open && !actionSheetOpen);
+    const anyOpen = open || actionSheetOpen;
+    backdropEl.classList.toggle('kp-hidden', !anyOpen);
+    setModalOverlayState(modalOwnerId, anyOpen, () => {
+      open = false;
+      actionSheetOpen = false;
+      confirmDeleteId = null;
+      toggleBtn.setAttribute('aria-expanded', 'false');
+      moreBtn.setAttribute('aria-expanded', 'false');
+      panelEl.classList.add('kp-hidden');
+      actionSheetEl.classList.add('kp-hidden');
+      backdropEl.classList.add('kp-hidden');
+    });
   };
 
   const setActionSheetOpen = (next: boolean): void => {
@@ -191,7 +209,8 @@ export function createCoffeePickerDropdown(options: {
     toggleBtn.setAttribute('aria-expanded', next ? 'true' : 'false');
     panelEl.classList.toggle('kp-hidden', !next);
     syncBackdrop();
-    if (next) {
+    // BT-206: Never auto-focus search on mobile phones so virtual keyboard doesn't crush the picker list
+    if (next && typeof window !== 'undefined' && window.innerWidth > 820) {
       searchInput.focus();
     }
   };
@@ -204,12 +223,16 @@ export function createCoffeePickerDropdown(options: {
     moreBtn.setAttribute('aria-expanded', 'false');
     panelEl.classList.add('kp-hidden');
     actionSheetEl.classList.add('kp-hidden');
-    backdropEl.classList.add('kp-hidden');
+    syncBackdrop();
   };
 
   const renderPickerRow = (item: CoffeePickerItem): string => {
     const coffee = item.coffee;
-    // BT-150: Rich disambiguating metadata (`Roaster · Origin · Roast · Process · Weight · $Price`, zero 'unknown' tokens)
+    const idSet = new Set<string>([coffee.id, coffee.coffeeId, ...(coffee.legacyCoffeeIds ?? [])]);
+    const tastingCount = latestTastings.filter((t) => idSet.has(t.coffeeId)).length;
+    const tastingLabel =
+      tastingCount > 0 ? `${tastingCount} ${tastingCount === 1 ? 'tasting' : 'tastings'}` : '';
+    // BT-150 & BT-205: Rich disambiguating metadata + tasting count (`N tastings`)
     const subtitleMeta = formatCoffeeSubtitleMeta(coffee);
     const statusLabel = getBagStatusLabel(coffee);
     const cleanHint = coffee.finished ? 'All Out' : formatPickerHint(item.hintLabel);
@@ -224,7 +247,7 @@ export function createCoffeePickerDropdown(options: {
           ${renderBotanicalFlavorMark(coffee)}
           <span class="bt-coffee-picker__summary">
             <span class="bt-coffee-picker__name" style="font-size:1rem;line-height:1.28;">${escapeHtml(coffee.name || 'Untitled coffee')}</span>
-            <span class="bt-coffee-picker__specs bt-tnum">${coffee.roastLevel !== 'unknown' ? renderRoastToneBar(coffee.roastLevel) : ''}<span>${escapeHtml(subtitleMeta || 'Saved coffee bag')} · ${escapeHtml(statusLabel)}</span></span>
+            <span class="bt-coffee-picker__specs bt-tnum">${coffee.roastLevel !== 'unknown' ? renderRoastToneBar(coffee.roastLevel) : ''}<span>${escapeHtml([subtitleMeta || 'Saved coffee bag', statusLabel, tastingLabel].filter(Boolean).join(' · '))}</span></span>
           </span>
           <span class="bt-coffee-option__meta bt-tnum">
             <span style="${coffee.finished ? 'color:var(--ink-muted);font-weight:600;' : item.isGold ? 'color:var(--accent-support-ink);' : ''}">${escapeHtml(cleanHint)}</span>
@@ -521,6 +544,7 @@ export function createCoffeePickerDropdown(options: {
     },
     close: closeAll,
     dispose(): void {
+      setModalOverlayState(modalOwnerId, false);
       searchInput.removeEventListener('input', onSearch);
       root.removeEventListener('click', onClick);
       document.removeEventListener('click', onDocClick);

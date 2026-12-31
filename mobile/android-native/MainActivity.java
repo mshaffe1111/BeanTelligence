@@ -4,6 +4,7 @@ import android.graphics.Color;
 import android.os.Bundle;
 import android.view.View;
 import android.webkit.WebView;
+import androidx.activity.OnBackPressedCallback;
 import androidx.core.graphics.Insets;
 import androidx.core.view.ViewCompat;
 import androidx.core.view.WindowCompat;
@@ -50,15 +51,62 @@ public class MainActivity extends BridgeActivity {
             Insets safe = windowInsets.getInsets(
                 WindowInsetsCompat.Type.systemBars() | WindowInsetsCompat.Type.displayCutout()
             );
-            float density = Math.max(1.0f, getResources().getDisplayMetrics().density);
-            lastTopDp = Math.round(safe.top / density);
-            lastBottomDp = Math.round(safe.bottom / density);
-            lastLeftDp = Math.round(safe.left / density);
-            lastRightDp = Math.round(safe.right / density);
+            View content = findViewById(android.R.id.content);
+            if (content != null) {
+                content.setPadding(safe.left, safe.top, safe.right, safe.bottom);
+                content.setBackgroundColor(STUDIO_ESPRESSO_BG);
+                // Physical Android container padding already clears status bar / cutout & gesture nav bar
+                lastTopDp = 0;
+                lastBottomDp = 0;
+                lastLeftDp = 0;
+                lastRightDp = 0;
+            } else {
+                float density = Math.max(1.0f, getResources().getDisplayMetrics().density);
+                lastTopDp = Math.round(safe.top / density);
+                lastBottomDp = Math.round(safe.bottom / density);
+                lastLeftDp = Math.round(safe.left / density);
+                lastRightDp = Math.round(safe.right / density);
+            }
             injectNativeInsetCssVars();
             return windowInsets;
         });
         ViewCompat.requestApplyInsets(decorView);
+
+        // BT-206: Hardware/gesture Back closes open modals/drawers cleanly before navigating or exiting
+        getOnBackPressedDispatcher().addCallback(this, new OnBackPressedCallback(true) {
+            @Override
+            public void handleOnBackPressed() {
+                WebView webView = getBridge() != null ? getBridge().getWebView() : null;
+                if (webView == null) {
+                    setEnabled(false);
+                    getOnBackPressedDispatcher().onBackPressed();
+                    setEnabled(true);
+                    return;
+                }
+                final String closeModalJs =
+                    "(function(){" +
+                    "var sel='.bt-settings-drawer:not(.kp-hidden),.bt-shelf-manage-host:not(.kp-hidden),.bt-picker-modal:not(.kp-hidden),.bt-tactile-select-portal--open,[data-modal-open=\"1\"]';" +
+                    "var open=document.documentElement.classList.contains('bt-modal-open')||!!document.querySelector(sel);" +
+                    "if(!open)return '0';" +
+                    "window.dispatchEvent(new CustomEvent('bt:close-top-modal'));" +
+                    "document.dispatchEvent(new KeyboardEvent('keydown',{key:'Escape',code:'Escape',bubbles:true,cancelable:true}));" +
+                    "return '1';" +
+                    "})();";
+                final OnBackPressedCallback self = this;
+                webView.evaluateJavascript(closeModalJs, result -> {
+                    if ("\"1\"".equals(result)) {
+                        return;
+                    }
+                    if (webView.canGoBack()) {
+                        webView.goBack();
+                        return;
+                    }
+                    self.setEnabled(false);
+                    getOnBackPressedDispatcher().onBackPressed();
+                    self.setEnabled(true);
+                });
+            }
+        });
     }
 
     @Override
@@ -79,6 +127,8 @@ public class MainActivity extends BridgeActivity {
             "r.style.setProperty('--bt-native-bottom','" + lastBottomDp + "px');" +
             "r.style.setProperty('--bt-native-left','" + lastLeftDp + "px');" +
             "r.style.setProperty('--bt-native-right','" + lastRightDp + "px');" +
+            "r.style.setProperty('--bt-safe-top','" + lastTopDp + "px');" +
+            "r.style.setProperty('--bt-safe-bottom','" + lastBottomDp + "px');" +
             "})();";
         webView.post(() -> webView.evaluateJavascript(js, null));
     }

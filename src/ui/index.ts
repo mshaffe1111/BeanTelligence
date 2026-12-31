@@ -28,6 +28,7 @@ import { createCuppingReviewScreen } from './screens/CuppingReview.ts';
 import { createHomeShelfScreen } from './screens/HomeShelf.ts';
 import { createMethodGearScreen } from './screens/MethodGear.ts';
 import { createPerfectDialInScreen } from './screens/PerfectDialIn.ts';
+import { setModalOverlayState } from './utils/sprint16PalateHelpers.ts';
 import type {
   ScreenController,
   UiActions,
@@ -222,8 +223,8 @@ export function mountBeanTelligenceUI(
             <span data-drawer-ble-difluid-label="1">Connect DiFluid R2</span>
           </button>
         </div>
-        <p id="bt-settings-native-apk-status" class="bt-drawer-native-apk kp-hidden bt-tnum" data-drawer-native-apk-status="1">Native Android APK Active (TRANSPORT_LE &middot; ISO-15693 NFC)</p>
-        <p class="kp-hint" style="font-size:0.76rem;" data-drawer-apk-note="1">Web app works 100% without any APK for all 26 brewers. Optional APK enables direct Android phone xBloom Bluetooth + 1-tap in-app Check for Updates without reinstalling.</p>
+        <p id="bt-settings-native-apk-status" class="bt-drawer-native-apk kp-hidden bt-tnum" data-drawer-native-apk-status="1">Native Android APK Active (TRANSPORT_LE &middot; xBloom &middot; DiFluid R2 &middot; BLE Scale)</p>
+        <p class="kp-hint" style="font-size:0.76rem;" data-drawer-apk-note="1">Web app works 100% without any APK for all 26 brewers. Optional APK enables direct Android phone Bluetooth for xBloom, DiFluid R2 &amp; BLE Scales + 1-tap in-app Check for Updates without reinstalling.</p>
         <a id="bt-settings-download-apk" class="bt-btn bt-btn--compact bt-btn--terracotta bt-drawer-apk-link" href="${DEFAULT_ANDROID_APK_URL}" target="_blank" rel="noopener noreferrer" data-drawer-download-apk="1">
           ${renderUiIcon('downloadSave', { size: 16 })}
           <span data-drawer-download-apk-label="1">Optional Android App (.APK) &middot; Direct xBloom BLE</span>
@@ -262,6 +263,12 @@ export function mountBeanTelligenceUI(
       <button type="button" class="bt-btn bt-btn--compact bt-btn--mist" data-drawer-check-updates="1">
         ${renderUiIcon('reset', { size: 15 })}
         <span>Check for Updates</span>
+      </button>
+    </div>
+
+    <div class="bt-drawer-done-bar">
+      <button type="button" class="bt-btn bt-btn--forest bt-drawer-done-btn" data-close-settings="1">
+        <span>Done</span>
       </button>
     </div>
   `;
@@ -306,6 +313,9 @@ export function mountBeanTelligenceUI(
     drawerBackdrop.classList.toggle('kp-hidden', !open);
     drawer.classList.toggle('kp-hidden', !open);
     settingsToggleBtn.setAttribute('aria-expanded', open ? 'true' : 'false');
+    setModalOverlayState('settings-drawer', open, () => {
+      if (settingsOpen) setSettingsOpen(false, false);
+    });
     if (open) {
       delete settingsToggleBtn.dataset.escapeRestored;
       drawer.querySelector<HTMLElement>('[data-close-settings]')?.focus();
@@ -405,7 +415,7 @@ export function mountBeanTelligenceUI(
     const scaleConn = Boolean(hw?.scaleConnected);
     const refConn = Boolean(hw?.refractometerConnected);
     const bleCap = hw?.isNativeAndroidApk
-      ? 'Native Android BLE & NFC (TRANSPORT_LE)'
+      ? 'Native Android BLE Engine (TRANSPORT_LE)'
       : hw?.webBluetoothSupported
         ? 'Web Bluetooth Ready'
         : 'Dry-Run / Browser BLE';
@@ -618,6 +628,7 @@ export function mountBeanTelligenceUI(
     getBrewStageMount: () => brewScreen.getBrewStageMount(),
     getExtractionChartMount: () => brewScreen.getExtractionChartMount(),
     dispose(): void {
+      setModalOverlayState('settings-drawer', false);
       fileInput.removeEventListener('change', onFileChange);
       shell.removeEventListener('click', onShellClick);
       settingsToggleBtn.removeEventListener('blur', onSettingsBtnBlur);
