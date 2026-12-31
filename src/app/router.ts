@@ -1,4 +1,4 @@
-export type AppRoute = "home" | "entry" | "gear" | "brew" | "cupping" | "dial-in" | "shop";
+export type AppRoute = "home" | "entry" | "gear" | "brew" | "cupping" | "dial-in" | "shop" | "lab";
 
 export interface RouteMeta {
   readonly id: AppRoute;
@@ -14,6 +14,7 @@ export const APP_ROUTES: readonly RouteMeta[] = [
   { id: "brew", label: "Brew Studio", hash: "#/brew" },
   { id: "cupping", label: "Cup & Rate", hash: "#/cupping" },
   { id: "dial-in", label: "Perfect", hash: "#/dial-in" },
+  { id: "lab", label: "Coffee Lab", hash: "#/lab" },
 ] as const;
 
 const VALID_ROUTE_SET = new Set<string>(APP_ROUTES.map((item) => item.id));

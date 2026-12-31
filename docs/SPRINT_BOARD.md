@@ -5,7 +5,7 @@
 
 ## Active 4-Sprint Overnight Roadmap (In Exact Product Owner Order)
 
-### 1. Sprint 8 (`v1.2.0`, Active `23:40` to `00:40`): Tactile Instrument Balance & Matte Clay 3D Overhaul
+### 1. Sprint 8 (`v1.2.0`, SHIPPED `68322b3` — QA `PASS` `85/100` Zero-Curve, `0` P0/P1s): Tactile Instrument Balance & Matte Clay 3D Overhaul
 - **UI Tactile Instrument Parity (`src/ui/**`, `src/styles/**`):** Elevating every underwhelming screen to match the `#/gear` SVG Rotary Grinder Dial:
   - `#/gear`: Deleting the bare redundant water slider and adding a live SVG **Graduated Borosilicate Carafe Fill & Brass Ratio Caliper Gauge**, plus custom Boiling-Point Thermometer & GH/KH Mineral gauges in the Lab drawer.
   - `#/entry`: True physical 3D CSS `rotateY(180deg)` **DAK Bag Card Flip** + 2-column **Roaster Field Dossier** with a live 8-slot stampable spec tag in AI Bag Scanner.

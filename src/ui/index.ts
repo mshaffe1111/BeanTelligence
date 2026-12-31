@@ -21,6 +21,7 @@ import { renderUiIcon } from './icons/customIcons.ts';
 import type { UiIconId } from './icons/customIcons.ts';
 import { createBrewStudioScreen } from './screens/BrewStudio.ts';
 import { createCoffeeEntryScreen } from './screens/CoffeeEntry.ts';
+import { createCoffeeLabScreen } from './screens/CoffeeLab.ts';
 import { createCoffeeShopScreen } from './screens/CoffeeShop.ts';
 import { createCuppingReviewScreen } from './screens/CuppingReview.ts';
 import { createHomeShelfScreen } from './screens/HomeShelf.ts';
@@ -51,6 +52,7 @@ const SUBSCREEN_TABS: readonly NavTabDef[] = [
   { route: 'shop', label: 'Shop', icon: 'cafeShop' },
   { route: 'cupping', label: 'Cup', icon: 'cuppingSpoon' },
   { route: 'dial-in', label: 'Perfect', icon: 'dialIn' },
+  { route: 'lab', label: 'Lab', icon: 'labCompass' },
 ];
 
 export function mountBeanTelligenceUI(
@@ -101,6 +103,9 @@ export function mountBeanTelligenceUI(
     </button>
 
     <div class="bt-topbar__actions">
+      <button type="button" class="bt-icon-action" data-open-lab="1" aria-label="Coffee Lab charts and taste profiles" aria-current="false">
+        ${renderUiIcon('labCompass', { size: 21 })}
+      </button>
       <button type="button" class="bt-icon-action" data-open-settings="1" aria-label="Settings and backup vault" aria-expanded="false">
         ${renderUiIcon('settingsGear', { size: 21 })}
       </button>
@@ -121,6 +126,7 @@ export function mountBeanTelligenceUI(
   const shopScreen = createCoffeeShopScreen(actions);
   const cuppingScreen = createCuppingReviewScreen(actions, startEditCoffee);
   const dialInScreen = createPerfectDialInScreen(actions, startEditCoffee);
+  const labScreen = createCoffeeLabScreen(actions);
 
   const screens: Record<UiRoute, ScreenController> = {
     home: homeScreen,
@@ -130,6 +136,7 @@ export function mountBeanTelligenceUI(
     shop: shopScreen,
     cupping: cuppingScreen,
     'dial-in': dialInScreen,
+    lab: labScreen,
   };
 
   for (const screen of Object.values(screens)) {
@@ -230,6 +237,7 @@ export function mountBeanTelligenceUI(
   shell.append(fileInput, nav, mainCol, drawerBackdrop, drawer, toastEl);
   rootEl.appendChild(shell);
 
+  const labToggleBtn = topbar.querySelector('[data-open-lab]') as HTMLButtonElement;
   const settingsToggleBtn = topbar.querySelector('[data-open-settings]') as HTMLButtonElement;
   const drawerOmniSectionEl = drawer.querySelector('[data-drawer-omni-section]') as HTMLElement;
   const drawerOmniEl = drawer.querySelector('[data-drawer-omni]') as HTMLElement;
@@ -257,6 +265,10 @@ export function mountBeanTelligenceUI(
       settingsToggleBtn.focus();
     } else {
       settingsToggleBtn.blur();
+      const activeEl = document.activeElement;
+      if (activeEl instanceof HTMLElement && (drawer.contains(activeEl) || activeEl === settingsToggleBtn)) {
+        activeEl.blur();
+      }
     }
   };
 
@@ -278,6 +290,8 @@ export function mountBeanTelligenceUI(
         btn.setAttribute('aria-current', active ? 'page' : 'false');
         btn.classList.toggle('is-active', active);
       });
+      labToggleBtn.classList.toggle('is-active', vm.route === 'lab');
+      labToggleBtn.setAttribute('aria-current', vm.route === 'lab' ? 'page' : 'false');
 
       if (vm.route !== 'entry') {
         entryScreen.clearEditing();
@@ -373,13 +387,19 @@ export function mountBeanTelligenceUI(
       return;
     }
 
+    if (target.closest('[data-open-lab]')) {
+      setSettingsOpen(false);
+      actions.onNavigate('lab');
+      return;
+    }
+
     if (target.closest('[data-open-settings]')) {
-      setSettingsOpen(!settingsOpen);
+      setSettingsOpen(!settingsOpen, false);
       return;
     }
 
     if (target.closest('[data-close-settings]')) {
-      setSettingsOpen(false);
+      setSettingsOpen(false, false);
       return;
     }
 

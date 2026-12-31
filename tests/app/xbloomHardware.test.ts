@@ -42,11 +42,17 @@ import {
   isWebNfcSupported,
   parseXBloomSharePayload,
   scanXBloomNfcCard,
+  xbloomCardToProfile,
 } from "../../src/app/hardware/xbloomNfc.ts";
 import type {
   WebNfcReaderLike,
   WebNfcReadingEventLike,
 } from "../../src/app/hardware/xbloomNfc.ts";
+import {
+  lookupXBloomCardByUidOrXid,
+  upsertXBloomBoundCard,
+} from "../../src/core/xbloom/xbloomCardVault.ts";
+import type { XBloomRecipeCard } from "../../src/core/contracts.ts";
 
 // Helper: builds a valid Brewer -> Host 58 02 07 notification frame with CRC-16/KERMIT
 function buildDeviceNotifyFrame(
@@ -786,6 +792,127 @@ describe("xBloom Web NFC (NDEFReader) & Universal Share-Payload Decoder", () => 
     const ctrl = createXBloomNfcController();
     expect(ctrl.encodeCardBytes(SAMPLE_STUDIO_PROFILE).length).toBeGreaterThan(44);
     ctrl.dispose();
+    seam.dispose();
+  });
+
+  it("resolves bound non-NDEF physical ISO-15693 xBloom cards instantaneously offline via UID vault lookup", async () => {
+    const boundCard: XBloomRecipeCard = {
+      id: "xb-iso-card-1",
+      xid: "ISO156",
+      title: "La Cabra | Finca Hartmann",
+      model: "studio",
+      cupType: "omni_dripper_2",
+      doseG: 16,
+      totalWaterMl: 256,
+      carafeIceG: 0,
+      ratio: 16,
+      useBuiltInGrinder: true,
+      grindSize: 61,
+      predictedMicrons: 620,
+      rpm: 80,
+      rpmReason: "Low-fines floral clarity.",
+      pours: [
+        {
+          pourNumber: 1,
+          label: "Bloom",
+          volumeMl: 48,
+          tempC: 94,
+          effectiveTempC: 94,
+          flowRateMlPerS: 3.1,
+          pattern: "spiral",
+          hardwarePatternCode: 2,
+          pauseS: 30,
+          agitation: "after",
+          hardwareAgitationMask: 2,
+          firmwareSubPacketsMl: [48],
+        },
+        {
+          pourNumber: 2,
+          label: "River Pour",
+          volumeMl: 208,
+          tempC: 92,
+          effectiveTempC: 92,
+          flowRateMlPerS: 3.0,
+          pattern: "river",
+          hardwarePatternCode: 1,
+          pauseS: 0,
+          agitation: "none",
+          hardwareAgitationMask: 0,
+          firmwareSubPacketsMl: [127, 81],
+        },
+      ],
+      estimatedTotalTimeS: 180,
+      bypassWaterMl: 0,
+      notes: [],
+      warnings: [],
+      evidenceTier: "physics_model",
+    };
+
+    const directProfile = xbloomCardToProfile(boundCard);
+    expect(directProfile.vessel).toBe("omni2");
+    expect(directProfile.grindStep).toBe(61);
+    expect(directProfile.pours[1]?.pattern).toBe("circular");
+
+    const vault = upsertXBloomBoundCard(
+      {},
+      {
+        uid: "e0:04:01:50:ab:cd:ef:12",
+        card: boundCard,
+        bag: { roaster: "La Cabra", name: "Finca Hartmann", origin: "Panama", region: "Boquete" },
+        shareUrl: "https://share-h5.xbloom.com/?id=HARTMANN",
+      },
+    );
+
+    const makeRawIsoReader = (): WebNfcReaderLike => {
+      let onRead: ((ev: WebNfcReadingEventLike) => void) | null = null;
+      return {
+        addEventListener(type, fn) {
+          if (type === "reading") onRead = fn as (ev: WebNfcReadingEventLike) => void;
+        },
+        removeEventListener(type) {
+          if (type === "reading") onRead = null;
+        },
+        async scan() {
+          queueMicrotask(() => {
+            onRead?.({
+              serialNumber: "e0:04:01:50:ab:cd:ef:12",
+              message: { records: [] },
+            });
+          });
+        },
+      };
+    };
+
+    // Without vault binding -> honest iso15693-raw-non-ndef fallback
+    const unboundRes = await scanXBloomNfcCard({ readerFactory: makeRawIsoReader });
+    expect(unboundRes.ok).toBe(false);
+    expect(unboundRes.format).toBe("iso15693-raw-non-ndef");
+
+    // With vault lookup wired -> instant offline full coffee + multi-pour resolution!
+    const ctrl = createXBloomNfcController({ readerFactory: makeRawIsoReader });
+    ctrl.setVaultLookup((query) => lookupXBloomCardByUidOrXid(vault, query));
+    const boundRes = await ctrl.scanCard();
+    expect(boundRes.ok).toBe(true);
+    expect(boundRes.format).toBe("xbloom-vault-uid");
+    expect(boundRes.uid).toBe("E0:04:01:50:AB:CD:EF:12");
+    expect(boundRes.xid).toBe("ISO156");
+    expect(boundRes.shareUrl).toBe("https://share-h5.xbloom.com/?id=HARTMANN");
+    expect(boundRes.coffeeBagHint.roaster).toBe("La Cabra");
+    expect(boundRes.coffeeBagHint.region).toBe("Boquete");
+    expect(boundRes.xbloomProfile?.doseG).toBe(16);
+    expect(boundRes.xbloomProfile?.grindStep).toBe(61);
+    expect(boundRes.xbloomProfile?.pours).toHaveLength(2);
+    expect(boundRes.boundCard?.uid).toBe("E0:04:01:50:AB:CD:EF:12");
+    ctrl.dispose();
+
+    // Seam wiring also resolves XID-only share payloads offline via injected nfcVaultLookup
+    const seam = createBleHardwareSeam({
+      nfcVaultLookup: (query) => lookupXBloomCardByUidOrXid(vault, query),
+    });
+    const shareHit = seam.nfc.parseSharePayload("xid:ISO156");
+    expect(shareHit.ok).toBe(true);
+    expect(shareHit.format).toBe("xbloom-vault-uid");
+    expect(shareHit.coffeeBagHint.name).toBe("Finca Hartmann");
     seam.dispose();
   });
 });

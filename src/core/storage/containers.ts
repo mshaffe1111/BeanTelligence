@@ -738,7 +738,10 @@ export function importFromKeyValueMap(
   for (const [k, v] of Object.entries(storageMap)) {
     if (k === STORAGE_KEYS.aromaKit) {
       extraKeys[k] = v;
-    } else if (k.startsWith('brew-and-cup-')) {
+    } else if (
+      k.startsWith('brew-and-cup-') ||
+      k === 'beantelligence-xbloom-cards-v1'
+    ) {
       keys[k] = v;
     }
   }

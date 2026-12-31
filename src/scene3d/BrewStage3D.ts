@@ -70,6 +70,7 @@ import type {
   CameraPreset,
   ExtractionPointSample,
   RendererBackend,
+  Scene3DPhase,
   Scene3DState,
   StageDisplayMode,
   ViewportMode,
@@ -119,14 +120,42 @@ function resolveBrewPlatformMode(methodId: BrewMethodId): 'scale' | 'trivet' | '
   return 'scale';
 }
 
-/** Optional QA-only preview override (`?qa=1&previewVessel=xbloom`) for pre-Sprint-11 3D rig inspection. */
-function resolveQaPreviewMethodOverride(methodId: BrewMethodId): BrewMethodId {
-  if (typeof window === 'undefined') return methodId;
+/** Optional QA-only preview overrides (`?qa=1&previewVessel=xbloom&previewPhase=...&previewPattern=...`). */
+function resolveQaPreviewOverrides(): {
+  readonly vessel?: BrewMethodId;
+  readonly phase?: Scene3DPhase;
+  readonly pattern?: string;
+  readonly progress01?: number;
+} | null {
+  if (typeof window === 'undefined') return null;
   const params = new URLSearchParams(window.location.search);
-  if (params.get('qa') === '1' && params.get('previewVessel') === 'xbloom') {
-    return 'xbloom' as BrewMethodId;
-  }
-  return methodId;
+  if (params.get('qa') !== '1') return null;
+  const vesselRaw = params.get('previewVessel');
+  const phaseRaw = params.get('previewPhase');
+  const patternRaw = params.get('previewPattern');
+  const progressRaw = params.get('previewProgress');
+  if (!vesselRaw && !phaseRaw && !patternRaw && !progressRaw) return null;
+  const validPhases: ReadonlySet<string> = new Set([
+    'idle',
+    'prep',
+    'bloom',
+    'pour',
+    'steep',
+    'drawdown',
+    'complete',
+    'cupping',
+  ]);
+  const parsedProg = progressRaw !== null ? Number(progressRaw) : Number.NaN;
+  return {
+    vessel: vesselRaw === 'xbloom' ? ('xbloom' as BrewMethodId) : undefined,
+    phase: phaseRaw && validPhases.has(phaseRaw) ? (phaseRaw as Scene3DPhase) : undefined,
+    pattern: patternRaw ? patternRaw.toUpperCase() : undefined,
+    progress01: Number.isFinite(parsedProg) ? Math.max(0, Math.min(1, parsedProg)) : undefined,
+  };
+}
+
+function resolveQaPreviewMethodOverride(methodId: BrewMethodId): BrewMethodId {
+  return resolveQaPreviewOverrides()?.vessel ?? methodId;
 }
 
 interface HeroAabb {
@@ -1317,10 +1346,10 @@ export class BrewStage3D {
         dynamicPourBounds = XBLOOM_STUDIO_CAMERA_BOUNDS.pour;
         pourSpec = {
           dirX: 0.16,
-          dirY: 0.42,
+          dirY: 0.56,
           dirZ: 1.0,
           margin: 0.08,
-          targetBiasX: 0.04,
+          targetBiasX: 0.03,
           targetBiasY: -0.02,
         };
       } else if (methodId === 'siphon') {
@@ -1444,15 +1473,16 @@ export class BrewStage3D {
       }
 
       const compactScaleViewport = width <= 520 || height <= 320;
+      const isOledScaleMacro = isScalePlatform || (methodId as string) === 'xbloom';
       fitBoundsToViewport(
         macroBounds,
         {
           dirX: macroDirX,
-          dirY: isScalePlatform && compactScaleViewport ? 0.34 : macroDirY,
+          dirY: isOledScaleMacro && compactScaleViewport ? 0.36 : macroDirY,
           dirZ: 1.0,
-          margin: isScalePlatform && compactScaleViewport ? 0.14 : 0.08,
-          // Lift the 3D OLED LCD cleanly clear of the bottom canvas edge on compact mobile stages (`BT-102`)!
-          targetBiasY: isScalePlatform
+          margin: isOledScaleMacro && compactScaleViewport ? 0.14 : 0.08,
+          // Lift the 3D OLED LCD / xBloom rotary dials cleanly clear of the bottom canvas edge on compact mobile (`BT-102`)!
+          targetBiasY: isOledScaleMacro
             ? compactScaleViewport
               ? -0.06
               : -0.03
@@ -1471,14 +1501,17 @@ export class BrewStage3D {
     const compactMobileBrew = width <= 460 && height <= 360;
     const usesKettle = this._activeVessel?.usesGooseneckPour ?? true;
     const env = this._activeVessel?.pourEnvelope;
+    const isXBloom = (this._activeVessel?.methodId as string | undefined) === 'xbloom';
     const soloTopY = Math.max(
       BREW_SOLO_BOUNDS.maxY,
       this._activeVesselBaseY + (env?.topRimY ?? 2.2) + 0.36,
     );
-    const soloRightX = Math.max(
-      BREW_SOLO_BOUNDS.maxX,
-      (env?.rightExtentX ?? 1.1) + 0.24,
-    );
+    const soloRightX = isXBloom
+      ? 1.24
+      : Math.max(
+          BREW_SOLO_BOUNDS.maxX,
+          (env?.rightExtentX ?? 1.1) + 0.24,
+        );
     const baseMaxY =
       usesKettle && env
         ? Math.max(3.68, this._activeVesselBaseY + env.topRimY + 1.50)
@@ -1511,7 +1544,7 @@ export class BrewStage3D {
           minX: hasBeanjamin ? (compactMobileBrew ? -1.68 : -1.96) : -1.38,
           maxX: soloRightX,
           minY,
-          maxY: soloTopY + (compactMobileBrew ? 0.16 : 0),
+          maxY: soloTopY + (compactMobileBrew ? (isXBloom ? 0.34 : 0.16) : 0),
         };
 
     fitBoundsToViewport(
@@ -2056,20 +2089,46 @@ export class BrewStage3D {
           })
         : { localX: 0, localZ: 0 };
 
+      const qaPreview = resolveQaPreviewOverrides();
+      const effectivePhase = qaPreview?.phase ?? this._state.phase;
+      const effectiveProgress = qaPreview?.progress01 ?? this._state.progress01;
+      const effectiveWater =
+        qaPreview?.phase && qaPreview.phase !== 'idle' && qaPreview.phase !== 'prep'
+          ? Math.max(0.45, this._smoothedWater01)
+          : this._smoothedWater01;
+      const effectiveBloom =
+        qaPreview?.phase === 'bloom' ? 0.85 : this._smoothedBloom01;
+      const effectivePour =
+        qaPreview?.phase === 'pour' || qaPreview?.phase === 'bloom'
+          ? Math.max(0.72, this._smoothedPour01)
+          : qaPreview?.phase
+            ? 0
+            : this._smoothedPour01;
+      const effectiveReadout = qaPreview?.pattern
+        ? {
+            ...(this._xbloomReadout ?? undefined),
+            patternLabel: qaPreview.pattern,
+            weightG:
+              effectivePhase === 'idle' || effectivePhase === 'prep'
+                ? 0
+                : Math.max(24, this._lastScaleWeightG),
+          }
+        : (this._xbloomReadout ?? undefined);
+
       vessel.update({
         timeSec: this._timeSec,
-        phase: this._state.phase,
-        progress01: this._state.progress01,
-        waterLevel01: this._smoothedWater01,
-        bloom01: this._smoothedBloom01,
-        pourFlow01: this._smoothedPour01,
+        phase: effectivePhase,
+        progress01: effectiveProgress,
+        waterLevel01: effectiveWater,
+        bloom01: effectiveBloom,
+        pourFlow01: effectivePour,
         roastLevel: this._state.roastLevel,
         tempC: this._state.tempC,
         reducedMotion: reduced,
         pourLocalX: impact.localX,
         pourLocalZ: impact.localZ,
         scaleWeightG: this._lastScaleWeightG,
-        xbloomReadout: this._xbloomReadout ?? undefined,
+        xbloomReadout: effectiveReadout,
       });
     } else if (this._effects) {
       // Front Door (`bar-welcome`): gentle sunlit steam rising from the Coral-Tangerine cup!

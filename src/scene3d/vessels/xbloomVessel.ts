@@ -4,15 +4,17 @@
  * Authentic industrial-design tribute to the commercial xBloom Studio (170 x 204 x 426 mm
  * vertical monolith):
  * - Monolithic matte-anodized Midnight CNC aluminum rear spine + brushed champagne chamfer trim
- * - Integrated left-shoulder 48mm conical burr grinder w/ 80-step knurled dial, sliding magnetic
- *   bean cap, brushed-stainless anti-static ionizer chute, docked dosing cup & live `prep` grind
- *   stream + micro-vibration pulse (strictly hidden at `idle`!)
+ * - Integrated left-shoulder 48mm conical burr grinder w/ 80-step knurled dial, animated sliding
+ *   magnetic bean cap revealing roasted coffee beans, brushed-stainless anti-static ionizer chute,
+ *   magnetic dosing cup (with live `prep` grounds stream, micro-vibration & collision-free transfer
+ *   choreography — strictly hidden at `idle`!)
  * - Cantilevered overhead brewer canopy housing an articulated kinematic omni-directional water
- *   nozzle orbiting in real Center / Spiral / Circular paths with live laminar water stream
+ *   nozzle executing distinct `CENTER`, `CIRCULAR`, and `SPIRAL` pour trajectories with live
+ *   laminar water stream and matching diegetic overhead bed guide rings
  * - Suspended ribbed Omni Dripper 2 (18 vertical Hyperflow ribs) + Kalita 155 wave filter +
- *   deformable coffee slurry bed (strictly hidden at 0.0g IDLE!)
- * - Crystal-clear borosilicate tasting server seated on the integrated precision scale deck
- * - Signature front control console with 3 machined knurled metallic rotary dials that rotate
+ *   deformable coffee slurry bed + `bloom` CO2 micro-bubbles + `pour`/`drawdown` amber extraction
+ *   drip stream into the crystal-clear borosilicate tasting server on the integrated scale deck
+ * - Signature front control console with 3 machined knurled brushed-aluminum rotary dials rotating
  *   proportionally to `grindStep`, `tempC`, and `pourFlow01`, backlit status rings, and a
  *   string-diff cached dynamic dot-matrix OLED faceplate driven by live NFC / BLE telemetry
  */
@@ -23,6 +25,7 @@ import {
   Material3D,
   Mesh3D,
   PlaneGeometry,
+  SphereGeometry,
   TorusGeometry,
 } from '@pixi/3d';
 import { Color, Texture } from 'pixi.js';
@@ -41,19 +44,19 @@ import type { VesselRig } from './vesselFactory.ts';
 export const XBLOOM_STUDIO_CAMERA_BOUNDS = {
   pour: {
     minX: -0.78,
-    maxX: 0.92,
-    minY: 1.08,
-    maxY: 2.52,
+    maxX: 0.90,
+    minY: 1.06,
+    maxY: 2.58,
     minZ: -0.45,
-    maxZ: 0.62,
+    maxZ: 0.64,
   },
   scale: {
     minX: -0.74,
     maxX: 0.88,
-    minY: -0.02,
-    maxY: 1.18,
+    minY: -0.06,
+    maxY: 1.16,
     minZ: -0.20,
-    maxZ: 0.84,
+    maxZ: 0.86,
   },
 } as const;
 
@@ -85,6 +88,11 @@ function computeBrewLiquidHex(progress01: number): number {
     light.green + (rich.green - light.green) * t,
     light.blue + (rich.blue - light.blue) * t,
   ]).toNumber();
+}
+
+function smoothstep01(t: number): number {
+  const x = Math.max(0, Math.min(1, t));
+  return x * x * (3 - 2 * x);
 }
 
 interface XBloomDotMatrixDisplay {
@@ -120,16 +128,16 @@ function createXBloomDotMatrixDisplay(): XBloomDotMatrixDisplay | null {
     if (key === lastKey) return;
     lastKey = key;
 
-    ctx.fillStyle = '#0d1110';
+    ctx.fillStyle = '#0c100f';
     ctx.fillRect(0, 0, W, H);
 
     // Subtle recessed brushed hairline bezel
-    ctx.strokeStyle = 'rgba(196, 178, 146, 0.34)';
+    ctx.strokeStyle = 'rgba(204, 184, 150, 0.38)';
     ctx.lineWidth = 3;
     ctx.strokeRect(2, 2, W - 4, H - 4);
 
     // Micro LED matrix grid dots
-    ctx.fillStyle = 'rgba(255, 245, 228, 0.06)';
+    ctx.fillStyle = 'rgba(255, 245, 228, 0.065)';
     for (let y = 10; y < H - 8; y += 6) {
       for (let x = 10; x < W - 8; x += 6) {
         ctx.fillRect(x, y, 2, 2);
@@ -147,14 +155,14 @@ function createXBloomDotMatrixDisplay(): XBloomDotMatrixDisplay | null {
     ctx.fillText(topRight, W - 14, 29);
 
     ctx.textAlign = 'left';
-    ctx.fillStyle = '#fff9ee';
+    ctx.fillStyle = '#fffaf0';
     ctx.font = '700 25px monospace';
     ctx.fillText(bottomLine, 14, 62);
 
     texture.source.update();
   };
 
-  redraw('GRIND 58', 'SPIRAL', '93°C · 15g', '#e8a463');
+  redraw('GRIND 58', 'READY', '93°C · 15g', '#8ef0c8');
 
   return {
     texture,
@@ -167,9 +175,11 @@ function createXBloomDotMatrixDisplay(): XBloomDotMatrixDisplay | null {
 
 /**
  * Builds our custom sculpted 3D **xBloom Studio** machine rig (`usesGooseneckPour: false`)
- * with animated overhead kinematic pour nozzle, `prep` grinder grounds stream & vibration,
- * ribbed Omni Dripper 2, Kalita 155 filter, crystal-clear borosilicate tasting server,
- * proportionally rotating triple knurled rotary dials, and live string-diff cached OLED display.
+ * with animated overhead kinematic pour nozzle (`CENTER` / `CIRCULAR` / `SPIRAL`),
+ * `prep` sliding bean cap + grinder grounds stream + dosing-cup choreography,
+ * ribbed Omni Dripper 2 + CO2 bloom bubbles + Hyperflow extraction drip stream,
+ * crystal-clear borosilicate tasting server, proportionally rotating triple knurled rotary dials,
+ * and live string-diff cached dot-matrix OLED display.
  */
 export function createXBloomStudioVessel(): VesselRig {
   const geometries: Array<{ destroy(destroyBuffers?: boolean): void }> = [];
@@ -305,6 +315,17 @@ export function createXBloomStudioVessel(): VesselRig {
       clearcoat: { factor: 0.92, roughness: 0.04 },
     }),
   );
+  const extractionDripMat = trackMat(
+    new Material3D({
+      baseColor: 0x7c3310,
+      roughness: 0.14,
+      metallic: 0,
+      alphaMode: 'blend',
+      alpha: 0.88,
+      emissive: { color: 0x481a06, strength: 0.32 },
+      clearcoat: { factor: 0.72, roughness: 0.08 },
+    }),
+  );
   const groundsStreamMat = trackMat(
     new Material3D({
       baseColor: KILN_POP_PALETTE.roastMedium,
@@ -312,6 +333,44 @@ export function createXBloomStudioVessel(): VesselRig {
       metallic: 0,
       ior: 1.34,
       specular: { factor: 0.14 },
+    }),
+  );
+  const wholeBeanMat = trackMat(
+    new Material3D({
+      baseColor: KILN_POP_PALETTE.espressoBean,
+      roughness: 0.74,
+      metallic: 0,
+      ior: 1.36,
+      specular: { factor: 0.20 },
+    }),
+  );
+  const patternOuterMat = trackMat(
+    new Material3D({
+      baseColor: 0xc84b28,
+      roughness: 0.28,
+      alphaMode: 'blend',
+      alpha: 0.80,
+      emissive: { color: 0xff6b35, strength: 0.92 },
+    }),
+  );
+  const patternInnerMat = trackMat(
+    new Material3D({
+      baseColor: 0xe66f3e,
+      roughness: 0.28,
+      alphaMode: 'blend',
+      alpha: 0.74,
+      emissive: { color: 0xff824c, strength: 0.86 },
+    }),
+  );
+  const bloomBubbleMat = trackMat(
+    new Material3D({
+      baseColor: 0xf4cf8e,
+      roughness: 0.12,
+      metallic: 0.02,
+      alphaMode: 'blend',
+      alpha: 0.90,
+      clearcoat: { factor: 0.88, roughness: 0.05 },
+      emissive: { color: 0xc97b28, strength: 0.48 },
     }),
   );
   const slurryMat = trackMat(
@@ -381,7 +440,6 @@ export function createXBloomStudioVessel(): VesselRig {
     parent: root,
   });
 
-  // Integrated flush circular 0.1g weighing scale pad beneath brewer bay (`x = +0.18, z = +0.18`)
   const scalePadGeo = trackGeo(
     createLatheGeometry({
       points: [
@@ -413,6 +471,18 @@ export function createXBloomStudioVessel(): VesselRig {
     parent: root,
   });
 
+  // Flush magnetic dock ring under left dosing cup (`x = -0.36, y = 0.147, z = 0.18`)
+  const dockRingGeo = trackGeo(
+    new TorusGeometry({ radius: 0.175, tube: 0.006, radialSegments: 8, tubularSegments: 36 }),
+  );
+  new Mesh3D({
+    label: 'xbloomMagneticDockRing',
+    geometry: dockRingGeo,
+    material: champagneBrassMat,
+    position: { x: -0.36, y: 0.149, z: 0.18 },
+    parent: root,
+  });
+
   // -------------------------------------------------------------------------
   // 2. Monolithic Vertical Rear Tower Spine + Smoked 946ml Rear Water Tank
   // -------------------------------------------------------------------------
@@ -434,8 +504,8 @@ export function createXBloomStudioVessel(): VesselRig {
     label: 'xbloomVerticalSpine',
     geometry: spineGeo,
     material: midnightCncMat,
-    position: { x: 0, y: 0, z: -0.34 },
-    scale: { x: 0.62, y: 1, z: 0.22 },
+    position: { x: 0, y: 0, z: -0.42 },
+    scale: { x: 0.62, y: 1, z: 0.20 },
     castShadow: true,
     receiveShadow: true,
     parent: root,
@@ -446,15 +516,15 @@ export function createXBloomStudioVessel(): VesselRig {
     label: 'xbloomFrontSplashPlate',
     geometry: backplateGeo,
     material: slateTrimMat,
-    position: { x: 0, y: 1.12, z: -0.118 },
+    position: { x: 0, y: 1.12, z: -0.218 },
     receiveShadow: true,
     parent: root,
   });
   const seamStripGeo = trackGeo(
     createTubeAlongCurveGeometry({
       path: [
-        { x: -0.14, y: 0.16, z: -0.114 },
-        { x: -0.14, y: 2.04, z: -0.114 },
+        { x: -0.14, y: 0.16, z: -0.214 },
+        { x: -0.14, y: 2.04, z: -0.214 },
       ],
       radius: 0.008,
       radialSegments: 10,
@@ -485,8 +555,8 @@ export function createXBloomStudioVessel(): VesselRig {
     label: 'xbloomRearWaterTank',
     geometry: tankGeo,
     material: waterTankMat,
-    position: { x: 0.08, y: 0, z: -0.56 },
-    scale: { x: 0.48, y: 1, z: 0.12 },
+    position: { x: 0.08, y: 0, z: -0.62 },
+    scale: { x: 0.48, y: 1, z: 0.11 },
     castShadow: false,
     receiveShadow: false,
     parent: root,
@@ -494,7 +564,7 @@ export function createXBloomStudioVessel(): VesselRig {
   tankMesh.renderOrder = 5;
 
   // -------------------------------------------------------------------------
-  // 3. Cantilevered Overhead Canopy + Left 48mm Conical Grinder + Prep Grounds Stream
+  // 3. Cantilevered Overhead Canopy + Left 48mm Conical Grinder + Bean Charge & Dosing Cup
   // -------------------------------------------------------------------------
   const canopyGeo = trackGeo(
     createLatheGeometry({
@@ -563,6 +633,36 @@ export function createXBloomStudioVessel(): VesselRig {
     castShadow: true,
     parent: root,
   });
+
+  // Whole roasted beans nestled inside the intake hopper (revealed when magnetic sliding cap opens during `prep`!)
+  const hopperBeansGroup = new Container3D({
+    label: 'xbloomHopperBeanCharge',
+    position: { x: -0.34, y: 2.435, z: 0.08 },
+    visible: false,
+    parent: root,
+  });
+  const beanGeo = trackGeo(new SphereGeometry({ radius: 0.036, widthSegments: 10, heightSegments: 8 }));
+  const beanOffsets: ReadonlyArray<readonly [number, number, number, number]> = [
+    [-0.06, 0.01, -0.04, 0.3],
+    [0.05, 0.015, -0.05, 1.1],
+    [0.0, 0.022, 0.01, 2.2],
+    [-0.05, 0.012, 0.06, 0.8],
+    [0.06, 0.01, 0.05, 1.7],
+    [0.0, 0.008, -0.08, 2.6],
+  ];
+  for (let i = 0; i < beanOffsets.length; i++) {
+    const [bx, by, bz, rot] = beanOffsets[i];
+    new Mesh3D({
+      label: `xbloomHopperBean_${i}`,
+      geometry: beanGeo,
+      material: wholeBeanMat,
+      position: { x: bx, y: by, z: bz },
+      scale: { x: 1.25, y: 0.72, z: 0.88 },
+      rotation: { x: 0.18, y: rot, z: 0.12 },
+      parent: hopperBeansGroup,
+    });
+  }
+
   const slidingCapGeo = trackGeo(
     createLatheGeometry({
       points: [
@@ -574,7 +674,7 @@ export function createXBloomStudioVessel(): VesselRig {
       radialSegments: 36,
     }),
   );
-  new Mesh3D({
+  const slidingCapMesh = new Mesh3D({
     label: 'xbloomBeanSlidingCap',
     geometry: slidingCapGeo,
     material: midnightCncMat,
@@ -627,7 +727,7 @@ export function createXBloomStudioVessel(): VesselRig {
     parent: grinderChuteGroup,
   });
 
-  // Roasted coffee-grounds stream & dosing-cup mound strictly visible ONLY during `phase === 'prep'`!
+  // Roasted coffee-grounds stream strictly visible ONLY during `phase === 'prep'` grinding!
   const groundsStreamGeo = trackGeo(
     createTubeAlongCurveGeometry({
       path: [
@@ -647,7 +747,12 @@ export function createXBloomStudioVessel(): VesselRig {
     parent: grinderChuteGroup,
   });
 
-  // Docked magnetic matte-charcoal dosing cup under grinder chute (`x = -0.36, y = 0.145`)
+  // Docked magnetic matte-charcoal dosing cup + internal mound grouped for clean transfer choreography!
+  const dosingCupGroup = new Container3D({
+    label: 'xbloomMagneticDosingCupGroup',
+    position: { x: -0.36, y: 0.145, z: 0.18 },
+    parent: root,
+  });
   const dosingCupGeo = trackGeo(
     createLatheGeometry({
       points: [
@@ -666,10 +771,9 @@ export function createXBloomStudioVessel(): VesselRig {
     label: 'xbloomMagneticDosingCup',
     geometry: dosingCupGeo,
     material: slateTrimMat,
-    position: { x: -0.36, y: 0.145, z: 0.18 },
     castShadow: true,
     receiveShadow: true,
-    parent: root,
+    parent: dosingCupGroup,
   });
 
   const dosingMoundGeo = trackGeo(
@@ -688,9 +792,8 @@ export function createXBloomStudioVessel(): VesselRig {
     label: 'xbloomDosingCupGroundsMound',
     geometry: dosingMoundGeo,
     material: groundsStreamMat,
-    position: { x: -0.36, y: 0.145, z: 0.18 },
     visible: false,
-    parent: root,
+    parent: dosingCupGroup,
   });
 
   // -------------------------------------------------------------------------
@@ -771,7 +874,7 @@ export function createXBloomStudioVessel(): VesselRig {
   streamMesh.renderOrder = 8;
 
   // -------------------------------------------------------------------------
-  // 5. Cantilevered Docking Cradle + Ribbed Omni Dripper 2 + Kalita 155 Filter + Slurry
+  // 5. Cantilevered Docking Cradle + Ribbed Omni Dripper 2 + Kalita 155 Filter + Slurry + CO2 Bubbles
   // -------------------------------------------------------------------------
   const omniDripperGroup = new Container3D({
     label: 'xbloomOmniDripperGroup',
@@ -781,9 +884,9 @@ export function createXBloomStudioVessel(): VesselRig {
     createTubeAlongCurveGeometry({
       path: sampleCatmullRom3D(
         [
-          { x: 0.18, y: 1.24, z: -0.13 },
-          { x: 0.18, y: 1.24, z: 0.02 },
-          { x: 0.18, y: 1.24, z: 0.14 },
+          { x: 0.18, y: 1.24, z: -0.23 },
+          { x: 0.18, y: 1.24, z: -0.04 },
+          { x: 0.18, y: 1.24, z: 0.12 },
         ],
         4,
       ),
@@ -877,6 +980,90 @@ export function createXBloomStudioVessel(): VesselRig {
     visible: false,
     parent: omniDripperGroup,
   });
+
+  // Diegetic overhead pour-pattern guide rings inside Omni Dripper 2 (`CENTER` / `CIRCULAR` / `SPIRAL`)!
+  const patternOuterGeo = trackGeo(
+    new TorusGeometry({ radius: 0.165, tube: 0.008, radialSegments: 8, tubularSegments: 40 }),
+  );
+  const patternInnerGeo = trackGeo(
+    new TorusGeometry({ radius: 0.068, tube: 0.008, radialSegments: 8, tubularSegments: 32 }),
+  );
+  const patternOuterMesh = new Mesh3D({
+    label: 'xbloomPatternOuterRing',
+    geometry: patternOuterGeo,
+    material: patternOuterMat,
+    position: { x: 0.18, y: 1.54, z: 0.18 },
+    visible: false,
+    castShadow: false,
+    receiveShadow: false,
+    parent: omniDripperGroup,
+  });
+  patternOuterMesh.renderOrder = 9;
+  const patternInnerMesh = new Mesh3D({
+    label: 'xbloomPatternInnerRing',
+    geometry: patternInnerGeo,
+    material: patternInnerMat,
+    position: { x: 0.18, y: 1.54, z: 0.18 },
+    visible: false,
+    castShadow: false,
+    receiveShadow: false,
+    parent: omniDripperGroup,
+  });
+  patternInnerMesh.renderOrder = 9;
+
+  // 10 glistening CO2 bloom micro-bubbles cresting atop the Omni Dripper 2 coffee bed during `bloom`!
+  const bloomBubbleGroup = new Container3D({
+    label: 'xbloomCo2BloomBubbles',
+    position: { x: 0.18, y: 1.48, z: 0.18 },
+    visible: false,
+    parent: omniDripperGroup,
+  });
+  const bubbleGeo = trackGeo(new SphereGeometry({ radius: 0.021, widthSegments: 12, heightSegments: 8 }));
+  const bloomBubbles: Array<{
+    readonly mesh: Mesh3D;
+    readonly angle: number;
+    readonly r: number;
+    readonly phase: number;
+  }> = [];
+  const goldenAngle = 2.39996323;
+  for (let i = 0; i < 10; i++) {
+    const angle = i * goldenAngle;
+    const r = 0.03 + Math.sqrt((i + 0.5) / 10) * 0.16;
+    const bMesh = new Mesh3D({
+      label: `xbloomBloomBubble_${i}`,
+      geometry: bubbleGeo,
+      material: bloomBubbleMat,
+      position: { x: Math.cos(angle) * r, y: 0.015, z: Math.sin(angle) * r },
+      castShadow: false,
+      receiveShadow: false,
+      parent: bloomBubbleGroup,
+    });
+    bMesh.renderOrder = 10;
+    bloomBubbles.push({ mesh: bMesh, angle, r, phase: i * 0.77 });
+  }
+
+  // Live amber Hyperflow extraction drip stream descending from Omni Dripper 2 into the borosilicate server!
+  const extractionDripGeo = trackGeo(
+    createTubeAlongCurveGeometry({
+      path: [
+        { x: 0.18, y: 1.18, z: 0.18 },
+        { x: 0.18, y: 0.72, z: 0.18 },
+        { x: 0.18, y: 0.30, z: 0.18 },
+      ],
+      radius: (t) => 0.012 - t * 0.003,
+      radialSegments: 10,
+    }),
+  );
+  const extractionDripMesh = new Mesh3D({
+    label: 'xbloomExtractionDripStream',
+    geometry: extractionDripGeo,
+    material: extractionDripMat,
+    visible: false,
+    castShadow: false,
+    receiveShadow: false,
+    parent: root,
+  });
+  extractionDripMesh.renderOrder = 5;
 
   // -------------------------------------------------------------------------
   // 6. Crystal-Clear Borosilicate Tasting Server on the Integrated Scale Deck (`y = 0.165..1.02`)
@@ -1087,7 +1274,7 @@ export function createXBloomStudioVessel(): VesselRig {
     methodId: 'xbloom' as BrewMethodId,
     root,
     pourTargetLocal: { x: 0.18, y: 1.56, z: 0.18 },
-    pourEnvelope: { topRimY: 2.52, rimOuterRadius: 0.66, rightExtentX: 0.82 },
+    pourEnvelope: { topRimY: 2.54, rimOuterRadius: 0.66, rightExtentX: 0.82 },
     pourSpiralRadius: 0.16,
     steamOriginLocal: { x: 0.18, y: 1.70, z: 0.18 },
     usesGooseneckPour: false,
@@ -1096,6 +1283,7 @@ export function createXBloomStudioVessel(): VesselRig {
       const isPrepGrind = p.phase === 'prep';
       const activePour =
         p.phase === 'bloom' || (p.phase === 'pour' && p.pourFlow01 > 0.06);
+      const isDrawdown = p.phase === 'drawdown' || p.phase === 'steep';
       const hasBrew =
         p.phase !== 'idle' && p.phase !== 'prep' && p.waterLevel01 > 0.005;
 
@@ -1114,9 +1302,11 @@ export function createXBloomStudioVessel(): VesselRig {
             ? 'CENTER'
             : p.phase === 'pour'
               ? 'SPIRAL'
-              : p.phase === 'complete'
-                ? 'DONE'
-                : 'SPIRAL')
+              : isDrawdown
+                ? 'DRAWDOWN'
+                : p.phase === 'complete' || p.phase === 'cupping'
+                  ? 'DONE'
+                  : 'READY')
       )
         .toUpperCase()
         .slice(0, 8);
@@ -1130,7 +1320,9 @@ export function createXBloomStudioVessel(): VesselRig {
         ? '#f2be6b'
         : activePour
           ? '#ff8447'
-          : '#8ef0c8';
+          : isDrawdown
+            ? '#a9e6c4'
+            : '#8ef0c8';
       oledDisplay?.update(topLeft, patternLabel, `${tempC}°C · ${weightText}`, accentHex);
 
       // 2. Smoothly rotate the 3 knurled front dials proportionally to grindStep, tempC & pourFlow01!
@@ -1151,14 +1343,27 @@ export function createXBloomStudioVessel(): VesselRig {
       }
       grindCollarMesh.rotation.y = dialAngles[0] * 0.45;
 
-      // 3. `phase === 'prep'` roasted-grounds stream & subtle grinder/Omni Dripper micro-vibration
-      //    (strictly hidden & resting cleanly at `phase === 'idle'`!)
-      groundsStreamMesh.visible = isPrepGrind && grindStep > 0;
+      // 3. `phase === 'prep'` sliding bean cap + roasted grounds stream + magnetic dosing-cup transfer
+      //    (strictly hidden & cleanly docked at `phase === 'idle'`!)
+      const activeGrindWindow = isPrepGrind && grindStep > 0 && p.progress01 < 0.72;
+      const activeTransferWindow =
+        isPrepGrind && grindStep > 0 && p.progress01 >= 0.72 && !p.reducedMotion;
+
+      hopperBeansGroup.visible = isPrepGrind && grindStep > 0;
+      const capOpenT = isPrepGrind && grindStep > 0 ? 1 : 0;
+      const targetCapZ = 0.08 - capOpenT * 0.14;
+      slidingCapMesh.position.z +=
+        (targetCapZ - slidingCapMesh.position.z) * (p.reducedMotion ? 1 : 0.16);
+
+      groundsStreamMesh.visible = activeGrindWindow;
       dosingMoundMesh.visible = isPrepGrind && grindStep > 0;
-      if (isPrepGrind && grindStep > 0) {
+
+      if (activeGrindWindow) {
         groundsStreamMat.baseColor = computeBedHex(p.roastLevel, 0.1);
-        const moundScale = 0.55 + 0.45 * Math.min(1, Math.max(0.15, p.progress01));
+        const moundScale = 0.45 + 0.55 * Math.min(1, Math.max(0.15, p.progress01 / 0.72));
         dosingMoundMesh.scale.set(1, moundScale, 1);
+        dosingCupGroup.position.set(-0.36, 0.145, 0.18);
+        dosingCupGroup.rotation.set(0, 0, 0);
         if (!p.reducedMotion) {
           const vibX = Math.sin(p.timeSec * 48) * 0.0024;
           const vibZ = Math.cos(p.timeSec * 54) * 0.0018;
@@ -1171,25 +1376,45 @@ export function createXBloomStudioVessel(): VesselRig {
           omniDripperGroup.position.set(0, 0, 0);
           groundsStreamMesh.scale.set(1, 1, 1);
         }
+      } else if (activeTransferWindow) {
+        // Collision-free forward-arc dosing transfer from magnetic dock to Omni Dripper 2 lip!
+        grinderChuteGroup.position.set(0, 0, 0);
+        omniDripperGroup.position.set(0, 0, 0);
+        const u = Math.max(0, Math.min(1, (p.progress01 - 0.72) / 0.28));
+        const arcOut = u < 0.6 ? smoothstep01(u / 0.6) : 1 - smoothstep01((u - 0.6) / 0.4);
+        const tilt = u > 0.35 && u < 0.78 ? Math.sin(((u - 0.35) / 0.43) * Math.PI) : 0;
+        dosingCupGroup.position.set(
+          -0.36 + arcOut * 0.22,
+          0.145 + arcOut * 1.56,
+          0.18 + Math.sin(arcOut * Math.PI) * 0.30 + arcOut * 0.14,
+        );
+        dosingCupGroup.rotation.set(0, 0, -tilt * 0.82);
+        dosingMoundMesh.scale.set(1, Math.max(0.15, 1 - Math.max(0, (u - 0.45) * 1.9)), 1);
       } else {
         grinderChuteGroup.position.set(0, 0, 0);
         omniDripperGroup.position.set(0, 0, 0);
+        dosingCupGroup.position.set(-0.36, 0.145, 0.18);
+        dosingCupGroup.rotation.set(0, 0, 0);
       }
 
-      // 4. Animate kinematic omni-directional water nozzle along Center -> Spiral -> Circular path!
-      if (activePour && !p.reducedMotion) {
-        const isCenter = patternLabel === 'CENTER' || p.phase === 'bloom';
-        const isCircle = patternLabel === 'CIRCLE' || patternLabel === 'CIRCULAR';
-        const radialOsc = isCenter
-          ? 0.04 + 0.04 * Math.sin(p.timeSec * 1.9)
-          : isCircle
-            ? 0.14
-            : 0.04 + 0.14 * (0.5 + 0.5 * Math.sin(p.timeSec * 0.95));
-        const ang = p.timeSec * (isCenter ? 2.4 : 3.2);
+      // 4. Animate kinematic omni-directional water nozzle along `CENTER`, `CIRCULAR`, or `SPIRAL`!
+      const isCenterPattern = patternLabel === 'CENTER';
+      const isCircularPattern = patternLabel === 'CIRCULAR' || patternLabel === 'CIRCLE';
+      if (activePour) {
+        const ang = p.reducedMotion ? 0.65 : p.timeSec * (isCenterPattern ? 2.4 : isCircularPattern ? 2.8 : 3.2);
+        const radialOffset = isCenterPattern
+          ? p.reducedMotion
+            ? 0.0
+            : 0.022 * Math.sin(p.timeSec * 2.1)
+          : isCircularPattern
+            ? 0.145
+            : p.reducedMotion
+              ? 0.105
+              : 0.028 + 0.128 * (0.5 + 0.5 * Math.sin(p.timeSec * 1.05));
         nozzleArmPivot.position.set(
-          0.18 + Math.cos(ang) * radialOsc,
+          0.18 + Math.cos(ang) * radialOffset,
           2.02,
-          0.18 + Math.sin(ang) * radialOsc,
+          0.18 + Math.sin(ang) * radialOffset,
         );
       } else {
         nozzleArmPivot.position.set(0.18, 2.02, 0.18);
@@ -1201,7 +1426,22 @@ export function createXBloomStudioVessel(): VesselRig {
         streamMesh.scale.set(pulse, 1, pulse);
       }
 
-      // 5. Status LED rings: warm Golden-Amber during prep grind, Persimmon-Amber pouring, Sage-Emerald idle/done
+      // Diegetic overhead pour pattern rings matching `CENTER` / `CIRCULAR` / `SPIRAL`
+      const breath = p.reducedMotion ? 0.5 : 0.5 + 0.5 * Math.sin(p.timeSec * 3.4);
+      patternOuterMesh.visible = activePour && !isCenterPattern;
+      patternInnerMesh.visible = activePour && !isCircularPattern;
+      if (patternOuterMesh.visible) {
+        const sOut = 0.96 + breath * 0.06;
+        patternOuterMesh.scale.set(sOut, 1, sOut);
+        patternOuterMat.alpha = 0.66 + breath * 0.24;
+      }
+      if (patternInnerMesh.visible) {
+        const sIn = isCenterPattern ? 0.84 + breath * 0.18 : 0.92 + (1 - breath) * 0.12;
+        patternInnerMesh.scale.set(sIn, 1, sIn);
+        patternInnerMat.alpha = isCenterPattern ? 0.78 + breath * 0.18 : 0.52 + (1 - breath) * 0.20;
+      }
+
+      // 5. Status LED rings: Golden-Amber during prep grind, Persimmon-Amber pouring, Sage-Emerald idle/done
       if (dialGlowMat.emissive) {
         if (isPrepGrind) {
           dialGlowMat.baseColor = 0xc9933b;
@@ -1222,8 +1462,13 @@ export function createXBloomStudioVessel(): VesselRig {
         }
       }
 
+      // 6. Slurry bed, bloom CO2 micro-bubbles, Hyperflow amber drip stream, & rising server coffee
+      //    (ALL strictly hidden at `0.0g IDLE` & `prep`!)
       slurryMesh.visible = hasBrew;
       liquidMesh.visible = hasBrew;
+      bloomBubbleGroup.visible = hasBrew && p.phase === 'bloom';
+      extractionDripMesh.visible = hasBrew && (p.phase === 'pour' || isDrawdown);
+
       if (hasBrew) {
         const wetness = Math.min(1, 0.35 + p.progress01 * 0.65);
         slurryMat.baseColor = computeBedHex(p.roastLevel, wetness);
@@ -1237,6 +1482,23 @@ export function createXBloomStudioVessel(): VesselRig {
           pourZ: nozzleArmPivot.position.z - 0.18,
           reducedMotion: p.reducedMotion,
         });
+
+        if (bloomBubbleGroup.visible) {
+          bloomBubbleGroup.position.y = bedRise + 0.025;
+          for (let i = 0; i < bloomBubbles.length; i++) {
+            const b = bloomBubbles[i];
+            const pop = p.reducedMotion
+              ? 0.85
+              : 0.45 + 0.65 * (0.5 + 0.5 * Math.sin(p.timeSec * 2.2 + b.phase));
+            b.mesh.scale.set(pop, pop * 0.72, pop);
+            b.mesh.position.y = 0.008 + pop * 0.014;
+          }
+        }
+
+        if (extractionDripMesh.visible) {
+          const dripPulse = p.reducedMotion ? 1 : 0.86 + 0.22 * Math.sin(p.timeSec * 12);
+          extractionDripMesh.scale.set(dripPulse, 1, dripPulse);
+        }
 
         const lvl = Math.max(0.05, Math.min(1, p.waterLevel01));
         liquidMesh.scale.set(1, Math.min(1, 0.08 + lvl * 0.92), 1);

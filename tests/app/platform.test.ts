@@ -28,7 +28,9 @@ import {
   parseGrinderSettingLabel,
   predictOmniOpticalD50Um,
   synthesizeBrewRecipe,
+  XBLOOM_CARD_VAULT_STORAGE_KEY,
 } from "../../src/core/index.ts";
+import type { XBloomRecipeCard } from "../../src/core/index.ts";
 
 function hasLocalFixture(fixturePath: string): boolean {
   return process.env.CI_SKIP_LOCAL_FIXTURES !== "1" && existsSync(fixturePath);
@@ -42,11 +44,13 @@ describe("App Platform & Sprint 3 Integration", () => {
     document.body.innerHTML = "";
   });
 
-  it("routes across all 7 canonical BeanTelligence routes (including #/shop) and falls back cleanly", () => {
+  it("routes across all 8 canonical BeanTelligence routes (including #/shop & #/lab) and falls back cleanly", () => {
     const router = createAppRouter(window);
+    expect(APP_ROUTES.length).toBe(8);
     expect(router.current()).toBe("home");
     expect(router.parseHash("#/brew")).toBe("brew");
     expect(router.parseHash("#/shop")).toBe("shop");
+    expect(router.parseHash("#/lab")).toBe("lab");
     expect(router.parseHash("#/unknown-route")).toBe("home");
 
     const visited: string[] = [];
@@ -57,7 +61,7 @@ describe("App Platform & Sprint 3 Integration", () => {
       expect(router.current()).toBe(meta.id);
     }
 
-    expect(visited).toEqual(["gear", "shop", "entry", "brew", "cupping", "dial-in"]);
+    expect(visited).toEqual(["gear", "shop", "entry", "brew", "cupping", "dial-in", "lab"]);
     unsub();
     router.dispose();
   });
@@ -1243,10 +1247,10 @@ describe("App Platform & Sprint 3 Integration", () => {
       },
     });
 
-    // BT-066: 70 multi-route switches cycling ALL 7 routes (home -> entry -> gear -> brew -> cupping -> dial-in -> shop -> home x10)
+    // BT-066: 80 multi-route switches cycling ALL 8 routes (home -> entry -> gear -> brew -> cupping -> dial-in -> shop -> lab -> home x10)
     // MUST create BrewStage3D at most ONCE (createdStages === 1) and never dispose until shutdown!
     await bridge.attach(homeHost, sceneState, "bar-welcome");
-    const routeCycle = ["entry", "gear", "brew", "cupping", "dial-in", "shop", "home"] as const;
+    const routeCycle = ["entry", "gear", "brew", "cupping", "dial-in", "shop", "lab", "home"] as const;
     for (let round = 0; round < 10; round += 1) {
       for (const route of routeCycle) {
         if (route === "home") {
@@ -1262,7 +1266,7 @@ describe("App Platform & Sprint 3 Integration", () => {
     expect(createdStages).toBe(1);
     expect(disposeCalls).toBe(0);
     expect(reparentCalls).toBe(20);
-    expect(pausedLog.filter((p) => p === true).length).toBe(50);
+    expect(pausedLog.filter((p) => p === true).length).toBe(60);
     expect(pausedLog.filter((p) => p === false).length).toBe(20);
 
     bridge.dispose();
@@ -2349,11 +2353,15 @@ describe("App Platform & Sprint 3 Integration", () => {
       expect(document.activeElement).toBe(settingsBtn);
 
       // 2b. aria-current="page" tracks EVERY sub-route accurately while reduced-motion skips View Transitions
-      const expectedHighlights: ReadonlyArray<{ route: "gear" | "shop" | "cupping" | "dial-in" | "brew" | "entry" | "home"; nav: string }> = [
+      const expectedHighlights: ReadonlyArray<{
+        route: "gear" | "shop" | "cupping" | "dial-in" | "lab" | "brew" | "entry" | "home";
+        nav: string;
+      }> = [
         { route: "gear", nav: "gear" },
         { route: "shop", nav: "shop" },
         { route: "cupping", nav: "cupping" },
         { route: "dial-in", nav: "dial-in" },
+        { route: "lab", nav: "lab" },
         { route: "brew", nav: "gear" },
         { route: "entry", nav: "gear" },
         { route: "home", nav: "home" },
@@ -2361,7 +2369,7 @@ describe("App Platform & Sprint 3 Integration", () => {
       for (const { route, nav } of expectedHighlights) {
         runtime.uiActions.onNavigate(route);
         const navButtons = [...root.querySelectorAll<HTMLButtonElement>("[data-nav-route]")];
-        expect(navButtons.length).toBe(5);
+        expect(navButtons.length).toBe(6);
         for (const btn of navButtons) {
           const shouldBeActive = btn.dataset.navRoute === nav;
           expect(btn.getAttribute("aria-current")).toBe(shouldBeActive ? "page" : "false");
@@ -3390,5 +3398,356 @@ describe("App Platform & Sprint 3 Integration", () => {
     const mpCtrl = createWorkspaceController(createLocalPersistence({ storageKey: "bt:test:s8-region-mp" }));
     const mpSnap = await mpCtrl.importRawSaveText(multiPartExport, "multipart-region.txt");
     expect(mpSnap.coffees.find((c) => c.coffeeId === bagId)?.region).toBe("Huila");
+  });
+
+  it("S9-LAB-LIVE-ANALYTICS-E2E: routes #/home -> #/lab with 0-brew NaN-free safety, live 0ms reactive updates on bag/Quick/CVA/shop mutations, and deterministic filter & reset", () => {
+    localStorage.clear();
+    sessionStorage.clear();
+    window.location.hash = "#/home";
+
+    const errSpy = vi.spyOn(console, "error").mockImplementation(() => undefined);
+    const warnSpy = vi.spyOn(console, "warn").mockImplementation(() => undefined);
+
+    const assertFiniteTree = (value: unknown, pathLabel = "tasteAnalytics"): void => {
+      if (typeof value === "number") {
+        expect(Number.isFinite(value), `Non-finite number at ${pathLabel}: ${String(value)}`).toBe(true);
+        return;
+      }
+      if (Array.isArray(value)) {
+        value.forEach((item, idx) => assertFiniteTree(item, `${pathLabel}[${idx}]`));
+        return;
+      }
+      if (value && typeof value === "object") {
+        for (const [k, v] of Object.entries(value as Record<string, unknown>)) {
+          assertFiniteTree(v, `${pathLabel}.${k}`);
+        }
+      }
+    };
+
+    const root = document.createElement("div");
+    document.body.appendChild(root);
+    const runtime = bootstrapApp(root);
+
+    try {
+      // 1. Cold boot #/home -> navigate #/lab on 0-brew empty workspace
+      expect(window.__BEANTELLIGENCE_READY__?.contractSummary.routes).toBe(8);
+      runtime.uiActions.onNavigate("lab");
+      const emptyVm = runtime.getUiViewModel();
+      expect(emptyVm.route).toBe("lab");
+      expect(runtime.router.current()).toBe("lab");
+      expect(emptyVm.tasteAnalyticsFilter).toEqual({});
+      expect(Array.isArray(emptyVm.priceBags)).toBe(true);
+      expect(emptyVm.tasteAnalytics.filteredBagCount).toBe(0);
+      expect(emptyVm.tasteAnalytics.filteredTastingCount).toBe(0);
+      expect(emptyVm.tasteAnalytics.progression.cafePassport.totalDrinks).toBe(0);
+      assertFiniteTree(emptyVm.tasteAnalytics);
+
+      // 2. Save 2 distinct-origin coffee bags -> verify active bag reflects in currentBagOverlay without reload
+      runtime.uiActions.onSaveCoffee(
+        {
+          id: "s9-bag-eth",
+          coffeeId: "s9-bag-eth",
+          roaster: "Sey Coffee",
+          name: "Worka Sakaro",
+          origin: "Ethiopia",
+          region: "Yirgacheffe",
+          varietal: "Heirloom",
+          species: "arabica",
+          blend: false,
+          roastLevel: "light",
+          process: "washed",
+          decaf: false,
+          elevationClass: "very_high",
+          elevationM: 2100,
+          bagNotes: ["Jasmine", "White Peach", "Bergamot"],
+        },
+        false,
+      );
+      runtime.uiActions.onSaveCoffee(
+        {
+          id: "s9-bag-col",
+          coffeeId: "s9-bag-col",
+          roaster: "Dak Coffee Roasters",
+          name: "El Paraiso",
+          origin: "Colombia",
+          region: "Cauca",
+          varietal: "Pink Bourbon",
+          species: "arabica",
+          blend: false,
+          roastLevel: "medium",
+          process: "natural",
+          decaf: false,
+          elevationClass: "high",
+          elevationM: 1920,
+          bagNotes: ["Dark Chocolate", "Cherry", "Caramel"],
+        },
+        false,
+      );
+      runtime.uiActions.onNavigate("lab");
+
+      // 3. Log 1 Quick Taste cupping (5-star Gold on Ethiopia) -> immediate 0ms reactive update
+      runtime.uiActions.onSelectCoffee("s9-bag-eth");
+      runtime.uiActions.onSaveTasting({
+        scoreKind: "quick",
+        coffeeId: "s9-bag-eth",
+        ratingStars: 5,
+        makeAgain: "yes",
+        quickAreas: {
+          smell: "good",
+          taste: "good",
+          aftertaste: "good",
+          acidity: "good",
+          sweetness: "good",
+          body: "okay",
+        },
+        flavorsLiked: ["Jasmine", "White Peach"],
+        flavorsNotLiked: [],
+        symptom: "great",
+        generalNotes: "Silky florals and sweet peach finish.",
+        goToDialInAfter: false,
+      });
+
+      const afterQuickVm = runtime.getUiViewModel();
+      expect(afterQuickVm.tasteAnalytics.filteredTastingCount).toBe(1);
+      expect(afterQuickVm.tasteAnalytics.sensory.cvaAxes.length).toBeGreaterThanOrEqual(7);
+      expect(afterQuickVm.tasteAnalytics.sensory.cvaAxes.some((a) => a.sampleCount >= 1 && a.score0to100 > 0)).toBe(true);
+      expect(afterQuickVm.tasteAnalytics.balanceAndControl.balancePoints.length).toBe(1);
+      expect(afterQuickVm.tasteAnalytics.sensory.currentBagOverlay?.coffeeName).toBe("Worka Sakaro");
+
+      // 4. Switch to Colombia & log 1 SCA CVA cupping with measured TDS/EY + 1 #/shop café drink -> live 0ms update
+      runtime.uiActions.onSelectCoffee("s9-bag-col");
+      runtime.uiActions.onSaveTasting({
+        scoreKind: "cva_affective",
+        coffeeId: "s9-bag-col",
+        ratingStars: 4,
+        makeAgain: "yes",
+        quickAreas: { smell: "good", taste: "good", sweetness: "good" },
+        flavorsLiked: ["Cherry", "Dark Chocolate"],
+        flavorsNotLiked: [],
+        symptom: "great",
+        cva: {
+          fragrance: 8,
+          aroma: 8,
+          flavor: 8,
+          aftertaste: 7.5,
+          acidity: 7.5,
+          sweetness: 8,
+          body: 8,
+          overall: 8,
+        },
+        measuredTdsPct: 1.38,
+        measuredEyPct: 20.4,
+        generalNotes: "Balanced stone fruit and cocoa.",
+        goToDialInAfter: false,
+      });
+      runtime.uiActions.onSaveShopDrink({
+        shop: "Sey Coffee",
+        city: "Brooklyn",
+        region: "NY",
+        country: "USA",
+        drink: "Cortado",
+        hotOrIced: "Hot",
+        price: 6.25,
+        orderAgain: "Yes",
+        worthThePrice: "Yes",
+        favorite: true,
+      });
+
+      const liveVm = runtime.getUiViewModel();
+      expect(liveVm.tasteAnalytics.filteredTastingCount).toBe(2);
+      expect(liveVm.tasteAnalytics.balanceAndControl.balancePoints.length).toBe(2);
+      expect(liveVm.tasteAnalytics.balanceAndControl.idealZoneSummary.measuredCount).toBeGreaterThanOrEqual(1);
+      expect(liveVm.tasteAnalytics.progression.cafePassport.totalDrinks).toBe(1);
+      expect(liveVm.tasteAnalytics.progression.cafePassport.uniqueShops).toBe(1);
+      expect(liveVm.tasteAnalytics.progression.cafePassport.totalSpend).toBe(6.25);
+      // Active bag overlay tracks activeCoffeeId (Colombia) while keeping all 2 tastings unfiltered!
+      expect(liveVm.tasteAnalytics.sensory.currentBagOverlay?.coffeeName).toBe("El Paraiso");
+      assertFiniteTree(liveVm.tasteAnalytics);
+
+      // 5. Apply filter { origin: 'Ethiopia', onlyGold: true } -> deterministic live filtering
+      runtime.uiActions.onSetTasteAnalyticsFilter({ origin: "Ethiopia", onlyGold: true });
+      const filteredVm = runtime.getUiViewModel();
+      expect(filteredVm.tasteAnalyticsFilter).toEqual({ origin: "Ethiopia", onlyGold: true });
+      expect(filteredVm.tasteAnalytics.filteredTastingCount).toBe(1);
+      expect(filteredVm.tasteAnalytics.progression.originLeaderboard.length).toBe(1);
+      expect(filteredVm.tasteAnalytics.progression.originLeaderboard[0]?.label).toBe("Ethiopia");
+      expect(filteredVm.tasteAnalytics.sensory.currentBagOverlay?.coffeeName).toBe("Worka Sakaro");
+      assertFiniteTree(filteredVm.tasteAnalytics);
+
+      // 6. Reset filter {} -> full workspace metrics & both origins immediately restored
+      runtime.uiActions.onSetTasteAnalyticsFilter({});
+      const resetVm = runtime.getUiViewModel();
+      expect(resetVm.tasteAnalyticsFilter).toEqual({});
+      expect(resetVm.tasteAnalytics.filteredTastingCount).toBe(2);
+      expect(resetVm.tasteAnalytics.progression.originLeaderboard.length).toBe(2);
+      expect(resetVm.tasteAnalytics.progression.cafePassport.totalDrinks).toBe(1);
+      assertFiniteTree(resetVm.tasteAnalytics);
+
+      expect(errSpy).not.toHaveBeenCalled();
+      expect(warnSpy).not.toHaveBeenCalled();
+    } finally {
+      runtime.dispose();
+      errSpy.mockRestore();
+      warnSpy.mockRestore();
+    }
+  });
+
+  it("S9-WP2-OMNI-CALIBRATION-AND-XBLOOM-VAULT-E2E: persists DiFluid Omni calibration cleanly across reload/v6/clear (zero zombie keys) and binds/resolves/removes physical xBloom NFC UID cards losslessly", () => {
+    localStorage.clear();
+    sessionStorage.clear();
+
+    const sampleCard: XBloomRecipeCard = {
+      id: "xb-card-worka",
+      xid: "BTWORKA",
+      title: "Sey Coffee | Worka Sakaro",
+      model: "studio",
+      cupType: "omni_dripper_2",
+      doseG: 15,
+      totalWaterMl: 240,
+      carafeIceG: 0,
+      ratio: 16,
+      useBuiltInGrinder: true,
+      grindSize: 58,
+      predictedMicrons: 605,
+      rpm: 90,
+      rpmReason: "Balanced clarity for light washed Ethiopia.",
+      pours: [
+        {
+          pourNumber: 1,
+          label: "Bloom",
+          volumeMl: 45,
+          tempC: 94,
+          effectiveTempC: 94,
+          flowRateMlPerS: 3.2,
+          pattern: "spiral",
+          hardwarePatternCode: 2,
+          pauseS: 30,
+          agitation: "after",
+          hardwareAgitationMask: 2,
+          firmwareSubPacketsMl: [45],
+        },
+        {
+          pourNumber: 2,
+          label: "Main Pour",
+          volumeMl: 195,
+          tempC: 92,
+          effectiveTempC: 92,
+          flowRateMlPerS: 3.0,
+          pattern: "center",
+          hardwarePatternCode: 0,
+          pauseS: 0,
+          agitation: "none",
+          hardwareAgitationMask: 0,
+          firmwareSubPacketsMl: [127, 68],
+        },
+      ],
+      estimatedTotalTimeS: 175,
+      bypassWaterMl: 0,
+      notes: ["High-altitude floral washed pour profile."],
+      warnings: [],
+      evidenceTier: "physics_model",
+    };
+
+    // 1. Save DiFluid Omni calibration via UiActions & verify live optical D50 + reload + v6 round-trip
+    const root1 = document.createElement("div");
+    document.body.appendChild(root1);
+    const runtime1 = bootstrapApp(root1);
+    try {
+      runtime1.uiActions.onSelectGrinder("timemore-s3");
+      runtime1.workspace.updatePreferences({
+        gear: {
+          ...runtime1.workspace.getWorkspace().prefs.gear,
+          ble: { scaleBrand: "Acaia" },
+        },
+      });
+      expect(runtime1.getUiViewModel().omniCalibration).toBeNull();
+
+      runtime1.uiActions.onSaveOmniCalibration({
+        dial: "6.5",
+        d10Um: 280,
+        d50Um: 565,
+        d90Um: 920,
+      });
+
+      const savedVm = runtime1.getUiViewModel();
+      expect(savedVm.omniCalibration?.dial).toBe("6.5");
+      expect(savedVm.omniCalibration?.dialNumber).toBe(6.5);
+      expect(savedVm.omniCalibration?.d50Um).toBe(565);
+      expect(savedVm.omniCalibration?.span).toBeCloseTo(1.133, 2);
+      expect(savedVm.activeRecipe?.predictedOpticalD50Um).toBeGreaterThan(200);
+      expect(runtime1.workspace.getWorkspace().prefs.gear.ble?.["scaleBrand"]).toBe("Acaia");
+
+      // Bind a physical xBloom ISO-15693 UID card into workspace vault
+      runtime1.workspace.bindXBloomCardToUid({
+        uid: "e0-04-01-00-55-aa-12-34",
+        card: sampleCard,
+        bag: {
+          roaster: "Sey Coffee",
+          name: "Worka Sakaro",
+          origin: "Ethiopia",
+          region: "Yirgacheffe",
+        },
+        shareUrl: "https://share-h5.xbloom.com/?id=WORKA2026",
+      });
+
+      const vault1 = runtime1.workspace.getXBloomCardVault();
+      expect(vault1["E0:04:01:00:55:AA:12:34"]?.xid).toBe("BTWORKA");
+      expect(runtime1.workspace.getWorkspace().preservedKeys[XBLOOM_CARD_VAULT_STORAGE_KEY]).toContain(
+        "E0:04:01:00:55:AA:12:34",
+      );
+
+      // Hardware NFC controller resolves the bound card instantaneously offline by XID
+      const resolvedByXid = runtime1.hardware.nfc.parseSharePayload("xid:BTWORKA");
+      expect(resolvedByXid.ok).toBe(true);
+      expect(resolvedByXid.format).toBe("xbloom-vault-uid");
+      expect(resolvedByXid.uid).toBe("E0:04:01:00:55:AA:12:34");
+      expect(resolvedByXid.coffeeBagHint.name).toBe("Worka Sakaro");
+      expect(resolvedByXid.xbloomProfile?.grindStep).toBe(58);
+      expect(resolvedByXid.xbloomProfile?.pours).toHaveLength(2);
+
+      // Lossless v6 JSON round-trip preserves BOTH omniCalibration AND xBloom card vault!
+      const v6Text = exportSaveV6Json(runtime1.workspace.getWorkspace(), { pretty: false });
+      const reimported = importSaveData(v6Text);
+      expect(reimported.prefs.gear.omniCalibration?.d50Um).toBe(565);
+      expect(reimported.prefs.gear.omniCalibration?.dial).toBe("6.5");
+      expect(reimported.preservedKeys[XBLOOM_CARD_VAULT_STORAGE_KEY]).toContain("BTWORKA");
+    } finally {
+      runtime1.dispose();
+    }
+
+    // 2. Cold reload verifies Omni calibration + xBloom vault survive, then clearing/removing leaves zero zombie keys
+    const root2 = document.createElement("div");
+    document.body.appendChild(root2);
+    const runtime2 = bootstrapApp(root2);
+    try {
+      expect(runtime2.getUiViewModel().omniCalibration?.d50Um).toBe(565);
+      expect(runtime2.getUiViewModel().omniCalibration?.dial).toBe("6.5");
+      expect(runtime2.workspace.getXBloomCardVault()["E0:04:01:00:55:AA:12:34"]?.card.title).toBe(
+        "Sey Coffee | Worka Sakaro",
+      );
+
+      runtime2.uiActions.onSaveOmniCalibration(null);
+      expect(runtime2.getUiViewModel().omniCalibration).toBeNull();
+      expect(runtime2.workspace.getWorkspace().prefs.gear.ble?.["scaleBrand"]).toBe("Acaia");
+      expect(runtime2.workspace.getWorkspace().prefs.gear.ble?.["omniD50Um"]).toBeUndefined();
+
+      runtime2.workspace.removeXBloomBoundCard("e0:04:01:00:55:aa:12:34");
+      expect(Object.keys(runtime2.workspace.getXBloomCardVault())).toHaveLength(0);
+      expect(runtime2.workspace.getWorkspace().preservedKeys[XBLOOM_CARD_VAULT_STORAGE_KEY]).toBeUndefined();
+    } finally {
+      runtime2.dispose();
+    }
+
+    // 3. Second cold reload confirms cleared Omni calibration & removed card stay cleanly gone (zero zombie keys!)
+    const root3 = document.createElement("div");
+    document.body.appendChild(root3);
+    const runtime3 = bootstrapApp(root3);
+    try {
+      expect(runtime3.getUiViewModel().omniCalibration).toBeNull();
+      expect(runtime3.workspace.getWorkspace().prefs.gear.ble?.["scaleBrand"]).toBe("Acaia");
+      expect(Object.keys(runtime3.workspace.getXBloomCardVault())).toHaveLength(0);
+    } finally {
+      runtime3.dispose();
+    }
   });
 });

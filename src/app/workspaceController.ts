@@ -16,12 +16,18 @@ import {
   HISTORY_CANONICAL_COLUMNS,
   importSaveData,
   isShopHomeRow,
+  lookupXBloomCardByUidOrXid,
   parseCoffeeAiResponse,
+  parseXBloomCardVaultJson,
   PRICES_CANONICAL_COLUMNS,
+  removeXBloomBoundCard as removeXBloomBoundCardFromVault,
+  serializeXBloomCardVaultJson,
   SHOPS_CANONICAL_COLUMNS,
   toggleShopDrinkFavorite as toggleShopDrinkFavoriteRecord,
   updateShopDrinkModifiers,
+  upsertXBloomBoundCard,
   validateCoffeeBag,
+  XBLOOM_CARD_VAULT_STORAGE_KEY,
 } from "../core/index.ts";
 import { buildWorkspaceTasteAnalytics } from "../core/analytics/index.ts";
 import type {
@@ -32,12 +38,15 @@ import type {
   CoffeeBag,
   DialInSymptomId,
   FilterMedium,
+  OmniParticleCalibration,
   SavedWorkspaceSnapshot,
   ShopDrinkModifierFields,
   TasteAnalyticsFilter,
   TastingRecord,
+  UpsertXBloomBoundCardInput,
   UserPreferences,
   WorkspaceTasteAnalytics,
+  XBloomBoundCardEntry,
 } from "../core/index.ts";
 import type { ShopDrinkInput as UiShopDrinkInput, ShopHomePlace } from "../ui/types.ts";
 import type { PersistenceAdapter } from "./persistence.ts";
@@ -138,7 +147,12 @@ export interface WorkspaceController {
   toggleShopDrinkFavorite(rowId: string): SavedWorkspaceSnapshot;
   deleteShopDrink(rowId: string): SavedWorkspaceSnapshot;
   updatePreferences(partial: Partial<UserPreferences>): SavedWorkspaceSnapshot;
-  getTasteAnalytics(filter?: TasteAnalyticsFilter): WorkspaceTasteAnalytics;
+  setOmniCalibration(calibration: OmniParticleCalibration | null): SavedWorkspaceSnapshot;
+  getXBloomCardVault(): Record<string, XBloomBoundCardEntry>;
+  lookupXBloomBoundCard(query: { uid?: string; xid?: string }): XBloomBoundCardEntry | null;
+  bindXBloomCardToUid(input: UpsertXBloomBoundCardInput): SavedWorkspaceSnapshot;
+  removeXBloomBoundCard(uid: string): SavedWorkspaceSnapshot;
+  getTasteAnalytics(filter?: TasteAnalyticsFilter, activeCoffeeId?: string | null): WorkspaceTasteAnalytics;
   buildAiPrompt(options?: AiPromptOptions): string;
   parseAiCoffeePaste(rawText: string): AiCoffeeParseResult;
   persistCurrent(): boolean;
@@ -428,6 +442,14 @@ function hydrateImportedSnapshot(imported: SavedWorkspaceSnapshot): SavedWorkspa
 export function createWorkspaceController(persistence: PersistenceAdapter): WorkspaceController {
   let workspace: SavedWorkspaceSnapshot = createEmptyWorkspace();
   const listeners = new Set<(snapshot: SavedWorkspaceSnapshot) => void>();
+  let analyticsCache: {
+    coffees: SavedWorkspaceSnapshot["coffees"];
+    tastings: SavedWorkspaceSnapshot["tastings"];
+    shopDrinks: SavedWorkspaceSnapshot["shopDrinks"];
+    filterKey: string;
+    activeCoffeeId: string | null;
+    result: WorkspaceTasteAnalytics;
+  } | null = null;
 
   const emit = (): void => {
     for (const listener of listeners) {
@@ -1200,15 +1222,194 @@ export function createWorkspaceController(persistence: PersistenceAdapter): Work
       emit();
       return workspace;
     },
-    getTasteAnalytics(filter?: TasteAnalyticsFilter): WorkspaceTasteAnalytics {
-      return buildWorkspaceTasteAnalytics(
+    setOmniCalibration(calibration: OmniParticleCalibration | null): SavedWorkspaceSnapshot {
+      const now = new Date().toISOString();
+      const prevGear = workspace.prefs.gear;
+      const nextBle: Record<string, unknown> = { ...prevGear.ble };
+      delete nextBle["omniDial"];
+      delete nextBle["omniD10Um"];
+      delete nextBle["omniD50Um"];
+      delete nextBle["omniD90Um"];
+      delete nextBle["omniSpan"];
+
+      let sanitized: OmniParticleCalibration | undefined;
+      if (calibration) {
+        const dial = typeof calibration.dial === "string" && calibration.dial.trim()
+          ? calibration.dial.trim()
+          : undefined;
+        const parsedDialNum =
+          typeof calibration.dialNumber === "number" && Number.isFinite(calibration.dialNumber)
+            ? calibration.dialNumber
+            : dial !== undefined && Number.isFinite(Number(dial))
+              ? Number(dial)
+              : undefined;
+        const d10Um =
+          typeof calibration.d10Um === "number" && Number.isFinite(calibration.d10Um) && calibration.d10Um > 0
+            ? Math.round(calibration.d10Um)
+            : undefined;
+        const d50Um =
+          typeof calibration.d50Um === "number" && Number.isFinite(calibration.d50Um) && calibration.d50Um > 0
+            ? Math.round(calibration.d50Um)
+            : undefined;
+        const d90Um =
+          typeof calibration.d90Um === "number" && Number.isFinite(calibration.d90Um) && calibration.d90Um > 0
+            ? Math.round(calibration.d90Um)
+            : undefined;
+        const rawSpan =
+          typeof calibration.span === "number" && Number.isFinite(calibration.span) && calibration.span > 0
+            ? Number(calibration.span.toFixed(3))
+            : d10Um !== undefined && d50Um !== undefined && d90Um !== undefined && d90Um > d10Um
+              ? Number(((d90Um - d10Um) / d50Um).toFixed(3))
+              : undefined;
+
+        if (
+          dial !== undefined ||
+          d10Um !== undefined ||
+          d50Um !== undefined ||
+          d90Um !== undefined ||
+          rawSpan !== undefined
+        ) {
+          sanitized = {
+            ...(dial !== undefined ? { dial } : {}),
+            ...(parsedDialNum !== undefined ? { dialNumber: parsedDialNum } : {}),
+            ...(d10Um !== undefined ? { d10Um } : {}),
+            ...(d50Um !== undefined ? { d50Um } : {}),
+            ...(d90Um !== undefined ? { d90Um } : {}),
+            ...(rawSpan !== undefined ? { span: rawSpan } : {}),
+          };
+          if (dial !== undefined) nextBle["omniDial"] = dial;
+          if (d10Um !== undefined) nextBle["omniD10Um"] = d10Um;
+          if (d50Um !== undefined) nextBle["omniD50Um"] = d50Um;
+          if (d90Um !== undefined) nextBle["omniD90Um"] = d90Um;
+          if (rawSpan !== undefined) nextBle["omniSpan"] = rawSpan;
+        }
+      }
+
+      const nextGear = { ...prevGear };
+      if (sanitized) {
+        nextGear.omniCalibration = sanitized;
+      } else {
+        delete nextGear.omniCalibration;
+      }
+      if (Object.keys(nextBle).length > 0) {
+        nextGear.ble = nextBle;
+      } else {
+        delete nextGear.ble;
+      }
+
+      workspace = {
+        ...workspace,
+        exportedAt: now,
+        prefs: {
+          ...workspace.prefs,
+          gear: nextGear,
+        },
+      };
+      persistCurrent();
+      emit();
+      return workspace;
+    },
+    getXBloomCardVault(): Record<string, XBloomBoundCardEntry> {
+      return parseXBloomCardVaultJson(workspace.preservedKeys[XBLOOM_CARD_VAULT_STORAGE_KEY]);
+    },
+    lookupXBloomBoundCard(query: { uid?: string; xid?: string }): XBloomBoundCardEntry | null {
+      const vault = parseXBloomCardVaultJson(workspace.preservedKeys[XBLOOM_CARD_VAULT_STORAGE_KEY]);
+      return lookupXBloomCardByUidOrXid(vault, query);
+    },
+    bindXBloomCardToUid(input: UpsertXBloomBoundCardInput): SavedWorkspaceSnapshot {
+      const now = new Date().toISOString();
+      const currentVault = parseXBloomCardVaultJson(
+        workspace.preservedKeys[XBLOOM_CARD_VAULT_STORAGE_KEY],
+      );
+      const nextVault = upsertXBloomBoundCard(currentVault, {
+        ...input,
+        nowIso: input.nowIso ?? now,
+      });
+      workspace = {
+        ...workspace,
+        exportedAt: now,
+        preservedKeys: {
+          ...workspace.preservedKeys,
+          [XBLOOM_CARD_VAULT_STORAGE_KEY]: serializeXBloomCardVaultJson(nextVault),
+        },
+      };
+      persistCurrent();
+      emit();
+      return workspace;
+    },
+    removeXBloomBoundCard(uid: string): SavedWorkspaceSnapshot {
+      const now = new Date().toISOString();
+      const currentVault = parseXBloomCardVaultJson(
+        workspace.preservedKeys[XBLOOM_CARD_VAULT_STORAGE_KEY],
+      );
+      const nextVault = removeXBloomBoundCardFromVault(currentVault, uid);
+      const nextPreservedKeys = { ...workspace.preservedKeys };
+      if (Object.keys(nextVault).length === 0) {
+        delete nextPreservedKeys[XBLOOM_CARD_VAULT_STORAGE_KEY];
+      } else {
+        nextPreservedKeys[XBLOOM_CARD_VAULT_STORAGE_KEY] = serializeXBloomCardVaultJson(nextVault);
+      }
+      workspace = {
+        ...workspace,
+        exportedAt: now,
+        preservedKeys: nextPreservedKeys,
+      };
+      persistCurrent();
+      emit();
+      return workspace;
+    },
+    getTasteAnalytics(
+      filter?: TasteAnalyticsFilter,
+      activeCoffeeId?: string | null,
+    ): WorkspaceTasteAnalytics {
+      const normalizedFilter: TasteAnalyticsFilter = filter ? { ...filter } : {};
+      const resolvedActiveId = normalizedFilter.coffeeId ? null : (activeCoffeeId ?? null);
+      const filterKey = JSON.stringify(normalizedFilter);
+      if (
+        analyticsCache &&
+        analyticsCache.coffees === workspace.coffees &&
+        analyticsCache.tastings === workspace.tastings &&
+        analyticsCache.shopDrinks === workspace.shopDrinks &&
+        analyticsCache.filterKey === filterKey &&
+        analyticsCache.activeCoffeeId === resolvedActiveId
+      ) {
+        return analyticsCache.result;
+      }
+
+      // When filter.coffeeId is unset, prioritize the active bag first in the input array so
+      // `currentBagOverlay` reflects the active coffee (if it passes active filters) WITHOUT
+      // filtering the rest of the workspace down to a single bag!
+      let orderedCoffees = workspace.coffees;
+      if (resolvedActiveId) {
+        const activeIdx = workspace.coffees.findIndex(
+          (c) => c.id === resolvedActiveId || c.coffeeId === resolvedActiveId,
+        );
+        if (activeIdx > 0) {
+          orderedCoffees = [
+            workspace.coffees[activeIdx]!,
+            ...workspace.coffees.slice(0, activeIdx),
+            ...workspace.coffees.slice(activeIdx + 1),
+          ];
+        }
+      }
+
+      const result = buildWorkspaceTasteAnalytics(
         {
-          coffees: workspace.coffees,
+          coffees: orderedCoffees,
           tastings: workspace.tastings,
           shopDrinks: workspace.shopDrinks,
         },
-        filter,
+        normalizedFilter,
       );
+      analyticsCache = {
+        coffees: workspace.coffees,
+        tastings: workspace.tastings,
+        shopDrinks: workspace.shopDrinks,
+        filterKey,
+        activeCoffeeId: resolvedActiveId,
+        result,
+      };
+      return result;
     },
     buildAiPrompt(options?: AiPromptOptions): string {
       return generateUniversalCoffeePrompt(options);

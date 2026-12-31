@@ -17,6 +17,8 @@ import {
   compareTwoBagsValue,
   estimateDrinkCaffeineMg,
   evaluateBagEconomics,
+  evaluateOmniParticleDistribution,
+  evaluatePourTapPacer,
   formatMinutesAsClock12h,
   GRINDER_PROFILES,
   planRoastRestingWindow,
@@ -349,5 +351,103 @@ describe('Suite 5 & 6: IUPAC Water Chemistry, 29-Grinder Translator & Roast-Rest
     expect(restPlan.milestones.readyDay).toBeGreaterThanOrEqual(12);
     expect(restPlan.freezerSplitAdvice.shouldFreezePortion).toBe(true);
     expect(restPlan.freezerSplitAdvice.freezeNowG).toBeGreaterThan(200);
+  });
+});
+
+describe('Suite 7 & 8: DiFluid Omni Particle Distribution Bench & Tap-Tempo Flow-Rate Pacer', () => {
+  it('evaluates DiFluid Omni D10/D50/D90 span, Kozeny-Carman permeability, and ready-to-save OmniParticleCalibration', () => {
+    // Real user Timemore S3 calibration benchmark: D10 = 198.4, D50 = 565, D90 = 862.6 -> span = 1.18
+    const s3Omni = evaluateOmniParticleDistribution({
+      d10Um: 198.4,
+      d50Um: 565,
+      d90Um: 862.6,
+      grinderId: 'timemore-s3',
+      settingValue: '6.5',
+    });
+    expect(s3Omni.span).toBe(1.18);
+    expect(s3Omni.uniformityGrade).toBe('balanced_specialty');
+    expect(s3Omni.calibration.d50Um).toBe(565);
+    expect(s3Omni.calibration.span).toBe(1.18);
+    expect(s3Omni.calibration.dial).toBe('6.5');
+    expect(s3Omni.calibration.dialNumber).toBe(65);
+    expect(s3Omni.wasReordered).toBe(false);
+
+    // Tight unimodal flat burr distribution
+    const flatUnimodal = evaluateOmniParticleDistribution({
+      d10Um: 360,
+      d50Um: 580,
+      d90Um: 810,
+      finesUnder100UmPct: 6.5,
+      grinderId: 'fellow-ode-gen2',
+      settingValue: '5.1',
+    });
+    expect(flatUnimodal.span).toBeLessThanOrEqual(1.05);
+    expect(flatUnimodal.uniformityGrade).toBe('tight_unimodal');
+    expect(flatUnimodal.kozenyCarmanPermeabilityFactor).toBeGreaterThan(1.0);
+
+    // Excess fines choke + out-of-order auto-sort resilience
+    const choked = evaluateOmniParticleDistribution({
+      d10Um: 910,
+      d50Um: 95,
+      d90Um: 540,
+      finesUnder100UmPct: 28,
+    });
+    expect(choked.wasReordered).toBe(true);
+    expect(choked.d10Um).toBe(95);
+    expect(choked.d50Um).toBe(540);
+    expect(choked.d90Um).toBe(910);
+    expect(choked.uniformityGrade).toBe('excess_fines_choke');
+    expect(choked.predictedDrawdownShiftPct).toBeGreaterThan(15);
+  });
+
+  it('evaluates gooseneck Pour Tap-Pacer flow rate, Gagné stream regimes, and projected finish time', () => {
+    // 0/1 tap -> awaiting_taps
+    const waiting = evaluatePourTapPacer({
+      startWaterG: 50,
+      targetWaterG: 170,
+      targetDurationS: 30, // target 4.0 g/s
+      tapTimestampsMs: [1000],
+    });
+    expect(waiting.paceStatus).toBe('awaiting_taps');
+    expect(waiting.targetFlowRateGps).toBe(4.0);
+
+    // Tapping every 10g at 2,500ms intervals => 10g / 2.5s = 4.0 g/s -> on_pace & laminar_steady
+    const onPace = evaluatePourTapPacer({
+      startWaterG: 50,
+      targetWaterG: 170,
+      targetDurationS: 30,
+      gramsPerTap: 10,
+      tapTimestampsMs: [0, 2500, 5000, 7500, 10000],
+    });
+    expect(onPace.liveFlowRateGps).toBe(4.0);
+    expect(onPace.paceStatus).toBe('on_pace');
+    expect(onPace.streamRegime).toBe('laminar_steady');
+    expect(onPace.pouredSoFarG).toBe(40);
+    expect(onPace.remainingWaterG).toBe(80);
+    expect(onPace.projectedDurationS).toBe(30);
+
+    // Droplet breakup (< 2.2 g/s) when tapping 10g every 6.0s (= 1.67 g/s)
+    const droplet = evaluatePourTapPacer({
+      startWaterG: 0,
+      targetWaterG: 120,
+      targetDurationS: 30,
+      gramsPerTap: 10,
+      tapTimestampsMs: [0, 6000, 12000],
+    });
+    expect(droplet.streamRegime).toBe('droplet_breakup');
+    expect(droplet.paceStatus).toBe('slow');
+    expect(droplet.projectedDeltaS).toBeGreaterThan(20);
+
+    // Live BLE paired scale weights exceeding 7.5 g/s -> turbulent_high_agitation & fast
+    const fastBle = evaluatePourTapPacer({
+      startWaterG: 50,
+      targetWaterG: 200,
+      targetDurationS: 35,
+      tapTimestampsMs: [0, 2000, 4000, 6000],
+      tapWeightReadingsG: [50, 68, 86, 104], // 54g in 6s = 9.0 g/s
+    });
+    expect(fastBle.liveFlowRateGps).toBe(9.0);
+    expect(fastBle.streamRegime).toBe('turbulent_high_agitation');
+    expect(fastBle.paceStatus).toBe('fast');
   });
 });

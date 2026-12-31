@@ -25,20 +25,23 @@ import type {
   GrinderProfile,
   MakeAgainChoice,
   OmniParticleCalibration,
+  PriceBagRecord,
   Pulse46Options,
   QuickAreaRating,
   Scene3DState,
   ShopDrinkRecord,
   SoundMode,
+  TasteAnalyticsFilter,
   TastingRecord,
   TastingScoreKind,
   TempUnit,
   WaterProfileKey,
   WorkspaceCounts,
+  WorkspaceTasteAnalytics,
 } from '../core/contracts.ts';
 import type { DialInTrailEntry } from '../core/index.ts';
 
-export type UiRoute = 'home' | 'entry' | 'gear' | 'brew' | 'cupping' | 'dial-in' | 'shop';
+export type UiRoute = 'home' | 'entry' | 'gear' | 'brew' | 'cupping' | 'dial-in' | 'shop' | 'lab';
 export type CameraPreset = 'bar' | 'pour' | 'scale' | 'beanjamin';
 export type BarIntentFocus = 'neutral' | 'make' | 'shop';
 
@@ -186,6 +189,9 @@ export interface UiViewModel {
   selectedSymptom: DialInSymptomId | '';
   dialInAdvice: DialInAdvice | null;
   nextRecipePreview?: BrewRecipe | null;
+  tasteAnalytics?: WorkspaceTasteAnalytics;
+  tasteAnalyticsFilter?: TasteAnalyticsFilter;
+  priceBags?: readonly PriceBagRecord[];
   buildId?: string;
   updateStatusText?: string;
 }
@@ -239,6 +245,8 @@ export interface UiActions {
   onUpdateShopDrink?(rowId: string, input: ShopDrinkInput): void;
   onToggleShopFavorite?(rowId: string): void;
   onDeleteShopDrink?(rowId: string): void;
+
+  onSetTasteAnalyticsFilter?(filter: TasteAnalyticsFilter): void;
 }
 
 export interface UiShellController {

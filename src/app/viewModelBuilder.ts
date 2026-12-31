@@ -25,12 +25,15 @@ import type {
   DialInTrailEntry,
   ExperienceLevel,
   OmniParticleCalibration,
+  PriceBagRecord,
   Pulse46Options,
   ShopDrinkRecord,
   SoundMode,
+  TasteAnalyticsFilter,
   TastingRecord,
   TempUnit,
   WaterProfileKey,
+  WorkspaceTasteAnalytics,
 } from "../core/index.ts";
 import type {
   BarIntentFocus,
@@ -38,7 +41,6 @@ import type {
   ShopHomePlace,
   UiActions,
   UiCuppingSubmission,
-  UiRoute,
   UiToastMessage,
   UiViewModel,
 } from "../ui/types.ts";
@@ -49,7 +51,7 @@ import { buildHomeGreetingLine } from "./greetings.ts";
 import type { PersistenceAdapter } from "./persistence.ts";
 import type { AppRoute, AppRouter } from "./router.ts";
 import type { Stage3DBridge } from "./stageBridge.ts";
-import { clampMethodWaterG } from "./store.ts";
+import { clampMethodWaterG, setTasteAnalyticsFilter } from "./store.ts";
 import type { AppState, AppStore } from "./store.ts";
 import { checkForAppUpdate, getCurrentBuildId } from "./updateCheck.ts";
 import type { UpdateCheckResult } from "./updateCheck.ts";
@@ -65,7 +67,10 @@ export interface ExtendedUiViewModel extends UiViewModel {
   readonly homeGreetingLine: string;
   readonly dialInTrail: readonly DialInTrailEntry[];
   readonly shopDrinks: readonly ShopDrinkRecord[];
+  readonly priceBags: readonly PriceBagRecord[];
   readonly shopHomePlace: ShopHomePlace;
+  readonly tasteAnalytics: WorkspaceTasteAnalytics;
+  readonly tasteAnalyticsFilter: TasteAnalyticsFilter;
   readonly activeFilterMedium: ActiveFilterMedium | null;
   readonly altitudeFt: number;
   readonly waterProfileKey: WaterProfileKey;
@@ -87,6 +92,8 @@ export interface ExtendedUiActions extends UiActions {
   onSetRatioOverride(ratio: number | null): void;
   onSetDoseOverride(doseG: number | null): void;
   onSetRatioLocked(locked: boolean): void;
+  onSaveOmniCalibration(calibration: OmniParticleCalibration | null): void;
+  onSetTasteAnalyticsFilter(filter: TasteAnalyticsFilter): void;
   onSetCameraPreset(preset: CameraPreset): void;
   onBarIntentFocus(intent: BarIntentFocus): void;
   onSaveShopDrink(input: ShopDrinkInput): void;
@@ -362,7 +369,7 @@ function buildTastingFromSubmission(
 
 export function buildUiViewModel(
   state: Readonly<AppState>,
-  shopHomePlace: ShopHomePlace,
+  workspace: WorkspaceController,
 ): ExtendedUiViewModel {
   const resolvedGrinder = resolveGrinderId(state.activeGrinderId);
   const activeCoffee =
@@ -373,6 +380,11 @@ export function buildUiViewModel(
   const dialInTrail = activeCoffee
     ? buildDialInTrail(state.workspace.tastings, activeCoffee)
     : [];
+  const shopHomePlace = workspace.getShopHomePlace();
+  const tasteAnalytics = workspace.getTasteAnalytics(
+    state.tasteAnalyticsFilter,
+    activeCoffee?.id ?? state.activeCoffeeId,
+  );
 
   return {
     route: state.route,
@@ -384,7 +396,10 @@ export function buildUiViewModel(
     homeGreetingLine: buildHomeGreetingLine(state.workspace.coffees, state.activeCoffeeId),
     dialInTrail,
     shopDrinks: state.workspace.shopDrinks,
+    priceBags: state.workspace.priceBags,
     shopHomePlace,
+    tasteAnalytics,
+    tasteAnalyticsFilter: state.tasteAnalyticsFilter,
 
     coffees: state.workspace.coffees,
     tastings: state.workspace.tastings,
@@ -966,6 +981,22 @@ export function createUiActions(params: {
       const clamped = Math.max(15, Math.min(60, Math.round(icePct)));
       recomputeActiveRecipe({ iceSharePct: clamped });
     },
+    onSaveOmniCalibration(calibration: OmniParticleCalibration | null): void {
+      const nextWorkspace = workspace.setOmniCalibration(calibration);
+      const saved = nextWorkspace.prefs.gear.omniCalibration ?? null;
+      const msg = saved
+        ? `Saved DiFluid Omni calibration${saved.dial ? ` (Dial ${saved.dial}` : " ("}${saved.d50Um ? ` · D50 ${saved.d50Um} µm` : ""}).`
+        : "Cleared DiFluid Omni optical calibration.";
+      store.setState({
+        workspace: nextWorkspace,
+        statusMessage: msg,
+        toast: pushToast(saved ? "matcha" : "yuzu", saved ? `Omni D50 ${saved.d50Um ?? ""} µm saved` : "Omni calibration cleared"),
+      });
+      recomputeActiveRecipe();
+    },
+    onSetTasteAnalyticsFilter(filter: TasteAnalyticsFilter): void {
+      setTasteAnalyticsFilter(store, filter);
+    },
     onTimerToggle(): void {
       timer.toggle();
     },
@@ -1235,7 +1266,7 @@ export function createUiActions(params: {
   };
 }
 
-export function isValidUiRoute(route: string): route is UiRoute {
+export function isValidUiRoute(route: string): route is AppRoute {
   return (
     route === "home" ||
     route === "entry" ||
@@ -1243,6 +1274,7 @@ export function isValidUiRoute(route: string): route is UiRoute {
     route === "brew" ||
     route === "cupping" ||
     route === "dial-in" ||
-    route === "shop"
+    route === "shop" ||
+    route === "lab"
   );
 }

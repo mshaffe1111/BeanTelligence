@@ -16,6 +16,7 @@ import type {
   DialInSymptomId,
   FlavorFamilyDistributionItem,
   LegacyRecordMethodId,
+  PalateInsightItem,
   PalateVsBagOverlay,
   QuickAreaRating,
   RoastAgeAndProgressionReport,
@@ -175,6 +176,7 @@ export function filterAnalyticsWorkspace(
     coffees: readonly CoffeeBag[];
     tastings: readonly TastingRecord[];
     shopDrinks?: readonly ShopDrinkRecord[];
+    activeCoffeeId?: string | null;
   },
   filter: TasteAnalyticsFilter = {},
 ): FilteredAnalyticsWorkspace {
@@ -199,16 +201,26 @@ export function filterAnalyticsWorkspace(
   }
 
   const wantedCid = (filter.coffeeId ?? '').trim().toLowerCase();
-  const targetBag = wantedCid ? bagById.get(wantedCid) ?? null : null;
-  const targetBagIdentityKey = targetBag
-    ? normalizeCoffeeIdentityKey(targetBag.roaster, targetBag.name)
+  const preferredActiveCid = (
+    filter.activeCoffeeId ??
+    input.activeCoffeeId ??
+    ''
+  )
+    .trim()
+    .toLowerCase();
+  const explicitFilterBag = wantedCid ? bagById.get(wantedCid) ?? null : null;
+  const targetBagIdentityKey = explicitFilterBag
+    ? normalizeCoffeeIdentityKey(
+        explicitFilterBag.roaster,
+        explicitFilterBag.name,
+      )
     : '';
   const targetBagIdSet = new Set<string>();
   if (wantedCid) targetBagIdSet.add(wantedCid);
-  if (targetBag) {
-    targetBagIdSet.add(targetBag.id.trim().toLowerCase());
-    targetBagIdSet.add(targetBag.coffeeId.trim().toLowerCase());
-    for (const lid of targetBag.legacyCoffeeIds ?? []) {
+  if (explicitFilterBag) {
+    targetBagIdSet.add(explicitFilterBag.id.trim().toLowerCase());
+    targetBagIdSet.add(explicitFilterBag.coffeeId.trim().toLowerCase());
+    for (const lid of explicitFilterBag.legacyCoffeeIds ?? []) {
       targetBagIdSet.add(lid.trim().toLowerCase());
     }
   }
@@ -364,12 +376,30 @@ export function filterAnalyticsWorkspace(
     return true;
   });
 
+  let resolvedTargetBag: CoffeeBag | null = explicitFilterBag;
+  if (!resolvedTargetBag && preferredActiveCid) {
+    resolvedTargetBag =
+      filteredCoffees.find(
+        (b) =>
+          b.id.trim().toLowerCase() === preferredActiveCid ||
+          b.coffeeId.trim().toLowerCase() === preferredActiveCid ||
+          (b.legacyCoffeeIds ?? []).some(
+            (lid) => lid.trim().toLowerCase() === preferredActiveCid,
+          ),
+      ) ??
+      bagById.get(preferredActiveCid) ??
+      null;
+  }
+  if (!resolvedTargetBag) {
+    resolvedTargetBag =
+      filteredCoffees.length > 0 ? filteredCoffees[0]! : null;
+  }
+
   return {
     coffees: filteredCoffees,
     tastings: filteredTastings,
     shopDrinks: filteredShopDrinks,
-    targetBag:
-      targetBag ?? (filteredCoffees.length > 0 ? filteredCoffees[0]! : null),
+    targetBag: resolvedTargetBag,
   };
 }
 
@@ -380,7 +410,7 @@ export function filterAnalyticsWorkspace(
 const FAMILY_SYNONYM_MAP: ReadonlyArray<readonly [string, RegExp]> = [
   [
     'fruity',
-    /\b(?:fruit|fruity|berry|berries|blueberry|strawberry|raspberry|blackberry|blackcurrant|currant|cassis|cranberry|cherry|peach|white peach|apricot|nectarine|plum|mango|papaya|passion\s*fruit|pineapple|guava|lychee|melon|apple|pear|grape|citrus|lemon|lime|bergamot|orange|tangerine|mandarin|grapefruit|yuzu|raisin|fig|date|tropical|stone\s*fruit|jammy|juicy)\b/i,
+    /\b(?:fruit|fruity|berry|berries|blueberry|strawberry|raspberry|blackberry|blackcurrant|currant|cassis|cranberry|cherry|peach|white peach|apricot|nectarine|plum|mango|papaya|passion\s*fruit|pineapple|guava|lychee|melon|apple|honeycrisp|fuji|gala|pear|grape|citrus|lemon|lime|bergamot|orange|tangerine|mandarin|grapefruit|yuzu|raisin|fig|date|tropical|stone\s*fruit|jammy|juicy)\b/i,
   ],
   [
     'floral',
@@ -415,6 +445,63 @@ const FAMILY_SYNONYM_MAP: ReadonlyArray<readonly [string, RegExp]> = [
     /\b(?:earthy|earth|wood|woody|oak|papery|paper|cardboard|metallic|mineral|salty|umami|musty|leathery|leather|astringent)\b/i,
   ],
 ];
+
+const SENSORY_DEFECT_OR_FRICTION_NOTE_RE =
+  /^(?:drying|dry|astringent|papery|paper|cardboard|woody|wood|stale|flat|hollow|watery|thin|harsh|bitter|sour|metallic|ashy|ash|burnt|char|medicinal|rubbery|musty|moldy|grassy|under-?ripe|phenolic|acrid|chalky|gritty|muddy)$/i;
+
+const TITLE_CASE_MINOR_WORDS = new Set(['and', 'of', 'in', 'with', 'a', 'the']);
+
+/**
+ * Split raw or array note strings across commas, semicolons, slashes, bullets, AND
+ * sentence-period separators (e.g. `"Jasmine. Honeycrisp. Cardamom."` -> 3 distinct notes).
+ */
+export function splitSensoryNotesList(
+  inputs: ReadonlyArray<string | undefined>,
+): string[] {
+  const out: string[] = [];
+  for (const raw of inputs) {
+    if (!raw) continue;
+    const parts = raw.split(/[,;\n/|•]+|\.(?=\s+\p{L})|\.+$/u);
+    for (const part of parts) {
+      const cleaned = part.replace(/^[\s.,;:!?-]+|[\s.,;:!?-]+$/g, '').trim();
+      if (cleaned) out.push(cleaned);
+    }
+  }
+  return out;
+}
+
+/**
+ * Format a sensory descriptor in clean Title Case (`"BLACKBERRY"` -> `"Blackberry"`,
+ * `"DARK CHOCOLATE"` -> `"Dark Chocolate"`, `"cherry"` -> `"Cherry"`).
+ */
+export function formatSensoryNoteDisplay(rawNote: string): string {
+  const cleaned = rawNote
+    .replace(/^[\s.,;:!?-]+|[\s.,;:!?-]+$/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!cleaned) return '';
+
+  return cleaned
+    .split(' ')
+    .map((word, idx) => {
+      const lower = word.toLowerCase();
+      if (idx > 0 && TITLE_CASE_MINOR_WORDS.has(lower)) {
+        return lower;
+      }
+      return lower
+        .split('-')
+        .map((seg) =>
+          seg.length > 0 ? seg.charAt(0).toUpperCase() + seg.slice(1) : seg,
+        )
+        .join('-');
+    })
+    .join(' ');
+}
+
+function isSensoryDefectOrFrictionNote(note: string): boolean {
+  const cleaned = note.replace(/^[\s.,;:!?-]+|[\s.,;:!?-]+$/g, '').trim();
+  return SENSORY_DEFECT_OR_FRICTION_NOTE_RE.test(cleaned);
+}
 
 /**
  * Map a raw tasting note string into one or more of the 9 SCA `FLAVOR_WHEEL_FAMILIES` IDs.
@@ -466,17 +553,15 @@ function buildBagFamilyVector0to100(bag: CoffeeBag, bagTastings: readonly Tastin
   const weights = new Map<string, number>();
   for (const fam of FLAVOR_WHEEL_FAMILIES) weights.set(fam.id, 0);
 
-  const rawNotes = [
+  const rawNotes = splitSensoryNotesList([
     ...(bag.bagNotes ?? []),
-    ...(bag.bagNotesRaw
-      ? bag.bagNotesRaw.split(/[,;\n/|•]+/).map((s) => s.trim())
-      : []),
-  ].filter(Boolean);
+    bag.bagNotesRaw,
+  ]);
 
   const seenBagNotes = new Set<string>();
   rawNotes.forEach((n, idx) => {
     const key = n.toLowerCase();
-    if (seenBagNotes.has(key)) return;
+    if (seenBagNotes.has(key) || isSensoryDefectOrFrictionNote(n)) return;
     seenBagNotes.add(key);
     const boost = idx === 0 ? 1.35 : 1.0;
     for (const famId of matchNoteToFlavorFamilies(n)) {
@@ -485,14 +570,18 @@ function buildBagFamilyVector0to100(bag: CoffeeBag, bagTastings: readonly Tastin
   });
 
   for (const t of bagTastings) {
-    const tastingWords = [
+    const seenInCup = new Set<string>();
+    const tastingWords = splitSensoryNotesList([
       ...t.quick.flavorsLiked,
       ...t.cva.flavorWords.fragranceAroma,
       ...t.cva.flavorWords.flavor,
       ...t.cva.flavorWords.aftertaste,
       ...t.cva.flavorWords.acidity,
-    ];
+    ]);
     for (const w of tastingWords) {
+      const key = formatSensoryNoteDisplay(w).toLowerCase();
+      if (!key || seenInCup.has(key) || isSensoryDefectOrFrictionNote(w)) continue;
+      seenInCup.add(key);
       for (const famId of matchNoteToFlavorFamilies(w)) {
         weights.set(famId, (weights.get(famId) ?? 0) + 1.5);
       }
@@ -558,20 +647,32 @@ function buildPersonalPalateVector0to100(
   for (const t of allTastings) {
     const enjoyment = computeTastingEnjoyment0to100(t);
     const positiveWeight = enjoyment >= 85 ? 1.5 : enjoyment >= 72 ? 1.0 : 0.35;
+    const seenPositiveInCup = new Set<string>();
+    const seenDislikedInCup = new Set<string>();
 
-    for (const liked of t.quick.flavorsLiked) {
+    for (const liked of splitSensoryNotesList(t.quick.flavorsLiked)) {
+      const key = formatSensoryNoteDisplay(liked).toLowerCase();
+      if (!key || seenPositiveInCup.has(key) || isSensoryDefectOrFrictionNote(liked)) {
+        continue;
+      }
+      seenPositiveInCup.add(key);
       for (const famId of matchNoteToFlavorFamilies(liked)) {
         weights.set(famId, (weights.get(famId) ?? 0) + 2.5 * positiveWeight);
       }
     }
     if (enjoyment >= 70) {
-      const cvaWords = [
+      const cvaWords = splitSensoryNotesList([
         ...t.cva.flavorWords.fragranceAroma,
         ...t.cva.flavorWords.flavor,
         ...t.cva.flavorWords.aftertaste,
         ...t.cva.flavorWords.acidity,
-      ];
+      ]);
       for (const w of cvaWords) {
+        const key = formatSensoryNoteDisplay(w).toLowerCase();
+        if (!key || seenPositiveInCup.has(key) || isSensoryDefectOrFrictionNote(w)) {
+          continue;
+        }
+        seenPositiveInCup.add(key);
         for (const famId of matchNoteToFlavorFamilies(w)) {
           weights.set(famId, (weights.get(famId) ?? 0) + 1.4 * positiveWeight);
         }
@@ -579,18 +680,26 @@ function buildPersonalPalateVector0to100(
       const linked = bagByKey.get(
         normalizeCoffeeIdentityKey(t.coffee.roaster, t.coffee.coffeeName),
       );
-      const bagNotes =
-        linked?.bagNotes ??
-        (t.coffee.bagNotesRaw
-          ? t.coffee.bagNotesRaw.split(/[,;\n/|•]+/).map((s) => s.trim())
-          : []);
+      const seenBagInCup = new Set<string>();
+      const bagNotes = splitSensoryNotesList([
+        ...(linked?.bagNotes ?? []),
+        linked ? linked.bagNotesRaw : t.coffee.bagNotesRaw,
+      ]);
       for (const bn of bagNotes) {
+        const key = formatSensoryNoteDisplay(bn).toLowerCase();
+        if (!key || seenBagInCup.has(key) || isSensoryDefectOrFrictionNote(bn)) {
+          continue;
+        }
+        seenBagInCup.add(key);
         for (const famId of matchNoteToFlavorFamilies(bn)) {
           weights.set(famId, (weights.get(famId) ?? 0) + 1.1 * positiveWeight);
         }
       }
     }
-    for (const disliked of t.quick.flavorsNotLiked) {
+    for (const disliked of splitSensoryNotesList(t.quick.flavorsNotLiked)) {
+      const key = formatSensoryNoteDisplay(disliked).toLowerCase();
+      if (!key || seenDislikedInCup.has(key)) continue;
+      seenDislikedInCup.add(key);
       for (const famId of matchNoteToFlavorFamilies(disliked)) {
         weights.set(
           famId,
@@ -862,7 +971,7 @@ export function buildSensoryRadarAndFamilies(
   ) => {
     const bucket = famAcc.get(famId);
     if (!bucket) return;
-    const display = rawNote.trim();
+    const display = formatSensoryNoteDisplay(rawNote);
     const normKey = display.toLowerCase();
     if (!normKey) return;
 
@@ -881,74 +990,118 @@ export function buildSensoryRadarAndFamilies(
     }
   };
 
+  const recordGlobalSentimentNote = (
+    rawNote: string,
+    sentiment: 'liked' | 'disliked',
+  ) => {
+    const display = formatSensoryNoteDisplay(rawNote);
+    if (!display) return;
+    const fams = matchNoteToFlavorFamilies(display);
+    const primaryFam = fams[0] ?? 'other';
+    const hex = colorByFam.get(primaryFam) ?? '#475569';
+    const key = display.toLowerCase();
+    const targetMap =
+      sentiment === 'liked' ? globalLikedNotes : globalDislikedNotes;
+    const prev = targetMap.get(key);
+    if (prev) {
+      prev.count++;
+    } else {
+      targetMap.set(key, {
+        display,
+        count: 1,
+        familyId: primaryFam,
+        colorHex: hex,
+      });
+    }
+    for (const famId of fams) {
+      recordFamilyNote(famId, display, sentiment);
+    }
+  };
+
   for (const bag of scoped.coffees) {
-    const bagNotes = [
+    const bagNotes = splitSensoryNotesList([
       ...(bag.bagNotes ?? []),
-      ...(bag.bagNotesRaw
-        ? bag.bagNotesRaw.split(/[,;\n/|•]+/).map((s) => s.trim())
-        : []),
-    ].filter(Boolean);
+      bag.bagNotesRaw,
+    ]);
     const unique = new Set<string>();
     for (const note of bagNotes) {
-      const low = note.toLowerCase();
-      if (unique.has(low)) continue;
+      const display = formatSensoryNoteDisplay(note);
+      const low = display.toLowerCase();
+      if (!low || unique.has(low) || isSensoryDefectOrFrictionNote(display)) {
+        continue;
+      }
       unique.add(low);
-      for (const famId of matchNoteToFlavorFamilies(note)) {
-        recordFamilyNote(famId, note, 'bag');
+      for (const famId of matchNoteToFlavorFamilies(display)) {
+        recordFamilyNote(famId, display, 'bag');
       }
     }
   }
 
   for (const t of scoped.tastings) {
-    const positiveNotes = [
-      ...t.quick.flavorsLiked,
-      ...t.cva.flavorWords.fragranceAroma,
-      ...t.cva.flavorWords.flavor,
-      ...t.cva.flavorWords.aftertaste,
-      ...t.cva.flavorWords.acidity,
-      ...t.cva.flavorWords.body,
-    ];
-    for (const note of positiveNotes) {
-      const clean = note.trim();
-      if (!clean) continue;
-      const fams = matchNoteToFlavorFamilies(clean);
-      const primaryFam = fams[0] ?? 'other';
-      const hex = colorByFam.get(primaryFam) ?? '#475569';
-      const key = clean.toLowerCase();
-      const prev = globalLikedNotes.get(key);
-      if (prev) prev.count++;
-      else {
-        globalLikedNotes.set(key, {
-          display: clean,
-          count: 1,
-          familyId: primaryFam,
-          colorHex: hex,
-        });
+    const enjoyment = computeTastingEnjoyment0to100(t);
+    const seenPositiveNotesInCup = new Set<string>();
+    const seenDislikedNotesInCup = new Set<string>();
+
+    const recordCupNote = (rawNote: string, sentiment: 'liked' | 'disliked') => {
+      const display = formatSensoryNoteDisplay(rawNote);
+      const key = display.toLowerCase();
+      if (!key) return;
+      if (
+        seenPositiveNotesInCup.has(key) ||
+        seenDislikedNotesInCup.has(key)
+      ) {
+        return;
       }
-      for (const famId of fams) {
-        recordFamilyNote(famId, clean, 'liked');
+      if (sentiment === 'liked') {
+        seenPositiveNotesInCup.add(key);
+      } else {
+        seenDislikedNotesInCup.add(key);
+      }
+      recordGlobalSentimentNote(display, sentiment);
+    };
+
+    for (const note of splitSensoryNotesList(t.quick.flavorsNotLiked)) {
+      recordCupNote(note, 'disliked');
+    }
+
+    for (const note of splitSensoryNotesList(t.quick.flavorsLiked)) {
+      if (isSensoryDefectOrFrictionNote(note)) {
+        recordCupNote(note, 'disliked');
+      } else {
+        recordCupNote(note, 'liked');
       }
     }
 
-    for (const note of t.quick.flavorsNotLiked) {
-      const clean = note.trim();
-      if (!clean) continue;
-      const fams = matchNoteToFlavorFamilies(clean);
-      const primaryFam = fams[0] ?? 'other';
-      const hex = colorByFam.get(primaryFam) ?? '#475569';
-      const key = clean.toLowerCase();
-      const prev = globalDislikedNotes.get(key);
-      if (prev) prev.count++;
-      else {
-        globalDislikedNotes.set(key, {
-          display: clean,
-          count: 1,
-          familyId: primaryFam,
-          colorHex: hex,
-        });
-      }
-      for (const famId of fams) {
-        recordFamilyNote(famId, clean, 'disliked');
+    const cvaWordSections: ReadonlyArray<{
+      words: readonly string[];
+      sectionScore?: number;
+    }> = [
+      {
+        words: t.cva.flavorWords.fragranceAroma,
+        sectionScore:
+          t.cva.fragrance ?? t.cva.aroma ?? t.cva.fragranceAroma,
+      },
+      { words: t.cva.flavorWords.flavor, sectionScore: t.cva.flavor },
+      { words: t.cva.flavorWords.aftertaste, sectionScore: t.cva.aftertaste },
+      { words: t.cva.flavorWords.acidity, sectionScore: t.cva.acidity },
+      { words: t.cva.flavorWords.body, sectionScore: t.cva.body },
+    ];
+
+    for (const sec of cvaWordSections) {
+      const lowSectionRating =
+        sec.sectionScore !== undefined &&
+        Number.isFinite(sec.sectionScore) &&
+        sec.sectionScore < 6;
+      for (const note of splitSensoryNotesList(sec.words)) {
+        if (
+          isSensoryDefectOrFrictionNote(note) ||
+          lowSectionRating ||
+          enjoyment < 68
+        ) {
+          recordCupNote(note, 'disliked');
+        } else {
+          recordCupNote(note, 'liked');
+        }
       }
     }
   }
@@ -1155,17 +1308,27 @@ function estimateControlPointForTasting(t: TastingRecord): {
   const physicsMode = supported?.extractionPhysics ?? 'percolation';
 
   const doseG =
-    t.brew.doseG && t.brew.doseG > 0
+    t.brew.doseG !== undefined &&
+    Number.isFinite(t.brew.doseG) &&
+    t.brew.doseG > 0
       ? t.brew.doseG
       : supported?.defaultDoseG ?? 18;
-  const waterG =
-    t.brew.waterG && t.brew.waterG > 0
-      ? t.brew.waterG
-      : doseG * (t.brew.ratio && t.brew.ratio > 0 ? t.brew.ratio : defaultRatio);
-  const ratio =
-    t.brew.ratio && t.brew.ratio > 0
+  const safeBrewRatio =
+    t.brew.ratio !== undefined &&
+    Number.isFinite(t.brew.ratio) &&
+    t.brew.ratio > 0
       ? t.brew.ratio
-      : round2(waterG / Math.max(1, doseG));
+      : null;
+  const waterG =
+    t.brew.waterG !== undefined &&
+    Number.isFinite(t.brew.waterG) &&
+    t.brew.waterG > 0
+      ? t.brew.waterG
+      : doseG * (safeBrewRatio ?? defaultRatio);
+  const ratio =
+    safeBrewRatio !== null
+      ? round2(clamp(safeBrewRatio, 0.5, 40))
+      : round2(clamp(waterG / Math.max(1, doseG), 0.5, 40));
 
   // Measured refractometer TDS% path
   if (
@@ -1173,11 +1336,27 @@ function estimateControlPointForTasting(t: TastingRecord): {
     Number.isFinite(t.brew.tdsPct) &&
     t.brew.tdsPct > 0
   ) {
-    const tdsPct = round2(t.brew.tdsPct);
-    const loggedEy = t.brew.eyPct ?? t.brew.eyTotalPct;
-    if (loggedEy !== undefined && Number.isFinite(loggedEy) && loggedEy > 0) {
-      return { tdsPct, eyPct: round1(loggedEy), ratio, isMeasured: true };
+    const tdsPct = round2(clamp(t.brew.tdsPct, 0.05, 28));
+    const rawLoggedEy =
+      t.brew.eyPct !== undefined && Number.isFinite(t.brew.eyPct) && t.brew.eyPct > 0
+        ? t.brew.eyPct
+        : t.brew.eyTotalPct !== undefined &&
+            Number.isFinite(t.brew.eyTotalPct) &&
+            t.brew.eyTotalPct > 0
+          ? t.brew.eyTotalPct
+          : undefined;
+    if (rawLoggedEy !== undefined) {
+      return {
+        tdsPct,
+        eyPct: round1(clamp(rawLoggedEy, 2, 36)),
+        ratio,
+        isMeasured: true,
+      };
     }
+    const safeOutG =
+      t.brew.outG !== undefined && Number.isFinite(t.brew.outG) && t.brew.outG > 0
+        ? t.brew.outG
+        : undefined;
     const calc = computeExtractionYield({
       methodId: isSupportedBrewMethodId(t.brew.methodId)
         ? t.brew.methodId
@@ -1186,12 +1365,12 @@ function estimateControlPointForTasting(t: TastingRecord): {
           : 'drip',
       doseG,
       waterG,
-      beverageOutG: t.brew.outG,
+      beverageOutG: safeOutG,
       tdsPct,
     });
     return {
       tdsPct,
-      eyPct: round1(calc.eyPct),
+      eyPct: round1(clamp(calc.eyPct, 2, 36)),
       ratio,
       isMeasured: true,
     };
@@ -1199,19 +1378,18 @@ function estimateControlPointForTasting(t: TastingRecord): {
 
   // Physics-modeled fallback path
   const symptom = t.dialIn.symptom || t.quick.symptom || '';
+  const finiteLoggedEy = [
+    t.brew.eyModelPct,
+    t.brew.eyTotalPct,
+    t.brew.eyPct,
+  ].find((v): v is number => v !== undefined && Number.isFinite(v) && v > 0);
   let eyPct =
-    t.brew.eyModelPct ??
-    t.brew.eyTotalPct ??
-    t.brew.eyPct ??
+    finiteLoggedEy ??
     (supported
       ? (supported.targetEyRangePct[0] + supported.targetEyRangePct[1]) / 2
       : 19.8);
 
-  if (
-    t.brew.eyModelPct === undefined &&
-    t.brew.eyTotalPct === undefined &&
-    t.brew.eyPct === undefined
-  ) {
+  if (finiteLoggedEy === undefined) {
     if (symptom === 'sour' || symptom === 'hollow') eyPct -= 2.1;
     else if (symptom === 'bitter' || symptom === 'astringent' || symptom === 'burnt')
       eyPct += 2.2;
@@ -1222,8 +1400,11 @@ function estimateControlPointForTasting(t: TastingRecord): {
   const eyFrac = eyPct / 100;
   let tdsFrac: number;
   if (t.brew.methodId === 'espresso') {
-    const shotRatio =
-      t.brew.outG && t.brew.outG > 0 ? t.brew.outG / doseG : Math.max(1.2, ratio);
+    const safeOutG =
+      t.brew.outG !== undefined && Number.isFinite(t.brew.outG) && t.brew.outG > 0
+        ? t.brew.outG
+        : undefined;
+    const shotRatio = safeOutG ? safeOutG / doseG : Math.max(1.2, ratio);
     tdsFrac = eyFrac / Math.max(1.0, shotRatio);
   } else if (physicsMode === 'immersion' || t.brew.methodId === 'cupping') {
     // Liang et al. (2021) Eq. 4 inverted: EY = (TDS / (1 - TDS)) * R  =>  TDS = EY / (R + EY)
@@ -1386,8 +1567,14 @@ export function buildTasteBalanceScatterAndControlDataset(
       extractionX,
       strengthY,
       enjoyment0to100: enjoyment,
-      ratingStars: t.quick.ratingStars,
-      cvaTotalScore: t.cva.totalScore,
+      ratingStars:
+        t.quick.ratingStars !== undefined && Number.isFinite(t.quick.ratingStars)
+          ? t.quick.ratingStars
+          : undefined,
+      cvaTotalScore:
+        t.cva.totalScore !== undefined && Number.isFinite(t.cva.totalScore)
+          ? t.cva.totalScore
+          : undefined,
       symptom: t.dialIn.symptom || t.quick.symptom,
       locked: t.dialIn.locked,
       source,
@@ -1709,14 +1896,22 @@ export function buildRoastAgeAndProgressionAnalytics(
       });
     }
 
-    const rawOriginText = (linkedBag?.origin || t.coffee.origin || '').trim();
+    const bagOriginRaw = (linkedBag?.origin || '').trim();
+    const tastingOriginRaw = (t.coffee.origin || '').trim();
+    const isOriginPlaceholder = (val: string): boolean =>
+      !val || /^(?:unknown|n\/?a|none|unspecified|-|\?)$/i.test(val.trim());
+    const rawOriginText = !isOriginPlaceholder(bagOriginRaw)
+      ? bagOriginRaw
+      : !isOriginPlaceholder(tastingOriginRaw)
+        ? tastingOriginRaw
+        : '';
     const originSplit = splitCombinedOriginAndRegion(rawOriginText);
     const originLabel = originSplit
       ? originSplit.country
       : canonicalizeOriginCountry(rawOriginText) ||
         inferCountryFromRegion(rawOriginText) ||
         '';
-    if (originLabel) {
+    if (originLabel && !isOriginPlaceholder(originLabel)) {
       const oKey = normalizeCoffeeSearchText(originLabel);
       const oGrp = originGroups.get(oKey);
       if (oGrp) {
@@ -1855,10 +2050,19 @@ export function buildRoastAgeAndProgressionAnalytics(
         cuppingDate: t.cuppingDate || t.savedAt.slice(0, 10),
         methodId: t.brew.methodId,
         enjoyment0to100: enjoyment,
-        grindUm: t.brew.grindTargetUm,
+        grindUm:
+          t.brew.grindTargetUm !== undefined && Number.isFinite(t.brew.grindTargetUm)
+            ? t.brew.grindTargetUm
+            : undefined,
         grindSetting: t.brew.grindSetting,
-        tempF: t.brew.tempF,
-        ratio: t.brew.ratio,
+        tempF:
+          t.brew.tempF !== undefined && Number.isFinite(t.brew.tempF)
+            ? t.brew.tempF
+            : undefined,
+        ratio:
+          t.brew.ratio !== undefined && Number.isFinite(t.brew.ratio)
+            ? t.brew.ratio
+            : undefined,
         symptom: t.dialIn.symptom || t.quick.symptom,
         locked: t.dialIn.locked,
       }));
@@ -1909,37 +2113,235 @@ export function buildRoastAgeAndProgressionAnalytics(
 }
 
 // ---------------------------------------------------------------------------
-// 6. Master Workspace Taste Analytics Aggregator
+// 6. Deterministic Evidence-Backed Palate Insights & Master Aggregator
 // ---------------------------------------------------------------------------
+
+/**
+ * Synthesize concise, quantitative, zero-fluff palate & extraction insights directly
+ * from computed workspace analytics (zero em-dashes, zero generic filler).
+ */
+export function synthesizePalateInsights(
+  analytics: Omit<WorkspaceTasteAnalytics, 'insights'> | WorkspaceTasteAnalytics,
+): PalateInsightItem[] {
+  const insights: PalateInsightItem[] = [];
+  const { sensory, balanceAndControl, progression, filteredTastingCount, filteredBagCount } =
+    analytics;
+
+  // 1. Extraction Sweet-Spot & Control Zone Hit-Rate Insight
+  const iz = balanceAndControl.idealZoneSummary;
+  if (iz.totalCount > 0) {
+    const qc = balanceAndControl.quadrantCounts;
+    const sourCount = qc.sourWeak + qc.sourStrong;
+    const bitterCount = qc.bitterWeak + qc.bitterStrong;
+    let driftPhrase: string;
+    if (sourCount > bitterCount && sourCount >= 2) {
+      driftPhrase = `Off-target cups lean under-extracted (${sourCount} sour/hollow vs ${bitterCount} bitter).`;
+    } else if (bitterCount > sourCount && bitterCount >= 2) {
+      driftPhrase = `Off-target cups lean over-extracted (${bitterCount} bitter/heavy vs ${sourCount} sour).`;
+    } else {
+      const cx = balanceAndControl.sweetSpotCentroid.extractionX;
+      const cy = balanceAndControl.sweetSpotCentroid.strengthY;
+      driftPhrase = `Sweet-spot centroid sits at (${cx >= 0 ? '+' : ''}${cx.toFixed(2)}, ${cy >= 0 ? '+' : ''}${cy.toFixed(2)}).`;
+    }
+    const basisNote =
+      iz.measuredCount > 0
+        ? ` (${iz.measuredCount} refractometer TDS, ${iz.modeledCount} physics-modeled)`
+        : '';
+
+    insights.push({
+      id: 'insight-sweet-spot',
+      category: 'sweet_spot',
+      headline: `Ideal extraction hit rate: ${Math.round(iz.hitRatePct)}% inside target zone`,
+      detail: `${iz.inIdealCount} of ${iz.totalCount} brews${basisNote} landed inside their method target window. ${driftPhrase}`,
+      metricBadge: `${iz.inIdealCount}/${iz.totalCount} ideal`,
+      confidence:
+        iz.totalCount >= 10 ? 'high' : iz.totalCount >= 4 ? 'medium' : 'low',
+    });
+  }
+
+  // 2. Roast-Age Peak Window Insight
+  const peak = progression.empiricalPeakWindow;
+  if (peak) {
+    const freshBuckets = progression.roastAgeCurve.filter(
+      (b) => b.maxDays !== null && b.maxDays <= 7 && b.sampleCount > 0 && b.meanEnjoyment0to100 !== null,
+    );
+    let freshAvg: number | null = null;
+    if (freshBuckets.length > 0 && peak.minDays >= 8) {
+      const totalFreshSamples = freshBuckets.reduce((s, b) => s + b.sampleCount, 0);
+      const weightedFresh = freshBuckets.reduce(
+        (s, b) => s + (b.meanEnjoyment0to100 ?? 0) * b.sampleCount,
+        0,
+      );
+      if (totalFreshSamples > 0) {
+        freshAvg = weightedFresh / totalFreshSamples;
+      }
+    }
+    const deltaVsFresh =
+      freshAvg !== null ? round1(peak.peakScore0to100 - freshAvg) : null;
+    const rangeText =
+      peak.maxDays !== null
+        ? `Days ${peak.minDays}-${peak.maxDays}`
+        : `Day ${peak.minDays}+`;
+    const peakBucket = progression.roastAgeCurve.find(
+      (b) => b.bucketId === peak.bucketId,
+    );
+    const sampleCount = peakBucket?.sampleCount ?? 1;
+
+    insights.push({
+      id: 'insight-roast-age',
+      category: 'roast_age',
+      headline:
+        deltaVsFresh !== null && deltaVsFresh >= 0.5
+          ? `Peak window: ${rangeText} off roast (+${deltaVsFresh.toFixed(1)} pts vs <8d fresh)`
+          : `Peak window: ${rangeText} off roast (${peak.peakScore0to100.toFixed(1)} pts)`,
+      detail: `Dated brews peaked in the ${peak.label} window across ${sampleCount} ${sampleCount === 1 ? 'cup' : 'cups'}${peakBucket && peakBucket.goldCount > 0 ? ` (${peakBucket.goldCount} Gold)` : ''}.`,
+      metricBadge:
+        deltaVsFresh !== null && deltaVsFresh >= 0.5
+          ? `+${deltaVsFresh.toFixed(1)} pts`
+          : `${peak.peakScore0to100.toFixed(1)} pts`,
+      confidence: peak.confidence,
+    });
+  }
+
+  // 3. Top Process / Origin & Sensory Family Insight
+  const topProcess = progression.processLeaderboard[0];
+  const topOrigin = progression.originLeaderboard[0];
+  const topFamilies = [...sensory.flavorFamilies]
+    .filter((f) => f.score0to100 > 0)
+    .sort((a, b) => b.score0to100 - a.score0to100)
+    .slice(0, 2);
+
+  if (topProcess || topOrigin) {
+    const primary = topProcess ?? topOrigin!;
+    const kindWord = topProcess ? 'process' : 'origin';
+    const originClause =
+      topProcess && topOrigin
+        ? `Strongest origin is ${topOrigin.label} (${topOrigin.bayesianScore0to100.toFixed(1)} Bayesian score across ${topOrigin.brewCount} ${topOrigin.brewCount === 1 ? 'cup' : 'cups'}).`
+        : `${primary.goldCount} Gold ${primary.goldCount === 1 ? 'cup' : 'cups'} (${primary.goldRatePct}% Gold rate).`;
+    const famClause =
+      topFamilies.length > 0
+        ? ` Dominant flavor families: ${topFamilies.map((f) => f.label).join(' and ')}.`
+        : '';
+
+    insights.push({
+      id: 'insight-origin-process',
+      category: 'origin_process',
+      headline: `Top ${kindWord}: ${primary.label} lots average ${primary.rawMean0to100.toFixed(1)} across ${primary.brewCount} ${primary.brewCount === 1 ? 'cup' : 'cups'}`,
+      detail: `${originClause}${famClause}`,
+      metricBadge: `${primary.bayesianScore0to100.toFixed(1)} score`,
+      confidence:
+        primary.brewCount >= 6
+          ? 'high'
+          : primary.brewCount >= 3
+            ? 'medium'
+            : 'low',
+    });
+  } else if (filteredTastingCount === 0 && filteredBagCount > 0 && sensory.currentBagOverlay) {
+    insights.push({
+      id: 'insight-shelf-ready',
+      category: 'origin_process',
+      headline: `Active shelf: ${filteredBagCount} ${filteredBagCount === 1 ? 'bag' : 'bags'} ready for first tasting`,
+      detail: sensory.currentBagOverlay.summary,
+      metricBadge: `${filteredBagCount} ${filteredBagCount === 1 ? 'bag' : 'bags'}`,
+      confidence: 'low',
+    });
+  }
+
+  // 4. Most Consistent Brewer & Multi-Try Dial-In Convergence Insight
+  const topBrewer =
+    progression.brewerLeaderboard.find((b) => b.brewCount >= 2) ??
+    progression.brewerLeaderboard[0];
+  if (topBrewer) {
+    const multiTry = progression.dialInSeries.filter((s) => s.attemptCount >= 2);
+    const meanGain =
+      multiTry.length > 0
+        ? round1(
+            multiTry.reduce((s, c) => s + c.scoreDeltaFirstToBest, 0) /
+              multiTry.length,
+          )
+        : null;
+
+    insights.push({
+      id: 'insight-brewer',
+      category: 'brewer',
+      headline: `Top brewer: ${topBrewer.label} averages ${topBrewer.rawMean0to100.toFixed(1)} (${Math.round(topBrewer.goldRatePct)}% Gold)`,
+      detail:
+        meanGain !== null && meanGain > 0
+          ? `Logged ${topBrewer.brewCount} ${topBrewer.brewCount === 1 ? 'cup' : 'cups'} on ${topBrewer.label}. Multi-brew dial-in gains +${meanGain.toFixed(1)} pts from Try #1 to best cup across ${multiTry.length} ${multiTry.length === 1 ? 'coffee' : 'coffees'}.`
+          : `Logged ${topBrewer.brewCount} ${topBrewer.brewCount === 1 ? 'cup' : 'cups'} on ${topBrewer.label} with ${topBrewer.goldCount} Gold ${topBrewer.goldCount === 1 ? 'lock' : 'locks'}.`,
+      metricBadge: `${Math.round(topBrewer.goldRatePct)}% Gold`,
+      confidence:
+        topBrewer.brewCount >= 6
+          ? 'high'
+          : topBrewer.brewCount >= 3
+            ? 'medium'
+            : 'low',
+    });
+  }
+
+  // 5. Cafe Passport Insight
+  const cafe = progression.cafePassport;
+  if (cafe.totalDrinks > 0) {
+    const priceBit =
+      cafe.meanPrice !== null ? ` at $${cafe.meanPrice.toFixed(2)} avg price` : '';
+    const leadDrinkBit = cafe.topDrinks[0]
+      ? `, led by ${cafe.topDrinks[0].drink} (${cafe.topDrinks[0].count})`
+      : '';
+    insights.push({
+      id: 'insight-cafe',
+      category: 'cafe',
+      headline: `Cafe passport: ${cafe.totalDrinks} ${cafe.totalDrinks === 1 ? 'drink' : 'drinks'} across ${cafe.uniqueShops} ${cafe.uniqueShops === 1 ? 'shop' : 'shops'}`,
+      detail: `${Math.round(cafe.orderAgainRatePct)}% order-again rate${priceBit}${leadDrinkBit}.`,
+      metricBadge: `${Math.round(cafe.orderAgainRatePct)}% reorder`,
+      confidence:
+        cafe.totalDrinks >= 8
+          ? 'high'
+          : cafe.totalDrinks >= 3
+            ? 'medium'
+            : 'low',
+    });
+  }
+
+  return insights;
+}
 
 export function buildWorkspaceTasteAnalytics(
   input: {
     coffees: readonly CoffeeBag[];
     tastings: readonly TastingRecord[];
     shopDrinks?: readonly ShopDrinkRecord[];
+    activeCoffeeId?: string | null;
   },
   filter: TasteAnalyticsFilter = {},
 ): WorkspaceTasteAnalytics {
-  const scoped = filterAnalyticsWorkspace(input, filter);
-  return {
-    filter,
+  const effectiveFilter: TasteAnalyticsFilter =
+    input.activeCoffeeId !== undefined && filter.activeCoffeeId === undefined
+      ? { ...filter, activeCoffeeId: input.activeCoffeeId }
+      : filter;
+  const scoped = filterAnalyticsWorkspace(input, effectiveFilter);
+  const base: Omit<WorkspaceTasteAnalytics, 'insights'> = {
+    filter: effectiveFilter,
     filteredBagCount: scoped.coffees.length,
     filteredTastingCount: scoped.tastings.length,
     sensory: buildSensoryRadarAndFamilies(
       input.coffees,
       input.tastings,
-      filter,
+      effectiveFilter,
     ),
     balanceAndControl: buildTasteBalanceScatterAndControlDataset(
       input.coffees,
       input.tastings,
-      filter,
+      effectiveFilter,
     ),
     progression: buildRoastAgeAndProgressionAnalytics(
       input.coffees,
       input.tastings,
       input.shopDrinks ?? [],
-      filter,
+      effectiveFilter,
     ),
+  };
+  return {
+    ...base,
+    insights: synthesizePalateInsights(base),
   };
 }

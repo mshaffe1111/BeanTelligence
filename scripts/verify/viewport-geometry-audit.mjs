@@ -5,7 +5,8 @@
  *
  * Drives local headless Edge/Chrome via native CDP over Node's built-in WebSocket (0 npm deps)
  * across target mobile & desktop viewports (`360x780`, `390x844`, `844x390`, `1280x800`, `1440x900`)
- * and all 7 SPA routes using `?qa=1` sandbox mode so user `localStorage` is never touched.
+ * and all 8 SPA routes (including `#/lab` Coffee Lab SVG quality checks) using `?qa=1` sandbox mode
+ * so user `localStorage` is never touched.
  *
  * Checks per (viewport, route):
  *  - 0 horizontal overflow (`scrollWidth <= innerWidth + 1`)
@@ -37,7 +38,7 @@ const VIEWPORTS = [
   { name: "desktop-1440", width: 1440, height: 900, mobile: false, dpr: 1 },
 ];
 
-const ROUTES = ["home", "gear", "brew", "shop", "entry", "cupping", "dial-in"];
+const ROUTES = ["home", "gear", "brew", "shop", "entry", "cupping", "dial-in", "lab"];
 
 function findBrowserBinary() {
   const candidates = [
@@ -276,7 +277,7 @@ export function buildGeometryProbeExpression(routeName) {
       const h = Math.round(r.height * 10) / 10;
       if (w < 23.5 || h < 23.5) {
         under24.push({ el: describeEl(el), w, h });
-      } else if (h < 43.5 || w < 43.5) {
+      } else if (!(el instanceof SVGElement) && (h < 43.5 || w < 43.5)) {
         under44.push({ el: describeEl(el), w, h });
       }
       if (r.right > vw + 2) {
@@ -602,6 +603,157 @@ export function buildGeometryProbeExpression(routeName) {
       }
     }
 
+    // Sprint 9 (#/lab): SVG NaN/Infinity, rendered pixel font-size >= 11.5px (rect.height >= 10px),
+    // zero '...' ellipsis truncation, zero overlapping sibling <svg> text boxes,
+    // BT-114 SCA Control Chart marker-vs-label clearance, and >= 44px HTML controls
+    let labSvgAudit = null;
+    if (route === 'lab' || route === 'lab-loaded' || route === 'lab-loaded-control') {
+      const labRoot = document.querySelector('[data-screen="lab"]') || document.querySelector('main') || document;
+      const svgAttrNames = ['d', 'points', 'cx', 'cy', 'x', 'y', 'x1', 'y1', 'x2', 'y2', 'r', 'rx', 'ry', 'width', 'height', 'viewBox', 'transform'];
+      const nanSvgAttrs = [];
+      const tinySvgTexts = [];
+      const ellipsisSvgTexts = [];
+      const overlappingSvgTexts = [];
+      const markerTextCollisions = [];
+      const under44LabControls = [];
+      const svgs = [...labRoot.querySelectorAll('svg')];
+      let visibleSvgCount = 0;
+      let visibleTextCount = 0;
+      let minRenderedFontPx = null;
+
+      for (const svg of svgs) {
+        const nodes = [svg, ...svg.querySelectorAll('*')];
+        for (const node of nodes) {
+          for (const attr of svgAttrNames) {
+            const val = node.getAttribute(attr);
+            if (val && /\\b(?:NaN|Infinity)\\b/i.test(val)) {
+              nanSvgAttrs.push({
+                el: describeEl(node),
+                attr,
+                val: val.slice(0, 48),
+              });
+            }
+          }
+        }
+
+        if (!isVisible(svg)) continue;
+        visibleSvgCount += 1;
+
+        const texts = [...svg.querySelectorAll('text')]
+          .filter((t) => isVisible(t) && (t.textContent || '').trim().length > 0);
+        const textBoxes = [];
+        for (const textEl of texts) {
+          visibleTextCount += 1;
+          const rawText = (textEl.textContent || '').replace(/\\s+/g, ' ').trim();
+          const r = textEl.getBoundingClientRect();
+          const st = getComputedStyle(textEl);
+          const cssFontPx = Number.parseFloat(st.fontSize) || 0;
+          let scaleY = 1;
+          if (typeof textEl.getScreenCTM === 'function') {
+            const ctm = textEl.getScreenCTM();
+            if (ctm) {
+              const sy = Math.hypot(ctm.b, ctm.d);
+              if (Number.isFinite(sy) && sy > 0.01) scaleY = sy;
+            }
+          }
+          const renderedFontPx = Math.round(cssFontPx * scaleY * 10) / 10;
+          const rectH = Math.round(r.height * 10) / 10;
+          if (renderedFontPx > 0 && (minRenderedFontPx === null || renderedFontPx < minRenderedFontPx)) {
+            minRenderedFontPx = renderedFontPx;
+          }
+          if (renderedFontPx < 11.45 || rectH < 9.95) {
+            tinySvgTexts.push({
+              text: rawText.slice(0, 32),
+              renderedFontPx,
+              rectH,
+              svg: describeEl(svg),
+            });
+          }
+          if (rawText.includes('...') || rawText.includes('…')) {
+            ellipsisSvgTexts.push({
+              text: rawText.slice(0, 36),
+              svg: describeEl(svg),
+            });
+          }
+          textBoxes.push({ text: rawText.slice(0, 28), r });
+        }
+
+        for (let i = 0; i < textBoxes.length; i += 1) {
+          const a = textBoxes[i].r;
+          for (let j = i + 1; j < textBoxes.length; j += 1) {
+            const b = textBoxes[j].r;
+            const ix = Math.max(0, Math.min(a.right, b.right) - Math.max(a.left, b.left));
+            const iy = Math.max(0, Math.min(a.bottom, b.bottom) - Math.max(a.top, b.top));
+            if (ix > 1.5 && iy > 1.5) {
+              overlappingSvgTexts.push({
+                a: textBoxes[i].text,
+                b: textBoxes[j].text,
+                overlapPx: (Math.round(ix * 10) / 10) + 'x' + (Math.round(iy * 10) / 10),
+                svg: describeEl(svg),
+              });
+            }
+          }
+        }
+
+        // BT-114: On SCA Control Chart, verify no plotted <circle>/<polygon>/<path> data marker
+        // center sits inside any visible <svg> text bounding box (e.g., painting over "SCA IDEAL")
+        if (route === 'lab-loaded-control') {
+          const pointGroups = [...svg.querySelectorAll('[data-lab-point]')].filter(isVisible);
+          for (const ptGroup of pointGroups) {
+            const ptLabel = (ptGroup.getAttribute('aria-label') || ptGroup.getAttribute('data-lab-point') || 'point').slice(0, 32);
+            const shapes = [...ptGroup.querySelectorAll('circle, polygon, path')];
+            for (const shape of shapes) {
+              const fillAttr = (shape.getAttribute('fill') || '').trim().toLowerCase();
+              if (fillAttr === 'none' || fillAttr === 'transparent') continue;
+              const shapeStyle = getComputedStyle(shape);
+              const compFill = (shapeStyle.fill || '').trim().toLowerCase();
+              if (!compFill || compFill === 'none' || compFill === 'transparent' || compFill === 'rgba(0, 0, 0, 0)') {
+                continue;
+              }
+              const mr = shape.getBoundingClientRect();
+              if (mr.width < 1 || mr.height < 1) continue;
+              const cx = mr.left + mr.width / 2;
+              const cy = mr.top + mr.height / 2;
+              for (const tb of textBoxes) {
+                if (cx >= tb.r.left && cx <= tb.r.right && cy >= tb.r.top && cy <= tb.r.bottom) {
+                  markerTextCollisions.push({
+                    marker: ptLabel,
+                    text: tb.text,
+                    svg: describeEl(svg),
+                  });
+                }
+              }
+            }
+          }
+        }
+      }
+
+      const labInteractive = [...labRoot.querySelectorAll(interactiveSelector)]
+        .filter((el) => !(el instanceof SVGElement) && isVisible(el));
+      for (const el of labInteractive) {
+        const r = el.getBoundingClientRect();
+        const w = Math.round(r.width * 10) / 10;
+        const h = Math.round(r.height * 10) / 10;
+        if (h < 43.5 || w < 43.5) {
+          under44LabControls.push({ el: describeEl(el), w, h });
+        }
+      }
+
+      labSvgAudit = {
+        hasLabScreen: Boolean(document.querySelector('[data-screen="lab"]')),
+        svgCount: svgs.length,
+        visibleSvgCount,
+        visibleTextCount,
+        minRenderedFontPx,
+        nanSvgAttrs: nanSvgAttrs.slice(0, 12),
+        tinySvgTexts: tinySvgTexts.slice(0, 12),
+        ellipsisSvgTexts: ellipsisSvgTexts.slice(0, 12),
+        overlappingSvgTexts: overlappingSvgTexts.slice(0, 12),
+        markerTextCollisions: markerTextCollisions.slice(0, 12),
+        under44LabControls: under44LabControls.slice(0, 12),
+      };
+    }
+
     // Stage 3D geometry audit on #/home and #/brew
     let stage = null;
     if (route === 'home' || route === 'brew') {
@@ -653,6 +805,7 @@ export function buildGeometryProbeExpression(routeName) {
       brewHudBottomOverlays,
       shopDoubleRating,
       cuppingReadout,
+      labSvgAudit,
       stage,
     };
   })()`;
@@ -877,6 +1030,47 @@ async function main() {
               hardFailures.push(
                 `[${tag}] BT-099/BT-100 duplicate drink rating controls on #/shop: overall=${data.shopDoubleRating.overallCount} AND stars=${data.shopDoubleRating.starCount}`,
               );
+            }
+            if (data.labSvgAudit) {
+              const lab = data.labSvgAudit;
+              if (lab.nanSvgAttrs.length > 0) {
+                hardFailures.push(
+                  `[${tag}] Sprint 9 SVG NaN/Infinity attribute(s): ${lab.nanSvgAttrs.map((a) => `${a.el}@${a.attr}="${a.val}"`).join(", ")}`,
+                );
+              }
+              if (lab.ellipsisSvgTexts.length > 0) {
+                hardFailures.push(
+                  `[${tag}] Sprint 9 SVG text ellipsis truncation: ${lab.ellipsisSvgTexts.map((t) => `"${t.text}"`).join(", ")}`,
+                );
+              }
+              if (lab.under44LabControls.length > 0) {
+                hardFailures.push(
+                  `[${tag}] Sprint 9 #/lab interactive filter/tab trigger(s) < 44px: ${lab.under44LabControls.map((c) => `${c.el}(${c.w}x${c.h})`).join(", ")}`,
+                );
+              }
+              if (vp.name === "mobile-390" || vp.name === "laptop-1280") {
+                if (lab.tinySvgTexts.length > 0) {
+                  hardFailures.push(
+                    `[${tag}] Sprint 9 SVG text below 11.5px / 10px height floor: ${lab.tinySvgTexts.map((t) => `"${t.text}"(${t.renderedFontPx}px,h=${t.rectH}px)`).join(", ")}`,
+                  );
+                }
+                if (lab.overlappingSvgTexts.length > 0) {
+                  hardFailures.push(
+                    `[${tag}] Sprint 9 overlapping sibling <svg> text labels: ${lab.overlappingSvgTexts.map((o) => `"${o.a}"<->"${o.b}"(${o.overlapPx})`).join(", ")}`,
+                  );
+                }
+              } else {
+                if (lab.tinySvgTexts.length > 0) {
+                  flagshipFindings.push(
+                    `[${tag}] Sprint 9 SVG text advisory (<11.5px/10px): ${lab.tinySvgTexts.slice(0, 4).map((t) => `"${t.text}"(${t.renderedFontPx}px,h=${t.rectH}px)`).join(", ")}`,
+                  );
+                }
+                if (lab.overlappingSvgTexts.length > 0) {
+                  flagshipFindings.push(
+                    `[${tag}] Sprint 9 SVG text overlap advisory: ${lab.overlappingSvgTexts.slice(0, 4).map((o) => `"${o.a}"<->"${o.b}"(${o.overlapPx})`).join(", ")}`,
+                  );
+                }
+              }
             }
             if (route === "cupping" && vp.name === "mobile-390") {
               if (!data.cuppingReadout?.visible) {
@@ -1247,8 +1441,8 @@ async function main() {
             schema: "beantelligence-save-v6",
             version: 6,
             exportedAt: "2026-12-30T12:00:00.000Z",
-            data: {},
-            extra: {
+            keys: {},
+            extraKeys: {
               "beantelligence-session-v1": JSON.stringify({
                 activeCoffeeId: "qa-seed-1",
                 activeMethodId: "v60",
@@ -1319,7 +1513,10 @@ async function main() {
           );
           for (const loadedRoute of ["home", "gear"]) {
             await cdp.send("Page.navigate", { url: `${BASE_URL}#/${loadedRoute}` });
-            await sleep(SOFTWARE_GL ? 900 : 500);
+            if (loadedRoute === "home") {
+              await cdp.send("Page.reload", { ignoreCache: true });
+            }
+            await sleep(SOFTWARE_GL ? 1100 : 700);
             const loadedRes = await cdp.send(
               "Runtime.evaluate",
               {
@@ -1414,9 +1611,10 @@ async function main() {
           }
           await cdp.send(
             "Runtime.evaluate",
-            { expression: "sessionStorage.removeItem('beantelligence:qa-sandbox:v6');" },
+            { expression: "sessionStorage.removeItem('beantelligence:qa-sandbox:v6'); window.location.hash = '#/entry';" },
             18000,
           );
+          await cdp.send("Page.reload", { ignoreCache: true });
 
           // S8-PLATFORM-CDP-DROPDOWN-AND-CORE-BRIDGE-PREP:
           // Interactive #/entry (Enter Manually) verification on mobile-390 & laptop-1280:
@@ -1812,6 +2010,174 @@ async function main() {
             entryManualDropdowns: { startFresh: ep?.startFresh ?? null, dropdowns: dropdownChecks },
           });
         }
+
+        // Sprint 9 (#/lab-loaded) + BT-114 (SCA Control Chart mode):
+        // Seed a realistic multi-origin Tasting + CVA + Shop Passport workspace strictly inside ?qa=1
+        // sessionStorage and audit BOTH Taste Balance AND SCA Control Chart ([data-lab-scope-mode="control"])
+        // across mobile-360, mobile-390, and laptop-1280 for SVG NaN, minFontPx >= 11.5px, text overlaps
+        // (e.g., "0.8" <-> "14%"), and plotted marker centers overlapping text labels (e.g., "SCA IDEAL")!
+        if (vp.name === "mobile-360" || vp.name === "mobile-390" || vp.name === "laptop-1280") {
+          const labHistoryCsv = [
+            "schema_version,id,coffee_id,saved_at,cupping_date,mode,roaster,coffee_name,origin,process,roast_level,elevation_class,roast_date,days_since_roast,varietal,bag_notes,brew_method,brew_attempt,brew_dose_g,brew_water_g,brew_ratio,brew_temp_f,brew_grind_target_um,brew_time_s,fragrance,aroma,fragrance_aroma,flavor,aftertaste,acidity,body,balance,overall,sweetness,total_score,score_kind,general_notes,my_rating_stars,make_again,q_smell,q_taste,q_acidity,q_sweetness,q_body,flavors_liked,dial_symptom,dial_locked,brew_tds_pct,brew_ey_pct",
+            `6,lab-t1,lab-bag-1,2026-12-20T12:00:00Z,2026-12-20,cva,Sey Coffee,Worka Sakaro,Ethiopia,washed,light,very_high,2026-12-08,12,Heirloom,"Jasmine, White Peach, Bergamot",Hario V60,1,15,250,16.7,205,610,165,8.5,8.5,8.5,8.5,8.2,8.5,7.8,8.3,8.5,8.4,88.5,cva_affective,Silky floral sweetness,5,yes,good,good,good,good,okay,"Jasmine, White Peach",great,true,1.36,20.4`,
+            `6,lab-t2,lab-bag-2,2026-12-24T12:00:00Z,2026-12-24,quick,Dak Coffee Roasters,Milky Cake,Colombia,thermal_shock,light,high,2026-12-10,14,Pink Bourbon,"Cardamom, Pistachio, Vanilla",Hario V60,1,15,250,16.7,203,640,155,,,,,,,,,,,,quick,Bright spice slightly sharp,3.5,yes,okay,okay,notgood,okay,okay,"Cardamom",sour,false,1.22,17.8`,
+            `6,lab-t3,lab-bag-2,2026-12-26T12:00:00Z,2026-12-26,cva,Dak Coffee Roasters,Milky Cake,Colombia,thermal_shock,light,high,2026-12-10,16,Pink Bourbon,"Cardamom, Pistachio, Vanilla",Hario V60,2,15,255,17.0,206,580,175,8.4,8.4,8.4,8.6,8.3,8.2,8.1,8.4,8.5,8.6,89.0,cva_affective,Dialed-in sweet spot!,5,yes,good,good,good,good,good,"Cardamom, Vanilla",great,true,1.38,20.7`,
+            `6,lab-t4,lab-bag-3,2026-12-28T12:00:00Z,2026-12-28,quick,Onyx Coffee Lab,Monarch,Colombia,natural,medium_dark,high,2026-12-05,23,Blend,"Dark Chocolate, Cherry, Red Wine",AeroPress,1,16,240,15.0,198,540,130,,,,,,,,,,,,quick,Rich syrupy cocoa,4.5,yes,good,good,okay,good,good,"Dark Chocolate, Cherry",great,false,1.44,19.9`,
+            `6,lab-t5,lab-bag-1,2026-12-29T12:00:00Z,2026-12-29,quick,Sey Coffee,Worka Sakaro,Ethiopia,washed,light,very_high,2026-12-08,21,Heirloom,"Jasmine, White Peach, Bergamot",Hario V60,2,15,260,17.3,204,600,170,,,,,,,,,,,,quick,Tea-like clarity in lower SCA Ideal,4.5,yes,good,good,good,good,okay,"Jasmine, Bergamot",great,false,1.21,19.8`,
+          ].join("\n");
+          const labShopsCsv = [
+            "Row,Date,Shop,City,Region,Country,Drink,Menu Name,Hot or Iced,Size,Amount,Unit,Currency,Price,Overall,Beans,Order Again,Worth the Price,Favorite,Notes",
+            "shop-1,2026-12-21,Sey Coffee,Brooklyn,NY,USA,Pour-Over,Worka Sakaro,Hot,10 oz,10,oz,$,7.00,Good,Ethiopia,Yes,Yes,yes,Floral clarity",
+            "shop-2,2026-12-27,Dayglow Coffee,Los Angeles,CA,USA,Cortado,House Cortado,Iced,6 oz,6,oz,$,6.25,Good,Colombia,Yes,Yes,yes,Velvet texture",
+          ].join("\n");
+          const labSeedSave = JSON.stringify({
+            schema: "beantelligence-save-v6",
+            version: 6,
+            exportedAt: "2026-12-30T12:00:00.000Z",
+            keys: {
+              "brew-and-cup-history-v1": labHistoryCsv,
+              "brew-and-cup-shops-v1": labShopsCsv,
+            },
+            extraKeys: {
+              "beantelligence-session-v1": JSON.stringify({
+                activeCoffeeId: "lab-bag-1",
+                activeMethodId: "v60",
+              }),
+            },
+          });
+          await cdp.send(
+            "Runtime.evaluate",
+            {
+              expression: `sessionStorage.setItem('beantelligence:qa-sandbox:v6', ${JSON.stringify(labSeedSave)}); window.location.hash = '#/lab';`,
+            },
+            18000,
+          );
+          await cdp.send("Page.reload", { ignoreCache: true });
+          for (let waitTry = 0; waitTry < 25; waitTry += 1) {
+            await sleep(100);
+            const labReady = await cdp.send(
+              "Runtime.evaluate",
+              {
+                expression: `Boolean(document.querySelector('[data-screen="lab"] [data-lab-scope-mode="control"]'))`,
+                returnByValue: true,
+              },
+              10000,
+            );
+            if (labReady?.result?.value === true) break;
+          }
+          await sleep(SOFTWARE_GL ? 600 : 300);
+
+          const evaluateLabProbe = (probeData, llTag) => {
+            if (!probeData) return;
+            results.push({ vp: vp.name, ...probeData });
+            if (probeData.horizontalOverflowPx > 1) {
+              hardFailures.push(`[${llTag}] Horizontal overflow: +${probeData.horizontalOverflowPx}px`);
+            }
+            if (probeData.nativeSelects.length > 0) {
+              hardFailures.push(`[${llTag}] Native <select> in DOM: ${probeData.nativeSelects.join(", ")}`);
+            }
+            if (probeData.nativeCheckboxes.length > 0) {
+              hardFailures.push(`[${llTag}] Native checkbox in DOM: ${probeData.nativeCheckboxes.join(", ")}`);
+            }
+            if (probeData.nestedCards?.length > 0) {
+              hardFailures.push(`[${llTag}] Nested card-in-card violation: ${probeData.nestedCards.join(", ")}`);
+            }
+            if (probeData.nestedButtons?.length > 0) {
+              hardFailures.push(`[${llTag}] Nested button violation: ${probeData.nestedButtons.join(", ")}`);
+            }
+            if (probeData.lowContrastViolations?.length > 0) {
+              hardFailures.push(
+                `[${llTag}] WCAG contrast collision (<3.0:1): ${probeData.lowContrastViolations.slice(0, 6).map((c) => `${c.el}(${c.ratio}:1 ${c.fg} on ${c.bg})`).join(", ")}`,
+              );
+            }
+            const lab = probeData.labSvgAudit;
+            if (lab) {
+              if (lab.nanSvgAttrs.length > 0) {
+                hardFailures.push(
+                  `[${llTag}] Sprint 9 SVG NaN/Infinity attribute(s): ${lab.nanSvgAttrs.map((a) => `${a.el}@${a.attr}="${a.val}"`).join(", ")}`,
+                );
+              }
+              if (lab.tinySvgTexts.length > 0) {
+                hardFailures.push(
+                  `[${llTag}] Sprint 9 SVG text below 11.5px / 10px height floor: ${lab.tinySvgTexts.map((t) => `"${t.text}"(${t.renderedFontPx}px,h=${t.rectH}px)`).join(", ")}`,
+                );
+              }
+              if (lab.ellipsisSvgTexts.length > 0) {
+                hardFailures.push(
+                  `[${llTag}] Sprint 9 SVG text ellipsis truncation: ${lab.ellipsisSvgTexts.map((t) => `"${t.text}"`).join(", ")}`,
+                );
+              }
+              if (lab.overlappingSvgTexts.length > 0) {
+                hardFailures.push(
+                  `[${llTag}] BT-114/Sprint 9 overlapping sibling <svg> text labels: ${lab.overlappingSvgTexts.map((o) => `"${o.a}"<->"${o.b}"(${o.overlapPx})`).join(", ")}`,
+                );
+              }
+              if (lab.markerTextCollisions?.length > 0) {
+                hardFailures.push(
+                  `[${llTag}] BT-114 SCA Control Chart data marker overlaps <svg> text label: ${lab.markerTextCollisions.map((m) => `${m.marker} -> "${m.text}"`).join(", ")}`,
+                );
+              }
+              if (lab.under44LabControls.length > 0) {
+                hardFailures.push(
+                  `[${llTag}] Sprint 9 #/lab interactive filter/tab trigger(s) < 44px: ${lab.under44LabControls.map((c) => `${c.el}(${c.w}x${c.h})`).join(", ")}`,
+                );
+              }
+            }
+          };
+
+          const labLoadedRes = await cdp.send(
+            "Runtime.evaluate",
+            {
+              expression: buildGeometryProbeExpression("lab-loaded"),
+              returnByValue: true,
+            },
+            18000,
+          );
+          evaluateLabProbe(
+            labLoadedRes?.result?.value ?? null,
+            `${vp.name} (${vp.width}x${vp.height}) #/lab [Populated 5-Brew Taste Balance]`,
+          );
+
+          // BT-114: Switch to SCA Control Chart mode ([data-lab-scope-mode="control"]) and audit SVG collisions + marker-vs-label overlap!
+          const controlToggleRes = await cdp.send(
+            "Runtime.evaluate",
+            {
+              expression: `(() => {
+                const btn = document.querySelector('[data-screen="lab"] [data-lab-scope-mode="control"]');
+                if (!(btn instanceof HTMLElement)) return { clicked: false, pressed: null };
+                btn.scrollIntoView({ block: 'center', behavior: 'instant' });
+                btn.click();
+                return { clicked: true, pressed: btn.getAttribute('aria-pressed') };
+              })()`,
+              returnByValue: true,
+            },
+            18000,
+          );
+          await sleep(180);
+          const ctrlToggle = controlToggleRes?.result?.value;
+          const ctrlTag = `${vp.name} (${vp.width}x${vp.height}) #/lab [BT-114 SCA Control Chart]`;
+          if (!ctrlToggle?.clicked || ctrlToggle.pressed !== "true") {
+            hardFailures.push(
+              `[${ctrlTag}] Failed to activate [data-lab-scope-mode="control"] (clicked=${ctrlToggle?.clicked}, aria-pressed=${ctrlToggle?.pressed}).`,
+            );
+          } else {
+            const labControlRes = await cdp.send(
+              "Runtime.evaluate",
+              {
+                expression: buildGeometryProbeExpression("lab-loaded-control"),
+                returnByValue: true,
+              },
+              18000,
+            );
+            evaluateLabProbe(labControlRes?.result?.value ?? null, ctrlTag);
+          }
+
+          await cdp.send(
+            "Runtime.evaluate",
+            { expression: "sessionStorage.removeItem('beantelligence:qa-sandbox:v6');" },
+            18000,
+          );
+        }
         if (!JSON_MODE) {
           console.log(` done (${((Date.now() - vpStarted) / 1000).toFixed(1)}s)`);
         }
@@ -1913,6 +2279,16 @@ async function main() {
         const m = mEntry.roasterModalHit;
         console.log(
           `  BT-113 Roaster Modal Hit-Test (${mEntry.vp} #/entry): backdrop=${m?.backdropRect ? `${m.backdropRect.w}x${m.backdropRect.h}` : "missing"} (vp=${m?.vw}x${m?.vh}), dialog=${m?.panelRect ? `${m.panelRect.w}x${m.panelRect.h}` : "missing"}, centerInPanel=${m?.centerInPanel}, flipOverlapHit=${m?.flipHitDesc}`,
+        );
+      }
+      for (const labEntry of results.filter(
+        (r) =>
+          r.labSvgAudit &&
+          (r.vp === "mobile-360" || r.vp === "mobile-390" || r.vp === "laptop-1280"),
+      )) {
+        const l = labEntry.labSvgAudit;
+        console.log(
+          `  Lab SVG Telemetry (${labEntry.vp} #/${labEntry.route}): screen=${l.hasLabScreen}, svgs=${l.visibleSvgCount}/${l.svgCount}, texts=${l.visibleTextCount}, minFontPx=${l.minRenderedFontPx ?? "n/a"}, nanAttrs=${l.nanSvgAttrs.length}, ellipsis=${l.ellipsisSvgTexts.length}, overlaps=${l.overlappingSvgTexts.length}, markerTextHits=${l.markerTextCollisions?.length ?? 0}, under44=${l.under44LabControls.length}`,
         );
       }
       if (flagshipFindings.length > 0) {

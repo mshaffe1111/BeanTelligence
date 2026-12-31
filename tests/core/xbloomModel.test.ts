@@ -9,10 +9,13 @@
  *   - Closed-loop `diagnoseXBloomDialIn`
  */
 
+import fs from 'node:fs';
+import path from 'node:path';
 import { describe, expect, it } from 'vitest';
 import {
   ALL_BREW_METHOD_IDS,
   apportionIntegerPourVolumes,
+  BUILTIN_XBLOOM_REFERENCE_CARDS,
   buildXBloomBleBrewSequence,
   buildXBloomBleCommandPacket,
   bytesToHex,
@@ -21,14 +24,24 @@ import {
   decodeXBloomNfcPayload,
   diagnoseXBloomDialIn,
   encodeXBloomNfcPayload,
+  exportSaveV6Json,
+  extractXBloomShareId,
   hexToBytes,
+  importSaveData,
+  lookupXBloomCardByUidOrXid,
+  normalizeNfcUid,
   parseXBloomCardToCoffeeAndRecipe,
+  parseXBloomCardVaultJson,
   recommendXBloomGrinderRpm,
+  removeXBloomBoundCard,
+  serializeXBloomCardVaultJson,
   snapXBloomRpm,
   splitVolumeIntoFirmwareSubPackets,
   synthesizeBrewRecipe,
   synthesizeXBloomCardFromRecipe,
+  upsertXBloomBoundCard,
   XBLOOM_BLE_COMMANDS,
+  XBLOOM_CARD_VAULT_STORAGE_KEY,
   XBLOOM_CUP_DOSE_LIMITS_G,
   XBLOOM_GATT_UUIDS,
   XBLOOM_VALID_RPMS,
@@ -277,5 +290,203 @@ describe('xBloom Recipe Synthesis, Safety Locks & Bidirectional Import', () => {
     const chokedFix = diagnoseXBloomDialIn('choked', card16);
     expect(chokedFix.grindStepDelta).toBeGreaterThan(0);
     expect(chokedFix.rpmDelta).toBeLessThanOrEqual(0);
+  });
+
+  it('S9-WP2: normalizes NFC UIDs, manages XBloomCardVault CRUD losslessly in v6 JSON preservedKeys, and leaves untouched legacy saves byte-identical', () => {
+    expect(XBLOOM_CARD_VAULT_STORAGE_KEY).toBe('beantelligence-xbloom-cards-v1');
+    expect(normalizeNfcUid('e0-04-01-00-55-aa-12-34')).toBe(
+      'E0:04:01:00:55:AA:12:34',
+    );
+    expect(normalizeNfcUid('0xe004010055aa1234')).toBe(
+      'E0:04:01:00:55:AA:12:34',
+    );
+    expect(normalizeNfcUid('  ')).toBe('');
+
+    // Corruption-proof parser never throws
+    expect(parseXBloomCardVaultJson(null)).toEqual({});
+    expect(parseXBloomCardVaultJson('{corrupted json')).toEqual({});
+
+    expect(BUILTIN_XBLOOM_REFERENCE_CARDS).toHaveLength(4);
+    for (const preset of BUILTIN_XBLOOM_REFERENCE_CARDS) {
+      const sumMl = preset.card.pours.reduce((s, p) => s + p.volumeMl, 0);
+      expect(sumMl).toBe(preset.card.totalWaterMl);
+      expect(preset.description).not.toContain('—');
+    }
+
+    const ref0 = BUILTIN_XBLOOM_REFERENCE_CARDS[0]!;
+    let vault = upsertXBloomBoundCard(
+      {},
+      {
+        uid: 'e0 04 01 00 55 aa 12 34',
+        card: ref0.card,
+        bag: ref0.bag,
+        shareUrl: 'https://share-h5.xbloom.com/?xid=BTOMNI1',
+        nowIso: '2026-12-30T10:00:00.000Z',
+      },
+    );
+    vault = upsertXBloomBoundCard(vault, {
+      uid: 'E0:04:01:00:55:AA:12:34',
+      card: ref0.card,
+      nowIso: '2026-12-30T11:00:00.000Z',
+      incrementScan: true,
+    });
+
+    const foundByUid = lookupXBloomCardByUidOrXid(vault, {
+      uid: '0xE004010055AA1234',
+    });
+    expect(foundByUid).not.toBeNull();
+    expect(foundByUid!.scanCount).toBe(2);
+    expect(foundByUid!.boundAt).toBe('2026-12-30T10:00:00.000Z');
+    expect(foundByUid!.lastScannedAt).toBe('2026-12-30T11:00:00.000Z');
+
+    const foundByXid = lookupXBloomCardByUidOrXid(vault, { xid: 'btomni1' });
+    expect(foundByXid?.uid).toBe('E0:04:01:00:55:AA:12:34');
+
+    const serialized = serializeXBloomCardVaultJson(vault);
+    const reParsedVault = parseXBloomCardVaultJson(serialized);
+    expect(reParsedVault).toEqual(vault);
+
+    const afterRemove = removeXBloomBoundCard(vault, 'e0-04-01-00-55-aa-12-34');
+    expect(Object.keys(afterRemove)).toHaveLength(0);
+
+    // Verify lossless preservedKeys round-trip through exportSaveV6Json -> importSaveData
+    const minimalSnap = importSaveData(
+      JSON.stringify({
+        schema: 'beantelligence-save-v6',
+        version: 6,
+        exportedAt: '2026-12-30T12:00:00.000Z',
+        keys: {
+          [XBLOOM_CARD_VAULT_STORAGE_KEY]: serialized,
+        },
+        extraKeys: {},
+      }),
+    );
+    const exportedV6 = exportSaveV6Json(minimalSnap);
+    const reimportedSnap = importSaveData(exportedV6);
+    expect(
+      parseXBloomCardVaultJson(
+        reimportedSnap.preservedKeys[XBLOOM_CARD_VAULT_STORAGE_KEY],
+      ),
+    ).toEqual(vault);
+
+    // Verify untouched legacy 25-coffee user save stays 100% byte-identical with zero unsolicited vault keys injected
+    const fixturePath = path.resolve(
+      process.cwd(),
+      '.local-fixtures/user-save-v6.json',
+    );
+    if (
+      process.env['CI_SKIP_LOCAL_FIXTURES'] !== '1' &&
+      fs.existsSync(fixturePath)
+    ) {
+      const legacySnap = importSaveData(fs.readFileSync(fixturePath, 'utf8'));
+      expect(
+        Object.prototype.hasOwnProperty.call(
+          legacySnap.preservedKeys,
+          XBLOOM_CARD_VAULT_STORAGE_KEY,
+        ),
+      ).toBe(false);
+      const pass1 = exportSaveV6Json(legacySnap);
+      const pass2 = exportSaveV6Json(importSaveData(pass1));
+      expect(pass2).toBe(pass1);
+      expect(pass1).not.toContain(XBLOOM_CARD_VAULT_STORAGE_KEY);
+    }
+  });
+
+  it('S9-WP2: parses share-h5.xbloom.com URLs (RSA IDs, Base64 JSON, surrounding chat text), nested data.recipeVo aliases, ISO-15693 block dumps, and app text summaries', () => {
+    const shareExtracted = extractXBloomShareId(
+      'Check out my xBloom recipe: https://share-h5.xbloom.com/?id=RSA_98765xyz&xid=eth01!',
+    );
+    expect(shareExtracted).toEqual({
+      shareId: 'RSA_98765xyz',
+      xid: 'ETH01',
+      url: 'https://share-h5.xbloom.com/?id=RSA_98765xyz&xid=eth01',
+    });
+
+    // Offline bare share URL resolves cleanly without crashing
+    const offlineShare = parseXBloomCardToCoffeeAndRecipe(
+      'Check out my xBloom recipe: https://share-h5.xbloom.com/?id=RSA_98765xyz',
+    );
+    expect(offlineShare.card.totalWaterMl).toBeGreaterThan(150);
+    expect(
+      offlineShare.card.notes.some((n) => n.includes('share-h5.xbloom.com')),
+    ).toBe(true);
+
+    // Base64-encoded JSON inside share-h5.xbloom.com/?id=...
+    const embeddedJson = JSON.stringify({
+      recipeVo: {
+        theName: 'Luna | Strawberry Sundae',
+        dose: 15,
+        cupType: 1,
+        grindSize: 42,
+        rpm: 80,
+        pourList: [
+          { volume: 45, waterTemp: 'RT', flowRate: 3.0, patter: 2, pause: 32, agitationAfter: true },
+          { volume: 195, waterTemp: 92, flowRate: 3.2, patter: 3, pause: 15, agitationBefore: false },
+        ],
+      },
+    });
+    const b64 = Buffer.from(embeddedJson, 'utf8').toString('base64');
+    const b64UrlImport = parseXBloomCardToCoffeeAndRecipe(
+      `https://share-h5.xbloom.com/?id=${encodeURIComponent(b64)}`,
+    );
+    expect(b64UrlImport.coffee.roaster).toBe('Luna');
+    expect(b64UrlImport.coffee.name).toBe('Strawberry Sundae');
+    expect(b64UrlImport.card.cupType).toBe('xpod');
+    expect(b64UrlImport.card.pours[0]?.tempC).toBe('RT');
+    expect(b64UrlImport.card.pours[1]?.pattern).toBe('circular');
+
+    // Nested data.recipeVo with cupType 3 ('other') locks agitation off even if agitationAfter is true
+    const nestedOther = parseXBloomCardToCoffeeAndRecipe({
+      data: {
+        recipeVo: {
+          roaster: 'Sey',
+          theName: 'Bukeye Burundi',
+          dose: 16,
+          cupType: 3,
+          grindSize: 50,
+          rpm: 80,
+          pourList: [
+            { volume: 48, waterTemp: 94, flowRate: 3.1, patter: 'spiral', pause: 30, agitationAfter: 1 },
+            { volume: 208, waterTemp: 93, flowRate: 3.3, patter: 'center', pause: 20, agitationBefore: 1 },
+          ],
+        },
+      },
+    });
+    expect(nestedOther.card.cupType).toBe('other');
+    expect(nestedOther.card.pours.every((p) => p.agitation === 'none')).toBe(
+      true,
+    );
+    expect(nestedOther.recipe.methodId).toBe('v60');
+
+    // Multi-line space/colon-separated ISO-15693 block dump
+    const rawNfc = encodeXBloomNfcPayload(
+      BUILTIN_XBLOOM_REFERENCE_CARDS[2]!.card,
+    );
+    const hexPairs = Array.from(rawNfc, (b) =>
+      b.toString(16).padStart(2, '0').toUpperCase(),
+    );
+    const blockDump = [
+      `Block 00: ${hexPairs.slice(0, 8).join(':')}`,
+      `Block 01: ${hexPairs.slice(8, 16).join(' ')}`,
+      `Block 02: ${hexPairs.slice(16).join(' ')}`,
+    ].join('\n');
+    const fromDump = parseXBloomCardToCoffeeAndRecipe(blockDump);
+    expect(fromDump.card.xid).toBe('BTNAT01');
+    expect(fromDump.card.totalWaterMl).toBe(248);
+
+    // Human app text summary paste
+    const fromSummary = parseXBloomCardToCoffeeAndRecipe(
+      [
+        'Onyx | Geometry Washed',
+        'Dose: 15g | Ratio: 1:16 | Omni Dripper | Grind: 47 | 90 RPM',
+        'Bloom: 45ml @ 93C Spiral 3.0ml/s Pause 30s Shake After',
+        'Pour 2: 100ml @ 92C Circular 3.3ml/s Pause 15s',
+        'Pour 3: 95ml @ 91C Center 3.1ml/s Pause 20s',
+      ].join('\n'),
+    );
+    expect(fromSummary.coffee.roaster).toBe('Onyx');
+    expect(fromSummary.card.grindSize).toBe(47);
+    expect(fromSummary.card.rpm).toBe(90);
+    expect(fromSummary.card.totalWaterMl).toBe(240);
   });
 });

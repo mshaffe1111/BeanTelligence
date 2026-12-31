@@ -27,6 +27,7 @@ import {
   exportSaveV6Json,
   filterAnalyticsWorkspace,
   findOriginCatalogEntry,
+  formatSensoryNoteDisplay,
   getRegionsForOrigin,
   importSaveData,
   inferCountryFromRegion,
@@ -37,6 +38,8 @@ import {
   serializeHistoryCsv,
   SPECIALTY_VARIETAL_CATALOG,
   splitCombinedOriginAndRegion,
+  splitSensoryNotesList,
+  synthesizePalateInsights,
   type CoffeeBag,
   type ShopDrinkRecord,
   type TastingRecord,
@@ -454,6 +457,322 @@ describe('Taste Analytics Engine (Sprint 9 Chart View-Models)', () => {
     expect(prog.originLeaderboard.length).toBe(2);
     expect(prog.cafePassport.totalDrinks).toBe(1);
     expect(prog.cafePassport.totalSpend).toBe(5.25);
+
+    // Active-Bag All-Shelf Overlay: when filter.coffeeId is unset, activeCoffeeId anchors
+    // currentBagOverlay to Bag #2 while keeping all 3 tastings in the workspace!
+    const allShelfWithActive = buildWorkspaceTasteAnalytics(
+      {
+        coffees: [bag1, bag2],
+        tastings: [t1, t2, t3],
+        shopDrinks,
+        activeCoffeeId: 'bag-col-2',
+      },
+      {},
+    );
+    expect(allShelfWithActive.filteredTastingCount).toBe(3);
+    expect(allShelfWithActive.sensory.currentBagOverlay?.coffeeId).toBe(
+      'bag-col-2',
+    );
+    expect(allShelfWithActive.insights.length).toBeGreaterThanOrEqual(4);
+    const standaloneInsights = synthesizePalateInsights(allShelfWithActive);
+    expect(standaloneInsights).toEqual(allShelfWithActive.insights);
+    for (const ins of standaloneInsights) {
+      expect(ins.headline).not.toContain('—');
+      expect(ins.detail).not.toContain('—');
+      expect(`${ins.headline} ${ins.detail} ${ins.metricBadge}`).not.toMatch(
+        /\b(?:NaN|Infinity|undefined)\b/,
+      );
+    }
+  });
+
+  it('S9 NaN/Infinity Tree Fuzz: guarantees zero NaN or Infinity anywhere in WorkspaceTasteAnalytics across hostile & sparse edge cases', () => {
+    const assertFiniteTree = (node: unknown, trail = 'root'): void => {
+      if (typeof node === 'number') {
+        expect(Number.isFinite(node), `${trail} must be finite`).toBe(true);
+        return;
+      }
+      if (typeof node === 'string') {
+        expect(node, `${trail} string leak`).not.toMatch(
+          /\b(?:NaN|Infinity|-Infinity)\b/,
+        );
+        return;
+      }
+      if (Array.isArray(node)) {
+        node.forEach((child, i) => assertFiniteTree(child, `${trail}[${i}]`));
+        return;
+      }
+      if (node && typeof node === 'object') {
+        for (const [k, v] of Object.entries(node)) {
+          assertFiniteTree(v, `${trail}.${k}`);
+        }
+      }
+    };
+
+    // Case 1: 0 bags, 0 tastings
+    assertFiniteTree(
+      buildWorkspaceTasteAnalytics({ coffees: [], tastings: [], shopDrinks: [] }),
+    );
+
+    // Case 2: 1 unrated Unicode bag, 0 tastings
+    const unicodeBag = makeCoffee({
+      id: 'u-1',
+      coffeeId: 'u-1',
+      roaster: 'Cà Phê Đà Lạt',
+      name: 'Finca El Paraíso Lot #9',
+      origin: 'Vietnam',
+      region: 'Lâm Đồng / Đà Lạt',
+      roastDate: undefined,
+      bagNotes: ['Hoa Nhài', 'Bergamot', 'Cacao'],
+    });
+    const oneUnrated = buildWorkspaceTasteAnalytics({
+      coffees: [unicodeBag],
+      tastings: [],
+    });
+    assertFiniteTree(oneUnrated);
+    expect(oneUnrated.insights).toHaveLength(1);
+
+    // Case 3: 1 Quick Taste with missing dates + 1 hostile NaN/Infinity TastingRecord
+    const quickNoDates = makeTasting({
+      id: 'q-only',
+      scoreKind: 'quick',
+      savedAt: '',
+      cuppingDate: '',
+      coffee: {
+        ...makeTasting().coffee,
+        roastDate: undefined,
+        daysSinceRoast: undefined,
+        origin: 'Colombia, Nariño',
+      },
+      brew: {
+        ...makeTasting().brew,
+        tdsPct: undefined,
+        eyPct: undefined,
+        doseG: undefined,
+        waterG: undefined,
+        ratio: undefined,
+      },
+      cva: {
+        flavorWords: {
+          fragranceAroma: [],
+          flavor: [],
+          aftertaste: [],
+          acidity: [],
+          body: [],
+        },
+        sectionNotes: {},
+        aromaVials: [],
+        aromaKit: [],
+      },
+    });
+
+    const hostileNanTasting = makeTasting({
+      id: 'hostile-nan',
+      coffee: {
+        ...makeTasting().coffee,
+        daysSinceRoast: Number.POSITIVE_INFINITY,
+        elevationM: Number.NaN,
+      },
+      brew: {
+        ...makeTasting().brew,
+        doseG: Number.NaN,
+        waterG: -20,
+        ratio: Number.POSITIVE_INFINITY,
+        outG: Number.NaN,
+        tdsPct: Number.NaN,
+        eyPct: Number.POSITIVE_INFINITY,
+        eyModelPct: Number.NaN,
+        eyTotalPct: Number.NEGATIVE_INFINITY,
+        grindTargetUm: Number.NaN,
+        tempF: Number.POSITIVE_INFINITY,
+      },
+      quick: {
+        ...makeTasting().quick,
+        ratingStars: Number.NaN,
+      },
+      cva: {
+        ...makeTasting().cva,
+        fragrance: Number.NaN,
+        flavor: Number.POSITIVE_INFINITY,
+        totalScore: Number.NaN,
+        intensities: {
+          padXY: [Number.NaN, Number.POSITIVE_INFINITY],
+        },
+      },
+    });
+
+    const extremeHighTds = makeTasting({
+      id: 'extreme-tds',
+      brew: {
+        ...makeTasting().brew,
+        methodId: 'espresso',
+        doseG: 18,
+        waterG: 36,
+        outG: 36,
+        tdsPct: 24.5,
+        eyPct: 39.0,
+      },
+    });
+
+    const fuzzed = buildWorkspaceTasteAnalytics({
+      coffees: [unicodeBag],
+      tastings: [quickNoDates, hostileNanTasting, extremeHighTds],
+      shopDrinks: [
+        {
+          row: '1',
+          date: '',
+          shop: 'Café Røsteri',
+          city: 'Đà Lạt',
+          region: '',
+          country: 'VN',
+          drink: 'Espresso',
+          menuName: '',
+          hotOrIced: 'Hot',
+          size: '',
+          amount: '',
+          unit: '',
+          currency: '$',
+          price: Number.NaN,
+          overall: '',
+          beans: '',
+          orderAgain: '',
+          worthThePrice: '',
+          favorite: '',
+          notes: '',
+          milk: '',
+          extraShots: '',
+          flavor: '',
+          howOrdered: '',
+          strength: '',
+          sweetness: '',
+          rawExtra: {},
+        },
+      ],
+    });
+    assertFiniteTree(fuzzed);
+  });
+
+  it('S9 Real-Data Hygiene: blocks defect/friction CVA notes (e.g. "drying") from topLikedNotes, splits period-separated bag notes ("Jasmine. Honeycrisp. Cardamom."), and Title-Cases ALL-CAPS descriptors', () => {
+    expect(splitSensoryNotesList(['Jasmine. Honeycrisp. Cardamom.'])).toEqual([
+      'Jasmine',
+      'Honeycrisp',
+      'Cardamom',
+    ]);
+    expect(formatSensoryNoteDisplay('BLACKBERRY')).toBe('Blackberry');
+    expect(formatSensoryNoteDisplay('DARK CHOCOLATE')).toBe('Dark Chocolate');
+    expect(formatSensoryNoteDisplay('cherry')).toBe('Cherry');
+
+    const bag = makeCoffee({
+      bagNotes: ['Jasmine. Honeycrisp. Cardamom.'],
+      bagNotesRaw: 'Jasmine. Honeycrisp. Cardamom.',
+    });
+    const tasting = makeTasting({
+      quick: {
+        ...makeTasting().quick,
+        flavorsLiked: ['BLACKBERRY', 'DARK CHOCOLATE', 'cherry'],
+        flavorsNotLiked: [],
+      },
+      cva: {
+        ...makeTasting().cva,
+        aftertaste: 8,
+        flavorWords: {
+          fragranceAroma: [],
+          flavor: [],
+          aftertaste: ['drying', 'astringent'],
+          acidity: [],
+          body: ['watery'],
+        },
+      },
+    });
+
+    const report = buildSensoryRadarAndFamilies([bag], [tasting]);
+    const likedNames = report.topLikedNotes.map((n) => n.note);
+    const dislikedNames = report.topDislikedNotes.map((n) => n.note);
+
+    expect(likedNames).not.toContain('Drying');
+    expect(likedNames).not.toContain('drying');
+    expect(likedNames).not.toContain('Astringent');
+    expect(likedNames).not.toContain('Watery');
+    expect(likedNames).toContain('Blackberry');
+    expect(likedNames).toContain('Dark Chocolate');
+    expect(likedNames).toContain('Cherry');
+    expect(dislikedNames).toContain('Drying');
+    expect(dislikedNames).toContain('Astringent');
+    expect(dislikedNames).toContain('Watery');
+
+    const floralFam = report.flavorFamilies.find((f) => f.familyId === 'floral')!;
+    const fruityFam = report.flavorFamilies.find((f) => f.familyId === 'fruity')!;
+    const spiceFam = report.flavorFamilies.find((f) => f.familyId === 'spices')!;
+    expect(floralFam.topNotes.some((n) => n.note === 'Jasmine')).toBe(true);
+    expect(fruityFam.topNotes.some((n) => n.note === 'Honeycrisp')).toBe(true);
+    expect(spiceFam.topNotes.some((n) => n.note === 'Cardamom')).toBe(true);
+
+    // Unknown origin rows must never pollute originLeaderboard or insights, and brewer insight prefers >= 2 cups
+    const unknownOriginBag = makeCoffee({ id: 'c-unk', coffeeId: 'cid-unk', origin: 'unknown' });
+    const unknownT1 = makeTasting({
+      id: 't-unk-1',
+      coffeeId: 'cid-unk',
+      coffee: { ...makeTasting().coffee, origin: 'unknown' },
+      brew: { ...makeTasting().brew, methodId: 'cupping', methodRaw: 'SCA Cupping' },
+      cva: { ...makeTasting().cva, totalScore: 95 },
+    });
+    const v60T1 = makeTasting({ id: 't-v60-1', brew: { ...makeTasting().brew, methodId: 'v60' } });
+    const v60T2 = makeTasting({ id: 't-v60-2', brew: { ...makeTasting().brew, methodId: 'v60' } });
+    const hygieneWorkspace = buildWorkspaceTasteAnalytics({
+      coffees: [bag, unknownOriginBag],
+      tastings: [unknownT1, v60T1, v60T2],
+    });
+    expect(
+      hygieneWorkspace.progression.originLeaderboard.map((e) => e.label.toLowerCase()),
+    ).not.toContain('unknown');
+    expect(JSON.stringify(hygieneWorkspace.insights).toLowerCase()).not.toContain(
+      'origin is unknown',
+    );
+    const brewerInsight = hygieneWorkspace.insights.find((i) => i.id === 'insight-brewer');
+    expect(brewerInsight?.headline).toContain('Hario V60');
+  });
+
+  it('BT-115: deduplicates mirrored quick + CVA descriptors within a single TastingRecord so 1 cup increments note and family counts by at most +1x', () => {
+    const emptyBag = makeCoffee({ bagNotes: [], bagNotesRaw: '' });
+    const mirroredCup = makeTasting({
+      id: 't-bt115-mirrored',
+      quick: {
+        ...makeTasting().quick,
+        ratingStars: 5.0,
+        flavorsLiked: ['Jasmine', 'Berry'],
+        flavorsNotLiked: ['Astringent'],
+      },
+      cva: {
+        ...makeTasting().cva,
+        fragrance: 9,
+        flavor: 9,
+        aftertaste: 5,
+        flavorWords: {
+          fragranceAroma: ['Jasmine', 'jasmine'],
+          flavor: ['Jasmine', 'Berry'],
+          aftertaste: ['Astringent', 'astringent'],
+          acidity: ['Berry'],
+          body: [],
+        },
+      },
+    });
+
+    const report = buildSensoryRadarAndFamilies([emptyBag], [mirroredCup]);
+    const jasmineLiked = report.topLikedNotes.find((n) => n.note === 'Jasmine');
+    const berryLiked = report.topLikedNotes.find((n) => n.note === 'Berry');
+    const astringentDisliked = report.topDislikedNotes.find(
+      (n) => n.note === 'Astringent',
+    );
+
+    expect(jasmineLiked?.count).toBe(1);
+    expect(berryLiked?.count).toBe(1);
+    expect(astringentDisliked?.count).toBe(1);
+
+    const floral = report.flavorFamilies.find((f) => f.familyId === 'floral')!;
+    const fruity = report.flavorFamilies.find((f) => f.familyId === 'fruity')!;
+    expect(floral.tastedLikedHits).toBe(1);
+    expect(fruity.tastedLikedHits).toBe(1);
+    expect(floral.topNotes.find((n) => n.note === 'Jasmine')?.count).toBe(1);
+    expect(fruity.topNotes.find((n) => n.note === 'Berry')?.count).toBe(1);
   });
 
   it('runs deterministically across the real 25-coffee user save fixture when present with 0 NaN and 100% byte-identical re-export', () => {
@@ -485,12 +804,28 @@ describe('Taste Analytics Engine (Sprint 9 Chart View-Models)', () => {
       expect(Number.isFinite(pt.tdsPct)).toBe(true);
       expect(Number.isFinite(pt.eyPct)).toBe(true);
     }
+    expect(analytics.insights.length).toBeGreaterThanOrEqual(4);
+    expect(JSON.stringify(analytics)).not.toMatch(/\b(?:NaN|Infinity)\b/);
+    for (const ins of analytics.insights) {
+      expect(ins.headline).not.toContain('—');
+      expect(ins.detail).not.toContain('—');
+    }
+    expect(
+      analytics.sensory.topLikedNotes.some(
+        (n) => n.note.toLowerCase() === 'drying',
+      ),
+    ).toBe(false);
 
-    // Verify BT-105 canonical origin grouping (zero duplicate "Columbia" or unsplit estate origins)
+    // Verify BT-105 canonical origin grouping (zero duplicate "Columbia", "unknown", or unsplit estate origins)
     const leaderboardLabels = analytics.progression.originLeaderboard.map(
       (e) => e.label.toLowerCase(),
     );
     expect(leaderboardLabels).not.toContain('columbia');
+    expect(leaderboardLabels).not.toContain('unknown');
+    for (const ins of analytics.insights) {
+      expect(ins.headline.toLowerCase()).not.toContain('unknown');
+      expect(ins.detail.toLowerCase()).not.toContain('origin is unknown');
+    }
 
     // Re-export round-trip must stay 100% byte-identical!
     const v6Pass1 = exportSaveV6Json(snapshot);

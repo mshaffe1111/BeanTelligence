@@ -1093,6 +1093,11 @@ export interface HardwareDevicePort {
 
 export interface TasteAnalyticsFilter {
   coffeeId?: string;
+  /**
+   * Optional currently active counter bag ID used ONLY to anchor `sensory.currentBagOverlay`
+   * when `coffeeId` is unset ("All Shelf"), without filtering out other tastings!
+   */
+  activeCoffeeId?: string | null;
   roaster?: string;
   origin?: string;
   process?: ProcessMethod | 'all';
@@ -1314,6 +1319,22 @@ export interface RoastAgeAndProgressionReport {
   cafePassport: CafePassportSummary;
 }
 
+export type PalateInsightCategory =
+  | 'sweet_spot'
+  | 'roast_age'
+  | 'origin_process'
+  | 'brewer'
+  | 'cafe';
+
+export interface PalateInsightItem {
+  id: string;
+  category: PalateInsightCategory;
+  headline: string;
+  detail: string;
+  metricBadge: string;
+  confidence: 'high' | 'medium' | 'low';
+}
+
 export interface WorkspaceTasteAnalytics {
   filter: TasteAnalyticsFilter;
   filteredBagCount: number;
@@ -1321,6 +1342,7 @@ export interface WorkspaceTasteAnalytics {
   sensory: SensoryRadarAndFamiliesReport;
   balanceAndControl: TasteBalanceAndControlReport;
   progression: RoastAgeAndProgressionReport;
+  insights: PalateInsightItem[];
 }
 
 export type XBloomModelId = 'studio' | 'original';

@@ -2694,3 +2694,443 @@ export function planRoastRestingWindow(
     evidenceTier: 'peer_reviewed',
   };
 }
+
+// ---------------------------------------------------------------------------
+// SUITE 7: DiFluid Omni Particle Size Distribution (PSD) & Kozeny-Carman Bench
+// ---------------------------------------------------------------------------
+
+export type OmniUniformityGrade =
+  | 'tight_unimodal'
+  | 'balanced_specialty'
+  | 'broad_bimodal'
+  | 'excess_fines_choke';
+
+export interface OmniParticleDistributionInput {
+  d10Um: number;
+  d50Um: number;
+  d90Um: number;
+  /** Optional measured <100 um micro-fines volume percentage (0..100). */
+  finesUnder100UmPct?: number;
+  /** Optional measured >900 um boulder volume percentage (0..100). */
+  bouldersOver900UmPct?: number;
+  grinderId?: string;
+  settingValue?: number | string;
+}
+
+export interface OmniParticleDistributionResult {
+  d10Um: number;
+  d50Um: number;
+  d90Um: number;
+  /** Relative distribution span = (D90 - D10) / D50. */
+  span: number;
+  finesUnder100UmPct: number;
+  bouldersOver900UmPct: number;
+  finesEstimated: boolean;
+  /** Sauter surface-volume mean diameter proxy D32 (um) governing Darcy resistance. */
+  estimatedSauterD32Um: number;
+  /** Relative Kozeny-Carman bed permeability vs a balanced 565 um D50 / 1.15-span filter reference (1.0 = baseline, <0.8 = slow/clog risk, >1.25 = fast). */
+  kozenyCarmanPermeabilityFactor: number;
+  /** Estimated drawdown time shift (%) relative to a standard filter PSD at the same nominal D50. */
+  predictedDrawdownShiftPct: number;
+  uniformityGrade: OmniUniformityGrade;
+  band: OpticalMicronBand;
+  /** Ready-to-persist `OmniParticleCalibration` record for `prefs.gear.omniCalibration`. */
+  calibration: OmniParticleCalibration;
+  wasReordered: boolean;
+  summary: string;
+  evidenceTier: EvidenceTier;
+}
+
+/** Abramowitz & Stegun 7.1.26 standard normal CDF approximation (max error < 1.5e-7). */
+function standardNormalCdf(z: number): number {
+  if (!Number.isFinite(z)) return 0.5;
+  if (z <= -8) return 0;
+  if (z >= 8) return 1;
+  const sign = z < 0 ? -1 : 1;
+  const x = Math.abs(z) / Math.SQRT2;
+  const t = 1 / (1 + 0.3275911 * x);
+  const erf =
+    1 -
+    (((((1.061405429 * t - 1.453152027) * t + 1.421413741) * t -
+      0.284496736) *
+      t +
+      0.254829592) *
+      t) *
+      Math.exp(-x * x);
+  return 0.5 * (1 + sign * erf);
+}
+
+/**
+ * Evaluate optical particle size distribution metrics (DiFluid Omni / laser diffraction),
+ * computing relative span `(D90 - D10) / D50`, fines/boulder tails, Kozeny-Carman bed
+ * permeability impact, and a ready-to-save `OmniParticleCalibration` anchor.
+ */
+export function evaluateOmniParticleDistribution(
+  input: OmniParticleDistributionInput,
+): OmniParticleDistributionResult {
+  const raw10 = Number.isFinite(input.d10Um) ? clamp(input.d10Um, 5, 2400) : 195;
+  const raw50 = Number.isFinite(input.d50Um) ? clamp(input.d50Um, 10, 2450) : 565;
+  const raw90 = Number.isFinite(input.d90Um) ? clamp(input.d90Um, 15, 2500) : 860;
+
+  const wasReordered = !(raw10 <= raw50 && raw50 <= raw90);
+  const sorted = [raw10, raw50, raw90].sort((a, b) => a - b);
+  const d10Um = round1(sorted[0]!);
+  const d50Um = round1(Math.max(d10Um + 1, sorted[1]!));
+  const d90Um = round1(Math.max(d50Um + 1, sorted[2]!));
+
+  const span = round2((d90Um - d10Um) / Math.max(1, d50Um));
+
+  // Log-normal dispersion sigma_ln from 10th-90th interdecile ratio (z_90 - z_10 = 2.563103)
+  const ratio90to10 = Math.max(1.05, d90Um / Math.max(1, d10Um));
+  const sigmaLn = Math.max(0.08, Math.log(ratio90to10) / 2.563103);
+
+  const hasExplicitFines =
+    input.finesUnder100UmPct !== undefined &&
+    Number.isFinite(input.finesUnder100UmPct);
+  // Moroney et al. (2015) bimodal PSD: main boulder/coarse mode + ~25-45 um fractured cell-wall fines mode
+  const bimodalShardFloorPct = 5.0 + Math.max(0, (span - 0.65) * 10.5);
+  const finesUnder100UmPct = hasExplicitFines
+    ? round1(clamp(input.finesUnder100UmPct!, 0, 95))
+    : round1(
+        clamp(
+          standardNormalCdf(Math.log(100 / d50Um) / sigmaLn) * 100 +
+            bimodalShardFloorPct,
+          0.5,
+          85,
+        ),
+      );
+
+  const hasExplicitBoulders =
+    input.bouldersOver900UmPct !== undefined &&
+    Number.isFinite(input.bouldersOver900UmPct);
+  const bouldersOver900UmPct = hasExplicitBoulders
+    ? round1(clamp(input.bouldersOver900UmPct!, 0, 95))
+    : round1(
+        clamp(
+          (1 - standardNormalCdf(Math.log(900 / d50Um) / sigmaLn)) * 100,
+          0,
+          95,
+        ),
+      );
+
+  // Harmonic Sauter mean diameter proxy D32 = 1 / (f_fines / 42um + (1 - f_fines) / D50)
+  const finesFrac = clamp(finesUnder100UmPct / 100, 0, 0.85);
+  const estimatedSauterD32Um = round1(
+    1 / (finesFrac / 42 + (1 - finesFrac) / Math.max(30, d50Um)),
+  );
+
+  // Reference balanced specialty conical PSD at the same nominal D50 (span = 1.18, sigma_ln = 0.57):
+  const refBimodalShardFloorPct = 5.0 + (1.18 - 0.65) * 10.5; // ~10.57% shard floor
+  const refFinesAtSameD50 =
+    clamp(
+      standardNormalCdf(Math.log(100 / d50Um) / 0.57) * 100 +
+        refBimodalShardFloorPct,
+      1.0,
+      75,
+    ) / 100;
+  const refD32AtSameD50 =
+    1 / (refFinesAtSameD50 / 42 + (1 - refFinesAtSameD50) / Math.max(30, d50Um));
+  const psdPermeabilityRatio = Math.pow(
+    estimatedSauterD32Um / Math.max(20, refD32AtSameD50),
+    2,
+  );
+  const kozenyCarmanPermeabilityFactor = round2(
+    clamp(psdPermeabilityRatio * Math.pow(d50Um / 565, 0.65), 0.15, 3.5),
+  );
+  // Drawdown time varies inversely with PSD permeability at fixed D50
+  const predictedDrawdownShiftPct = round1(
+    clamp((1 / Math.max(0.25, psdPermeabilityRatio) - 1) * 100, -55, 180),
+  );
+
+  let uniformityGrade: OmniUniformityGrade;
+  if (finesUnder100UmPct >= 22 || (d10Um < 115 && span > 1.42)) {
+    uniformityGrade = 'excess_fines_choke';
+  } else if (span <= 1.05 && finesUnder100UmPct < 14) {
+    uniformityGrade = 'tight_unimodal';
+  } else if (span <= 1.38) {
+    uniformityGrade = 'balanced_specialty';
+  } else {
+    uniformityGrade = 'broad_bimodal';
+  }
+
+  let dial: string | undefined;
+  let dialNumber: number | undefined;
+  if (input.settingValue !== undefined && String(input.settingValue).trim() !== '') {
+    const rawStr = String(input.settingValue).trim();
+    if (input.grinderId) {
+      const g = getGrinderProfile(input.grinderId);
+      const parsed = parseGrinderSettingLabel(g.id, rawStr);
+      if (parsed !== null) {
+        dialNumber = parsed;
+        dial = rawStr;
+      } else {
+        dial = rawStr;
+      }
+    } else {
+      dial = rawStr;
+      const num = Number(rawStr);
+      if (Number.isFinite(num)) dialNumber = num;
+    }
+  }
+
+  const calibration: OmniParticleCalibration = {
+    ...(dial !== undefined ? { dial } : {}),
+    ...(dialNumber !== undefined ? { dialNumber } : {}),
+    d10Um,
+    d50Um,
+    d90Um,
+    span,
+  };
+
+  const band = classifyOpticalMicronBand(d50Um);
+  const gradeSummary =
+    uniformityGrade === 'tight_unimodal'
+      ? 'Tight unimodal distribution for high-clarity extraction and fast drawdown'
+      : uniformityGrade === 'balanced_specialty'
+        ? 'Balanced specialty particle spread combining sweet body with clean filtration'
+        : uniformityGrade === 'broad_bimodal'
+          ? 'Broad bimodal spread; use gentler laminar pours to avoid fines migration'
+          : 'High <100 um micro-fines load; expect slower drawdown and reduce swirl agitation';
+
+  return {
+    d10Um,
+    d50Um,
+    d90Um,
+    span,
+    finesUnder100UmPct,
+    bouldersOver900UmPct,
+    finesEstimated: !hasExplicitFines,
+    estimatedSauterD32Um,
+    kozenyCarmanPermeabilityFactor,
+    predictedDrawdownShiftPct,
+    uniformityGrade,
+    band,
+    calibration,
+    wasReordered,
+    summary: `D50 ${d50Um} um (span ${span.toFixed(2)}, ~${finesUnder100UmPct}% fines <100 um): ${gradeSummary}.`,
+    evidenceTier: 'physics_model',
+  };
+}
+
+// ---------------------------------------------------------------------------
+// SUITE 8: Tap-Tempo & Live-Scale Gooseneck Flow-Rate Pacer (`evaluatePourTapPacer`)
+// ---------------------------------------------------------------------------
+
+export type PourStreamRegime =
+  | 'idle'
+  | 'droplet_breakup'
+  | 'gentle_laminar'
+  | 'laminar_steady'
+  | 'active_mixing'
+  | 'turbulent_high_agitation';
+
+export type PourPaceStatus = 'awaiting_taps' | 'slow' | 'on_pace' | 'fast';
+
+export interface PourTapPacerInput {
+  /** Cumulative scale target at the end of this pour stage (g). */
+  targetWaterG: number;
+  /** Starting scale weight at the beginning of this pour stage (g, default 0). */
+  startWaterG?: number;
+  /** Target pour duration for this stage in seconds (s). */
+  targetDurationS: number;
+  /** Tap or scale-sample timestamps in milliseconds. */
+  tapTimestampsMs: readonly number[];
+  /** Mass increment per manual tap when tapping every N grams on a non-BLE scale (default 10g). */
+  gramsPerTap?: number;
+  /** Optional current live scale weight reading (g). */
+  currentScaleWeightG?: number;
+  /** Optional paired scale weight readings matching `tapTimestampsMs` for trailing regression. */
+  tapWeightReadingsG?: readonly number[];
+}
+
+export interface PourTapPacerResult {
+  stageWaterToPourG: number;
+  pouredSoFarG: number;
+  remainingWaterG: number;
+  elapsedS: number;
+  tapCount: number;
+  meanTapIntervalS: number | null;
+  targetFlowRateGps: number;
+  liveFlowRateGps: number;
+  flowDeltaGps: number;
+  paceStatus: PourPaceStatus;
+  streamRegime: PourStreamRegime;
+  projectedDurationS: number;
+  projectedDeltaS: number;
+  coachingCue: string;
+  evidenceTier: EvidenceTier;
+}
+
+function classifyPourStreamRegime(flowGps: number): PourStreamRegime {
+  if (!(flowGps > 0)) return 'idle';
+  if (flowGps < 2.2) return 'droplet_breakup';
+  if (flowGps < 3.0) return 'gentle_laminar';
+  if (flowGps <= 5.5) return 'laminar_steady';
+  if (flowGps <= 7.5) return 'active_mixing';
+  return 'turbulent_high_agitation';
+}
+
+/**
+ * Compute real-time gooseneck pour flow rate (g/s), Gagné Rayleigh-Plateau stream regime,
+ * pace delta (`slow` / `on_pace` / `fast`), and projected finish time from manual weight-milestone
+ * taps or live BLE scale timestamps.
+ */
+export function evaluatePourTapPacer(
+  input: PourTapPacerInput,
+): PourTapPacerResult {
+  const startG =
+    input.startWaterG !== undefined && Number.isFinite(input.startWaterG)
+      ? Math.max(0, input.startWaterG)
+      : 0;
+  const rawTargetG =
+    Number.isFinite(input.targetWaterG) && input.targetWaterG > startG
+      ? input.targetWaterG
+      : startG + 100;
+  const stageWaterToPourG = round1(Math.max(1, rawTargetG - startG));
+  const targetDurationS = clamp(
+    Number.isFinite(input.targetDurationS) && input.targetDurationS > 0
+      ? input.targetDurationS
+      : 25,
+    1,
+    600,
+  );
+  const gramsPerTap = clamp(
+    input.gramsPerTap !== undefined && Number.isFinite(input.gramsPerTap) && input.gramsPerTap > 0
+      ? input.gramsPerTap
+      : 10,
+    1,
+    100,
+  );
+
+  const targetFlowRateGps = round2(stageWaterToPourG / targetDurationS);
+
+  const validPairs: Array<{ tMs: number; wG?: number }> = [];
+  const weights = input.tapWeightReadingsG;
+  for (let i = 0; i < input.tapTimestampsMs.length; i++) {
+    const tMs = input.tapTimestampsMs[i]!;
+    if (!Number.isFinite(tMs)) continue;
+    const wVal = weights && i < weights.length ? weights[i] : undefined;
+    validPairs.push({
+      tMs,
+      wG: wVal !== undefined && Number.isFinite(wVal) ? wVal : undefined,
+    });
+  }
+  validPairs.sort((a, b) => a.tMs - b.tMs);
+
+  const tapCount = validPairs.length;
+  const elapsedS =
+    tapCount >= 2
+      ? round2(
+          Math.max(
+            0,
+            (validPairs[tapCount - 1]!.tMs - validPairs[0]!.tMs) / 1000,
+          ),
+        )
+      : 0;
+  const meanTapIntervalS =
+    tapCount >= 2 && elapsedS > 0
+      ? round2(elapsedS / (tapCount - 1))
+      : null;
+
+  let pouredSoFarG = 0;
+  if (
+    input.currentScaleWeightG !== undefined &&
+    Number.isFinite(input.currentScaleWeightG)
+  ) {
+    pouredSoFarG = clamp(input.currentScaleWeightG - startG, 0, stageWaterToPourG);
+  } else if (
+    tapCount > 0 &&
+    validPairs[tapCount - 1]!.wG !== undefined
+  ) {
+    pouredSoFarG = clamp(
+      validPairs[tapCount - 1]!.wG! - startG,
+      0,
+      stageWaterToPourG,
+    );
+  } else if (tapCount >= 2) {
+    pouredSoFarG = clamp((tapCount - 1) * gramsPerTap, 0, stageWaterToPourG);
+  }
+  pouredSoFarG = round1(pouredSoFarG);
+
+  let liveFlowRateGps = 0;
+  if (tapCount >= 2 && elapsedS > 0.05) {
+    // Use trailing window of up to 4 most recent taps for responsive instantaneous flow rate
+    const winStartIdx = Math.max(0, tapCount - 4);
+    const firstWin = validPairs[winStartIdx]!;
+    const lastWin = validPairs[tapCount - 1]!;
+    const winDtS = (lastWin.tMs - firstWin.tMs) / 1000;
+
+    if (
+      winDtS > 0.05 &&
+      firstWin.wG !== undefined &&
+      lastWin.wG !== undefined
+    ) {
+      liveFlowRateGps = Math.max(0, (lastWin.wG - firstWin.wG) / winDtS);
+    } else if (
+      input.currentScaleWeightG !== undefined &&
+      Number.isFinite(input.currentScaleWeightG) &&
+      elapsedS > 0.1
+    ) {
+      liveFlowRateGps = Math.max(0, (input.currentScaleWeightG - startG) / elapsedS);
+    } else if (winDtS > 0.05) {
+      const winIntervals = tapCount - 1 - winStartIdx;
+      liveFlowRateGps = (winIntervals * gramsPerTap) / winDtS;
+    }
+  }
+  liveFlowRateGps = round2(clamp(liveFlowRateGps, 0, 40));
+
+  const flowDeltaGps =
+    tapCount >= 2 && liveFlowRateGps > 0
+      ? round2(liveFlowRateGps - targetFlowRateGps)
+      : 0;
+
+  const toleranceGps = Math.max(0.4, targetFlowRateGps * 0.15);
+  let paceStatus: PourPaceStatus = 'awaiting_taps';
+  if (tapCount >= 2 && liveFlowRateGps > 0) {
+    if (flowDeltaGps < -toleranceGps) paceStatus = 'slow';
+    else if (flowDeltaGps > toleranceGps) paceStatus = 'fast';
+    else paceStatus = 'on_pace';
+  }
+
+  const streamRegime = classifyPourStreamRegime(liveFlowRateGps);
+  const remainingWaterG = round1(Math.max(0, stageWaterToPourG - pouredSoFarG));
+  const effectiveRate =
+    liveFlowRateGps > 0.1 ? liveFlowRateGps : targetFlowRateGps;
+  const projectedDurationS = round1(
+    elapsedS + remainingWaterG / Math.max(0.1, effectiveRate),
+  );
+  const projectedDeltaS = round1(projectedDurationS - targetDurationS);
+
+  let coachingCue: string;
+  if (paceStatus === 'awaiting_taps') {
+    coachingCue = `Tap every ${gramsPerTap}g poured to pace toward ${targetFlowRateGps.toFixed(1)} g/s (${stageWaterToPourG}g in ${Math.round(targetDurationS)}s).`;
+  } else if (streamRegime === 'droplet_breakup') {
+    coachingCue = `Flow (${liveFlowRateGps.toFixed(1)} g/s) is below 2.2 g/s droplet breakup; tilt spout slightly to keep a continuous laminar thread.`;
+  } else if (streamRegime === 'turbulent_high_agitation') {
+    coachingCue = `Flow (${liveFlowRateGps.toFixed(1)} g/s) exceeds 7.5 g/s turbulent threshold; ease kettle tilt to avoid churning fines into the filter wall.`;
+  } else if (paceStatus === 'slow') {
+    coachingCue = `Pouring ${Math.abs(flowDeltaGps).toFixed(1)} g/s slower than ${targetFlowRateGps.toFixed(1)} g/s target (projected +${Math.abs(Math.round(projectedDeltaS))}s).`;
+  } else if (paceStatus === 'fast') {
+    coachingCue = `Pouring ${flowDeltaGps.toFixed(1)} g/s faster than ${targetFlowRateGps.toFixed(1)} g/s target (projected -${Math.abs(Math.round(projectedDeltaS))}s).`;
+  } else {
+    coachingCue = `Locked on pace at ${liveFlowRateGps.toFixed(1)} g/s (${streamRegime.replace(/_/g, ' ')}, ~${Math.round(remainingWaterG)}g remaining).`;
+  }
+
+  return {
+    stageWaterToPourG,
+    pouredSoFarG,
+    remainingWaterG,
+    elapsedS,
+    tapCount,
+    meanTapIntervalS,
+    targetFlowRateGps,
+    liveFlowRateGps,
+    flowDeltaGps,
+    paceStatus,
+    streamRegime,
+    projectedDurationS,
+    projectedDeltaS,
+    coachingCue,
+    evidenceTier: 'physics_model',
+  };
+}

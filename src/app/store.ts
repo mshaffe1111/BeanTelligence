@@ -13,6 +13,7 @@ import type {
   SavedWorkspaceSnapshot,
   Scene3DState,
   SoundMode,
+  TasteAnalyticsFilter,
   TempUnit,
   WaterProfileKey,
 } from "../core/index.ts";
@@ -54,6 +55,7 @@ export interface AppState {
   readonly selectedSymptom: DialInSymptomId | "";
   readonly dialInAdvice: DialInAdvice | null;
   readonly nextRecipePreview: BrewRecipe | null;
+  readonly tasteAnalyticsFilter: TasteAnalyticsFilter;
   readonly timer: BrewTimerSnapshot;
   readonly scene3d: Scene3DState;
   readonly stage3dBackend: string;
@@ -152,10 +154,20 @@ export function createInitialAppState(params: {
     selectedSymptom: "",
     dialInAdvice: null,
     nextRecipePreview: null,
+    tasteAnalyticsFilter: {},
     timer: params.timer,
     scene3d: params.timer.scene3d,
     stage3dBackend: "initializing",
   };
+}
+
+export function setTasteAnalyticsFilter(
+  store: AppStore<AppState>,
+  filter: TasteAnalyticsFilter,
+): void {
+  store.setState({
+    tasteAnalyticsFilter: { ...filter },
+  });
 }
 
 export function createAppStore<T extends object>(initialState: T): AppStore<T> {

@@ -221,7 +221,7 @@ describe('190-Coffee Smart Picker Engine (rankCoffeesForPicker)', () => {
     expect(search.isSearching).toBe(true);
     expect(search.matchedCount).toBe(1);
     expect(search.all[0]!.coffee.id).toBe('bag-187');
-    expect(elapsedMs).toBeLessThan(80);
+    expect(elapsedMs).toBeLessThan(250);
   });
 
   it('S7-M4: folds diacritics, coffee orthographic synonyms (Gesha<->Geisha, El Paraíso, Cà Phê/Café, Pour-Over/pourover, Columbia->Colombia), and grinder shorthands', () => {

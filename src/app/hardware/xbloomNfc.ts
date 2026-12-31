@@ -14,7 +14,13 @@
  *     xBloom cloud `recipeVo` JSON, XBRecipeWriterPlus JSON, BeanTelligence JSON, hex dumps, and XIDs.
  */
 
-import type { CoffeeBag, ProcessMethod, RoastLevel } from "../../core/contracts.ts";
+import type {
+  CoffeeBag,
+  ProcessMethod,
+  RoastLevel,
+  XBloomRecipeCard,
+} from "../../core/contracts.ts";
+import type { XBloomBoundCardEntry } from "../../core/xbloom/xbloomCardVault.ts";
 import { bytesToHex, hexToBytes } from "./xbloomBle.ts";
 import type {
   XBloomAgitation,
@@ -61,8 +67,14 @@ export type XBloomNfcPayloadFormat =
   | "xbloom-writer-json"
   | "xbloom-generic-json"
   | "xbloom-xid"
+  | "xbloom-vault-uid"
   | "iso15693-raw-non-ndef"
   | "unknown";
+
+export type XBloomCardVaultLookup = (query: {
+  uid?: string;
+  xid?: string;
+}) => XBloomBoundCardEntry | null;
 
 export interface XBloomDecodedCardResult {
   readonly ok: boolean;
@@ -75,6 +87,7 @@ export interface XBloomDecodedCardResult {
   readonly rawHex?: string;
   readonly xbloomProfile: XBloomRecipeProfile | null;
   readonly coffeeBagHint: Partial<CoffeeBag>;
+  readonly boundCard?: XBloomBoundCardEntry;
   readonly warnings: readonly string[];
   readonly fallbackHint?: string;
 }
@@ -107,11 +120,16 @@ export interface WebNfcReaderLike {
 export interface XBloomNfcScanOptions {
   readonly signal?: AbortSignal;
   readonly readerFactory?: () => WebNfcReaderLike;
+  readonly vaultLookup?: XBloomCardVaultLookup;
 }
 
 export interface XBloomNfcController {
   isSupported(): boolean;
-  scanCard(options?: { signal?: AbortSignal }): Promise<XBloomDecodedCardResult>;
+  setVaultLookup(lookup: XBloomCardVaultLookup | null): void;
+  scanCard(options?: {
+    signal?: AbortSignal;
+    vaultLookup?: XBloomCardVaultLookup;
+  }): Promise<XBloomDecodedCardResult>;
   parseSharePayload(input: string | Uint8Array): XBloomDecodedCardResult;
   encodeCardBytes(
     profile: XBloomRecipeProfile,
@@ -1039,7 +1057,74 @@ export function isWebNfcSupported(): boolean {
   return typeof win?.NDEFReader === "function";
 }
 
-export function decodeNdefReadingEvent(event: WebNfcReadingEventLike): XBloomDecodedCardResult {
+/**
+ * Converts a canonical core `XBloomRecipeCard` into an executable BLE/NFC `XBloomRecipeProfile`.
+ */
+export function xbloomCardToProfile(card: XBloomRecipeCard): XBloomRecipeProfile {
+  const vessel: XBloomVessel =
+    card.cupType === "xpod"
+      ? "xpod"
+      : card.cupType === "omni_dripper_2"
+        ? "omni2"
+        : "third_party";
+  const grinderOff =
+    !card.useBuiltInGrinder || card.grindSize === null || card.grindSize <= 0;
+  return {
+    name: card.title || (card.xid ? `xBloom ${card.xid}` : "xBloom Recipe"),
+    model: card.model,
+    vessel,
+    doseG: card.doseG,
+    ratio: card.ratio,
+    grindStep: grinderOff ? 0 : card.grindSize!,
+    grindRpm: card.rpm,
+    preGround: grinderOff,
+    grinderOn: !grinderOff,
+    pours: card.pours.map((p) => ({
+      volumeMl: p.volumeMl,
+      tempC: p.tempC,
+      pattern: p.pattern === "river" ? "circular" : p.pattern,
+      agitation: p.agitation,
+      pauseS: p.pauseS,
+      flowRateMls: p.flowRateMlPerS,
+    })),
+  };
+}
+
+function resolveVaultFallback(
+  vaultLookup: XBloomCardVaultLookup | undefined,
+  query: { uid?: string | null; xid?: string | null },
+  base?: XBloomDecodedCardResult,
+): XBloomDecodedCardResult | null {
+  if (!vaultLookup) return null;
+  const uidArg = query.uid?.trim() || undefined;
+  const xidArg = query.xid?.trim() || undefined;
+  if (!uidArg && !xidArg) return null;
+  const bound = vaultLookup({ uid: uidArg, xid: xidArg });
+  if (!bound) return null;
+
+  return {
+    ok: true,
+    format: "xbloom-vault-uid",
+    uid: bound.uid,
+    xid: bound.xid ?? bound.card.xid ?? base?.xid ?? null,
+    shareId: base?.shareId ?? null,
+    shareUrl: bound.shareUrl ?? base?.shareUrl ?? null,
+    checksumValid: base?.checksumValid ?? null,
+    ...(base?.rawHex ? { rawHex: base.rawHex } : {}),
+    xbloomProfile: xbloomCardToProfile(bound.card),
+    coffeeBagHint: {
+      ...base?.coffeeBagHint,
+      ...bound.bag,
+    },
+    boundCard: bound,
+    warnings: [],
+  };
+}
+
+export function decodeNdefReadingEvent(
+  event: WebNfcReadingEventLike,
+  opts?: { vaultLookup?: XBloomCardVaultLookup },
+): XBloomDecodedCardResult {
   const uid = event.serialNumber?.trim() || null;
   const records = event.message?.records ?? [];
 
@@ -1060,6 +1145,14 @@ export function decodeNdefReadingEvent(event: WebNfcReadingEventLike): XBloomDec
 
   const allRecords = flattenRecords(records);
 
+  const finalizeDecoded = (res: XBloomDecodedCardResult): XBloomDecodedCardResult => {
+    if (!res.xbloomProfile) {
+      const vaultHit = resolveVaultFallback(opts?.vaultLookup, { uid, xid: res.xid }, res);
+      if (vaultHit) return vaultHit;
+    }
+    return res;
+  };
+
   for (const record of allRecords) {
     const bytes = recordDataToU8(record.data);
     if (bytes.length === 0) continue;
@@ -1070,12 +1163,12 @@ export function decodeNdefReadingEvent(event: WebNfcReadingEventLike): XBloomDec
     if (rType === "url" || rType === "absolute-url") {
       const text = new TextDecoder("utf-8").decode(bytes).trim();
       const res = parseXBloomSharePayload(text, uid);
-      if (res.ok) return res;
+      if (res.ok) return finalizeDecoded(res);
     } else if (rType === "text") {
       const encoding = record.encoding || "utf-8";
       const text = new TextDecoder(encoding).decode(bytes).trim();
       const res = parseXBloomSharePayload(text, uid);
-      if (res.ok) return res;
+      if (res.ok) return finalizeDecoded(res);
     } else if (rType === "mime") {
       if (
         mType.includes("json") ||
@@ -1086,19 +1179,25 @@ export function decodeNdefReadingEvent(event: WebNfcReadingEventLike): XBloomDec
         if (binFirst) return binFirst;
         const text = new TextDecoder("utf-8").decode(bytes).trim();
         const res = parseXBloomSharePayload(text, uid);
-        if (res.ok) return res;
+        if (res.ok) return finalizeDecoded(res);
       } else {
         const res = parseXBloomSharePayload(bytes, uid);
-        if (res.ok) return res;
+        if (res.ok) return finalizeDecoded(res);
       }
     } else {
       // External types (e.g. "xbloom.com:recipe") or unknown binary payloads
       const res = parseXBloomSharePayload(bytes, uid);
-      if (res.ok) return res;
+      if (res.ok) return finalizeDecoded(res);
     }
   }
 
-  // Honest detection for factory ISO-15693 xBloom cards that expose UID without NDEF records
+  // Offline UID vault resolution for bound physical ISO-15693 factory xBloom cards!
+  const vaultMatch = resolveVaultFallback(opts?.vaultLookup, { uid });
+  if (vaultMatch) {
+    return vaultMatch;
+  }
+
+  // Honest detection for unbound factory ISO-15693 xBloom cards that expose UID without NDEF records
   if (uid && allRecords.length === 0) {
     return {
       ok: false,
@@ -1114,7 +1213,7 @@ export function decodeNdefReadingEvent(event: WebNfcReadingEventLike): XBloomDec
         `Physical NFC tag detected (UID ${uid}) with no NDEF records. Factory xBloom ISO-15693 cards store raw blocks outside browser Web NFC.`,
       ],
       fallbackHint:
-        "Paste an xBloom Share URL (share-h5.xbloom.com/?id=...), exported Recipe JSON, or raw card hex dump instead.",
+        "Paste an xBloom Share URL (share-h5.xbloom.com/?id=...), exported Recipe JSON, or raw card hex dump, or bind this physical card UID to your vault once for instant offline scans.",
     };
   }
 
@@ -1172,7 +1271,7 @@ export async function scanXBloomNfcCard(
       if (settled) return;
       settled = true;
       cleanup();
-      resolve(decodeNdefReadingEvent(ev));
+      resolve(decodeNdefReadingEvent(ev, { vaultLookup: options?.vaultLookup }));
     };
 
     const onReadingError = (): void => {
@@ -1306,12 +1405,17 @@ export async function fetchXBloomCloudRecipe(
 
 export function createXBloomNfcController(opts?: {
   readerFactory?: () => WebNfcReaderLike;
+  vaultLookup?: XBloomCardVaultLookup;
 }): XBloomNfcController {
   let activeAbort: AbortController | null = null;
+  let currentVaultLookup: XBloomCardVaultLookup | undefined = opts?.vaultLookup;
 
   return {
     isSupported(): boolean {
       return Boolean(opts?.readerFactory) || isWebNfcSupported();
+    },
+    setVaultLookup(lookup: XBloomCardVaultLookup | null): void {
+      currentVaultLookup = lookup ?? undefined;
     },
     async scanCard(scanOpts): Promise<XBloomDecodedCardResult> {
       activeAbort?.abort();
@@ -1325,6 +1429,7 @@ export function createXBloomNfcController(opts?: {
         return await scanXBloomNfcCard({
           signal: ctrl.signal,
           readerFactory: opts?.readerFactory,
+          vaultLookup: scanOpts?.vaultLookup ?? currentVaultLookup,
         });
       } finally {
         scanOpts?.signal?.removeEventListener("abort", forwardAbort);
@@ -1332,7 +1437,12 @@ export function createXBloomNfcController(opts?: {
       }
     },
     parseSharePayload(input): XBloomDecodedCardResult {
-      return parseXBloomSharePayload(input);
+      const parsed = parseXBloomSharePayload(input);
+      if (!parsed.xbloomProfile && parsed.xid) {
+        const vaultHit = resolveVaultFallback(currentVaultLookup, { xid: parsed.xid }, parsed);
+        if (vaultHit) return vaultHit;
+      }
+      return parsed;
     },
     encodeCardBytes(profile, encodeOpts): Uint8Array {
       return encodeXBloomCardBytes(profile, encodeOpts);

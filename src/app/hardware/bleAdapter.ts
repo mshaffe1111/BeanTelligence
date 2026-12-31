@@ -11,7 +11,11 @@ import type {
 import { createXBloomBleClient } from "./xbloomBle.ts";
 import type { XBloomBleClient } from "./xbloomBle.ts";
 import { createXBloomNfcController } from "./xbloomNfc.ts";
-import type { XBloomNfcController } from "./xbloomNfc.ts";
+import type { XBloomCardVaultLookup, XBloomNfcController } from "./xbloomNfc.ts";
+
+export interface BleHardwareSeamOptions {
+  readonly nfcVaultLookup?: XBloomCardVaultLookup;
+}
 
 export interface AppHardwarePort extends HardwareDevicePort {
   readonly xbloom: XBloomBleClient;
@@ -19,9 +23,9 @@ export interface AppHardwarePort extends HardwareDevicePort {
   dispose(): void;
 }
 
-export function createBleHardwareSeam(): AppHardwarePort {
+export function createBleHardwareSeam(options?: BleHardwareSeamOptions): AppHardwarePort {
   const xbloom = createXBloomBleClient();
-  const nfc = createXBloomNfcController();
+  const nfc = createXBloomNfcController({ vaultLookup: options?.nfcVaultLookup });
 
   let connectionState: HardwareConnectionState = "disconnected";
   const connected: HardwareDeviceDescriptor[] = [];

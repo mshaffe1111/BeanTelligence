@@ -267,7 +267,9 @@ export function bootstrapApp(rootEl: HTMLElement): AppRuntime {
   const initialWorkspace = workspace.getWorkspace();
   const initialSessionMeta = workspace.getSessionMeta();
   const audio = createAudioCueController(initialWorkspace.prefs.sound ?? "chime");
-  const hardware = createBleHardwareSeam();
+  const hardware = createBleHardwareSeam({
+    nfcVaultLookup: (query) => workspace.lookupXBloomBoundCard(query),
+  });
   const reducedMotion = Boolean(globalThis.window?.matchMedia?.("(prefers-reduced-motion: reduce)").matches);
 
   const restoredCoffee = initialSessionMeta.activeCoffeeId
@@ -343,7 +345,7 @@ export function bootstrapApp(rootEl: HTMLElement): AppRuntime {
       return;
     }
 
-    // BT-066: On non-3D routes (gear, shop, cupping, dial-in, entry), pause the single
+    // BT-066: On non-3D routes (gear, shop, cupping, dial-in, entry, lab), pause the single
     // persistent WebGL2 context without destroying it so unlimited SPA switches never churn GPU slots!
     stage3d.detachToSleep();
   };
@@ -361,8 +363,7 @@ export function bootstrapApp(rootEl: HTMLElement): AppRuntime {
   // Compute initial tailored coffee science recipe immediately
   actionsBundle.recomputeActiveRecipe();
 
-  const currentVm = (): ExtendedUiViewModel =>
-    buildUiViewModel(store.getState(), workspace.getShopHomePlace());
+  const currentVm = (): ExtendedUiViewModel => buildUiViewModel(store.getState(), workspace);
 
   // Mount UI Shell
   uiShell = mountBeanTelligenceUI(
@@ -386,7 +387,7 @@ export function bootstrapApp(rootEl: HTMLElement): AppRuntime {
           if (disposed) return;
           scrollToTopSafe();
           const latest = store.getState();
-          uiShell?.update(buildUiViewModel(latest, workspace.getShopHomePlace()));
+          uiShell?.update(buildUiViewModel(latest, workspace));
           syncSharedStageToRoute(latest.route);
         },
         {
@@ -402,7 +403,7 @@ export function bootstrapApp(rootEl: HTMLElement): AppRuntime {
       );
       return;
     }
-    uiShell?.update(buildUiViewModel(next, workspace.getShopHomePlace()));
+    uiShell?.update(buildUiViewModel(next, workspace));
   });
 
   const unsubRoute = router.subscribe((route) => {
@@ -455,7 +456,7 @@ export function bootstrapApp(rootEl: HTMLElement): AppRuntime {
 
   if (globalThis.window) {
     globalThis.window.__BEANTELLIGENCE_READY__ = {
-      version: "1.2.0",
+      version: "1.3.0",
       buildId: getCurrentBuildId(),
       mountedAt: new Date().toISOString(),
       qaSandbox: persistence.isSandboxed(),

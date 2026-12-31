@@ -38,6 +38,7 @@ import {
   micronsToGrinderSetting,
 } from '../gear/grinders';
 import { cToF, synthesizeBrewRecipe } from '../physics/brewEngine';
+import { bytesToUtf8 } from '../storage/schema';
 
 // ---------------------------------------------------------------------------
 // 1. Hardware Constants & GATT / NFC Tables
@@ -1095,8 +1096,440 @@ export function buildXBloomBleBrewSequence(
 }
 
 // ---------------------------------------------------------------------------
-// 6. Bidirectional Parser: xBloom JSON / Cloud `recipeVo` / NFC -> Coffee & BrewRecipe
+// 6. Bidirectional Parser: Share URLs / Cloud `recipeVo` / NFC / Reference Cards
 // ---------------------------------------------------------------------------
+
+export interface XBloomShareLinkInfo {
+  shareId?: string;
+  xid?: string;
+  url?: string;
+}
+
+/**
+ * Extract `shareId`, `xid`, and canonical share `url` from an `xbloom.com` share link
+ * (e.g. `https://share-h5.xbloom.com/?id=...`, `?tableIdOfRSA=...`, or `?xid=ETH01`),
+ * even when embedded inside chat/SMS wrapper text.
+ */
+export function extractXBloomShareId(input: string): XBloomShareLinkInfo | null {
+  if (!input || typeof input !== 'string') return null;
+  const trimmed = input.trim();
+  if (!trimmed) return null;
+
+  const urlMatch = trimmed.match(
+    /https?:\/\/(?:[a-z0-9-]+\.)*xbloom\.com[^\s)"'<>]*/i,
+  );
+  let url: string | undefined;
+  let shareId: string | undefined;
+  let xid: string | undefined;
+
+  if (urlMatch) {
+    url = urlMatch[0]!.replace(/[.,;!]+$/, '');
+    const qIdx = url.indexOf('?');
+    if (qIdx >= 0) {
+      const queryStr = url.slice(qIdx + 1).split('#')[0] ?? '';
+      for (const pair of queryStr.split('&')) {
+        if (!pair) continue;
+        const eqIdx = pair.indexOf('=');
+        const rawK = eqIdx >= 0 ? pair.slice(0, eqIdx) : pair;
+        const rawV = eqIdx >= 0 ? pair.slice(eqIdx + 1) : '';
+        let k = rawK.trim().toLowerCase();
+        let v = rawV.trim();
+        try {
+          k = decodeURIComponent(k).toLowerCase();
+          v = decodeURIComponent(v.replace(/\+/g, '%20')).trim();
+        } catch {
+          // preserve raw undecoded token on malformed percent-encoding
+        }
+        if (!v) continue;
+        if (
+          k === 'id' ||
+          k === 'tableidofrsa' ||
+          k === 'shareid' ||
+          k === 'recipeid'
+        ) {
+          shareId = v;
+        } else if (k === 'xid' || k === 'podid') {
+          xid = sanitizeXid(v, v);
+        }
+      }
+    }
+    if (!shareId && !xid) {
+      const segMatch = url.match(/\/(?:recipe|share|pod)s?\/([A-Za-z0-9_-]{3,64})/i);
+      if (segMatch) {
+        const tok = segMatch[1]!;
+        if (tok.length <= 7) xid = sanitizeXid(tok, tok);
+        else shareId = tok;
+      }
+    }
+  }
+
+  const explicitXid = trimmed.match(/\bxid\s*[:=]\s*([A-Za-z0-9_-]{2,7})\b/i);
+  if (explicitXid && !xid) {
+    xid = sanitizeXid(explicitXid[1]!, explicitXid[1]!);
+  }
+
+  if (!url && !shareId && !xid) return null;
+  return {
+    ...(shareId ? { shareId } : {}),
+    ...(xid ? { xid } : {}),
+    ...(url ? { url } : {}),
+  };
+}
+
+export interface XBloomReferenceCardPreset {
+  id: string;
+  label: string;
+  styleTag: 'light_washed' | 'floral_xpod' | 'medium_natural' | 'flash_iced';
+  description: string;
+  card: XBloomRecipeCard;
+  bag: Partial<CoffeeBag>;
+}
+
+function makeStage(params: {
+  pourNumber: number;
+  label: string;
+  volumeMl: number;
+  tempC: number | XBloomSpecialTemp;
+  flowRateMlPerS: number;
+  pattern: XBloomPourPattern;
+  pauseS: number;
+  agitation: XBloomAgitationMode;
+}): XBloomPourStage {
+  return {
+    pourNumber: params.pourNumber,
+    label: params.label,
+    volumeMl: params.volumeMl,
+    tempC: params.tempC,
+    effectiveTempC: resolveEffectiveTempC(params.tempC),
+    flowRateMlPerS: params.flowRateMlPerS,
+    pattern: params.pattern,
+    hardwarePatternCode: patternToHardwareCode(params.pattern),
+    pauseS: params.pauseS,
+    agitation: params.agitation,
+    hardwareAgitationMask: agitationToHardwareMask(params.agitation),
+    firmwareSubPacketsMl: splitVolumeIntoFirmwareSubPackets(params.volumeMl),
+  };
+}
+
+/**
+ * Four curated, physics-verified xBloom starter reference cards so users can test
+ * or bind a physical NFC tag in 1 tap completely offline.
+ */
+export const BUILTIN_XBLOOM_REFERENCE_CARDS: readonly XBloomReferenceCardPreset[] =
+  [
+    {
+      id: 'light-washed-omni2',
+      label: 'Light Washed Clarity (Omni Dripper 2)',
+      styleTag: 'light_washed',
+      description:
+        '4-pour high-clarity 1:16.5 profile at 80 RPM with gentle thermal step-down (93 to 91°C).',
+      bag: {
+        roaster: 'Reference Lot',
+        name: 'High-Elevation Washed Ethiopia',
+        origin: 'Ethiopia',
+        region: 'Yirgacheffe',
+        roastLevel: 'light',
+        process: 'washed',
+        varietal: 'Heirloom',
+        bagNotes: ['Bergamot', 'White Peach', 'Black Tea'],
+      },
+      card: {
+        id: 'xbloom-ref-light-washed-omni2',
+        xid: 'BTOMNI1',
+        title: 'Reference Lot - High-Elevation Washed Ethiopia (xBloom)',
+        subtitle: 'Bergamot, White Peach, Black Tea',
+        model: 'studio',
+        cupType: 'omni_dripper_2',
+        doseG: 15,
+        totalWaterMl: 248,
+        carafeIceG: 0,
+        ratio: 16.5,
+        useBuiltInGrinder: true,
+        grindSize: 46,
+        predictedMicrons: grinderSettingToMicrons('xbloom-omni', 46),
+        rpm: 80,
+        rpmReason:
+          '80 RPM narrows particle span on dense light washed beans so florals stay crisp.',
+        pours: [
+          makeStage({
+            pourNumber: 1,
+            label: 'Bloom',
+            volumeMl: 45,
+            tempC: 93,
+            flowRateMlPerS: 3.0,
+            pattern: 'spiral',
+            pauseS: 35,
+            agitation: 'after',
+          }),
+          makeStage({
+            pourNumber: 2,
+            label: 'Pour 2',
+            volumeMl: 70,
+            tempC: 93,
+            flowRateMlPerS: 3.3,
+            pattern: 'spiral',
+            pauseS: 16,
+            agitation: 'none',
+          }),
+          makeStage({
+            pourNumber: 3,
+            label: 'Pour 3',
+            volumeMl: 70,
+            tempC: 92,
+            flowRateMlPerS: 3.3,
+            pattern: 'circular',
+            pauseS: 15,
+            agitation: 'none',
+          }),
+          makeStage({
+            pourNumber: 4,
+            label: 'Pour 4',
+            volumeMl: 63,
+            tempC: 91,
+            flowRateMlPerS: 3.1,
+            pattern: 'center',
+            pauseS: 20,
+            agitation: 'none',
+          }),
+        ],
+        estimatedTotalTimeS: 196,
+        bypassWaterMl: 0,
+        notes: [],
+        warnings: [],
+        evidenceTier: 'physics_model',
+      },
+    },
+    {
+      id: 'light-floral-xpod',
+      label: 'Floral Gesha Samo Bloom (xPod)',
+      styleTag: 'floral_xpod',
+      description:
+        'Room-temperature Samo bloom (RT ~22°C) locking volatile monoterpenes before 93°C extraction.',
+      bag: {
+        roaster: 'Reference Lot',
+        name: 'Panama Boquete Gesha xPod',
+        origin: 'Panama',
+        region: 'Boquete',
+        roastLevel: 'light',
+        process: 'washed',
+        varietal: 'Gesha / Geisha',
+        bagNotes: ['Jasmine', 'Orange Blossom', 'Honey'],
+      },
+      card: {
+        id: 'xbloom-ref-light-floral-xpod',
+        xid: 'BTXPOD1',
+        title: 'Reference Lot - Panama Boquete Gesha xPod (xBloom)',
+        subtitle: 'Jasmine, Orange Blossom, Honey',
+        model: 'studio',
+        cupType: 'xpod',
+        doseG: 15,
+        totalWaterMl: 240,
+        carafeIceG: 0,
+        ratio: 16.0,
+        useBuiltInGrinder: true,
+        grindSize: 44,
+        predictedMicrons: grinderSettingToMicrons('xbloom-omni', 44),
+        rpm: 70,
+        rpmReason:
+          '70 RPM slow-feed clarity setting preserves delicate floral aromatics in xPod.',
+        pours: [
+          makeStage({
+            pourNumber: 1,
+            label: 'Samo RT Bloom',
+            volumeMl: 45,
+            tempC: 'RT',
+            flowRateMlPerS: 3.0,
+            pattern: 'spiral',
+            pauseS: 35,
+            agitation: 'after',
+          }),
+          makeStage({
+            pourNumber: 2,
+            label: 'Pour 2',
+            volumeMl: 65,
+            tempC: 93,
+            flowRateMlPerS: 3.3,
+            pattern: 'spiral',
+            pauseS: 15,
+            agitation: 'none',
+          }),
+          makeStage({
+            pourNumber: 3,
+            label: 'Pour 3',
+            volumeMl: 65,
+            tempC: 92,
+            flowRateMlPerS: 3.2,
+            pattern: 'circular',
+            pauseS: 15,
+            agitation: 'none',
+          }),
+          makeStage({
+            pourNumber: 4,
+            label: 'Pour 4',
+            volumeMl: 65,
+            tempC: 91,
+            flowRateMlPerS: 3.1,
+            pattern: 'center',
+            pauseS: 18,
+            agitation: 'none',
+          }),
+        ],
+        estimatedTotalTimeS: 190,
+        bypassWaterMl: 0,
+        notes: [
+          'Pour 1 dispenses unheated RT water (~22°C) to retain volatile floral esters (Smrke Samo bloom).',
+        ],
+        warnings: [],
+        evidenceTier: 'peer_reviewed',
+      },
+    },
+    {
+      id: 'medium-natural-spiral',
+      label: 'Medium Natural Sweet Spiral (Omni Dripper 2)',
+      styleTag: 'medium_natural',
+      description:
+        '3-pour 1:15.5 sweetness-focused profile stepping down 91 to 88°C to prevent late husk bitterness.',
+      bag: {
+        roaster: 'Reference Lot',
+        name: 'Colombia Huila Pink Bourbon Natural',
+        origin: 'Colombia',
+        region: 'Huila',
+        roastLevel: 'medium_light',
+        process: 'natural',
+        varietal: 'Pink Bourbon',
+        bagNotes: ['Strawberry', 'Milk Chocolate', 'Panela'],
+      },
+      card: {
+        id: 'xbloom-ref-medium-natural-spiral',
+        xid: 'BTNAT01',
+        title: 'Reference Lot - Colombia Huila Natural (xBloom)',
+        subtitle: 'Strawberry, Milk Chocolate, Panela',
+        model: 'studio',
+        cupType: 'omni_dripper_2',
+        doseG: 16,
+        totalWaterMl: 248,
+        carafeIceG: 0,
+        ratio: 15.5,
+        useBuiltInGrinder: true,
+        grindSize: 50,
+        predictedMicrons: grinderSettingToMicrons('xbloom-omni', 50),
+        rpm: 80,
+        rpmReason:
+          '80 RPM limits natural-process fines so syrupy fruit sweetness drains cleanly.',
+        pours: [
+          makeStage({
+            pourNumber: 1,
+            label: 'Bloom',
+            volumeMl: 48,
+            tempC: 91,
+            flowRateMlPerS: 3.1,
+            pattern: 'spiral',
+            pauseS: 35,
+            agitation: 'after',
+          }),
+          makeStage({
+            pourNumber: 2,
+            label: 'Sweetness Pour',
+            volumeMl: 105,
+            tempC: 90,
+            flowRateMlPerS: 3.3,
+            pattern: 'spiral',
+            pauseS: 18,
+            agitation: 'none',
+          }),
+          makeStage({
+            pourNumber: 3,
+            label: 'Cool Finish',
+            volumeMl: 95,
+            tempC: 88,
+            flowRateMlPerS: 3.0,
+            pattern: 'center',
+            pauseS: 22,
+            agitation: 'none',
+          }),
+        ],
+        estimatedTotalTimeS: 185,
+        bypassWaterMl: 0,
+        notes: [],
+        warnings: [],
+        evidenceTier: 'physics_model',
+      },
+    },
+    {
+      id: 'flash-iced-japanese-omni',
+      label: 'Flash-Iced Japanese Omni (175 mL + 105g Ice)',
+      styleTag: 'flash_iced',
+      description:
+        'Concentrated finer 3-pour hot extraction dripped directly onto 105g carafe ice for instant aroma lock.',
+      bag: {
+        roaster: 'Reference Lot',
+        name: 'Kenya Nyeri SL28 Flash-Iced',
+        origin: 'Kenya',
+        region: 'Nyeri',
+        roastLevel: 'light',
+        process: 'washed',
+        varietal: 'SL28',
+        bagNotes: ['Blackcurrant', 'Blood Orange', 'Hibiscus'],
+      },
+      card: {
+        id: 'xbloom-ref-flash-iced-omni',
+        xid: 'BTICE01',
+        title: 'Reference Lot - Kenya Nyeri Flash-Iced (xBloom)',
+        subtitle: 'Blackcurrant, Blood Orange, Hibiscus',
+        model: 'studio',
+        cupType: 'omni_dripper_2',
+        doseG: 18,
+        totalWaterMl: 175,
+        carafeIceG: 105,
+        ratio: 15.6,
+        useBuiltInGrinder: true,
+        grindSize: 38,
+        predictedMicrons: grinderSettingToMicrons('xbloom-omni', 38),
+        rpm: 80,
+        rpmReason:
+          'Step 38 at 80 RPM compensates for shorter hot-water volume over 105g carafe ice.',
+        pours: [
+          makeStage({
+            pourNumber: 1,
+            label: 'Bloom',
+            volumeMl: 50,
+            tempC: 92,
+            flowRateMlPerS: 3.0,
+            pattern: 'spiral',
+            pauseS: 38,
+            agitation: 'after',
+          }),
+          makeStage({
+            pourNumber: 2,
+            label: 'Concentrate Pour 1',
+            volumeMl: 65,
+            tempC: 92,
+            flowRateMlPerS: 3.1,
+            pattern: 'spiral',
+            pauseS: 18,
+            agitation: 'none',
+          }),
+          makeStage({
+            pourNumber: 3,
+            label: 'Concentrate Pour 2',
+            volumeMl: 60,
+            tempC: 90,
+            flowRateMlPerS: 3.0,
+            pattern: 'center',
+            pauseS: 20,
+            agitation: 'none',
+          }),
+        ],
+        estimatedTotalTimeS: 168,
+        bypassWaterMl: 0,
+        notes: [
+          'Flash-Iced setup: load 105g ice into carafe before starting the 175 mL hot pour sequence.',
+        ],
+        warnings: [],
+        evidenceTier: 'physics_model',
+      },
+    },
+  ];
 
 export interface ParsedXBloomImport {
   card: XBloomRecipeCard;
@@ -1191,45 +1624,142 @@ function normalizeImportedCardObject(obj: Record<string, unknown>): XBloomRecipe
     };
   }
 
-  // Case B: Official xBloom Cloud API `recipeVo` payload (`XBloomRecipe.ts` schema)
-  if (obj['recipeVo'] && typeof obj['recipeVo'] === 'object') {
-    const vo = obj['recipeVo'] as Record<string, unknown>;
+  // Case B: Official xBloom Cloud API `recipeVo` or nested `data.recipeVo` / `result.recipeVo` payload
+  const nestedData =
+    obj['data'] && typeof obj['data'] === 'object' && !Array.isArray(obj['data'])
+      ? (obj['data'] as Record<string, unknown>)
+      : obj['result'] && typeof obj['result'] === 'object' && !Array.isArray(obj['result'])
+        ? (obj['result'] as Record<string, unknown>)
+        : undefined;
+  const resolvedVo =
+    obj['recipeVo'] && typeof obj['recipeVo'] === 'object'
+      ? (obj['recipeVo'] as Record<string, unknown>)
+      : nestedData?.['recipeVo'] && typeof nestedData['recipeVo'] === 'object'
+        ? (nestedData['recipeVo'] as Record<string, unknown>)
+        : Array.isArray(obj['pourList'])
+          ? obj
+          : undefined;
+
+  if (resolvedVo) {
+    const vo = resolvedVo;
     const podsVo =
       vo['podsVo'] && typeof vo['podsVo'] === 'object'
         ? (vo['podsVo'] as Record<string, unknown>)
         : undefined;
-    const doseG = clamp(Math.round(Number(vo['dose'] ?? 15) || 15), 5, 30);
-    const rawCup = Number(vo['cupType'] ?? 2);
+    const beanInfoObj =
+      vo['beanInfo'] && typeof vo['beanInfo'] === 'object' && !Array.isArray(vo['beanInfo'])
+        ? (vo['beanInfo'] as Record<string, unknown>)
+        : undefined;
+    const beanInfoStr =
+      typeof vo['beanInfo'] === 'string' ? vo['beanInfo'].trim() : '';
+    const roasterPrefix =
+      typeof vo['roaster'] === 'string' && vo['roaster'].trim()
+        ? vo['roaster'].trim()
+        : typeof beanInfoObj?.['roaster'] === 'string' && beanInfoObj['roaster'].trim()
+          ? beanInfoObj['roaster'].trim()
+          : '';
+
+    const doseG = clamp(
+      Math.round(Number(vo['dose'] ?? vo['dosage'] ?? 15) || 15),
+      5,
+      30,
+    );
+    const rawCup = vo['cupType'] ?? 2;
+    const rawCupLower = String(rawCup).trim().toLowerCase();
     const cupType: XBloomCupType =
-      rawCup === 1 ? 'xpod' : rawCup === 3 ? 'other' : 'omni_dripper_2';
+      rawCup === 1 || rawCupLower === '1' || rawCupLower === 'xpod'
+        ? 'xpod'
+        : rawCup === 3 ||
+            rawCupLower === '3' ||
+            rawCupLower === 'other' ||
+            rawCupLower === 'third_party'
+          ? 'other'
+          : 'omni_dripper_2';
     const isSetGrinder = Number(vo['isSetGrinderSize'] ?? 1);
-    const rawGrind = Number(vo['grinderSize'] ?? 81);
-    const useBuiltInGrinder = isSetGrinder !== 2 && rawGrind !== 81 && rawGrind >= 1;
-    const grindSize = useBuiltInGrinder ? clamp(Math.round(rawGrind), 1, 80) : null;
-    const rpm = snapXBloomRpm(Number(vo['rpm'] ?? 90) || 90);
+    const rawGrind = Number(vo['grinderSize'] ?? vo['grindSize'] ?? 81);
+    const useBuiltInGrinder =
+      vo['grinder'] !== false &&
+      isSetGrinder !== 2 &&
+      rawGrind !== 81 &&
+      rawGrind >= 1;
+    const grindSize = useBuiltInGrinder
+      ? clamp(Math.round(rawGrind), 1, 80)
+      : null;
+    const rpm = snapXBloomRpm(
+      Number(vo['rpm'] ?? vo['grindRPM'] ?? 90) || 90,
+    );
     const rawList = Array.isArray(vo['pourList'])
       ? (vo['pourList'] as Array<Record<string, unknown>>)
       : [];
 
     const pours: XBloomPourStage[] = rawList.map((pd, idx) => {
-      const vol = Math.max(1, Math.round(Number(pd['volume'] ?? 50) || 50));
-      const tNum = Number(pd['temperature'] ?? 93) || 93;
+      const vol = Math.max(
+        1,
+        Math.round(Number(pd['volume'] ?? pd['volumeMl'] ?? 50) || 50),
+      );
+      const tVal = pd['temperature'] ?? pd['waterTemp'] ?? pd['tempC'] ?? 93;
       const tempC: number | XBloomSpecialTemp =
-        tNum <= 30 ? 'RT' : tNum >= 99 ? 'BP' : clamp(Math.round(tNum), 40, 95);
-      // Cloud pattern codes: 1 = Centered, 2 = Spiral, 3 = Circular
-      const cloudPat = Number(pd['pattern'] ?? 2);
-      const pattern: XBloomPourPattern =
-        cloudPat === 1 ? 'center' : cloudPat === 2 ? 'spiral' : 'circular';
-      const vibBefore = Number(pd['isEnableVibrationBefore'] ?? 0) === 1;
-      const vibAfter = Number(pd['isEnableVibrationAfter'] ?? 0) === 1;
+        String(tVal).toUpperCase() === 'RT'
+          ? 'RT'
+          : String(tVal).toUpperCase() === 'BP'
+            ? 'BP'
+            : (Number(tVal) || 93) <= 30
+              ? 'RT'
+              : (Number(tVal) || 93) >= 99
+                ? 'BP'
+                : clamp(Math.round(Number(tVal) || 93), 40, 95);
+      // Cloud pattern codes: 1 = Centered, 2 = Spiral, 3 = Circular (plus string aliases)
+      const rawPat = pd['pattern'] ?? pd['patter'] ?? pd['pourPattern'] ?? 2;
+      let pattern: XBloomPourPattern;
+      if (typeof rawPat === 'string' && !/^\d+$/.test(rawPat.trim())) {
+        const pl = rawPat.trim().toLowerCase();
+        pattern =
+          pl === 'center' || pl === 'centered'
+            ? 'center'
+            : pl === 'circular'
+              ? 'circular'
+              : pl === 'river'
+                ? 'river'
+                : 'spiral';
+      } else {
+        const cloudPat = Number(rawPat);
+        pattern =
+          cloudPat === 1 ? 'center' : cloudPat === 2 ? 'spiral' : 'circular';
+      }
+      const vibBefore =
+        pd['isEnableVibrationBefore'] === 1 ||
+        pd['isEnableVibrationBefore'] === true ||
+        pd['agitationBefore'] === 1 ||
+        pd['agitationBefore'] === true;
+      const vibAfter =
+        pd['isEnableVibrationAfter'] === 1 ||
+        pd['isEnableVibrationAfter'] === true ||
+        pd['agitationAfter'] === 1 ||
+        pd['agitationAfter'] === true;
       let agitation: XBloomAgitationMode = 'none';
       if (cupType !== 'other') {
-        if (vibBefore && vibAfter) agitation = 'both';
-        else if (vibBefore) agitation = 'before';
-        else if (vibAfter) agitation = 'after';
+        if (typeof pd['agitation'] === 'string') {
+          const al = pd['agitation'].toLowerCase();
+          if (al === 'before' || al === 'after' || al === 'both') agitation = al;
+        } else if (vibBefore && vibAfter) {
+          agitation = 'both';
+        } else if (vibBefore) {
+          agitation = 'before';
+        } else if (vibAfter) {
+          agitation = 'after';
+        }
       }
-      const flow = round1(clamp(Number(pd['flowRate'] ?? 3.3) || 3.3, 3.0, 3.5));
-      const pauseS = clamp(Math.round(Number(pd['pausing'] ?? 15) || 0), 0, 360);
+      const rawFlow = Number(pd['flowRate'] ?? pd['flowRateMlPerS'] ?? 3.3) || 3.3;
+      const flow = round1(
+        clamp(rawFlow > 10 ? rawFlow / 10 : rawFlow, 3.0, 3.5),
+      );
+      const pauseS = clamp(
+        Math.round(
+          Number(pd['pausing'] ?? pd['pause'] ?? pd['pauseS'] ?? 15) || 0,
+        ),
+        0,
+        360,
+      );
       return {
         pourNumber: idx + 1,
         label: idx === 0 ? 'Bloom' : `Pour ${idx + 1}`,
@@ -1249,14 +1779,33 @@ function normalizeImportedCardObject(obj: Record<string, unknown>): XBloomRecipe
     const totalWaterMl =
       pours.length > 0
         ? pours.reduce((s, p) => s + p.volumeMl, 0)
-        : Math.round(doseG * (Number(vo['grandWater'] ?? 16) || 16));
+        : Math.round(
+            doseG * (Number(vo['grandWater'] ?? vo['ratio'] ?? 16) || 16),
+          );
+
+    const baseTitle = String(
+      vo['theName'] ?? vo['title'] ?? vo['name'] ?? (beanInfoStr || 'xBloom Cloud Recipe'),
+    );
+    const fullTitle =
+      roasterPrefix && !baseTitle.toLowerCase().includes(roasterPrefix.toLowerCase())
+        ? `${roasterPrefix} | ${baseTitle}`
+        : baseTitle;
+    const rawSubtitle =
+      typeof podsVo?.['subtitle'] === 'string'
+        ? podsVo['subtitle']
+        : typeof beanInfoObj?.['notes'] === 'string'
+          ? beanInfoObj['notes']
+          : undefined;
+    const resolvedXid = sanitizeXid(
+      String(podsVo?.['id'] ?? vo['xid'] ?? 'CLOUD'),
+      'CLOUD',
+    );
 
     return {
-      id: `xbloom-cloud-${sanitizeXid(String(podsVo?.['id'] ?? 'CLOUD'), 'CLOUD').toLowerCase()}`,
-      xid: sanitizeXid(String(podsVo?.['id'] ?? 'CLOUD'), 'CLOUD'),
-      title: String(vo['theName'] ?? 'xBloom Cloud Recipe'),
-      subtitle:
-        typeof podsVo?.['subtitle'] === 'string' ? podsVo['subtitle'] : undefined,
+      id: `xbloom-cloud-${resolvedXid.toLowerCase()}`,
+      xid: resolvedXid,
+      title: fullTitle,
+      subtitle: rawSubtitle,
       model: 'studio',
       cupType,
       doseG,
@@ -1266,7 +1815,9 @@ function normalizeImportedCardObject(obj: Record<string, unknown>): XBloomRecipe
       useBuiltInGrinder,
       grindSize,
       predictedMicrons:
-        grindSize !== null ? grinderSettingToMicrons('xbloom-omni', grindSize) : null,
+        grindSize !== null
+          ? grinderSettingToMicrons('xbloom-omni', grindSize)
+          : null,
       rpm,
       rpmReason: `xBloom Cloud recipe (${rpm} RPM).`,
       pours,
@@ -1377,10 +1928,280 @@ function normalizeImportedCardObject(obj: Record<string, unknown>): XBloomRecipe
   };
 }
 
+const B64_ALPHABET =
+  'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_';
+
+function tryDecodeBase64Utf8(token: string): string | null {
+  const clean = token
+    .trim()
+    .replace(/\+/g, '-')
+    .replace(/\//g, '_')
+    .replace(/=+$/, '');
+  if (clean.length < 8 || !/^[A-Za-z0-9_-]+$/.test(clean)) return null;
+  const bytes: number[] = [];
+  let buf = 0;
+  let bits = 0;
+  for (let i = 0; i < clean.length; i++) {
+    const val = B64_ALPHABET.indexOf(clean[i]!);
+    if (val < 0) return null;
+    buf = (buf << 6) | val;
+    bits += 6;
+    if (bits >= 8) {
+      bits -= 8;
+      bytes.push((buf >> bits) & 0xff);
+    }
+  }
+  try {
+    return bytesToUtf8(new Uint8Array(bytes));
+  } catch {
+    return null;
+  }
+}
+
+function tryParseAppSummaryTextToCard(
+  text: string,
+  shareInfo: XBloomShareLinkInfo | null,
+): XBloomRecipeCard | null {
+  const doseM = text.match(/\b(?:dose|dosage)\s*[:=]?\s*(\d{1,2})\s*g\b|\b(\d{1,2})\s*g\s*(?:dose|coffee)\b/i);
+  const pourLineRe =
+    /(?:pour\s*\d+|bloom)\s*[:=-]?\s*(\d{2,3})\s*(?:ml|g)\b([^\r\n]*)/gi;
+
+  const pourMatches: Array<{ vol: number; rest: string }> = [];
+  let pm: RegExpExecArray | null;
+  while ((pm = pourLineRe.exec(text)) !== null) {
+    pourMatches.push({ vol: Number(pm[1]), rest: pm[2] ?? '' });
+  }
+
+  if (!doseM && pourMatches.length === 0) return null;
+
+  const cupType: XBloomCupType = /\bxpod\b/i.test(text)
+    ? 'xpod'
+    : /\b(?:other|third[- ]party|v60)\b/i.test(text)
+      ? 'other'
+      : 'omni_dripper_2';
+  const limits = XBLOOM_CUP_DOSE_LIMITS_G[cupType];
+  const doseG = clamp(
+    Number(doseM?.[1] ?? doseM?.[2] ?? limits.defaultG) || limits.defaultG,
+    limits.minG,
+    limits.maxG,
+  );
+
+  const ratioM = text.match(/\b1\s*:\s*(\d{1,2}(?:\.\d+)?)\b|\bratio\s*[:=]?\s*(\d{1,2}(?:\.\d+)?)\b/i);
+  const targetRatio = Number(ratioM?.[1] ?? ratioM?.[2] ?? 16) || 16;
+
+  const grindM = text.match(/\b(?:grind(?:\s*size)?|step)\s*[:=#]?\s*(\d{1,2})\b/i);
+  const preGround = /\b(?:pre[- ]?ground|no[- ]?grind|grinder\s*off)\b/i.test(text);
+  const useBuiltInGrinder = !preGround;
+  const grindSize = useBuiltInGrinder
+    ? clamp(Number(grindM?.[1] ?? 46) || 46, 1, 80)
+    : null;
+
+  const rpmM = text.match(/\b(\d{2,3})\s*rpm\b|\brpm\s*[:=]?\s*(\d{2,3})\b/i);
+  const rpm = snapXBloomRpm(Number(rpmM?.[1] ?? rpmM?.[2] ?? 80) || 80);
+
+  let pours: XBloomPourStage[];
+  if (pourMatches.length > 0) {
+    pours = pourMatches.slice(0, 6).map((item, idx) => {
+      const r = item.rest;
+      const tempM = r.match(/\b(RT|BP)\b|(\d{2,3})\s*°?\s*C\b/i);
+      const tempC: number | XBloomSpecialTemp = tempM
+        ? tempM[1]
+          ? (tempM[1].toUpperCase() as XBloomSpecialTemp)
+          : clamp(Number(tempM[2]) || 93, 40, 95)
+        : 93;
+      const pat: XBloomPourPattern = /\bcenter(?:ed)?\b/i.test(r)
+        ? 'center'
+        : /\briver\b/i.test(r)
+          ? 'river'
+          : /\bcircular\b/i.test(r)
+            ? 'circular'
+            : 'spiral';
+      const flowM = r.match(/(\d(?:\.\d)?)\s*ml\s*\/\s*s/i);
+      const flow = round1(clamp(Number(flowM?.[1] ?? 3.2) || 3.2, 3.0, 3.5));
+      const pauseM = r.match(/(?:pause|wait)\s*[:=]?\s*(\d{1,3})\s*s?|\b(\d{1,3})\s*s\b/i);
+      const pauseS = clamp(
+        Number(pauseM?.[1] ?? pauseM?.[2] ?? (idx === 0 ? 30 : 15)) || 0,
+        0,
+        360,
+      );
+      let ag: XBloomAgitationMode = 'none';
+      if (cupType !== 'other') {
+        if (/\b(?:shake|agitat\w*)\s*both\b/i.test(r)) ag = 'both';
+        else if (/\b(?:shake|agitat\w*)\s*before\b/i.test(r)) ag = 'before';
+        else if (/\b(?:shake|agitat\w*)(?:\s*after)?\b/i.test(r)) ag = 'after';
+      }
+      return makeStage({
+        pourNumber: idx + 1,
+        label: idx === 0 ? 'Bloom' : `Pour ${idx + 1}`,
+        volumeMl: clamp(Math.round(item.vol), 1, 255),
+        tempC,
+        flowRateMlPerS: flow,
+        pattern: pat,
+        pauseS,
+        agitation: ag,
+      });
+    });
+  } else {
+    const totalMl = Math.max(40, Math.round(doseG * targetRatio));
+    const vols = apportionIntegerPourVolumes([45, 100, 95], totalMl);
+    pours = vols.map((vol, idx) =>
+      makeStage({
+        pourNumber: idx + 1,
+        label: idx === 0 ? 'Bloom' : `Pour ${idx + 1}`,
+        volumeMl: vol,
+        tempC: 93 - idx,
+        flowRateMlPerS: idx === 0 ? 3.0 : 3.2,
+        pattern: idx === 2 ? 'center' : 'spiral',
+        pauseS: idx === 0 ? 32 : 16,
+        agitation: idx === 0 && cupType !== 'other' ? 'after' : 'none',
+      }),
+    );
+  }
+
+  const firstHeaderLine = text
+    .split(/\r?\n/)
+    .map((l) => l.trim())
+    .find(
+      (l) =>
+        l.length > 2 &&
+        !/^https?:\/\//i.test(l) &&
+        !/^(?:dose|pour\s*\d|bloom|grind|ratio)\b/i.test(l),
+    );
+  const totalWaterMl = pours.reduce((s, p) => s + p.volumeMl, 0);
+  const xid = sanitizeXid(shareInfo?.xid ?? shareInfo?.shareId, 'XBTXT1');
+
+  return {
+    id: `xbloom-summary-${xid.toLowerCase()}`,
+    xid,
+    title: firstHeaderLine || 'xBloom App Summary Recipe',
+    model: 'studio',
+    cupType,
+    doseG,
+    totalWaterMl,
+    carafeIceG: 0,
+    ratio: round1(totalWaterMl / doseG),
+    useBuiltInGrinder,
+    grindSize,
+    predictedMicrons:
+      grindSize !== null
+        ? grinderSettingToMicrons('xbloom-omni', grindSize)
+        : null,
+    rpm,
+    rpmReason: `Parsed from xBloom summary (${rpm} RPM).`,
+    pours,
+    estimatedTotalTimeS: Math.round(
+      pours.reduce((s, p) => s + p.volumeMl / p.flowRateMlPerS + p.pauseS, 15),
+    ),
+    bypassWaterMl: 0,
+    notes: shareInfo?.url ? [`Source link: ${shareInfo.url}`] : [],
+    warnings: [],
+    evidenceTier: 'physics_model',
+  };
+}
+
+function parseXBloomStringInput(rawInput: string): XBloomRecipeCard {
+  const trimmed = rawInput.trim();
+
+  // 1. Direct or embedded JSON object (e.g. fenced code block or chat wrapper around `{...}`)
+  const firstBrace = trimmed.indexOf('{');
+  const lastBrace = trimmed.lastIndexOf('}');
+  if (firstBrace >= 0 && lastBrace > firstBrace) {
+    try {
+      const parsed = JSON.parse(
+        trimmed.slice(firstBrace, lastBrace + 1),
+      ) as Record<string, unknown>;
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        return normalizeImportedCardObject(parsed);
+      }
+    } catch {
+      // fall through to share-URL / summary / hex dump checks
+    }
+  }
+
+  // 2. Built-in reference preset ID or XID shorthand
+  const presetHit = BUILTIN_XBLOOM_REFERENCE_CARDS.find(
+    (p) =>
+      p.id.toLowerCase() === trimmed.toLowerCase() ||
+      p.card.xid.toLowerCase() === trimmed.toLowerCase(),
+  );
+  if (presetHit) {
+    return {
+      ...presetHit.card,
+      pours: presetHit.card.pours.map((p) => ({ ...p })),
+      notes: [...presetHit.card.notes],
+      warnings: [...presetHit.card.warnings],
+    };
+  }
+
+  // 3. Share URL (`https://share-h5.xbloom.com/?id=...`) and/or human app-summary paste
+  const shareInfo = extractXBloomShareId(trimmed);
+  if (shareInfo?.shareId) {
+    const decodedB64 = tryDecodeBase64Utf8(shareInfo.shareId);
+    if (decodedB64) {
+      const bFirst = decodedB64.indexOf('{');
+      const bLast = decodedB64.lastIndexOf('}');
+      if (bFirst >= 0 && bLast > bFirst) {
+        try {
+          const obj = JSON.parse(
+            decodedB64.slice(bFirst, bLast + 1),
+          ) as Record<string, unknown>;
+          const card = normalizeImportedCardObject(obj);
+          if (shareInfo.url) {
+            card.notes = [...card.notes, `Imported from ${shareInfo.url}`];
+          }
+          return card;
+        } catch {
+          // decoded token was binary RSA ID, not JSON
+        }
+      }
+    }
+  }
+
+  const summaryCard = tryParseAppSummaryTextToCard(trimmed, shareInfo);
+  if (summaryCard) {
+    return summaryCard;
+  }
+
+  if (shareInfo) {
+    const matchedRef = shareInfo.xid
+      ? BUILTIN_XBLOOM_REFERENCE_CARDS.find(
+          (p) => p.card.xid.toLowerCase() === shareInfo.xid!.toLowerCase(),
+        )
+      : undefined;
+    const baseTemplate = (matchedRef ?? BUILTIN_XBLOOM_REFERENCE_CARDS[0]!).card;
+    const xid = sanitizeXid(
+      shareInfo.xid ?? shareInfo.shareId,
+      baseTemplate.xid,
+    );
+    const shortRef = shareInfo.xid ?? shareInfo.shareId ?? xid;
+    return {
+      ...baseTemplate,
+      id: `xbloom-share-${xid.toLowerCase()}`,
+      xid,
+      title: matchedRef
+        ? matchedRef.card.title
+        : `xBloom Shared Recipe (${shortRef.slice(0, 12)})`,
+      pours: baseTemplate.pours.map((p) => ({ ...p })),
+      notes: [
+        ...baseTemplate.notes,
+        `Bound offline from xBloom share link (${shareInfo.url ?? shortRef}).`,
+      ],
+      warnings: [...baseTemplate.warnings],
+    };
+  }
+
+  // 4. Raw ISO-15693 (`NfcV`) hex block dump (supports `Block 00: ...`, colons, hyphens, spaces, newlines)
+  const strippedHexDump = trimmed
+    .replace(/^\s*(?:block|page|addr)\s*(?:0x)?[0-9a-f]+\s*[:=-]\s*/gim, '')
+    .replace(/^\s*\[(?:0x)?[0-9a-f]+\]\s*[:=-]?\s*/gim, '');
+  return decodeXBloomNfcPayload(hexToBytes(strippedHexDump));
+}
+
 /**
- * Parse an xBloom card (JSON string/object, Cloud `recipeVo`, `XBRecipeWriterPlus` JSON,
- * NFC `Uint8Array` / `number[]`, or hex string) into an `XBloomRecipeCard`, a `CoffeeBag`,
- * and an executable BeanTelligence `BrewRecipe` (`kalita` flat-bottom for Omni/xPod, `v60` for Other).
+ * Parse an xBloom card (JSON string/object, Cloud `recipeVo` / `data.recipeVo`,
+ * `https://share-h5.xbloom.com/?id=...` share link, app summary text,
+ * `XBRecipeWriterPlus` JSON, NFC `Uint8Array` / `number[]`, or ISO-15693 hex dump)
+ * into an `XBloomRecipeCard`, a `CoffeeBag`, and an executable BeanTelligence `BrewRecipe`.
  */
 export function parseXBloomCardToCoffeeAndRecipe(
   input: string | Record<string, unknown> | Uint8Array | readonly number[],
@@ -1391,14 +2212,7 @@ export function parseXBloomCardToCoffeeAndRecipe(
   if (input instanceof Uint8Array || Array.isArray(input)) {
     card = decodeXBloomNfcPayload(input as ArrayLike<number>);
   } else if (typeof input === 'string') {
-    const trimmed = input.trim();
-    if (trimmed.startsWith('{')) {
-      card = normalizeImportedCardObject(
-        JSON.parse(trimmed) as Record<string, unknown>,
-      );
-    } else {
-      card = decodeXBloomNfcPayload(hexToBytes(trimmed));
-    }
+    card = parseXBloomStringInput(input);
   } else {
     card = normalizeImportedCardObject(input as Record<string, unknown>);
   }

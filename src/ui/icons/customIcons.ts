@@ -63,6 +63,7 @@ export type UiIconId =
   | 'starHalf'
   | 'starEmpty'
   | 'flavorWheel'
+  | 'labCompass'
   | 'labLens'
   | 'starterLens'
   | 'cameraReset'
@@ -308,6 +309,15 @@ export const UI_ICONS: Record<UiIconId, string> = {
     '<path d="M4 13h16l-1.6 6a2.5 2.5 0 0 1-2.4 2H8a2.5 2.5 0 0 1-2.4-2L4 13z" fill="var(--color-yuzu-tint)" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/>',
     '<path d="M15 11l5.5-6.5" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>',
     '<ellipse cx="13.5" cy="12" rx="2.5" ry="1.4" fill="var(--color-surface)" stroke="currentColor" stroke-width="1.8"/>',
+  ].join(''),
+
+  // Precision sensory radar / drafting compass for Coffee Lab (#/lab)
+  labCompass: [
+    '<polygon points="12,3.2 19.6,7.6 19.6,16.4 12,20.8 4.4,16.4 4.4,7.6" fill="var(--color-cobalt-tint)" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/>',
+    '<polygon points="12,6.8 16.5,10 15.2,15.6 8.4,14.8 7.8,9.4" fill="var(--color-yuzu-tint)" stroke="var(--color-cherry)" stroke-width="1.7" stroke-linejoin="round"/>',
+    '<line x1="12" y1="3.2" x2="12" y2="20.8" stroke="currentColor" stroke-width="1.2" opacity="0.5"/>',
+    '<line x1="4.4" y1="7.6" x2="19.6" y2="16.4" stroke="currentColor" stroke-width="1.2" opacity="0.5"/>',
+    '<circle cx="12" cy="12" r="1.7" fill="currentColor"/>',
   ].join(''),
 
   // Precision rotary dial-in knob
