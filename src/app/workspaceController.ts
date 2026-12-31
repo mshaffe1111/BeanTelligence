@@ -23,6 +23,7 @@ import {
   updateShopDrinkModifiers,
   validateCoffeeBag,
 } from "../core/index.ts";
+import { buildWorkspaceTasteAnalytics } from "../core/analytics/index.ts";
 import type {
   AiCoffeeParseResult,
   AiPromptOptions,
@@ -33,8 +34,10 @@ import type {
   FilterMedium,
   SavedWorkspaceSnapshot,
   ShopDrinkModifierFields,
+  TasteAnalyticsFilter,
   TastingRecord,
   UserPreferences,
+  WorkspaceTasteAnalytics,
 } from "../core/index.ts";
 import type { ShopDrinkInput as UiShopDrinkInput, ShopHomePlace } from "../ui/types.ts";
 import type { PersistenceAdapter } from "./persistence.ts";
@@ -135,6 +138,7 @@ export interface WorkspaceController {
   toggleShopDrinkFavorite(rowId: string): SavedWorkspaceSnapshot;
   deleteShopDrink(rowId: string): SavedWorkspaceSnapshot;
   updatePreferences(partial: Partial<UserPreferences>): SavedWorkspaceSnapshot;
+  getTasteAnalytics(filter?: TasteAnalyticsFilter): WorkspaceTasteAnalytics;
   buildAiPrompt(options?: AiPromptOptions): string;
   parseAiCoffeePaste(rawText: string): AiCoffeeParseResult;
   persistCurrent(): boolean;
@@ -331,19 +335,36 @@ function mergeShelfWithUnbrewed(
     deletedIds,
   );
   const unbrewedCreatedAtById = new Map<string, string>();
+  const unbrewedRegionById = new Map<string, string>();
   for (const cand of candidateUnbrewed) {
     if (cand.createdAt) {
       unbrewedCreatedAtById.set(cand.id, cand.createdAt);
       unbrewedCreatedAtById.set(cand.coffeeId, cand.createdAt);
     }
+    if (cand.region) {
+      unbrewedRegionById.set(cand.id, cand.region);
+      unbrewedRegionById.set(cand.coffeeId, cand.region);
+    }
   }
   const rebuilt = rebuiltRaw.map((bag) => {
-    if (bag.createdAt) return bag;
-    const inherited =
+    const inheritedCreatedAt =
+      bag.createdAt ??
       unbrewedCreatedAtById.get(bag.id) ??
       unbrewedCreatedAtById.get(bag.coffeeId) ??
       (bag.legacyCoffeeIds ?? []).map((id) => unbrewedCreatedAtById.get(id)).find(Boolean);
-    return inherited ? { ...bag, createdAt: inherited } : bag;
+    const inheritedRegion =
+      bag.region ??
+      unbrewedRegionById.get(bag.id) ??
+      unbrewedRegionById.get(bag.coffeeId) ??
+      (bag.legacyCoffeeIds ?? []).map((id) => unbrewedRegionById.get(id)).find(Boolean);
+    if (inheritedCreatedAt === bag.createdAt && inheritedRegion === bag.region) {
+      return bag;
+    }
+    return {
+      ...bag,
+      ...(inheritedCreatedAt ? { createdAt: inheritedCreatedAt } : {}),
+      ...(inheritedRegion ? { region: inheritedRegion } : {}),
+    };
   });
   const rebuiltIds = new Set<string>();
   for (const bag of rebuilt) {
@@ -846,17 +867,25 @@ export function createWorkspaceController(persistence: PersistenceAdapter): Work
       const deletedIds = parseDeletedBagIdsFromExtra(workspace.preservedExtraKeys);
       const existingUnbrewed = parseUnbrewedBagsFromExtra(workspace.preservedExtraKeys);
 
-      // Preserve createdAt when an unbrewed bag graduates to tasted shelf so reload & Edit-Mode never drop it (BT-090)
+      // Preserve createdAt & region when an unbrewed bag graduates to tasted shelf so reload, Edit-Mode & #PART never drop them (BT-090 / S8)
       let overridesChanged = false;
       const graduating = existingUnbrewed.find(
         (c) => c.id === record.coffeeId || c.coffeeId === record.coffeeId,
       );
-      if (graduating?.createdAt && !overrides[graduating.coffeeId]?.createdAt) {
-        overrides[graduating.coffeeId] = {
-          ...overrides[graduating.coffeeId],
-          createdAt: graduating.createdAt,
-        };
-        overridesChanged = true;
+      if (graduating) {
+        const curOverride = overrides[graduating.coffeeId] ?? {};
+        const nextOverride: Partial<CoffeeBag> = { ...curOverride };
+        if (graduating.createdAt && !curOverride.createdAt) {
+          nextOverride.createdAt = graduating.createdAt;
+          overridesChanged = true;
+        }
+        if (graduating.region && !curOverride.region) {
+          nextOverride.region = graduating.region;
+          overridesChanged = true;
+        }
+        if (overridesChanged) {
+          overrides[graduating.coffeeId] = nextOverride;
+        }
       }
 
       const { coffees, unbrewed } = mergeShelfWithUnbrewed(
@@ -1170,6 +1199,16 @@ export function createWorkspaceController(persistence: PersistenceAdapter): Work
       persistCurrent();
       emit();
       return workspace;
+    },
+    getTasteAnalytics(filter?: TasteAnalyticsFilter): WorkspaceTasteAnalytics {
+      return buildWorkspaceTasteAnalytics(
+        {
+          coffees: workspace.coffees,
+          tastings: workspace.tastings,
+          shopDrinks: workspace.shopDrinks,
+        },
+        filter,
+      );
     },
     buildAiPrompt(options?: AiPromptOptions): string {
       return generateUniversalCoffeePrompt(options);

@@ -74,9 +74,11 @@ import type {
   StageDisplayMode,
   ViewportMode,
   ViewportSafeArea,
+  XBloomReadoutTelemetry,
 } from './sceneTypes.ts';
 import { createVesselRig } from './vessels/vesselFactory.ts';
 import type { VesselRig } from './vessels/vesselFactory.ts';
+import { XBLOOM_STUDIO_CAMERA_BOUNDS } from './vessels/xbloomVessel.ts';
 
 export interface BrewStage3DOptions {
   /** Optional `QualityGovernor` tuning overrides. */
@@ -105,8 +107,26 @@ function normalizeBarIntent(intent: BarIntentFocus): 'none' | 'home-brew' | 'cof
  */
 function resolveBrewPlatformMode(methodId: BrewMethodId): 'scale' | 'trivet' | 'none' {
   if (methodId === 'moka' || methodId === 'turkish') return 'trivet';
-  if (methodId === 'siphon' || methodId === 'drip' || methodId === 'espresso' || methodId === 'cold') return 'none';
+  if (
+    methodId === 'siphon' ||
+    methodId === 'drip' ||
+    methodId === 'espresso' ||
+    methodId === 'cold' ||
+    (methodId as string) === 'xbloom'
+  ) {
+    return 'none';
+  }
   return 'scale';
+}
+
+/** Optional QA-only preview override (`?qa=1&previewVessel=xbloom`) for pre-Sprint-11 3D rig inspection. */
+function resolveQaPreviewMethodOverride(methodId: BrewMethodId): BrewMethodId {
+  if (typeof window === 'undefined') return methodId;
+  const params = new URLSearchParams(window.location.search);
+  if (params.get('qa') === '1' && params.get('previewVessel') === 'xbloom') {
+    return 'xbloom' as BrewMethodId;
+  }
+  return methodId;
 }
 
 interface HeroAabb {
@@ -302,6 +322,8 @@ export class BrewStage3D {
   private _beanjaminV2: BeanjaminV2Rig | null = null;
 
   private _state: Scene3DState = { ...DEFAULT_SCENE3D_STATE };
+  private _lastScaleWeightG = 0;
+  private _xbloomReadout: XBloomReadoutTelemetry | null = null;
   private _backend: RendererBackend = 'unknown';
   private _displayMode: StageDisplayMode;
   private _cameraPreset: CameraPreset = 'bar';
@@ -808,16 +830,34 @@ export class BrewStage3D {
 
   /** Updates the live glowing OLED timer & gram readout on the 3D barista scale (`ContainerTexture`). */
   setScaleReadout(weightG: number, elapsedS: number): void {
+    this._lastScaleWeightG = Math.max(0, weightG);
     this._diorama?.setScaleReadout(weightG, elapsedS, this._state.extractionEyPct);
+  }
+
+  /** Streams live xBloom NFC card / BLE machine telemetry onto the 3D xBloom Studio OLED & rotary dials. */
+  setXBloomReadout(readout: Partial<XBloomReadoutTelemetry> | null): void {
+    if (readout === null) {
+      this._xbloomReadout = null;
+      return;
+    }
+    this._xbloomReadout = this._xbloomReadout
+      ? { ...this._xbloomReadout, ...readout }
+      : { ...readout };
   }
 
   /**
    * Push fresh coffee brew / extraction telemetry into the 3D stage.
    * Swaps sculpted 3D vessels instantaneously when `methodId` changes.
    */
-  updateState(partial: Partial<Scene3DState>): void {
+  updateState(
+    partial: Partial<Scene3DState> & { readonly xbloomReadout?: XBloomReadoutTelemetry },
+  ): void {
     const prevMethod = this._state.methodId;
-    this._state = { ...this._state, ...partial };
+    const { xbloomReadout, ...scenePartial } = partial;
+    if (xbloomReadout !== undefined) {
+      this.setXBloomReadout(xbloomReadout);
+    }
+    this._state = { ...this._state, ...scenePartial };
     this._governor.setReducedMotion(this._state.reducedMotion);
 
     // BT-005: Force empty 0.0g idle carafe immediately regardless of upstream idle placeholder waterLevel01!
@@ -1129,29 +1169,48 @@ export class BrewStage3D {
           ? window.innerHeight
           : height;
       const isMobilePortrait = width <= 640 && winAspect < 1.05;
+      const isSnugMobilePortrait = isMobilePortrait && height <= 325;
       const isMobileLandscape = winAspect >= 1.5 && winH <= 460;
       const isWideEditorial = !isMobilePortrait && !isMobileLandscape && (winAspect > 1.55 || width >= 980);
       const canvasAspect = width / Math.max(1, height);
-      const tightZoom = isMobilePortrait
-        ? 0.025
-        : isMobileLandscape
-          ? 0.045
-          : canvasAspect < 1.35
-            ? 0.09
-            : this._barIntentFocus === 'none'
-              ? 0.07
-              : 0.05;
+      const tightZoom = isSnugMobilePortrait
+        ? -0.02
+        : isMobilePortrait
+          ? -0.04
+          : isMobileLandscape
+            ? 0.045
+            : canvasAspect < 1.35
+              ? 0.09
+              : this._barIntentFocus === 'none'
+                ? 0.07
+                : 0.05;
 
       fitBoundsToViewport(
         WELCOME_HERO_BOUNDS,
         {
           dirX: intentDirX,
-          dirY: isMobilePortrait ? 0.34 : isMobileLandscape ? 0.26 : isWideEditorial ? 0.24 : 0.28,
+          dirY: isSnugMobilePortrait
+            ? 0.35
+            : isMobilePortrait
+              ? 0.37
+              : isMobileLandscape
+                ? 0.26
+                : isWideEditorial
+                  ? 0.24
+                  : 0.28,
           dirZ: 1.0,
           margin: tightZoom,
           targetBiasX: intentShiftX,
-          // Lift mobile portrait hero cleanly into exact vertical center (`BT-100`: balanced top/bottom air!)
-          targetBiasY: isMobilePortrait ? -0.06 : isMobileLandscape ? -0.02 : isWideEditorial ? -0.10 : -0.02,
+          // Center cleanly inside snug `BT-108` (`248..325px`) mobile portrait stages with zero top/bottom clip!
+          targetBiasY: isSnugMobilePortrait
+            ? -0.03
+            : isMobilePortrait
+              ? -0.10
+              : isMobileLandscape
+                ? -0.02
+                : isWideEditorial
+                  ? -0.10
+                  : -0.02,
         },
         width,
         height,
@@ -1163,7 +1222,7 @@ export class BrewStage3D {
     }
 
     if (this._cameraPreset === 'pour') {
-      const methodId = this._state.methodId;
+      const methodId = this._activeVessel?.methodId ?? this._state.methodId;
       const usesKettle = this._activeVessel?.usesGooseneckPour ?? true;
       const env = this._activeVessel?.pourEnvelope;
       const targetLocalY = this._activeVessel?.pourTargetLocal.y ?? 1.86;
@@ -1253,6 +1312,17 @@ export class BrewStage3D {
           targetBiasX: 0.04,
           targetBiasY: -0.02,
         };
+      } else if ((methodId as string) === 'xbloom') {
+        // Focused overhead Omni Dripper 2 + orbiting kinematic nozzle & 48mm grinder shoulder!
+        dynamicPourBounds = XBLOOM_STUDIO_CAMERA_BOUNDS.pour;
+        pourSpec = {
+          dirX: 0.16,
+          dirY: 0.42,
+          dirZ: 1.0,
+          margin: 0.08,
+          targetBiasX: 0.04,
+          targetBiasY: -0.02,
+        };
       } else if (methodId === 'siphon') {
         // Upper vacuum glass brewing globe + slurry + stainless collar (`y = 1.12..2.48`)!
         dynamicPourBounds = {
@@ -1302,7 +1372,7 @@ export class BrewStage3D {
     }
 
     if (this._cameraPreset === 'scale') {
-      const methodId = this._state.methodId;
+      const methodId = this._activeVessel?.methodId ?? this._state.methodId;
       const platform = resolveBrewPlatformMode(methodId);
       const isScalePlatform = platform === 'scale';
 
@@ -1325,6 +1395,11 @@ export class BrewStage3D {
           };
           macroDirX = 0.06;
           macroDirY = 0.30;
+        } else if ((methodId as string) === 'xbloom') {
+          // Close-up triple knurled metallic rotary dials, dot-matrix OLED & integrated scale server!
+          macroBounds = XBLOOM_STUDIO_CAMERA_BOUNDS.scale;
+          macroDirX = 0.08;
+          macroDirY = 0.32;
         } else if (methodId === 'siphon') {
           // Full lower vacuum bulb + glowing halogen burner (`y = 0..1.38`)!
           macroBounds = {
@@ -1600,8 +1675,9 @@ export class BrewStage3D {
 
   private _activateVessel(methodId: BrewMethodId): void {
     if (!this._vesselSlot) return;
+    const resolvedMethodId = resolveQaPreviewMethodOverride(methodId);
 
-    if (this._activeVessel && this._activeVessel.methodId === methodId) {
+    if (this._activeVessel && this._activeVessel.methodId === resolvedMethodId) {
       this._activeVessel.root.visible = true;
       return;
     }
@@ -1610,16 +1686,16 @@ export class BrewStage3D {
       this._activeVessel.root.visible = false;
     }
 
-    let rig = this._vesselCache.get(methodId);
+    let rig = this._vesselCache.get(resolvedMethodId);
     if (!rig) {
-      rig = createVesselRig(methodId);
+      rig = createVesselRig(resolvedMethodId);
       this._vesselSlot.addChild(rig.root);
-      this._vesselCache.set(methodId, rig);
+      this._vesselCache.set(resolvedMethodId, rig);
     }
 
     rig.root.visible = true;
     this._activeVessel = rig;
-    const platform = resolveBrewPlatformMode(methodId);
+    const platform = resolveBrewPlatformMode(resolvedMethodId);
     this._activeVesselBaseY = platform === 'none' ? COUNTER_TOP_Y : SCALE_DECK_Y;
     this._vesselSlot.position.y = this._activeVesselBaseY;
     this._diorama?.setBrewPlinthUsesKettle(rig.usesGooseneckPour);
@@ -1755,8 +1831,8 @@ export class BrewStage3D {
    */
   private _buildStudioLighting(rig: Container3D): void {
     const key = new DirectionalLight({
-      color: SUNLIT_PALETTE.morningSunKey,
-      intensity: 2.65,
+      color: 0xfff7ea,
+      intensity: 2.40,
       castShadow: this._governor.getSnapshot().shadowsEnabled,
       position: { x: 4.8, y: 6.4, z: 4.2 },
       shadow: {
@@ -1770,8 +1846,8 @@ export class BrewStage3D {
     this._keyLight = key;
 
     const rim = new DirectionalLight({
-      color: SUNLIT_PALETTE.skylightRim,
-      intensity: 1.55,
+      color: 0xffe4bc,
+      intensity: 1.15,
       castShadow: false,
       position: { x: -4.0, y: 4.8, z: -2.6 },
       parent: rig,
@@ -1779,8 +1855,8 @@ export class BrewStage3D {
     rim.lookAt({ x: 0.22, y: 0.85, z: 0 });
 
     const fill = new DirectionalLight({
-      color: 0xeef3f7,
-      intensity: 0.56,
+      color: 0xf6f2ea,
+      intensity: 0.72,
       castShadow: false,
       position: { x: -4.4, y: 2.9, z: 3.4 },
       parent: rig,
@@ -1789,9 +1865,9 @@ export class BrewStage3D {
 
     const accent = new PointLight({
       color: SUNLIT_PALETTE.pendantAccent,
-      intensity: 1.55,
-      range: 8.5,
-      position: { x: 0.8, y: 2.35, z: 2.1 },
+      intensity: 0.85,
+      range: 9.5,
+      position: { x: 0.6, y: 2.95, z: 2.55 },
       parent: rig,
     });
     this._accentLight = accent;
@@ -1815,9 +1891,19 @@ export class BrewStage3D {
       const isWideEditorial = !isMobilePortrait && !isMobileLandscape && (winAspect > 1.55 || width >= 980);
       this._view.camera.fov = isMobilePortrait ? 33 : aspect < 0.9 ? 31 : 30;
       this._targetViewOffset.x = 0;
-      // Lift mobile portrait walnut bar smoothly into optical vertical center (`BT-100`: ~45px balanced top/bottom air!),
-      // keep 844x390 landscape dead-centered (`0`), and `-0.05` on wide desktop editorial screens!
-      this._targetViewOffset.y = isMobilePortrait ? -0.08 : isMobileLandscape ? 0 : isWideEditorial ? -0.05 : 0;
+      // Center dead-clean inside snug `BT-108` (`height <= 325px`) mobile portrait hosts so the bud vase sprig
+      // and walnut brass rim stay 100% unclipped across all 5-direction drags, while keeping taller fallback hosts balanced!
+      this._targetViewOffset.y = isMobilePortrait
+        ? height <= 325
+          ? -0.025
+          : height >= 360
+            ? -0.145
+            : -0.09
+        : isMobileLandscape
+          ? 0
+          : isWideEditorial
+            ? -0.05
+            : 0;
     } else {
       this._view.camera.fov = this._safeArea.fovDeg;
       this._targetViewOffset.x = this._safeArea.focalX - 0.5;
@@ -1982,6 +2068,8 @@ export class BrewStage3D {
         reducedMotion: reduced,
         pourLocalX: impact.localX,
         pourLocalZ: impact.localZ,
+        scaleWeightG: this._lastScaleWeightG,
+        xbloomReadout: this._xbloomReadout ?? undefined,
       });
     } else if (this._effects) {
       // Front Door (`bar-welcome`): gentle sunlit steam rising from the Coral-Tangerine cup!
@@ -2063,12 +2151,12 @@ export class BrewStage3D {
 
       const activeBoost = isBrewMode
         ? this._state.phase === 'pour' || this._state.phase === 'bloom'
-          ? 0.55
+          ? 0.42
           : 0
         : this._barIntentFocus !== 'none'
-          ? 0.45
+          ? 0.28
           : 0;
-      this._accentLight.intensity = 2.2 + activeBoost;
+      this._accentLight.intensity = 0.85 + activeBoost;
     }
   }
 }

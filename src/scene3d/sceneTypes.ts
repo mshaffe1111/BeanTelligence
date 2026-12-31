@@ -73,6 +73,22 @@ export interface ExtractionPointSample {
   readonly label?: string;
 }
 
+/** Optional live xBloom Studio NFC card / BLE machine telemetry mirrored onto the 3D OLED & rotary dials. */
+export interface XBloomReadoutTelemetry {
+  /** Conical burr grind step (`1..80`, or `0` for grinder off / pre-ground). */
+  readonly grindStep?: number;
+  /** Conical burr motor speed (`60..120` RPM). */
+  readonly rpm?: number;
+  /** Active pour-pattern label (e.g. `'CENTER'`, `'SPIRAL'`, `'CIRCLE'`). */
+  readonly patternLabel?: string;
+  /** Water temperature override in degrees Celsius. */
+  readonly tempC?: number;
+  /** Live integrated scale readout in grams. */
+  readonly weightG?: number;
+  /** Target dry coffee dose in grams. */
+  readonly doseG?: number;
+}
+
 /** Snapshot of live performance & capability telemetry from `QualityGovernor`. */
 export interface QualitySnapshot {
   tier: QualityTier;

@@ -8,23 +8,21 @@ import type {
   ScaleReading,
   SmartBrewerTelemetry,
 } from "../../core/contracts.ts";
+import { createXBloomBleClient } from "./xbloomBle.ts";
+import type { XBloomBleClient } from "./xbloomBle.ts";
+import { createXBloomNfcController } from "./xbloomNfc.ts";
+import type { XBloomNfcController } from "./xbloomNfc.ts";
 
 export interface AppHardwarePort extends HardwareDevicePort {
+  readonly xbloom: XBloomBleClient;
+  readonly nfc: XBloomNfcController;
   dispose(): void;
 }
 
-interface NavigatorWithBluetooth {
-  bluetooth?: {
-    requestDevice?: (options: { acceptAllDevices?: boolean }) => Promise<{ id: string; name?: string }>;
-  };
-}
-
-function detectWebBleSupport(): boolean {
-  const nav = globalThis.navigator as NavigatorWithBluetooth | undefined;
-  return Boolean(nav?.bluetooth && typeof nav.bluetooth.requestDevice === "function");
-}
-
 export function createBleHardwareSeam(): AppHardwarePort {
+  const xbloom = createXBloomBleClient();
+  const nfc = createXBloomNfcController();
+
   let connectionState: HardwareConnectionState = "disconnected";
   const connected: HardwareDeviceDescriptor[] = [];
 
@@ -46,9 +44,67 @@ export function createBleHardwareSeam(): AppHardwarePort {
     }
   };
 
+  const syncXBloomDescriptor = (): HardwareDeviceDescriptor | undefined => {
+    const xb = xbloom.getState();
+    const existingIdx = connected.findIndex((d) => d.kind === "smart_brewer");
+    if (xb.connected) {
+      const desc: HardwareDeviceDescriptor = {
+        id: xb.deviceId || "xbloom",
+        name: xb.deviceName || "xBloom",
+        brand: "xBloom",
+        kind: "smart_brewer",
+        transport: "web-bluetooth",
+        lastConnectedAt: new Date().toISOString(),
+      };
+      if (existingIdx >= 0) connected[existingIdx] = desc;
+      else connected.push(desc);
+      return desc;
+    }
+    if (existingIdx >= 0) {
+      const [removed] = connected.splice(existingIdx, 1);
+      return removed;
+    }
+    return undefined;
+  };
+
+  const unsubXBloomState = xbloom.subscribe((xb) => {
+    const desc = syncXBloomDescriptor();
+    const nextConn: HardwareConnectionState = xb.connected
+      ? "connected"
+      : xb.connecting
+        ? "connecting"
+        : xb.lastError
+          ? "error"
+          : "disconnected";
+    if (nextConn !== connectionState) {
+      notifyConnection(nextConn, desc, xb.lastError || undefined);
+    }
+  });
+
+  const unsubXBloomTelemetry = xbloom.onTelemetry((frame) => {
+    const now = Date.now();
+    if (frame.weightG !== null) {
+      for (const cb of scaleListeners) {
+        cb({ timestampMs: now, weightG: frame.weightG });
+      }
+    }
+    if (frame.stage || frame.waterMl !== null || frame.tempC !== null) {
+      for (const cb of brewerListeners) {
+        cb({
+          timestampMs: now,
+          state: frame.stage ?? xbloom.getState().stage,
+          waterTempC: frame.tempC ?? undefined,
+          dispensedG: frame.waterMl ?? undefined,
+        });
+      }
+    }
+  });
+
   return {
+    xbloom,
+    nfc,
     isSupported(): boolean {
-      return detectWebBleSupport();
+      return xbloom.isSupported();
     },
     getConnectionState(kind?: HardwareDeviceKind): HardwareConnectionState {
       if (!kind) return connectionState;
@@ -58,7 +114,7 @@ export function createBleHardwareSeam(): AppHardwarePort {
       return [...connected];
     },
     async scan(kind: HardwareDeviceKind): Promise<HardwareDeviceDescriptor[]> {
-      if (!detectWebBleSupport()) {
+      if (!xbloom.isSupported()) {
         notifyConnection(
           "disconnected",
           undefined,
@@ -66,15 +122,32 @@ export function createBleHardwareSeam(): AppHardwarePort {
         );
         return [];
       }
-      // Phase 2 GATT driver discovery plugs in here without changing consumers.
+      if (kind === "smart_brewer") {
+        await xbloom.connect();
+        return connected.filter((d) => d.kind === "smart_brewer");
+      }
       return [];
     },
     async connect(deviceId: string): Promise<HardwareDeviceDescriptor> {
-      const error = `Hardware GATT connection for '${deviceId}' is staged for Phase 2 BLE drivers.`;
+      if (deviceId === "xbloom" || deviceId.toLowerCase().includes("xbloom")) {
+        const st = await xbloom.connect();
+        const desc = connected.find((d) => d.kind === "smart_brewer") ?? {
+          id: st.deviceId || "xbloom",
+          name: st.deviceName || "xBloom",
+          brand: "xBloom",
+          kind: "smart_brewer" as const,
+          transport: "web-bluetooth" as const,
+        };
+        return desc;
+      }
+      const error = `Hardware GATT driver for '${deviceId}' is not yet active (use 'xbloom' for xBloom BLE).`;
       notifyConnection("error", undefined, error);
       throw new Error(error);
     },
     async disconnect(deviceId?: string): Promise<void> {
+      if (!deviceId || connected.some((d) => d.id === deviceId && d.kind === "smart_brewer")) {
+        await xbloom.disconnect();
+      }
       if (connected.length === 0) {
         notifyConnection("disconnected");
         return;
@@ -88,6 +161,11 @@ export function createBleHardwareSeam(): AppHardwarePort {
       if (idx >= 0) {
         const [removed] = connected.splice(idx, 1);
         notifyConnection(connected.length > 0 ? "connected" : "disconnected", removed);
+      }
+    },
+    async tareScale(): Promise<void> {
+      if (xbloom.getState().connected) {
+        await xbloom.tareScale();
       }
     },
     onScaleReading(cb: (reading: ScaleReading) => void): HardwareUnsubscribe {
@@ -117,6 +195,10 @@ export function createBleHardwareSeam(): AppHardwarePort {
       };
     },
     dispose(): void {
+      unsubXBloomState();
+      unsubXBloomTelemetry();
+      xbloom.dispose();
+      nfc.dispose();
       connected.length = 0;
       scaleListeners.clear();
       refractometerListeners.clear();

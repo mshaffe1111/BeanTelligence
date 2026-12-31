@@ -17,6 +17,13 @@ import {
   formatTemp,
 } from '../utils/formatters.ts';
 import { formatBrewDuration } from '../utils/uiCraftHelpers.ts';
+import {
+  renderDialInSparklineSvg,
+  renderGrindShiftArcSvg,
+  renderRatioShiftCaliperSvg,
+  renderThermalShiftBarSvg,
+  renderTimeShiftMeterSvg,
+} from '../utils/tactileInstruments.ts';
 
 interface SensoryPlateMeta {
   readonly id: DialInSymptomId;
@@ -248,20 +255,49 @@ export function createPerfectDialInScreen(
     const advice = vm.dialInAdvice;
     const cur = vm.activeRecipe;
     const next = vm.nextRecipePreview;
+    const baseGrind = cur ? cur.grinderSettingLabel : 'Medium';
+    const baseTempF = cur ? cur.tempF : 200;
+    const baseTempC = cur ? cur.tempC : 93;
+    const baseTemp = formatTemp(baseTempF, baseTempC, vm.tempUnit);
+    const baseRatioNum = cur ? cur.ratio : 16;
+    const baseRatio = formatRatio(baseRatioNum);
+    const baseTime = cur ? formatBrewDuration(cur.totalTimeS) : '02:45';
 
     if (!advice) {
       advicePanelEl.innerHTML = `
         <div class="bt-calib-slip">
           <div class="bt-recipe-card__band">
             <h2>2. This Cup &rarr; Next Cup</h2>
-            <span class="kp-ticket">Ready</span>
+            <span class="kp-ticket">Baseline Ready</span>
           </div>
           <div class="bt-calib-slip__body">
             <div class="bt-coaching-note">
               <img src="./art/beanjamin/think.png" class="bt-bean-companion bt-bean-companion--lg" alt="Beanjamin" width="82" height="82" decoding="async" />
               <div>
-                <strong>Calibration Slip Ready</strong>
-                <p class="kp-hint" style="margin-top:3px;">Tap any sensory card above and I'll calculate your exact This Cup &rarr; Next Cup grind, temperature, ratio, and time tweak.</p>
+                <strong>Calibration Instruments Armed</strong>
+                <p class="kp-hint" style="margin-top:3px;">Tap any sensory card above and I'll sweep these four gauges to your exact Next Cup grind, temperature, ratio, and time tweak.</p>
+              </div>
+            </div>
+            <div class="bt-dial-instrument-bezel kp-tnum" role="group" aria-label="Baseline brew calibration instruments">
+              <div class="bt-delta-card">
+                <span class="bt-delta-card__label">Grind</span>
+                ${renderGrindShiftArcSvg(0)}
+                <strong>${escapeHtml(baseGrind)}</strong>
+              </div>
+              <div class="bt-delta-card">
+                <span class="bt-delta-card__label">Water Temp</span>
+                ${renderThermalShiftBarSvg(baseTempF, baseTempF, 0)}
+                <strong>${escapeHtml(baseTemp)}</strong>
+              </div>
+              <div class="bt-delta-card">
+                <span class="bt-delta-card__label">Brew Ratio</span>
+                ${renderRatioShiftCaliperSvg(baseRatioNum, baseRatioNum, 0)}
+                <strong>${escapeHtml(baseRatio)}</strong>
+              </div>
+              <div class="bt-delta-card">
+                <span class="bt-delta-card__label">Contact Time</span>
+                ${renderTimeShiftMeterSvg(0)}
+                <strong>${escapeHtml(baseTime)}</strong>
               </div>
             </div>
           </div>
@@ -273,28 +309,28 @@ export function createPerfectDialInScreen(
     const badge = evidenceBadgeMeta(advice.evidenceTier);
     const d = advice.nextBrewDeltas;
 
-    const grindBefore = cur ? cur.grinderSettingLabel : 'Current';
+    const grindBefore = baseGrind;
     const grindAfter = next
       ? next.grinderSettingLabel
       : d.grindDeltaUm !== 0
         ? `${d.grindDeltaUm < 0 ? 'Finer' : 'Coarser'} (${d.grindDeltaUm > 0 ? '+' : ''}${d.grindDeltaUm} µm)`
         : 'Keep same';
 
-    const tempBefore = cur ? formatTemp(cur.tempF, cur.tempC, vm.tempUnit) : 'Current';
+    const tempBefore = baseTemp;
     const tempAfter = next
       ? formatTemp(next.tempF, next.tempC, vm.tempUnit)
       : d.tempDeltaF !== 0
         ? `${d.tempDeltaF > 0 ? '+' : ''}${d.tempDeltaF}°F`
         : 'Keep same';
 
-    const ratioBefore = cur ? formatRatio(cur.ratio) : 'Current';
+    const ratioBefore = baseRatio;
     const ratioAfter = next
       ? formatRatio(next.ratio)
       : d.ratioDelta !== 0
         ? `${d.ratioDelta > 0 ? '+' : ''}${d.ratioDelta.toFixed(1)}`
         : 'Keep same';
 
-    const timeBefore = cur ? formatBrewDuration(cur.totalTimeS) : 'Current';
+    const timeBefore = baseTime;
     const timeAfter = next
       ? formatBrewDuration(next.totalTimeS)
       : d.timeDeltaS !== 0
@@ -321,21 +357,25 @@ export function createPerfectDialInScreen(
           </div>
         </div>
 
-        <div class="bt-delta-grid kp-tnum">
+        <div class="bt-dial-instrument-bezel kp-tnum" role="group" aria-label="Before and after dial-in calibration instruments">
           <div class="bt-delta-card ${d.grindDeltaUm !== 0 ? 'bt-delta-card--changed' : ''}">
-            <span class="bt-metric-cell__label">Grind</span>
+            <span class="bt-delta-card__label">Grind</span>
+            ${renderGrindShiftArcSvg(d.grindDeltaUm)}
             <strong>${escapeHtml(grindBefore)} &rarr; ${escapeHtml(grindAfter)}</strong>
           </div>
           <div class="bt-delta-card ${d.tempDeltaF !== 0 ? 'bt-delta-card--changed' : ''}">
-            <span class="bt-metric-cell__label">Water Temp</span>
+            <span class="bt-delta-card__label">Water Temp</span>
+            ${renderThermalShiftBarSvg(baseTempF, next?.tempF ?? baseTempF + d.tempDeltaF, d.tempDeltaF)}
             <strong>${escapeHtml(tempBefore)} &rarr; ${escapeHtml(tempAfter)}</strong>
           </div>
           <div class="bt-delta-card ${d.ratioDelta !== 0 ? 'bt-delta-card--changed' : ''}">
-            <span class="bt-metric-cell__label">Brew Ratio</span>
+            <span class="bt-delta-card__label">Brew Ratio</span>
+            ${renderRatioShiftCaliperSvg(baseRatioNum, next?.ratio ?? baseRatioNum + d.ratioDelta, d.ratioDelta)}
             <strong>${escapeHtml(ratioBefore)} &rarr; ${escapeHtml(ratioAfter)}</strong>
           </div>
           <div class="bt-delta-card ${d.timeDeltaS !== 0 ? 'bt-delta-card--changed' : ''}">
-            <span class="bt-metric-cell__label">Contact Time</span>
+            <span class="bt-delta-card__label">Contact Time</span>
+            ${renderTimeShiftMeterSvg(d.timeDeltaS)}
             <strong>${escapeHtml(timeBefore)} &rarr; ${escapeHtml(timeAfter)}</strong>
           </div>
         </div>
@@ -383,12 +423,27 @@ export function createPerfectDialInScreen(
   const renderTimeline = (vm: UiViewModel): void => {
     if (vm.dialInTrail && vm.dialInTrail.length > 0) {
       const recent = [...vm.dialInTrail].slice(-8).reverse();
+      const sparkPoints = [...vm.dialInTrail]
+        .slice(-10)
+        .filter((e) => typeof e.ratingStars === 'number' && e.ratingStars > 0)
+        .map((e) => ({ attempt: e.attempt, stars: e.ratingStars as number }));
+      const sparkHtml =
+        sparkPoints.length >= 2
+          ? `<div class="bt-trail-spark-wrap">
+               <div class="bt-row bt-row--between">
+                 <span class="kp-label">Cup Rating Progression</span>
+                 <span class="kp-hint bt-tnum">${sparkPoints.length} rated tries</span>
+               </div>
+               ${renderDialInSparklineSvg(sparkPoints)}
+             </div>`
+          : '';
       const tastingById = new Map(vm.tastings.map((t) => [t.id, t]));
       timelinePanelEl.innerHTML = `
         <div class="bt-row bt-row--between">
           <h3>Past Tastings &amp; Dial-In Trail (${recent.length} recent)</h3>
           <span class="kp-hint">Newest first</span>
         </div>
+        ${sparkHtml}
         <div class="bt-stack bt-stack--sm">
           ${recent
             .map((entry) => {

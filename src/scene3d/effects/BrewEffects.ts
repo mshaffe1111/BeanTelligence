@@ -329,10 +329,11 @@ export class BrewEffects {
       radialSegments: 44,
     });
     const slateCoasterMat = new Material3D({
-      baseColor: 0x2b2724, // Honed dark espresso-basalt coaster contrasting crisply on travertine
-      roughness: 0.62,
-      metallic: 0.08,
-      clearcoat: { factor: 0.24, roughness: 0.28 },
+      baseColor: 0x2b2724, // Honed matte dark espresso-basalt coaster
+      roughness: 0.80,
+      metallic: 0,
+      ior: 1.38,
+      specular: { factor: 0.20, color: 0xfff2e4 },
     });
     const brassRingGeo = new TorusGeometry({
       radius: 0.47,
@@ -1222,14 +1223,16 @@ export class BrewEffects {
     const halfD = (size.z * s) * 0.5;
     this._spoutTipLocal.set(-halfW * 0.974, halfH * 0.532, -halfD * 0.01);
 
-    // Tune matte-charcoal/walnut/brass PBR sheen to catch our 6-face Daylight Studio IBL!
+    // Authentic Fellow Stagg powder-coated matte charcoal + satin oiled walnut PBR (`S8-3D-MATTE-CLAY`):
+    // Zero clearcoat lacquer or vertical neon reflection bars!
     const clones: Array<{ destroy(): void }> = [];
     model.materials = (m) => {
       if (m instanceof Material3D) {
         const tuned = m.clone({
-          roughness: 0.34,
-          metallic: 0.24,
-          clearcoat: { factor: 0.24, roughness: 0.22 },
+          roughness: 0.66,
+          metallic: 0.08,
+          ior: 1.42,
+          specular: { factor: 0.34, color: 0xfff5e8 },
         });
         clones.push(tuned);
         return tuned;
@@ -1279,20 +1282,23 @@ export class BrewEffects {
     });
     const bodyMat = new Material3D({
       baseColor: 0x262524,
-      roughness: 0.34,
-      metallic: 0.24,
-      clearcoat: { factor: 0.24, roughness: 0.22 },
+      roughness: 0.68,
+      metallic: 0.08,
+      ior: 1.42,
+      specular: { factor: 0.34, color: 0xfff5e8 },
     });
     const walnutMat = new Material3D({
       baseColor: SUNLIT_PALETTE.walnut,
-      roughness: 0.44,
+      roughness: 0.64,
       metallic: 0,
-      clearcoat: { factor: 0.28, roughness: 0.26 },
+      ior: 1.40,
+      specular: { factor: 0.26, color: 0xffead4 },
     });
     const collarMat = new Material3D({
       baseColor: SUNLIT_PALETTE.ceramicCream,
-      roughness: 0.36,
-      metallic: 0.05,
+      roughness: 0.72,
+      metallic: 0,
+      specular: { factor: 0.24, color: 0xfff5ea },
     });
     this._disposableMats.push(bodyMat, walnutMat, collarMat);
 

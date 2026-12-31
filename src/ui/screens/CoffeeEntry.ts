@@ -17,6 +17,23 @@ import type {
   ProcessMethod,
   RoastLevel,
 } from '../../core/contracts.ts';
+import {
+  BAG_TASTING_NOTE_GROUPS,
+  BAG_WEIGHT_PRESET_OPTIONS,
+  BAG_WEIGHT_PRESETS_G,
+  COFFEE_ORIGIN_CATALOG,
+  createBlankCoffeeBagDraft,
+  ELEVATION_PRESETS_M,
+  findOriginCatalogEntry,
+  getRegionsForOrigin,
+  inferCountryFromRegion,
+  SPECIALTY_VARIETAL_CATALOG,
+  splitCombinedOriginAndRegion,
+} from '../../core/index.ts';
+import {
+  createTactileSelectDropdown,
+  type TactileSelectGroup,
+} from '../components/TactileSelectDropdown.ts';
 import { renderUiIcon } from '../icons/customIcons.ts';
 import type { ScreenController, UiActions, UiViewModel } from '../types.ts';
 import {
@@ -26,6 +43,7 @@ import {
   formatRoastLabel,
   normalizeBagNotes,
 } from '../utils/formatters.ts';
+import { renderElevationMeterSvg } from '../utils/tactileInstruments.ts';
 
 type EntryTab = 'ai' | 'manual';
 
@@ -81,6 +99,383 @@ const DECAF_OPTIONS: ReadonlyArray<{ id: DecafProcess; label: string }> = [
   { id: 'co2', label: 'CO2 Decaf' },
   { id: 'unknown', label: 'Other Decaf' },
 ];
+
+const SPECIALTY_ROASTERS: readonly string[] = [
+  'Metric Coffee',
+  'Sey Coffee',
+  'Onyx Coffee Lab',
+  'Black & White Coffee Roasters',
+  'DAK Coffee Roasters',
+  'Glitch Coffee & Roasters',
+  'Manhattan Coffee Roasters',
+  'La Cabra',
+  'Tim Wendelboe',
+  'Counter Culture Coffee',
+  'Intelligentsia',
+  'Stumptown Coffee Roasters',
+  'Passenger Coffee',
+  'Prodigal Coffee',
+  'Hydrangea Coffee Roasters',
+  'Little Wolf Coffee',
+  'Verve Coffee Roasters',
+  'George Howell Coffee',
+  'PERC Coffee',
+  'Brandywine Coffee Roasters',
+  'Heart Roasters',
+  'Sweet Bloom Coffee',
+  'Friedhats Coffee',
+  'April Coffee Copenhagen',
+  'Coffee Collective',
+  'Proud Mary Coffee',
+  'Monogram Coffee',
+  'Tandem Coffee Roasters',
+  'Rogue Wave Coffee',
+  "Apollon's Gold",
+  'Square Mile Coffee',
+  'Drop Coffee',
+  'Nomad Coffee',
+  'Five Elephant',
+  'Kurasu Kyoto',
+  'Caffe Vita',
+];
+
+const ALL_SPECIALTY_REGIONS: ReadonlyArray<{ readonly region: string; readonly country: string }> =
+  COFFEE_ORIGIN_CATALOG.flatMap((entry) =>
+    entry.regions.map((region) => ({
+      region,
+      country: entry.country,
+    })),
+  );
+
+const ELEVATION_QUICK_PRESETS: ReadonlyArray<{
+  readonly label: string;
+  readonly meters: number | null;
+  readonly elevClass: ElevationClass;
+}> = [
+  { label: 'Not sure', meters: null, elevClass: 'unknown' },
+  ...ELEVATION_PRESETS_M.map((p) => ({
+    label: `${p.meters}m`,
+    meters: p.meters,
+    elevClass: p.elevationClass,
+  })),
+];
+
+const BAG_WEIGHT_PRESET_SET = new Set<number>(BAG_WEIGHT_PRESETS_G);
+
+const MINOR_TITLE_WORDS = new Set(['and', 'of', 'the', 'de', 'del', 'la', 'las', 'los', 'el']);
+
+function foldSearchKey(text: string): string {
+  return text
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/\u0111/g, 'd')
+    .replace(/\u0110/g, 'D')
+    .replace(/&/g, ' and ')
+    .replace(/[^a-zA-Z0-9\s]/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim()
+    .toLowerCase();
+}
+
+function toCleanTitleCase(text: string, allowAllLower = false): string {
+  const trimmed = text.replace(/\s+/g, ' ').trim();
+  if (!trimmed) return '';
+  if (/^(?:SL|H|F|T|B|C|J|M)\d+$/i.test(trimmed)) {
+    return trimmed.toUpperCase();
+  }
+  const isAllCaps = trimmed.length > 3 && trimmed === trimmed.toUpperCase() && /[A-Z]/.test(trimmed);
+  const isAllLower = allowAllLower && trimmed === trimmed.toLowerCase() && /[a-z]/.test(trimmed);
+  if (!isAllCaps && !isAllLower) return trimmed;
+  let wordIndex = 0;
+  return trimmed.toLowerCase().replace(/(^|[\s\-/(])([a-z]+)/g, (_m, sep: string, word: string) => {
+    const idx = wordIndex++;
+    if (idx > 0 && MINOR_TITLE_WORDS.has(word)) {
+      return `${sep}${word}`;
+    }
+    return `${sep}${word.charAt(0).toUpperCase()}${word.slice(1)}`;
+  });
+}
+
+function collapseDoubleLetters(text: string): string {
+  return text.replace(/(.)\1+/g, '$1');
+}
+
+function levenshteinDistance(a: string, b: string): number {
+  if (a === b) return 0;
+  const m = a.length;
+  const n = b.length;
+  if (m === 0) return n;
+  if (n === 0) return m;
+  let prev = Array.from({ length: n + 1 }, (_, idx) => idx);
+  let curr = Array.from({ length: n + 1 }, () => 0);
+  for (let i = 1; i <= m; i++) {
+    curr[0] = i;
+    for (let j = 1; j <= n; j++) {
+      const cost = a.charCodeAt(i - 1) === b.charCodeAt(j - 1) ? 0 : 1;
+      curr[j] = Math.min(prev[j] + 1, curr[j - 1] + 1, prev[j - 1] + cost);
+    }
+    const tmp = prev;
+    prev = curr;
+    curr = tmp;
+  }
+  return prev[n];
+}
+
+const VARIETAL_CANONICAL_MAP = (() => {
+  const map = new Map<string, string>();
+  const register = (raw: string, canonical: string): void => {
+    const key = foldSearchKey(raw);
+    if (key && !map.has(key)) map.set(key, canonical);
+    const compact = key.replace(/\s+/g, '');
+    if (compact && !map.has(compact)) map.set(compact, canonical);
+  };
+  for (const entry of SPECIALTY_VARIETAL_CATALOG) {
+    register(entry.label, entry.label);
+    register(entry.id.replace(/_/g, ' '), entry.label);
+    for (const part of entry.label.split(/\s*\/\s*/)) {
+      if (part.trim().length >= 3) register(part, entry.label);
+    }
+    for (const alias of entry.aliases) {
+      register(alias, entry.label);
+    }
+  }
+  return map;
+})();
+
+function normalizeSavedVarietalTokens(rawVarietal: string | undefined): string[] {
+  const raw = (rawVarietal ?? '').replace(/\s+/g, ' ').trim();
+  if (!raw) return [];
+  const fullKey = foldSearchKey(raw);
+  if (!fullKey || fullKey === 'unknown' || fullKey === 'n a' || fullKey === 'none') return [];
+  const fullHit = VARIETAL_CANONICAL_MAP.get(fullKey) ?? VARIETAL_CANONICAL_MAP.get(fullKey.replace(/\s+/g, ''));
+  if (fullHit) return [fullHit];
+
+  const out: string[] = [];
+  for (const part of raw.split(/[,;/]+|\s+(?:&|\+|and)\s+/i)) {
+    const trimmed = part.trim();
+    if (!trimmed) continue;
+    const key = foldSearchKey(trimmed);
+    if (!key || key === 'unknown' || key === 'n a' || key === 'none') continue;
+    const hit = VARIETAL_CANONICAL_MAP.get(key) ?? VARIETAL_CANONICAL_MAP.get(key.replace(/\s+/g, ''));
+    out.push(hit ?? toCleanTitleCase(trimmed, true));
+  }
+  return out;
+}
+
+const ROASTER_SUFFIX_RE =
+  /\s+(?:coffee\s+and\s+roasters|coffee\s+roasters|coffee\s+roaster|coffee\s+lab|coffee\s+co|coffee\s+company|coffee\s+roastery|roasters|roaster|roastery|coffee)$/i;
+
+function roasterCoreKey(name: string): string {
+  let key = foldSearchKey(name);
+  let prev = '';
+  while (key && key !== prev) {
+    prev = key;
+    const stripped = key.replace(ROASTER_SUFFIX_RE, '').trim();
+    if (stripped.length >= 2) key = stripped;
+  }
+  return key;
+}
+
+function areRoasterCoresFuzzyMatch(a: string, b: string): boolean {
+  if (!a || !b) return false;
+  if (a === b) return true;
+  const minLen = Math.min(a.length, b.length);
+  if (minLen >= 5 && collapseDoubleLetters(a) === collapseDoubleLetters(b)) {
+    return true;
+  }
+  if (minLen >= 6 && Math.abs(a.length - b.length) <= 2) {
+    const dist = levenshteinDistance(a, b);
+    if (dist <= 1) return true;
+    if (minLen >= 10 && dist <= 2) return true;
+  }
+  return false;
+}
+
+const CANONICAL_ROASTER_INDEX: ReadonlyArray<{
+  readonly display: string;
+  readonly norm: string;
+  readonly core: string;
+}> = SPECIALTY_ROASTERS.map((display) => ({
+  display,
+  norm: foldSearchKey(display),
+  core: roasterCoreKey(display),
+}));
+
+function matchSpecialtyRoaster(raw: string): string | null {
+  const norm = foldSearchKey(raw);
+  if (!norm) return null;
+  const core = roasterCoreKey(raw);
+  for (const entry of CANONICAL_ROASTER_INDEX) {
+    if (entry.norm === norm || entry.core === core) {
+      return entry.display;
+    }
+  }
+  for (const entry of CANONICAL_ROASTER_INDEX) {
+    if (areRoasterCoresFuzzyMatch(entry.core, core)) {
+      return entry.display;
+    }
+  }
+  return null;
+}
+
+function buildNormalizedSavedRoasters(coffees: readonly CoffeeBag[]): string[] {
+  const counts = new Map<string, { display: string; count: number; mixedCase: boolean }>();
+  for (const c of coffees) {
+    const raw = (c.roaster ?? '').replace(/\s+/g, ' ').trim();
+    if (!raw || raw.toLowerCase() === 'unknown' || raw.toLowerCase() === 'n/a') continue;
+    const known = matchSpecialtyRoaster(raw);
+    const cleaned = known ?? toCleanTitleCase(raw, true);
+    const key = foldSearchKey(cleaned);
+    if (!key) continue;
+    const isMixed = Boolean(known) || (raw !== raw.toUpperCase() && raw !== raw.toLowerCase());
+    const prev = counts.get(key);
+    if (prev) {
+      prev.count += 1;
+      if (isMixed && !prev.mixedCase) {
+        prev.display = cleaned;
+        prev.mixedCase = true;
+      }
+    } else {
+      counts.set(key, { display: cleaned, count: 1, mixedCase: isMixed });
+    }
+  }
+
+  const ranked = [...counts.values()].sort((a, b) => {
+    if (b.count !== a.count) return b.count - a.count;
+    if (a.mixedCase !== b.mixedCase) return a.mixedCase ? -1 : 1;
+    const dupA = (a.display.toLowerCase().match(/(.)\1+/g) ?? []).length;
+    const dupB = (b.display.toLowerCase().match(/(.)\1+/g) ?? []).length;
+    if (dupA !== dupB) return dupA - dupB;
+    if (b.display.length !== a.display.length) return b.display.length - a.display.length;
+    return a.display.localeCompare(b.display);
+  });
+
+  const clusters: Array<{ display: string; core: string }> = [];
+  for (const item of ranked) {
+    const core = roasterCoreKey(item.display);
+    const existing = clusters.find((cl) => areRoasterCoresFuzzyMatch(cl.core, core));
+    if (!existing) {
+      clusters.push({ display: item.display, core });
+    }
+  }
+
+  return clusters.map((c) => c.display).sort((a, b) => a.localeCompare(b));
+}
+
+function buildNormalizedSavedVarietals(coffees: readonly CoffeeBag[]): string[] {
+  const byKey = new Map<string, string>();
+  for (const c of coffees) {
+    for (const token of normalizeSavedVarietalTokens(c.varietal)) {
+      const key = foldSearchKey(token).replace(/\s+/g, '');
+      if (key && !byKey.has(key)) {
+        byKey.set(key, token);
+      }
+    }
+  }
+  return [...byKey.values()].sort((a, b) => a.localeCompare(b));
+}
+
+/**
+ * BT-105: Normalizes dirty legacy vault origins (`"Columbia"`, `"COSTA RICA SANTA ELENA ESTATE"`,
+ * `"El Salvador | Don Jaime"`, `"Ethiopia, Yirgacheffe"`) into a clean canonical country name
+ * plus an optional extracted sub-region/estate so `Your Saved Origins` stays spotless.
+ */
+function normalizeSavedOriginAndRegion(
+  rawOrigin: string | undefined,
+  rawRegion?: string | undefined,
+): { country: string; region: string } {
+  const cleanRegion = toCleanTitleCase(rawRegion ?? '');
+  const raw = (rawOrigin ?? '').replace(/\s+/g, ' ').trim();
+  if (!raw || raw.toLowerCase() === 'unknown' || raw.toLowerCase() === 'n/a') {
+    const inferred = cleanRegion ? inferCountryFromRegion(cleanRegion) : undefined;
+    return { country: inferred ?? '', region: cleanRegion };
+  }
+
+  // 1. Pipe-delimited producer/estate suffix (e.g. "El Salvador | Don Jaime")
+  if (raw.includes('|')) {
+    const parts = raw
+      .split('|')
+      .map((p) => p.trim())
+      .filter(Boolean);
+    const firstMatch = findOriginCatalogEntry(parts[0]);
+    if (firstMatch) {
+      return {
+        country: firstMatch.country,
+        region: cleanRegion || toCleanTitleCase(parts.slice(1).join(', ')),
+      };
+    }
+  }
+
+  // 2. Canonical delimited Country/Region split (handles "Colombia, Huila", "Kenya (Nyeri)", etc.)
+  const split = splitCombinedOriginAndRegion(raw);
+  if (split) {
+    return {
+      country: split.country,
+      region: cleanRegion || toCleanTitleCase(split.region),
+    };
+  }
+
+  // 3. Exact canonical country or alias match (e.g. "Columbia" -> "Colombia", "ETHIOPIA" -> "Ethiopia")
+  const exact = findOriginCatalogEntry(raw);
+  if (exact) {
+    return { country: exact.country, region: cleanRegion };
+  }
+
+  // 4. Leading country prefix + unpunctuated estate/region suffix (e.g. "COSTA RICA SANTA ELENA ESTATE")
+  const lowRaw = raw.toLowerCase();
+  const sortedEntries = [...COFFEE_ORIGIN_CATALOG].sort(
+    (a, b) => b.country.length - a.country.length,
+  );
+  for (const entry of sortedEntries) {
+    const candidates = [entry.country, ...entry.aliases].sort((a, b) => b.length - a.length);
+    for (const cand of candidates) {
+      const cLow = cand.toLowerCase();
+      if (cLow.length >= 4 && lowRaw.startsWith(`${cLow} `)) {
+        const rest = raw.slice(cand.length).replace(/^[\s,|\-–—:/]+/, '').trim();
+        return {
+          country: entry.country,
+          region: cleanRegion || toCleanTitleCase(rest),
+        };
+      }
+    }
+  }
+
+  // 5. Fallback: maybe rawOrigin itself is a region ("Yirgacheffe" / "Huila")
+  const inferredFromOrig = inferCountryFromRegion(raw);
+  if (inferredFromOrig) {
+    return {
+      country: inferredFromOrig,
+      region: cleanRegion || toCleanTitleCase(raw),
+    };
+  }
+
+  return { country: toCleanTitleCase(raw), region: cleanRegion };
+}
+
+interface EntryUndoSnapshot {
+  readonly entryTab: EntryTab;
+  readonly editingBag: CoffeeBag | null;
+  readonly lastParseResult: AiCoffeeParseResult | null;
+  readonly labDrawerOpen: boolean;
+  readonly aiPaste: string;
+  readonly name: string;
+  readonly roaster: string;
+  readonly origin: string;
+  readonly region: string;
+  readonly roastLevel: RoastLevel;
+  readonly process: ProcessMethod;
+  readonly roastDate: string;
+  readonly notes: string;
+  readonly varietal: string;
+  readonly elevM: string;
+  readonly elevClass: ElevationClass;
+  readonly weight: string;
+  readonly price: string;
+  readonly species: CoffeeSpecies;
+  readonly decaf: DecafProcess;
+  readonly isBlend: boolean;
+  readonly isFrozen: boolean;
+}
 
 interface EntryValidationResult {
   readonly ok: boolean;
@@ -165,6 +560,8 @@ export function createCoffeeEntryScreen(actions: UiActions): CoffeeEntryControll
   let entryTab: EntryTab = 'ai';
   let editingBag: CoffeeBag | null = null;
   let promptPreviewOpen = false;
+  let selectedOrigin = '';
+  let selectedRegion = '';
   let selectedRoast: RoastLevel = 'medium_light';
   let selectedProcess: ProcessMethod = 'washed';
   let selectedElevClass: ElevationClass = 'unknown';
@@ -176,12 +573,24 @@ export function createCoffeeEntryScreen(actions: UiActions): CoffeeEntryControll
   let moreProcessOpen = false;
   let editAiOpen = false;
   let lastParseResult: AiCoffeeParseResult | null = null;
+  let savedRoasters: string[] = [];
+  let savedOrigins: string[] = [];
+  let savedRegions: string[] = [];
+  let savedVarietals: string[] = [];
+  let savedNotes: string[] = [];
+  let undoSnapshot: EntryUndoSnapshot | null = null;
 
   root.innerHTML = `
-    <div class="bt-screen-head">
-      <div class="bt-screen-head__copy">
-        <h1 data-entry-heading="1">Add a Coffee</h1>
-        <p class="kp-hint kp-hidden" data-entry-sub="1"></p>
+    <div class="bt-screen-head bt-entry-head">
+      <div class="bt-entry-title-row">
+        <div class="bt-screen-head__copy">
+          <h1 data-entry-heading="1">Add a Coffee</h1>
+          <p class="kp-hint kp-hidden" data-entry-sub="1"></p>
+        </div>
+        <button type="button" class="bt-btn bt-btn--compact bt-btn--mist bt-entry-fresh-btn" data-entry-clear-all="1" title="Clear all coffee fields and start fresh">
+          ${renderUiIcon('reset', { size: 15 })}
+          <span>Start Fresh</span>
+        </button>
       </div>
       <div class="bt-sliding-track" role="group" aria-label="Entry method" data-entry-mode-track="1">
         <button type="button" class="bt-sliding-track__opt" data-entry-tab="ai" aria-pressed="true">AI Bag Lookup</button>
@@ -189,45 +598,66 @@ export function createCoffeeEntryScreen(actions: UiActions): CoffeeEntryControll
       </div>
     </div>
 
-    <div class="bt-ai-workshop" data-entry-ai-pane="1">
-      <div class="bt-ai-workshop__head">
-        <img src="./art/beanjamin/wave.png" class="bt-bean-companion bt-bean-companion--lg" data-entry-beanjamin="1" alt="Beanjamin" width="80" height="80" decoding="async" />
-        <div style="min-width:0;flex:1;">
-          <h2>AI Bag Scanner</h2>
-          <p class="kp-hint" style="margin-top:2px;">Copy the prompt for ChatGPT, Claude, or Gemini, then paste the reply or any roaster page below.</p>
+    <div class="bt-entry-undo-bar kp-hidden" data-entry-undo-banner="1" role="status" aria-live="polite">
+      <span>Coffee form cleared.</span>
+      <div class="bt-row" style="gap:6px;flex-wrap:nowrap;">
+        <button type="button" class="bt-btn bt-btn--compact bt-btn--clay" data-entry-undo="1">Undo</button>
+        <button type="button" class="bt-icon-action" data-entry-undo-dismiss="1" aria-label="Dismiss undo notice">
+          ${renderUiIcon('close', { size: 16 })}
+        </button>
+      </div>
+    </div>
+
+    <div class="bt-ai-dossier-grid" data-entry-ai-pane="1">
+      <div class="bt-ai-workshop">
+        <div class="bt-ai-workshop__head">
+          <img src="./art/beanjamin/wave.png" class="bt-bean-companion bt-bean-companion--lg" data-entry-beanjamin="1" alt="Beanjamin" width="80" height="80" decoding="async" />
+          <div style="min-width:0;flex:1;">
+            <h2>AI Bag Scanner</h2>
+            <p class="kp-hint" style="margin-top:2px;">Copy the prompt for ChatGPT, Claude, or Gemini, then paste the reply or any roaster page below.</p>
+          </div>
         </div>
+
+        <div class="bt-row">
+          <button type="button" class="bt-btn bt-btn--clay" data-ai-copy="1">
+            ${renderUiIcon('copy', { size: 18 })}
+            <span>Copy Universal AI Prompt</span>
+          </button>
+          <button type="button" class="bt-btn bt-btn--text bt-btn--compact" data-ai-preview-toggle="1" aria-expanded="false">
+            <span>Preview prompt</span>
+            ${renderUiIcon('chevronDown', { size: 16 })}
+          </button>
+          <span class="kp-hint" data-ai-copy-status="1"></span>
+        </div>
+
+        <div class="kp-hidden" data-ai-prompt-wrap="1">
+          <label class="kp-sr-only" for="bt-ai-prompt-box">Generated Universal AI Prompt</label>
+          <textarea id="bt-ai-prompt-box" class="bt-prompt-preview" readonly></textarea>
+        </div>
+
+        <div class="kp-field">
+          <label class="kp-label" for="bt-ai-paste">Paste AI Reply or Roaster Page Text</label>
+          <textarea id="bt-ai-paste" class="kp-textarea" placeholder="Paste the reply from your AI (or text copied straight from the roaster website)..."></textarea>
+        </div>
+
+        <div class="bt-row">
+          <button type="button" class="bt-btn bt-btn--terracotta" data-ai-parse="1">
+            ${renderUiIcon('paste', { size: 18 })}
+            <span>Auto-Fill Coffee Fields</span>
+          </button>
+          <button type="button" class="bt-btn bt-btn--text bt-btn--compact" data-ai-clear-paste="1">Clear</button>
+        </div>
+        <div class="bt-row" style="gap:8px;" data-ai-parse-feedback="1"></div>
       </div>
 
-      <div class="bt-row">
-        <button type="button" class="bt-btn bt-btn--clay" data-ai-copy="1">
-          ${renderUiIcon('copy', { size: 18 })}
-          <span>Copy Universal AI Prompt</span>
-        </button>
-        <button type="button" class="bt-btn bt-btn--text bt-btn--compact" data-ai-preview-toggle="1" aria-expanded="false">
-          <span>Preview prompt</span>
-          ${renderUiIcon('chevronDown', { size: 16 })}
-        </button>
-        <span class="kp-hint" data-ai-copy-status="1"></span>
-      </div>
-
-      <div class="kp-hidden" data-ai-prompt-wrap="1">
-        <label class="kp-sr-only" for="bt-ai-prompt-box">Generated Universal AI Prompt</label>
-        <textarea id="bt-ai-prompt-box" class="bt-prompt-preview" readonly></textarea>
-      </div>
-
-      <div class="kp-field">
-        <label class="kp-label" for="bt-ai-paste">Paste AI Reply or Roaster Page Text</label>
-        <textarea id="bt-ai-paste" class="kp-textarea" placeholder="Paste the reply from your AI (or text copied straight from the roaster website)..."></textarea>
-      </div>
-
-      <div class="bt-row">
-        <button type="button" class="bt-btn bt-btn--terracotta" data-ai-parse="1">
-          ${renderUiIcon('paste', { size: 18 })}
-          <span>Auto-Fill Coffee Fields</span>
-        </button>
-        <button type="button" class="bt-btn bt-btn--text bt-btn--compact" data-ai-clear-paste="1">Clear</button>
-      </div>
-      <div class="bt-row" style="gap:8px;" data-ai-parse-feedback="1"></div>
+      <aside class="bt-dossier-tag" aria-label="Live Roaster Spec Dossier" data-ai-dossier-tag="1">
+        <div class="bt-dossier-tag__head">
+          <span class="bt-dossier-tag__kicker">ROASTER FIELD DOSSIER</span>
+          <span class="bt-dossier-tag__stamp bt-tnum" data-dossier-count="1">0 / 8 SLOTS</span>
+        </div>
+        <div class="bt-dossier-tag__grid" data-dossier-slots="1"></div>
+        <p class="bt-dossier-tag__foot">Each spec slot stamps live as your AI reply or roaster text parses.</p>
+      </aside>
     </div>
 
     <form class="bt-stack kp-hidden" data-entry-form="1" novalidate>
@@ -260,30 +690,50 @@ export function createCoffeeEntryScreen(actions: UiActions): CoffeeEntryControll
         </div>
       </div>
 
-      <div class="bt-bag-label-card" data-bag-preview="1" data-bag-roast="medium_light" data-bag-poster="forest" data-bag-flipped="false" aria-live="polite">
-        <svg class="bt-bag-label-card__watermark" viewBox="0 0 160 160" aria-hidden="true">
-          <circle cx="115" cy="115" r="24" fill="none" stroke="currentColor" stroke-width="2"/>
-          <circle cx="115" cy="115" r="46" fill="none" stroke="currentColor" stroke-width="1.8" stroke-dasharray="6 5"/>
-          <circle cx="115" cy="115" r="70" fill="none" stroke="currentColor" stroke-width="1.5"/>
-          <path d="M22 140L64 82L96 116L124 74L154 140" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/>
-        </svg>
-        <div class="bt-bag-label-card__band">
-          <label class="kp-sr-only" for="bt-bag-roaster">Roaster</label>
-          <input id="bt-bag-roaster" class="bt-bag-label-card__roaster-input" type="text" list="bt-known-roasters" placeholder="ROASTER (OPTIONAL)" />
-          <datalist id="bt-known-roasters" data-roaster-datalist="1"></datalist>
-          <span class="bt-bag-label-card__spec bt-tnum" data-preview-spec-badge="1">Med-Light</span>
-        </div>
-        <div class="bt-bag-label-card__body">
-          <label class="kp-sr-only" for="bt-bag-name">Coffee Name *</label>
-          <input id="bt-bag-name" class="bt-bag-label-card__name-input" type="text" required list="bt-known-coffees" placeholder="Coffee Name *" />
-          <datalist id="bt-known-coffees" data-coffee-datalist="1"></datalist>
-          <div class="bt-row bt-row--between" style="flex-wrap:nowrap;gap:8px;align-items:center;">
-            <div class="bt-bag-label-card__meta bt-tnum" data-preview-meta="1">Washed · Origin optional</div>
-            <button type="button" class="bt-bag-flip-btn" data-lab-drawer-btn="1" aria-expanded="false">
-              <span data-bag-flip-label="1">Flip Specs &#8635;</span>
-            </button>
+      <div class="bt-bag-flip-stage">
+        <div class="bt-bag-flip-card" data-bag-preview="1" data-bag-roast="medium_light" data-bag-poster="forest" data-bag-flipped="false" aria-live="polite">
+          <div class="bt-bag-label-card bt-bag-face bt-bag-face--front" data-bag-face-front="1">
+            <svg class="bt-bag-label-card__watermark" viewBox="0 0 160 160" aria-hidden="true">
+              <circle cx="115" cy="115" r="24" fill="none" stroke="currentColor" stroke-width="2"/>
+              <circle cx="115" cy="115" r="46" fill="none" stroke="currentColor" stroke-width="1.8" stroke-dasharray="6 5"/>
+              <circle cx="115" cy="115" r="70" fill="none" stroke="currentColor" stroke-width="1.5"/>
+              <path d="M22 140L64 82L96 116L124 74L154 140" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/>
+            </svg>
+            <div class="bt-bag-label-card__band">
+              <div class="bt-bag-label-card__stamp-row">
+                <span class="bt-bag-label-card__spec bt-tnum" data-preview-spec-badge="1">Med-Light</span>
+              </div>
+              <div class="bt-bag-roaster-row">
+                <label class="kp-sr-only" for="bt-bag-roaster">Roaster</label>
+                <input id="bt-bag-roaster" class="bt-bag-label-card__roaster-input" type="text" list="bt-known-roasters" placeholder="ROASTER" />
+                <datalist id="bt-known-roasters" data-roaster-datalist="1"></datalist>
+                <div class="bt-bag-roaster-pick" data-roaster-dropdown-slot="1"></div>
+              </div>
+            </div>
+            <div class="bt-bag-label-card__body">
+              <label class="kp-sr-only" for="bt-bag-name">Coffee Name *</label>
+              <input id="bt-bag-name" class="bt-bag-label-card__name-input" type="text" required list="bt-known-coffees" placeholder="Coffee Name *" />
+              <datalist id="bt-known-coffees" data-coffee-datalist="1"></datalist>
+              <div class="bt-row bt-row--between" style="flex-wrap:nowrap;gap:8px;align-items:center;">
+                <div class="bt-bag-label-card__meta bt-tnum" data-preview-meta="1">Washed · Origin optional</div>
+                <button type="button" class="bt-bag-flip-btn" data-lab-drawer-btn="1" aria-expanded="false">
+                  <span data-bag-flip-label="1">Flip Specs &#8635;</span>
+                </button>
+              </div>
+              <div class="bt-bag-label-card__notes" data-preview-notes="1"></div>
+            </div>
           </div>
-          <div class="bt-bag-label-card__notes" data-preview-notes="1"></div>
+
+          <div class="bt-bag-face bt-bag-face--back" data-bag-face-back="1" aria-hidden="true">
+            <div class="bt-bag-back-face__head">
+              <span class="bt-bag-back-face__kicker">BACK OF BAG &middot; ROASTER SPEC SHEET</span>
+              <button type="button" class="bt-bag-flip-btn bt-bag-flip-btn--back" data-lab-drawer-btn="1" aria-expanded="false">
+                <span>&larr; Flip to Front</span>
+              </button>
+            </div>
+            <div data-bag-back-elev="1"></div>
+            <div class="bt-bag-back-face__grid bt-tnum" data-bag-back-specs="1"></div>
+          </div>
         </div>
       </div>
 
@@ -319,17 +769,26 @@ export function createCoffeeEntryScreen(actions: UiActions): CoffeeEntryControll
         <div class="bt-form-grid">
           <div class="kp-field">
             <label class="kp-label" for="bt-bag-origin">Origin / Country</label>
-            <input id="bt-bag-origin" class="kp-input" type="text" placeholder="e.g. Ethiopia, Guji or Colombia" />
+            <div data-origin-dropdown-slot="1"></div>
+          </div>
+          <div class="kp-field">
+            <label class="kp-label" for="bt-bag-region">Region</label>
+            <div data-region-dropdown-slot="1"></div>
+          </div>
+        </div>
+
+        <div class="bt-form-grid">
+          <div class="kp-field">
+            <div class="bt-row bt-row--between">
+              <label class="kp-label" for="bt-bag-notes">Tasting Notes on Bag</label>
+              <div data-notes-dropdown-slot="1"></div>
+            </div>
+            <input id="bt-bag-notes" class="kp-input" type="text" placeholder="e.g. Peach, Jasmine, Honey" />
           </div>
           <div class="kp-field">
             <label class="kp-label" for="bt-bag-roast-date">Roast Date (optional)</label>
             <input id="bt-bag-roast-date" class="kp-input kp-tnum" type="date" />
           </div>
-        </div>
-
-        <div class="kp-field">
-          <label class="kp-label" for="bt-bag-notes">Tasting Notes on Bag</label>
-          <input id="bt-bag-notes" class="kp-input" type="text" placeholder="e.g. Peach, Clover Honey, Blueberry" />
         </div>
       </div>
 
@@ -338,23 +797,46 @@ export function createCoffeeEntryScreen(actions: UiActions): CoffeeEntryControll
           <strong style="font-family:var(--font-display);font-size:1.05rem;">Back of Bag &middot; Lab Specs</strong>
           <button type="button" class="bt-quiet-link" data-lab-drawer-btn="1">&larr; Bag Front</button>
         </div>
+
+        <div class="kp-field">
+          <div class="bt-row bt-row--between">
+            <label class="kp-label" for="bt-bag-varietal">Varietal / Cultivar</label>
+            <div data-varietal-dropdown-slot="1"></div>
+          </div>
+          <input id="bt-bag-varietal" class="kp-input" type="text" placeholder="Pick cultivars (Gesha, SL28)..." />
+        </div>
+
+        <div class="kp-field">
+          <span class="kp-label">Elevation Quick-Pick</span>
+          <div class="kp-rocker kp-rocker--wrap" role="group" aria-label="Elevation presets">
+            ${ELEVATION_QUICK_PRESETS.map(
+              (p) =>
+                `<button type="button" class="kp-rocker__key bt-tnum" data-elev-preset="${p.meters ?? ''}" data-elev-preset-class="${p.elevClass}" aria-pressed="${p.elevClass === 'unknown' ? 'true' : 'false'}">${escapeHtml(p.label)}</button>`,
+            ).join('')}
+          </div>
+        </div>
+
         <div class="bt-form-grid">
           <div class="kp-field">
-            <label class="kp-label" for="bt-bag-elev-m">Elevation (meters)</label>
+            <label class="kp-label" for="bt-bag-elev-m">Exact Elevation (meters)</label>
             <input id="bt-bag-elev-m" class="kp-input kp-tnum" type="number" min="100" max="3500" step="50" placeholder="e.g. 1950" />
-          </div>
-          <div class="kp-field">
-            <label class="kp-label" for="bt-bag-varietal">Varietal / Cultivar</label>
-            <input id="bt-bag-varietal" class="kp-input" type="text" placeholder="e.g. Geisha, Pink Bourbon" />
-          </div>
-          <div class="kp-field">
-            <label class="kp-label" for="bt-bag-weight">Bag Weight (g)</label>
-            <input id="bt-bag-weight" class="kp-input kp-tnum" type="number" min="1" max="10000" placeholder="340" />
           </div>
           <div class="kp-field">
             <label class="kp-label" for="bt-bag-price">Price ($)</label>
             <input id="bt-bag-price" class="kp-input kp-tnum" type="number" min="0" max="2000" step="0.01" placeholder="22.00" />
           </div>
+        </div>
+
+        <div class="kp-field">
+          <span class="kp-label">Bag Weight Quick-Pick</span>
+          <div class="kp-rocker kp-rocker--wrap" role="group" aria-label="Bag weight presets">
+            ${BAG_WEIGHT_PRESET_OPTIONS.map(
+              (p) =>
+                `<button type="button" class="kp-rocker__key bt-tnum" data-weight-preset="${p.grams}" aria-pressed="false" title="${escapeHtml(p.secondaryLabel)}">${escapeHtml(p.label)}</button>`,
+            ).join('')}
+          </div>
+          <label class="kp-sr-only" for="bt-bag-weight">Custom bag weight in grams</label>
+          <input id="bt-bag-weight" class="kp-input kp-tnum" style="margin-top:6px;" type="number" min="1" max="10000" placeholder="Custom weight (g), e.g. 340" />
         </div>
 
         <div class="kp-field">
@@ -418,7 +900,6 @@ export function createCoffeeEntryScreen(actions: UiActions): CoffeeEntryControll
           <span>Save to My Coffees</span>
         </button>
         <button type="button" class="bt-btn bt-btn--text kp-hidden" data-cancel-edit="1">Cancel Edit</button>
-        <button type="button" class="bt-btn bt-btn--text" data-entry-reset="1">Clear</button>
       </div>
     </form>
   `;
@@ -436,6 +917,8 @@ export function createCoffeeEntryScreen(actions: UiActions): CoffeeEntryControll
   const aiPasteEl = root.querySelector('#bt-ai-paste') as HTMLTextAreaElement;
   const aiParseBtn = root.querySelector('[data-ai-parse]') as HTMLButtonElement;
   const aiFeedbackEl = root.querySelector('[data-ai-parse-feedback]') as HTMLElement;
+  const dossierCountEl = root.querySelector('[data-dossier-count]') as HTMLElement;
+  const dossierSlotsEl = root.querySelector('[data-dossier-slots]') as HTMLElement;
 
   const form = root.querySelector('[data-entry-form]') as HTMLFormElement;
   const editAiWrapEl = root.querySelector('[data-edit-ai-wrap]') as HTMLElement;
@@ -448,7 +931,11 @@ export function createCoffeeEntryScreen(actions: UiActions): CoffeeEntryControll
   const coffeeDatalistEl = root.querySelector('[data-coffee-datalist]') as HTMLDataListElement;
   const roasterEl = root.querySelector('#bt-bag-roaster') as HTMLInputElement;
   const roasterDatalistEl = root.querySelector('[data-roaster-datalist]') as HTMLDataListElement;
-  const originEl = root.querySelector('#bt-bag-origin') as HTMLInputElement;
+  const roasterDropdownSlot = root.querySelector('[data-roaster-dropdown-slot]') as HTMLElement;
+  const originDropdownSlot = root.querySelector('[data-origin-dropdown-slot]') as HTMLElement;
+  const regionDropdownSlot = root.querySelector('[data-region-dropdown-slot]') as HTMLElement;
+  const notesDropdownSlot = root.querySelector('[data-notes-dropdown-slot]') as HTMLElement;
+  const varietalDropdownSlot = root.querySelector('[data-varietal-dropdown-slot]') as HTMLElement;
   const roastDateEl = root.querySelector('#bt-bag-roast-date') as HTMLInputElement;
   const notesEl = root.querySelector('#bt-bag-notes') as HTMLInputElement;
   const elevMEl = root.querySelector('#bt-bag-elev-m') as HTMLInputElement;
@@ -459,19 +946,217 @@ export function createCoffeeEntryScreen(actions: UiActions): CoffeeEntryControll
   const frozenSwitchEl = root.querySelector('[data-entry-frozen]') as HTMLButtonElement;
   const errorEl = root.querySelector('[data-entry-error]') as HTMLElement;
   const frontFieldsEl = root.querySelector('[data-bag-front-fields]') as HTMLElement;
-  const drawerBtn = root.querySelector('[data-lab-drawer-btn]') as HTMLButtonElement;
+  const bagFaceFrontEl = root.querySelector('[data-bag-face-front]') as HTMLElement;
+  const bagFaceBackEl = root.querySelector('[data-bag-face-back]') as HTMLElement;
+  const bagBackElevEl = root.querySelector('[data-bag-back-elev]') as HTMLElement;
+  const bagBackSpecsEl = root.querySelector('[data-bag-back-specs]') as HTMLElement;
   const bagFlipLabelEl = root.querySelector('[data-bag-flip-label]') as HTMLElement;
   const drawerEl = root.querySelector('[data-lab-drawer]') as HTMLElement;
   const primaryLabelEl = root.querySelector('[data-entry-primary-label]') as HTMLElement;
   const saveOnlyBtn = root.querySelector('[data-save-only]') as HTMLButtonElement;
   const cancelEditBtn = root.querySelector('[data-cancel-edit]') as HTMLButtonElement;
-  const resetBtn = root.querySelector('[data-entry-reset]') as HTMLButtonElement;
+  const undoBannerEl = root.querySelector('[data-entry-undo-banner]') as HTMLElement;
 
   const bagPreviewEl = root.querySelector('[data-bag-preview]') as HTMLElement;
   const previewSpecBadgeEl = root.querySelector('[data-preview-spec-badge]') as HTMLElement;
   const previewMetaEl = root.querySelector('[data-preview-meta]') as HTMLElement;
   const previewNotesEl = root.querySelector('[data-preview-notes]') as HTMLElement;
   const procMoreBtn = root.querySelector('[data-proc-more]') as HTMLButtonElement;
+
+  const buildRoasterGroups = (): TactileSelectGroup[] => {
+    const groups: TactileSelectGroup[] = [];
+    if (savedRoasters.length > 0) {
+      groups.push({
+        heading: 'Your Saved Roasters',
+        options: savedRoasters.map((r) => ({ value: r })),
+      });
+    }
+    groups.push({
+      heading: 'Specialty Roasters',
+      options: SPECIALTY_ROASTERS.map((r) => ({ value: r })),
+    });
+    return groups;
+  };
+
+  const buildOriginGroups = (): TactileSelectGroup[] => {
+    const groups: TactileSelectGroup[] = [];
+    if (savedOrigins.length > 0) {
+      groups.push({
+        heading: 'Your Saved Origins',
+        options: savedOrigins.map((o) => ({ value: o })),
+      });
+    }
+    groups.push({
+      heading: 'Specialty Coffee Countries',
+      options: COFFEE_ORIGIN_CATALOG.map((entry) => ({
+        value: entry.country,
+        hint: `${entry.regions.length} regions · ${entry.macroRegion}`,
+      })),
+    });
+    return groups;
+  };
+
+  const buildRegionGroups = (countryRaw: string): TactileSelectGroup[] => {
+    const groups: TactileSelectGroup[] = [];
+    const canonical = findOriginCatalogEntry(countryRaw)?.country ?? null;
+    const countryRegions = canonical ? getRegionsForOrigin(canonical) : [];
+    if (canonical && countryRegions.length > 0) {
+      groups.push({
+        heading: `Regions in ${canonical}`,
+        options: countryRegions.map((r) => ({ value: r, hint: canonical })),
+      });
+    }
+    if (savedRegions.length > 0) {
+      groups.push({
+        heading: 'Your Saved Regions',
+        options: savedRegions.map((r) => ({ value: r })),
+      });
+    }
+    groups.push({
+      heading: canonical ? 'All Other Coffee Regions' : 'All Specialty Coffee Regions',
+      options: ALL_SPECIALTY_REGIONS.filter((item) => item.country !== canonical).map((item) => ({
+        value: item.region,
+        hint: item.country,
+      })),
+    });
+    return groups;
+  };
+
+  const buildVarietalGroups = (): TactileSelectGroup[] => {
+    const groups: TactileSelectGroup[] = [];
+    if (savedVarietals.length > 0) {
+      groups.push({
+        heading: 'Your Saved Varietals',
+        options: savedVarietals.map((v) => ({ value: v })),
+      });
+    }
+    groups.push({
+      heading: 'Specialty Cultivars',
+      options: SPECIALTY_VARIETAL_CATALOG.map((v) => ({
+        value: v.label,
+        hint: v.aliases.length > 0 ? v.aliases.slice(0, 2).join(', ') : undefined,
+      })),
+    });
+    return groups;
+  };
+
+  const buildNotesGroups = (): TactileSelectGroup[] => {
+    const groups: TactileSelectGroup[] = [];
+    if (savedNotes.length > 0) {
+      groups.push({
+        heading: 'Your Saved Tasting Notes',
+        options: savedNotes.map((n) => ({ value: n })),
+      });
+    }
+    for (const grp of BAG_TASTING_NOTE_GROUPS) {
+      groups.push({
+        heading: grp.label,
+        options: grp.notes.map((n) => ({ value: n })),
+      });
+    }
+    return groups;
+  };
+
+  const roasterDropdown = createTactileSelectDropdown({
+    id: 'bt-bag-roaster-pick',
+    label: 'Pick Roaster',
+    placeholder: 'Pick',
+    searchPlaceholder: 'Search roasters or type custom...',
+    compactTrigger: true,
+    triggerLabelOverride: 'Pick',
+    groups: buildRoasterGroups(),
+    onChange: (vals) => {
+      roasterEl.value = vals[0] ?? '';
+      updateBagPreview();
+    },
+  });
+
+  const regionDropdown = createTactileSelectDropdown({
+    id: 'bt-bag-region',
+    label: 'Coffee Region',
+    placeholder: 'Select region (e.g. Huila)',
+    searchPlaceholder: 'Search regions or type custom...',
+    groups: buildRegionGroups(''),
+    onChange: (vals) => {
+      selectedRegion = vals[0] ?? '';
+      if (selectedRegion && !selectedOrigin) {
+        const inferred = inferCountryFromRegion(selectedRegion);
+        if (inferred) {
+          selectedOrigin = inferred;
+          originDropdown.setSelected([inferred]);
+          regionDropdown.setGroups(buildRegionGroups(inferred));
+        }
+      }
+      updateBagPreview();
+    },
+  });
+
+  const originDropdown = createTactileSelectDropdown({
+    id: 'bt-bag-origin',
+    label: 'Origin / Country',
+    placeholder: 'Select country (e.g. Ethiopia)',
+    searchPlaceholder: 'Search countries or type custom...',
+    groups: buildOriginGroups(),
+    onChange: (vals) => {
+      selectedOrigin = vals[0] ?? '';
+      regionDropdown.setGroups(buildRegionGroups(selectedOrigin));
+      updateBagPreview();
+    },
+  });
+
+  const notesDropdown = createTactileSelectDropdown({
+    id: 'bt-bag-notes-pick',
+    label: 'Tasting Notes',
+    placeholder: 'Pick notes',
+    searchPlaceholder: 'Search notes or add custom...',
+    multi: true,
+    compactTrigger: true,
+    triggerLabelOverride: 'Pick notes',
+    groups: buildNotesGroups(),
+    onChange: (vals) => {
+      notesEl.value = vals.join(', ');
+      updateBagPreview();
+    },
+  });
+
+  const varietalDropdown = createTactileSelectDropdown({
+    id: 'bt-bag-varietal-pick',
+    label: 'Varietal / Cultivar',
+    placeholder: 'Pick varietals',
+    searchPlaceholder: 'Search cultivars or type custom...',
+    multi: true,
+    compactTrigger: true,
+    triggerLabelOverride: 'Pick varietals',
+    groups: buildVarietalGroups(),
+    onChange: (vals) => {
+      varietalEl.value = vals.join(', ');
+      updateBagPreview();
+    },
+  });
+
+  roasterDropdownSlot.appendChild(roasterDropdown.element);
+  originDropdownSlot.appendChild(originDropdown.element);
+  regionDropdownSlot.appendChild(regionDropdown.element);
+  notesDropdownSlot.appendChild(notesDropdown.element);
+  varietalDropdownSlot.appendChild(varietalDropdown.element);
+
+  const syncPresetButtons = (): void => {
+    const curW = weightEl.value.trim() ? Math.round(Number(weightEl.value)) : NaN;
+    const isKnownWeightPreset = Number.isFinite(curW) && BAG_WEIGHT_PRESET_SET.has(curW);
+    root.querySelectorAll<HTMLElement>('[data-weight-preset]').forEach((btn) => {
+      const targetW = Number(btn.dataset.weightPreset);
+      btn.setAttribute('aria-pressed', isKnownWeightPreset && curW === targetW ? 'true' : 'false');
+    });
+    const curE = elevMEl.value.trim() ? Math.round(Number(elevMEl.value)) : NaN;
+    root.querySelectorAll<HTMLElement>('[data-elev-preset]').forEach((btn) => {
+      const rawM = btn.dataset.elevPreset ?? '';
+      const cls = btn.dataset.elevPresetClass ?? '';
+      const active = rawM
+        ? Number.isFinite(curE) && curE === Number(rawM)
+        : !Number.isFinite(curE) && selectedElevClass === cls;
+      btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+    });
+  };
 
   const setMoreProcessOpen = (open: boolean): void => {
     moreProcessOpen = open;
@@ -496,7 +1181,9 @@ export function createCoffeeEntryScreen(actions: UiActions): CoffeeEntryControll
           ? 'slate'
           : 'forest';
     bagPreviewEl.dataset.bagPoster = posterTone;
-    const origin = originEl.value.trim();
+    const origin = selectedOrigin.trim();
+    const region = selectedRegion.trim();
+    const originRegionLine = [origin, region].filter(Boolean).join(' · ');
     const roastLabel = selectedRoast === 'unknown' ? 'Roast unset' : formatRoastLabel(selectedRoast);
     const procLabel = formatProcessLabel(selectedProcess) || 'Craft process';
     const weightRaw = weightEl.value.trim();
@@ -512,13 +1199,85 @@ export function createCoffeeEntryScreen(actions: UiActions): CoffeeEntryControll
     }
     previewSpecBadgeEl.textContent = badgeParts.join(' · ');
 
-    previewMetaEl.textContent = [origin || 'Origin optional', procLabel].filter(Boolean).join(' · ');
+    previewMetaEl.textContent = [originRegionLine || 'Origin & region optional', procLabel]
+      .filter(Boolean)
+      .join(' · ');
 
     const parsedNotes = normalizeBagNotes(undefined, notesEl.value, 5);
     previewNotesEl.innerHTML =
       parsedNotes.length > 0
         ? escapeHtml(parsedNotes.join(' · '))
         : '<span class="kp-hint" style="font-size:0.8125rem;">Add tasting notes below to stamp them on this bag</span>';
+
+    // Update physical Back-of-Bag 3D Roaster Spec Sheet & Elevation Barometer
+    const elevVal = elevMEl.value.trim() ? Number(elevMEl.value) : undefined;
+    bagBackElevEl.innerHTML = renderElevationMeterSvg(
+      typeof elevVal === 'number' && Number.isFinite(elevVal) ? elevVal : undefined,
+      selectedElevClass,
+    );
+    const speciesLabel = SPECIES_OPTIONS.find((s) => s.id === selectedSpecies)?.label ?? 'Arabica';
+    const decafLabel = DECAF_OPTIONS.find((d) => d.id === selectedDecaf)?.label ?? 'Regular';
+    const packStr =
+      [
+        weightRaw && Number.isFinite(Number(weightRaw)) && Number(weightRaw) > 0
+          ? `${Math.round(Number(weightRaw))}g`
+          : '',
+        priceRaw && Number.isFinite(Number(priceRaw)) && Number(priceRaw) >= 0
+          ? `$${Number(priceRaw).toFixed(2).replace(/\.00$/, '')}`
+          : '',
+      ]
+        .filter(Boolean)
+        .join(' · ') || 'Unset';
+    const lotFlags = [isBlend ? 'Blend' : 'Single Origin', isFrozen ? 'Frozen' : 'Counter'].join(' · ');
+    bagBackSpecsEl.innerHTML = `
+      <div class="bt-bag-back-spec"><span class="bt-bag-back-spec__k">VARIETAL</span><strong>${escapeHtml(varietalEl.value.trim() || 'Heirloom / Unset')}</strong></div>
+      <div class="bt-bag-back-spec"><span class="bt-bag-back-spec__k">SPECIES · DECAF</span><strong>${escapeHtml(`${speciesLabel} · ${decafLabel}`)}</strong></div>
+      <div class="bt-bag-back-spec"><span class="bt-bag-back-spec__k">BAG · LOT</span><strong>${escapeHtml(`${packStr} · ${lotFlags}`)}</strong></div>
+    `;
+
+    // Update live 8-slot AI Roaster Field Dossier Tag
+    const elevText =
+      typeof elevVal === 'number' && Number.isFinite(elevVal) && elevVal > 0
+        ? `${Math.round(elevVal)} m`
+        : selectedElevClass !== 'unknown'
+          ? selectedElevClass.replace('_', ' ')
+          : '';
+    const dossierSlots: Array<{ label: string; value: string; filled: boolean }> = [
+      { label: 'Roaster', value: roasterEl.value.trim(), filled: Boolean(roasterEl.value.trim()) },
+      { label: 'Origin · Region', value: originRegionLine, filled: Boolean(originRegionLine) },
+      {
+        label: 'Process',
+        value: selectedProcess !== 'unknown' ? formatProcessLabel(selectedProcess) : '',
+        filled: Boolean(lastParseResult?.bag.process && lastParseResult.bag.process !== 'unknown') || Boolean(nameEl.value.trim() && selectedProcess !== 'unknown'),
+      },
+      {
+        label: 'Roast',
+        value: selectedRoast !== 'unknown' ? formatRoastLabel(selectedRoast) : '',
+        filled: Boolean(lastParseResult?.bag.roastLevel && lastParseResult.bag.roastLevel !== 'unknown') || Boolean(nameEl.value.trim() && selectedRoast !== 'unknown'),
+      },
+      { label: 'Varietal', value: varietalEl.value.trim(), filled: Boolean(varietalEl.value.trim()) },
+      { label: 'Elevation', value: elevText, filled: Boolean(elevText) },
+      { label: 'Roast Date', value: roastDateEl.value.trim(), filled: Boolean(roastDateEl.value.trim()) },
+      {
+        label: 'Notes',
+        value: parsedNotes.slice(0, 2).join(', '),
+        filled: parsedNotes.length > 0,
+      },
+    ];
+    const stampedCount = dossierSlots.filter((s) => s.filled).length;
+    dossierCountEl.textContent =
+      stampedCount > 0 ? `${stampedCount} / 8 STAMPED` : '0 / 8 SLOTS';
+    dossierCountEl.classList.toggle('is-stamped', stampedCount > 0);
+    dossierSlotsEl.innerHTML = dossierSlots
+      .map(
+        (slot) => `
+          <div class="bt-dossier-slot ${slot.filled ? 'is-filled' : ''}">
+            <span class="bt-dossier-slot__k">${escapeHtml(slot.label)}</span>
+            <span class="bt-dossier-slot__v">${escapeHtml(slot.filled && slot.value ? slot.value : 'Pending')}</span>
+          </div>
+        `,
+      )
+      .join('');
   };
 
   const syncTabUi = (forceShowForm = false): void => {
@@ -532,7 +1291,6 @@ export function createCoffeeEntryScreen(actions: UiActions): CoffeeEntryControll
     primaryLabelEl.textContent = isEditing ? 'Save Changes' : 'Save & Pick Brewer';
     saveOnlyBtn.classList.toggle('kp-hidden', isEditing);
     cancelEditBtn.classList.toggle('kp-hidden', !isEditing);
-    resetBtn.classList.toggle('kp-hidden', isEditing);
 
     root.querySelectorAll<HTMLElement>('[data-entry-tab]').forEach((b) => {
       b.setAttribute('aria-pressed', b.dataset.entryTab === entryTab ? 'true' : 'false');
@@ -595,9 +1353,15 @@ export function createCoffeeEntryScreen(actions: UiActions): CoffeeEntryControll
 
   const setLabDrawer = (open: boolean): void => {
     labDrawerOpen = open;
-    drawerBtn.setAttribute('aria-expanded', open ? 'true' : 'false');
+    root.querySelectorAll<HTMLElement>('[data-lab-drawer-btn]').forEach((btn) => {
+      btn.setAttribute('aria-expanded', open ? 'true' : 'false');
+    });
     bagPreviewEl.dataset.bagFlipped = open ? 'true' : 'false';
     bagFlipLabelEl.textContent = open ? 'Bag Front ↺' : 'Flip Specs ↻';
+    bagFaceFrontEl.setAttribute('aria-hidden', open ? 'true' : 'false');
+    bagFaceBackEl.setAttribute('aria-hidden', open ? 'false' : 'true');
+    (bagFaceFrontEl as HTMLElement & { inert?: boolean }).inert = open;
+    (bagFaceBackEl as HTMLElement & { inert?: boolean }).inert = !open;
     frontFieldsEl.classList.toggle('kp-hidden', open);
     drawerEl.classList.toggle('kp-hidden', !open);
   };
@@ -621,11 +1385,43 @@ export function createCoffeeEntryScreen(actions: UiActions): CoffeeEntryControll
 
   const populateFormFromBag = (bag: Partial<CoffeeBag>): boolean => {
     if (bag.name !== undefined) nameEl.value = bag.name;
-    if (bag.roaster !== undefined) roasterEl.value = bag.roaster;
-    if (bag.origin !== undefined) originEl.value = bag.origin === 'unknown' ? '' : bag.origin;
+    if (bag.roaster !== undefined) {
+      roasterEl.value = bag.roaster;
+      roasterDropdown.setSelected(bag.roaster ? [bag.roaster] : []);
+    }
+    if (bag.origin !== undefined) {
+      const cleanOrig = bag.origin === 'unknown' ? '' : bag.origin.trim();
+      const split = !bag.region ? splitCombinedOriginAndRegion(cleanOrig) : null;
+      if (split) {
+        selectedOrigin = split.country;
+        selectedRegion = split.region;
+        originDropdown.setSelected([split.country]);
+        regionDropdown.setGroups(buildRegionGroups(split.country));
+        regionDropdown.setSelected([split.region]);
+      } else {
+        const canonical = findOriginCatalogEntry(cleanOrig)?.country ?? null;
+        selectedOrigin = canonical ?? cleanOrig;
+        originDropdown.setSelected(selectedOrigin ? [selectedOrigin] : []);
+        regionDropdown.setGroups(buildRegionGroups(selectedOrigin));
+      }
+    }
+    if (bag.region !== undefined) {
+      selectedRegion = bag.region.trim();
+      regionDropdown.setSelected(selectedRegion ? [selectedRegion] : []);
+      if (selectedRegion && !selectedOrigin) {
+        const inferred = inferCountryFromRegion(selectedRegion);
+        if (inferred) {
+          selectedOrigin = inferred;
+          originDropdown.setSelected([inferred]);
+          regionDropdown.setGroups(buildRegionGroups(inferred));
+        }
+      }
+    }
     if (bag.roastDate !== undefined) roastDateEl.value = bag.roastDate ? bag.roastDate.slice(0, 10) : '';
     if (bag.bagNotesRaw || (bag.bagNotes && bag.bagNotes.length > 0)) {
-      notesEl.value = normalizeBagNotes(bag.bagNotes, bag.bagNotesRaw, 10).join(', ');
+      const normNotes = normalizeBagNotes(bag.bagNotes, bag.bagNotesRaw, 10);
+      notesEl.value = normNotes.join(', ');
+      notesDropdown.setSelected(normNotes);
     }
     if (bag.roastLevel) {
       selectedRoast = bag.roastLevel;
@@ -649,6 +1445,12 @@ export function createCoffeeEntryScreen(actions: UiActions): CoffeeEntryControll
     }
     if (bag.varietal) {
       varietalEl.value = bag.varietal;
+      varietalDropdown.setSelected(
+        bag.varietal
+          .split(/[,;/]+/)
+          .map((s) => s.trim())
+          .filter(Boolean),
+      );
       touchedLab = true;
     }
     if (bag.species) selectedSpecies = bag.species;
@@ -669,6 +1471,7 @@ export function createCoffeeEntryScreen(actions: UiActions): CoffeeEntryControll
       touchedLab = true;
     }
     syncExtraControlsUi();
+    syncPresetButtons();
     updateBagPreview();
     return touchedLab;
   };
@@ -681,20 +1484,35 @@ export function createCoffeeEntryScreen(actions: UiActions): CoffeeEntryControll
   };
 
   const resetManualFieldsOnly = (): void => {
+    const blank = createBlankCoffeeBagDraft();
     form.reset();
     clearInvalidHighlights();
     errorEl.classList.add('kp-hidden');
+    selectedOrigin = blank.origin ?? '';
+    selectedRegion = blank.region ?? '';
+    roasterDropdown.close();
+    originDropdown.close();
+    regionDropdown.close();
+    notesDropdown.close();
+    varietalDropdown.close();
+    roasterDropdown.setSelected([]);
+    originDropdown.setSelected([]);
+    regionDropdown.setGroups(buildRegionGroups(''));
+    regionDropdown.setSelected([]);
+    notesDropdown.setSelected([]);
+    varietalDropdown.setSelected([]);
     selectedRoast = 'medium_light';
     selectedProcess = 'washed';
     setMoreProcessOpen(false);
-    selectedElevClass = 'unknown';
-    selectedSpecies = 'arabica';
-    selectedDecaf = 'none';
-    isBlend = false;
-    isFrozen = false;
+    selectedElevClass = blank.elevationClass ?? 'unknown';
+    selectedSpecies = blank.species ?? 'arabica';
+    selectedDecaf = blank.decafProcess ?? 'none';
+    isBlend = Boolean(blank.blend);
+    isFrozen = Boolean(blank.isFrozen);
     syncRoastUi();
     syncProcessUi();
     syncExtraControlsUi();
+    syncPresetButtons();
   };
 
   const applyParsedBag = (result: AiCoffeeParseResult): void => {
@@ -817,7 +1635,8 @@ export function createCoffeeEntryScreen(actions: UiActions): CoffeeEntryControll
       coffeeId,
       name: nameEl.value.trim(),
       roaster: roasterEl.value.trim(),
-      origin: originEl.value.trim() || 'unknown',
+      origin: selectedOrigin.trim() || 'unknown',
+      region: selectedRegion.trim() || undefined,
       varietal: varietalEl.value.trim() || undefined,
       species: selectedSpecies || 'arabica',
       blend: isBlend,
@@ -857,6 +1676,9 @@ export function createCoffeeEntryScreen(actions: UiActions): CoffeeEntryControll
     if (b.origin && b.origin.trim() && b.origin.trim().toLowerCase() !== 'unknown') {
       patch.origin = b.origin.trim();
     }
+    if (b.region && b.region.trim()) {
+      patch.region = b.region.trim();
+    }
     if (b.roastDate && b.roastDate.trim()) patch.roastDate = b.roastDate.trim();
     if (b.bagNotesRaw || (b.bagNotes && b.bagNotes.length > 0)) {
       patch.bagNotes = b.bagNotes;
@@ -891,7 +1713,102 @@ export function createCoffeeEntryScreen(actions: UiActions): CoffeeEntryControll
     });
   };
 
-  const resetForm = (): void => {
+  const hideUndoBanner = (): void => {
+    undoSnapshot = null;
+    undoBannerEl.classList.add('kp-hidden');
+  };
+
+  const captureUndoSnapshot = (): EntryUndoSnapshot | null => {
+    const hasDirtyContent = Boolean(
+      editingBag ||
+        lastParseResult ||
+        aiPasteEl.value.trim() ||
+        nameEl.value.trim() ||
+        roasterEl.value.trim() ||
+        selectedOrigin.trim() ||
+        selectedRegion.trim() ||
+        notesEl.value.trim() ||
+        varietalEl.value.trim() ||
+        elevMEl.value.trim() ||
+        weightEl.value.trim() ||
+        priceEl.value.trim() ||
+        roastDateEl.value.trim(),
+    );
+    if (!hasDirtyContent) return null;
+    return {
+      entryTab,
+      editingBag,
+      lastParseResult,
+      labDrawerOpen,
+      aiPaste: aiPasteEl.value,
+      name: nameEl.value,
+      roaster: roasterEl.value,
+      origin: selectedOrigin,
+      region: selectedRegion,
+      roastLevel: selectedRoast,
+      process: selectedProcess,
+      roastDate: roastDateEl.value,
+      notes: notesEl.value,
+      varietal: varietalEl.value,
+      elevM: elevMEl.value,
+      elevClass: selectedElevClass,
+      weight: weightEl.value,
+      price: priceEl.value,
+      species: selectedSpecies,
+      decaf: selectedDecaf,
+      isBlend,
+      isFrozen,
+    };
+  };
+
+  const restoreUndoSnapshot = (): void => {
+    if (!undoSnapshot) return;
+    const snap = undoSnapshot;
+    undoSnapshot = null;
+    undoBannerEl.classList.add('kp-hidden');
+    entryTab = snap.entryTab;
+    editingBag = snap.editingBag;
+    lastParseResult = snap.lastParseResult;
+    aiPasteEl.value = snap.aiPaste;
+    nameEl.value = snap.name;
+    roasterEl.value = snap.roaster;
+    roasterDropdown.setSelected(snap.roaster ? [snap.roaster] : []);
+    selectedOrigin = snap.origin;
+    selectedRegion = snap.region;
+    originDropdown.setSelected(selectedOrigin ? [selectedOrigin] : []);
+    regionDropdown.setGroups(buildRegionGroups(selectedOrigin));
+    regionDropdown.setSelected(selectedRegion ? [selectedRegion] : []);
+    selectedRoast = snap.roastLevel;
+    selectedProcess = snap.process;
+    roastDateEl.value = snap.roastDate;
+    notesEl.value = snap.notes;
+    notesDropdown.setSelected(normalizeBagNotes(undefined, snap.notes, 10));
+    varietalEl.value = snap.varietal;
+    varietalDropdown.setSelected(
+      snap.varietal
+        .split(/[,;/]+/)
+        .map((s) => s.trim())
+        .filter(Boolean),
+    );
+    elevMEl.value = snap.elevM;
+    selectedElevClass = snap.elevClass;
+    weightEl.value = snap.weight;
+    priceEl.value = snap.price;
+    selectedSpecies = snap.species;
+    selectedDecaf = snap.decaf;
+    isBlend = snap.isBlend;
+    isFrozen = snap.isFrozen;
+    syncRoastUi();
+    syncProcessUi();
+    syncExtraControlsUi();
+    syncPresetButtons();
+    setLabDrawer(snap.labDrawerOpen);
+    syncTabUi(Boolean(editingBag || (lastParseResult && lastParseResult.parsedFields.length > 0)));
+    updateBagPreview();
+  };
+
+  const resetForm = (allowUndo = false): void => {
+    const captured = allowUndo ? captureUndoSnapshot() : null;
     editingBag = null;
     lastParseResult = null;
     aiPasteEl.value = '';
@@ -907,6 +1824,12 @@ export function createCoffeeEntryScreen(actions: UiActions): CoffeeEntryControll
     setLabDrawer(false);
     syncTabUi(false);
     refreshPromptPreview();
+    if (captured) {
+      undoSnapshot = captured;
+      undoBannerEl.classList.remove('kp-hidden');
+    } else {
+      hideUndoBanner();
+    }
   };
 
   const startEditing = (bag: CoffeeBag): void => {
@@ -1099,6 +2022,28 @@ export function createCoffeeEntryScreen(actions: UiActions): CoffeeEntryControll
     if (elevBtn && elevBtn.dataset.entryElevClass) {
       selectedElevClass = elevBtn.dataset.entryElevClass as ElevationClass;
       syncExtraControlsUi();
+      syncPresetButtons();
+      updateBagPreview();
+      return;
+    }
+
+    const elevPresetBtn = target.closest<HTMLElement>('[data-elev-preset]');
+    if (elevPresetBtn) {
+      const metersRaw = elevPresetBtn.dataset.elevPreset ?? '';
+      const cls = (elevPresetBtn.dataset.elevPresetClass || 'unknown') as ElevationClass;
+      elevMEl.value = metersRaw;
+      selectedElevClass = cls;
+      syncExtraControlsUi();
+      syncPresetButtons();
+      updateBagPreview();
+      return;
+    }
+
+    const weightPresetBtn = target.closest<HTMLElement>('[data-weight-preset]');
+    if (weightPresetBtn && weightPresetBtn.dataset.weightPreset) {
+      weightEl.value = weightPresetBtn.dataset.weightPreset;
+      syncPresetButtons();
+      updateBagPreview();
       return;
     }
 
@@ -1141,8 +2086,19 @@ export function createCoffeeEntryScreen(actions: UiActions): CoffeeEntryControll
       return;
     }
 
-    if (target.closest('[data-entry-reset]')) {
-      resetForm();
+    if (target.closest('[data-entry-undo]')) {
+      restoreUndoSnapshot();
+      return;
+    }
+
+    if (target.closest('[data-entry-undo-dismiss]')) {
+      hideUndoBanner();
+      return;
+    }
+
+    if (target.closest('[data-entry-clear-all]')) {
+      resetForm(true);
+      aiCopyStatus.textContent = '';
     }
   };
 
@@ -1165,20 +2121,38 @@ export function createCoffeeEntryScreen(actions: UiActions): CoffeeEntryControll
   };
 
   const onFormFieldInput = (ev: Event): void => {
+    hideUndoBanner();
     const target = ev.target as HTMLElement | null;
     if (target?.classList.contains('kp-input--invalid')) {
       target.classList.remove('kp-input--invalid');
       target.removeAttribute('aria-invalid');
     }
+    if (target === roasterEl) {
+      const v = roasterEl.value.trim();
+      roasterDropdown.setSelected(v ? [v] : []);
+    } else if (target === notesEl) {
+      notesDropdown.setSelected(normalizeBagNotes(undefined, notesEl.value, 10));
+    } else if (target === varietalEl) {
+      varietalDropdown.setSelected(
+        varietalEl.value
+          .split(/[,;/]+/)
+          .map((s) => s.trim())
+          .filter(Boolean),
+      );
+    } else if (target === weightEl || target === elevMEl) {
+      syncPresetButtons();
+    }
     updateBagPreview();
   };
 
   const onAiPasteInput = (): void => {
+    hideUndoBanner();
     aiParseBtn.classList.add('bt-btn--terracotta');
     aiParseBtn.classList.remove('bt-btn--clay');
   };
 
   syncExtraControlsUi();
+  setLabDrawer(false);
   updateBagPreview();
 
   aiPasteEl.addEventListener('input', onAiPasteInput);
@@ -1189,17 +2163,18 @@ export function createCoffeeEntryScreen(actions: UiActions): CoffeeEntryControll
 
   let lastRoasterListKey = '';
   let lastCoffeeListKey = '';
+  let lastSavedCatalogKey = '';
 
   const update = (vm: UiViewModel): void => {
-    const roasters = [
-      ...new Set(vm.coffees.map((c) => c.roaster.trim()).filter(Boolean)),
-    ].sort((a, b) => a.localeCompare(b));
+    const roasters = buildNormalizedSavedRoasters(vm.coffees);
     const rKey = roasters.join('|');
     if (rKey !== lastRoasterListKey) {
       lastRoasterListKey = rKey;
+      savedRoasters = roasters;
       roasterDatalistEl.innerHTML = roasters
         .map((r) => `<option value="${escapeHtml(r)}"></option>`)
         .join('');
+      roasterDropdown.setGroups(buildRoasterGroups());
     }
     const coffeeNames = [
       ...new Set(vm.coffees.map((c) => c.name.trim()).filter(Boolean)),
@@ -1210,6 +2185,39 @@ export function createCoffeeEntryScreen(actions: UiActions): CoffeeEntryControll
       coffeeDatalistEl.innerHTML = coffeeNames
         .map((n) => `<option value="${escapeHtml(n)}"></option>`)
         .join('');
+    }
+    const origMap = new Map<string, string>();
+    const regMap = new Map<string, string>();
+    for (const c of vm.coffees) {
+      const norm = normalizeSavedOriginAndRegion(c.origin, c.region);
+      if (norm.country) {
+        const ck = norm.country.toLowerCase();
+        if (!origMap.has(ck)) origMap.set(ck, norm.country);
+      }
+      if (norm.region) {
+        const rk = norm.region.toLowerCase();
+        if (!regMap.has(rk)) regMap.set(rk, norm.region);
+      }
+    }
+    const origs = [...origMap.values()].sort((a, b) => a.localeCompare(b));
+    const regs = [...regMap.values()].sort((a, b) => a.localeCompare(b));
+    const vars = buildNormalizedSavedVarietals(vm.coffees);
+    const nts = [
+      ...new Set(
+        vm.coffees.flatMap((c) => normalizeBagNotes(c.bagNotes, c.bagNotesRaw, 10)),
+      ),
+    ].sort((a, b) => a.localeCompare(b));
+    const catKey = `${origs.join('|')}~${regs.join('|')}~${vars.join('|')}~${nts.join('|')}`;
+    if (catKey !== lastSavedCatalogKey) {
+      lastSavedCatalogKey = catKey;
+      savedOrigins = origs;
+      savedRegions = regs;
+      savedVarietals = vars;
+      savedNotes = nts;
+      originDropdown.setGroups(buildOriginGroups());
+      regionDropdown.setGroups(buildRegionGroups(selectedOrigin));
+      varietalDropdown.setGroups(buildVarietalGroups());
+      notesDropdown.setGroups(buildNotesGroups());
     }
     if (!aiPromptBox.value && vm.aiGeneratedPrompt) {
       aiPromptBox.value = vm.aiGeneratedPrompt;
@@ -1224,6 +2232,11 @@ export function createCoffeeEntryScreen(actions: UiActions): CoffeeEntryControll
     startEditing,
     clearEditing,
     dispose(): void {
+      roasterDropdown.dispose();
+      originDropdown.dispose();
+      regionDropdown.dispose();
+      notesDropdown.dispose();
+      varietalDropdown.dispose();
       aiPasteEl.removeEventListener('input', onAiPasteInput);
       form.removeEventListener('input', onFormFieldInput);
       form.removeEventListener('submit', onSubmit);

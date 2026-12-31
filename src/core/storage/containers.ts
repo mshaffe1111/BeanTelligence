@@ -11,6 +11,7 @@
  */
 
 import type {
+  CoffeeBag,
   PriceBagRecord,
   SavedWorkspaceSnapshot,
   SaveFileFormat,
@@ -41,8 +42,88 @@ import {
   PRICES_CANONICAL_COLUMNS,
   SHOPS_CANONICAL_COLUMNS,
   STORAGE_KEYS,
+  normalizeCoffeeIdentityKey,
   utf8ToBytes,
 } from './schema';
+
+const UNBREWED_SHELF_EXTRA_KEY = 'beantelligence-unbrewed-shelf-v2';
+const BAG_OVERRIDES_EXTRA_KEY = 'beantelligence-bag-overrides-v2';
+
+function mergeShelfWithPreservedExtras(
+  baseCoffees: CoffeeBag[],
+  preservedExtraKeys: Record<string, string | null>,
+): CoffeeBag[] {
+  const rawUnbrewed = preservedExtraKeys[UNBREWED_SHELF_EXTRA_KEY];
+  const rawOverrides = preservedExtraKeys[BAG_OVERRIDES_EXTRA_KEY];
+  if (!rawUnbrewed && !rawOverrides) return baseCoffees;
+
+  let overrides: Record<string, Partial<CoffeeBag>> = {};
+  if (rawOverrides) {
+    try {
+      const parsed = JSON.parse(rawOverrides);
+      if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+        overrides = parsed as Record<string, Partial<CoffeeBag>>;
+      }
+    } catch {
+      // ignore malformed extra override JSON
+    }
+  }
+
+  const findOverride = (bag: CoffeeBag): Partial<CoffeeBag> | undefined =>
+    overrides[bag.id] ??
+    overrides[bag.coffeeId] ??
+    (bag.legacyCoffeeIds ?? []).map((id) => overrides[id]).find(Boolean);
+
+  const mergedBase = baseCoffees.map((bag) => {
+    const ov = findOverride(bag);
+    return ov ? { ...bag, ...ov, id: bag.id, coffeeId: bag.coffeeId } : bag;
+  });
+
+  if (!rawUnbrewed) return mergedBase;
+
+  let unbrewedList: CoffeeBag[] = [];
+  try {
+    const parsed = JSON.parse(rawUnbrewed);
+    if (Array.isArray(parsed)) {
+      unbrewedList = parsed.filter(
+        (item): item is CoffeeBag =>
+          Boolean(
+            item &&
+              typeof item === 'object' &&
+              typeof item.id === 'string' &&
+              typeof item.name === 'string',
+          ),
+      );
+    }
+  } catch {
+    return mergedBase;
+  }
+
+  const existingKeys = new Set(
+    mergedBase.map((b) => normalizeCoffeeIdentityKey(b.roaster, b.name)),
+  );
+  const existingIds = new Set<string>();
+  for (const b of mergedBase) {
+    existingIds.add(b.id);
+    existingIds.add(b.coffeeId);
+    for (const lid of b.legacyCoffeeIds ?? []) existingIds.add(lid);
+  }
+
+  const prepended: CoffeeBag[] = [];
+  for (const ub of unbrewedList) {
+    const k = normalizeCoffeeIdentityKey(ub.roaster, ub.name);
+    if (existingIds.has(ub.id) || existingIds.has(ub.coffeeId) || (k !== '||' && existingKeys.has(k))) {
+      continue;
+    }
+    existingIds.add(ub.id);
+    existingIds.add(ub.coffeeId);
+    if (k !== '||') existingKeys.add(k);
+    const ov = findOverride(ub);
+    prepended.push(ov ? { ...ub, ...ov, id: ub.id, coffeeId: ub.coffeeId } : ub);
+  }
+
+  return prepended.length > 0 ? [...prepended, ...mergedBase] : mergedBase;
+}
 
 // ---------------------------------------------------------------------------
 // Pure-TS Base64URL Encoder / Decoder (Zero DOM `btoa`/`atob` Dependency)
@@ -149,7 +230,10 @@ function assembleSnapshot(input: {
   preservedKeys: Record<string, string | null>;
   preservedExtraKeys: Record<string, string | null>;
 }): SavedWorkspaceSnapshot {
-  const coffees = buildCoffeeShelf(input.tastings, input.priceBags);
+  const coffees = mergeShelfWithPreservedExtras(
+    buildCoffeeShelf(input.tastings, input.priceBags),
+    input.preservedExtraKeys,
+  );
   const counts = computeWorkspaceCounts({
     coffeesCount: coffees.length,
     tastings: input.tastings,
@@ -556,7 +640,10 @@ export function exportSaveV6Json(
     extraKeys[STORAGE_KEYS.aromaKit] = JSON.stringify(snapshot.aromaKit);
   }
 
-  const coffees = buildCoffeeShelf(snapshot.tastings, snapshot.priceBags);
+  const coffees = mergeShelfWithPreservedExtras(
+    buildCoffeeShelf(snapshot.tastings, snapshot.priceBags),
+    extraKeys,
+  );
   const counts = computeWorkspaceCounts({
     coffeesCount: coffees.length,
     tastings: snapshot.tastings,

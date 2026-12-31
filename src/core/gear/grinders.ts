@@ -1,5 +1,5 @@
 /**
- * Universal 28-Grinder Calibrated Catalog (26 Named Grinders + Generic Burr/Blade)
+ * Universal 29-Grinder Calibrated Catalog (27 Named Grinders + Generic Burr/Blade)
  * with Piecewise-Linear Micron <-> Click/Dial Mapping, Real Physical Dial Notation
  * (Timemore S3 `0.0–9.0` ring, Fellow Ode Gen 2 & OXO `.0/.1/.2` detents),
  * Per-User Calibration Offsets, and DiFluid Omni Optical D50 Prediction.
@@ -529,6 +529,43 @@ export const GRINDER_PROFILES: readonly GrinderProfile[] = [
     finesFactor: 0.88,
     settingTemplate: 'Dial {v}',
     notes: '64mm flat DLC burrs with ionizer; unimodal profile highlights juicy acidity.',
+  },
+  {
+    id: 'xbloom-omni',
+    name: 'xBloom Studio / Omni Grinder (1-80)',
+    brand: 'xBloom',
+    aliases: [
+      'xbloom',
+      'xbloom omni',
+      'xbloom studio',
+      'xbloom grinder',
+      'omni grinder',
+    ],
+    burrType: 'conical_electric',
+    burrSizeMm: 48,
+    scaleUnit: 'step',
+    minSetting: 1,
+    maxSetting: 80,
+    stepSize: 1,
+    umPerStep: 18.75,
+    minUm: 180,
+    maxUm: 1080,
+    // Calibrated xBloom Studio 48mm conical burr steps (1-80 @ ~18.75 um/step; 60-120 RPM):
+    // Step 1-15 Turkish/Espresso (180-280 um), Step 28-36 AeroPress/xPod Fine,
+    // Step 42-52 Omni Dripper 2 / V60 (~620-720 um), Step 55-62 Chemex/Batch, Step 66-78 FP/Cold
+    anchors: [
+      { setting: 1, microns: 180, label: 'Extra-Fine / Turkish' },
+      { setting: 11, microns: 250, label: 'Espresso' },
+      { setting: 24, microns: 430, label: 'Moka / Concentrate' },
+      { setting: 31, microns: 510, label: 'AeroPress / xPod Fine' },
+      { setting: 46, microns: 660, label: 'Omni Dripper / V60' },
+      { setting: 56, microns: 780, label: 'Chemex / Batch Drip' },
+      { setting: 68, microns: 920, label: 'French Press' },
+      { setting: 78, microns: 1080, label: 'Cold Brew' },
+    ],
+    finesFactor: 0.93,
+    settingTemplate: 'Step {v}',
+    notes: '48mm conical electric grinder on xBloom Studio with 80 electronic steps (~18.75 um/step) and 60-120 RPM variable motor speed.',
   },
   {
     id: 'kinu-m47',

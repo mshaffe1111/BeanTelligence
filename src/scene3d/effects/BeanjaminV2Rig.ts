@@ -320,14 +320,18 @@ export class BeanjaminV2Rig {
       -center.z * s,
     );
 
-    // Subtle satin collectible ceramic finish preserving authored textures, eyes & linen apron!
+    // Pure warm matte polymer-clay / soft-touch vinyl & unbleached cotton PBR (`S8-3D-MATTE-CLAY`):
+    // Override Meshy's glossy baked metallicRoughnessTexture with Texture.WHITE so roughness = 0.88,
+    // zero clearcoat, zero white sheen halo, and ultra-soft cocoa-tinted dielectric Fresnel (0.14)!
     const clones: Array<{ destroy(): void }> = [];
     model.materials = (m) => {
       if (m instanceof Material3D) {
         const tuned = m.clone({
-          roughness: Math.min(0.62, Math.max(0.32, m.roughness ?? 0.44)),
-          metallic: Math.min(0.18, m.metallic ?? 0.04),
-          clearcoat: { factor: 0.24, roughness: 0.28 },
+          roughness: 0.88,
+          metallic: 0.0,
+          ior: 1.32,
+          metallicRoughnessTexture: Texture.WHITE,
+          specular: { factor: 0.14, color: 0xdba982 },
         });
         clones.push(tuned);
         return tuned;

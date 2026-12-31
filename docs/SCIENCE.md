@@ -448,6 +448,20 @@ Every gravity dripper forms a parallel hydraulic network between the coffee bed 
 3. ***Coffea stenophylla* (Aaron Davis et al. 2021, *Nature Plants*, wired to `'gesha_delicate'`):**
    - Rediscovered West African wild species thriving at **`+6.2 to +6.8°C` warmer mean annual temperatures** than Arabica while matching high-grade Rwandan Bourbon Arabica in blind expert cuppings (peach, blackcurrant, elderflower, jasmine).
 
+---
+
+## 11. Barista Calculators, Pharmacokinetic Caffeine, IUPAC Water Chemistry & xBloom Physics
+
+1. **Exact Conservation-of-Mass Beverage Yield & Immersion Ratio Accounting (`solveBrewRatioAndYield`):**
+   - Accounts for dissolved coffee solids entering the cup: $M_{\text{bev}} = (M_{\text{water}} - r \cdot M_{\text{dose}}) / (1 - \text{TDS})$. At `1.35%` TDS and `20.0%` EY, percolation (`r = 2.1 g/g`) requires $R = r + e(1 - t)/t = 16.71 \rightarrow \mathbf{1:16.7}$, whereas Liang et al. (2021) total-water immersion requires $R = e(1 - t)/t = 14.61 \rightarrow \mathbf{1:14.6}$ (`AeroPress` and `Siphon` report both bounds across their hybrid steep-plus-press regime).
+2. **One-Compartment Oral Bateman Caffeine Pharmacokinetics (`solveCaffeineBedtimeTimeline`):**
+   - Models gastrointestinal absorption and hepatic CYP1A2 elimination via $A(\Delta t) = D \cdot \frac{k_a}{k_a - k_e}(e^{-k_e \Delta t} - e^{-k_a \Delta t})$ where $k_e = \ln 2 / t_{1/2}$ ($t_{1/2} = 5.0\text{ h}$ default, adjustable `2.5–14.0 h`) and $k_a$ is solved so peak plasma concentration lands at $t_{\max} = 45\text{ min}$ (IOM 2001). Drinks consumed after midnight ($t < t_{\text{wake}}$) map onto $t + 24\text{ h}$ so late-night intake counts accurately against the upcoming bedtime threshold (`35 mg` careful / `57 mg` relaxed, Gardiner et al. 2023/2024).
+3. **IUPAC Water Remineralization Stoichiometry (`calculateCustomWaterMinerals`):**
+   - Normalized per `1.0 ppm` as $\text{CaCO}_3$ ($M = 100.0869\text{ g/mol}$): Epsom salt ($\text{MgSO}_4\cdot 7\text{H}_2\text{O}$) = `2.4626 mg/L`, Calcium Chloride dihydrate ($\text{CaCl}_2\cdot 2\text{H}_2\text{O}$) = `1.4689 mg/L` (anhydrous `1.1089 mg/L`), Sodium Bicarbonate ($\text{NaHCO}_3$) = `1.6787 mg/L`, and Potassium Bicarbonate ($\text{KHCO}_3$) = `2.0006 mg/L`, guarding stainless espresso boilers against chloride pitting (`Cl- > 35 mg/L`) and calcite scaling.
+4. **xBloom 48mm Variable-RPM Grinding & Kinematic Nozzle Staging (`xbloomModel.ts`):**
+   - Calibrates `xbloom-omni` (`1-80` electronic steps, `180-1080 µm`, `~18.75 µm/step`) with variable `60-120 RPM` shear control (`60-70 RPM` protects brittle decaf/dark cell walls from clogging fines; `80 RPM` narrows dense light/floral PSDs; `90-110 RPM` builds medium-roast body), Largest-Remainder integer mL pour conservation (`<=127 mL` firmware sub-packet chunking), third-party cradle vibration lock-off (`cupType === 'other'`), Dallas/Maxim 1-Wire CRC-8 (`0x8C`) NFC card binary encoding, and J15 BLE GATT FFE1 CRC-16 (`0x8408`) framing.
+
+
 
 
 

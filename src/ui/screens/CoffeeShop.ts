@@ -27,6 +27,10 @@ import {
 import { renderUiIcon } from '../icons/customIcons.ts';
 import type { ScreenController, ShopDrinkInput, UiActions, UiViewModel } from '../types.ts';
 import { escapeHtml } from '../utils/formatters.ts';
+import {
+  renderCafeDrinkCutawaySvg,
+  renderPassportEmblemSvg,
+} from '../utils/tactileInstruments.ts';
 
 type ShopMode = 'log' | 'ledger';
 type LedgerTab = 'drinks' | 'shops' | 'favorites';
@@ -373,12 +377,13 @@ export function createCoffeeShopScreen(actions: UiActions): ScreenController {
           <span class="bt-tnum" data-ticket-price="1">12 oz</span>
         </div>
         <div class="bt-cafe-ticket__body">
+          <div class="bt-cafe-cutaway-host" data-ticket-cutaway="1"></div>
           <div class="bt-cafe-ticket__main">
             <div class="bt-cafe-ticket__title" data-ticket-title="1">Latte</div>
             <div class="bt-cafe-ticket__sub" data-ticket-shop="1">Tap your shop &amp; drink below to stamp this order</div>
             <div class="bt-cafe-ticket__tags" data-ticket-tags="1"></div>
           </div>
-          <img src="./art/beanjamin/mug.png" class="bt-bean-companion" alt="Beanjamin" width="64" height="64" decoding="async" />
+          <img src="./art/beanjamin/mug.png" class="bt-bean-companion bt-shop-beanjamin" data-shop-beanjamin="1" alt="Beanjamin" width="76" height="76" decoding="async" />
         </div>
 
         <div class="bt-cafe-slip-form">
@@ -689,6 +694,7 @@ export function createCoffeeShopScreen(actions: UiActions): ScreenController {
     </form>
 
     <div class="kp-panel bt-stack kp-hidden" data-shop-ledger-pane="1">
+      <div class="bt-passport-ribbon" data-passport-ribbon="1"></div>
       <div class="bt-search-bar">
         <span class="bt-search-bar__icon">${renderUiIcon('search', { size: 18 })}</span>
         <label class="kp-sr-only" for="bt-shop-search">Search logged café drinks and shops</label>
@@ -751,6 +757,9 @@ export function createCoffeeShopScreen(actions: UiActions): ScreenController {
   const ticketTitleEl = root.querySelector('[data-ticket-title]') as HTMLElement;
   const ticketShopEl = root.querySelector('[data-ticket-shop]') as HTMLElement;
   const ticketTagsEl = root.querySelector('[data-ticket-tags]') as HTMLElement;
+  const ticketCutawayEl = root.querySelector('[data-ticket-cutaway]') as HTMLElement;
+  const shopBeanjaminEl = root.querySelector('[data-shop-beanjamin]') as HTMLImageElement;
+  const passportRibbonEl = root.querySelector('[data-passport-ribbon]') as HTMLElement;
   const favToggleBtn = root.querySelector('[data-shop-fav-toggle]') as HTMLButtonElement;
   const favIconEl = root.querySelector('[data-shop-fav-icon]') as HTMLElement;
   const submitLabelEl = root.querySelector('[data-shop-submit-label]') as HTMLElement;
@@ -871,6 +880,19 @@ export function createCoffeeShopScreen(actions: UiActions): ScreenController {
       tags.push(`<span class="kp-ticket kp-ticket--yuzu">${renderUiIcon('starFilled', { size: 13 })} Favorite</span>`);
     }
     ticketTagsEl.innerHTML = tags.join('');
+    ticketCutawayEl.innerHTML = renderCafeDrinkCutawaySvg({
+      drink: selectedDrink,
+      milk: selectedMilk,
+      hotOrIced,
+      foam: selectedFoam,
+      extraShots,
+    });
+    shopBeanjaminEl.src =
+      isFavorite || (ratingStars !== null && ratingStars >= 4.5)
+        ? './art/beanjamin/celebrate.png'
+        : ratingStars !== null && ratingStars <= 2
+          ? './art/beanjamin/think.png'
+          : './art/beanjamin/mug.png';
     syncLocationRibbon();
   };
 
@@ -986,6 +1008,14 @@ export function createCoffeeShopScreen(actions: UiActions): ScreenController {
     ltabShopsEl.textContent = `Shops (${shops.length})`;
     ltabFavsEl.textContent = `Favorites (${favCount})`;
 
+    passportRibbonEl.innerHTML = `
+      <div class="bt-passport-ribbon__meta bt-tnum">
+        <span class="bt-passport-ribbon__kicker">CAFÉ TASTING PASSPORT</span>
+        <span class="bt-passport-ribbon__stats">${realDrinks.length} ${realDrinks.length === 1 ? 'stamp' : 'stamps'} &middot; ${shops.length} ${shops.length === 1 ? 'shop' : 'shops'} &middot; ${favCount} ${favCount === 1 ? 'favorite' : 'favorites'}</span>
+      </div>
+      <span class="bt-rubber-stamp ${realDrinks.length > 0 ? 'bt-rubber-stamp--good' : ''} bt-tnum">${realDrinks.length > 0 ? `STAMP #${realDrinks.length}` : 'READY'}</span>
+    `;
+
     datalistEl.innerHTML = shops
       .map((s) => `<option value="${escapeHtml(s.shop)}"></option>`)
       .join('');
@@ -999,8 +1029,13 @@ export function createCoffeeShopScreen(actions: UiActions): ScreenController {
         : shops;
 
       if (filteredShops.length === 0) {
-        ledgerListEl.innerHTML =
-          '<p class="kp-hint" style="padding:16px 4px;">No visited coffee shops logged yet.</p>';
+        ledgerListEl.innerHTML = `
+          <div class="bt-passport-empty">
+            ${renderPassportEmblemSvg()}
+            <strong>Your Café Passport is Fresh</strong>
+            <p class="kp-hint">Log your first espresso bar or specialty shop drink to stamp your passport.</p>
+          </div>
+        `;
         return;
       }
 
@@ -1036,8 +1071,16 @@ export function createCoffeeShopScreen(actions: UiActions): ScreenController {
     if (filtered.length === 0) {
       ledgerListEl.innerHTML =
         ledgerTab === 'favorites'
-          ? '<p class="kp-hint" style="padding:16px 4px;">No favorite café drinks starred yet.</p>'
-          : '<p class="kp-hint" style="padding:16px 4px;">No café drinks logged yet. Switch to Log a Drink to record your first stop.</p>';
+          ? `<div class="bt-passport-empty">
+               ${renderPassportEmblemSvg()}
+               <strong>No Starred Drinks Yet</strong>
+               <p class="kp-hint">Tap the star on any café drink to pin your go-to orders here.</p>
+             </div>`
+          : `<div class="bt-passport-empty">
+               ${renderPassportEmblemSvg()}
+               <strong>Stamp Your First Café Stop</strong>
+               <p class="kp-hint">Switch to Log a Drink to record your first specialty shop order.</p>
+             </div>`;
       return;
     }
 

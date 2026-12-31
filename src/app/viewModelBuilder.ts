@@ -295,6 +295,7 @@ function buildTastingFromSubmission(
       roaster: coffee.roaster,
       coffeeName: coffee.name,
       origin: coffee.origin,
+      ...(coffee.region ? { region: coffee.region } : {}),
       process: coffee.process,
       processRaw: coffee.process,
       roastLevel: coffee.roastLevel,

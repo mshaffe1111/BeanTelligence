@@ -32,6 +32,10 @@ import type {
 } from '../contracts';
 import { parseCsvObjects, serializeCsv, type SerializeCsvOptions } from './csv';
 import {
+  canonicalizeOriginCountry,
+  splitCombinedOriginAndRegion,
+} from '../coffeeCatalogs';
+import {
   formatElevationClassCsv,
   formatMethodDisplayName,
   formatProcessMethodCsv,
@@ -220,7 +224,18 @@ export function parseHistoryCsv(csvText: string): ParsedHistoryResult {
     const symptomPrimary = normalizeSymptomId(
       raw['fix_symptom'] || raw['dial_symptom'],
     );
+    const setupJson = parseJsonSafe(raw['setup_json']);
     const cvaIntensityJson = parseJsonSafe(raw['cva_intensity_json']);
+    const explicitRegion =
+      (raw['region'] ?? '').trim() ||
+      (typeof setupJson?.['coffeeRegion'] === 'string'
+        ? setupJson['coffeeRegion'].trim()
+        : typeof setupJson?.['region'] === 'string'
+          ? setupJson['region'].trim()
+          : '');
+    const inferredOriginSplit = !explicitRegion
+      ? splitCombinedOriginAndRegion(raw['origin'] ?? '')
+      : null;
     const padXY =
       cvaIntensityJson &&
       Array.isArray(cvaIntensityJson['pad_xy']) &&
@@ -266,6 +281,7 @@ export function parseHistoryCsv(csvText: string): ParsedHistoryResult {
         roaster: raw['roaster'] ?? '',
         coffeeName: raw['coffee_name'] ?? '',
         origin: raw['origin'] ?? '',
+        region: explicitRegion || inferredOriginSplit?.region || undefined,
         process: normalizeProcessMethod(raw['process']),
         processRaw: raw['process'] ?? '',
         roastLevel: normalizeRoastLevel(raw['roast_level']),
@@ -423,7 +439,7 @@ export function parseHistoryCsv(csvText: string): ParsedHistoryResult {
         locked: parseBoolFlag(raw['dial_locked']),
       },
       generalNotes: raw['general_notes'] || undefined,
-      setupJson: parseJsonSafe(raw['setup_json']),
+      setupJson,
       recipeAdaptationJson: parseJsonSafe(raw['recipe_adaptation_json']),
       cvaIntensityJson,
       rawRow: { ...raw },
@@ -672,12 +688,52 @@ export function serializeHistoryCsv(
     out['note_overall'] = resolveCell(raw, 'note_overall', t.cva.sectionNotes.overall, (v) => v || undefined, fmtStr);
     out['general_notes'] = resolveCell(raw, 'general_notes', t.generalNotes, (v) => v || undefined, fmtStr);
 
-    // JSON columns (preserve exact raw string unless changed)
+    // JSON columns (preserve exact raw string unless changed; sync edited region losslessly via setup_json)
+    const rawSetupForRegion = raw ? parseJsonSafe(raw['setup_json']) : undefined;
+    const baselineExplicitRegion = raw
+      ? (raw['region'] ?? '').trim() ||
+        (typeof rawSetupForRegion?.['coffeeRegion'] === 'string'
+          ? rawSetupForRegion['coffeeRegion'].trim()
+          : typeof rawSetupForRegion?.['region'] === 'string'
+            ? rawSetupForRegion['region'].trim()
+            : '')
+      : '';
+    const baselineRegion =
+      baselineExplicitRegion ||
+      (raw ? splitCombinedOriginAndRegion(raw['origin'] ?? '')?.region ?? '' : '');
+    const currentRegion = (t.coffee.region ?? '').trim();
+    let effectiveSetupJson = t.setupJson;
+    if (currentRegion !== baselineRegion) {
+      if (currentRegion) {
+        effectiveSetupJson = {
+          ...t.setupJson,
+          coffeeRegion: currentRegion,
+        };
+      } else if (
+        t.setupJson &&
+        ('coffeeRegion' in t.setupJson || 'region' in t.setupJson)
+      ) {
+        const copy = { ...t.setupJson };
+        delete copy['coffeeRegion'];
+        delete copy['region'];
+        effectiveSetupJson = Object.keys(copy).length > 0 ? copy : undefined;
+      }
+    }
+    if (headerSet.has('region')) {
+      out['region'] = resolveCell(
+        raw,
+        'region',
+        t.coffee.region,
+        (v) => v || undefined,
+        fmtStr,
+      );
+    }
+
     const jsonEq = (
       a: Record<string, unknown> | undefined,
       b: Record<string, unknown> | undefined,
     ) => JSON.stringify(a ?? null) === JSON.stringify(b ?? null);
-    out['setup_json'] = resolveCell(raw, 'setup_json', t.setupJson, parseJsonSafe, (v) => (v ? JSON.stringify(v) : ''), jsonEq);
+    out['setup_json'] = resolveCell(raw, 'setup_json', effectiveSetupJson, parseJsonSafe, (v) => (v ? JSON.stringify(v) : ''), jsonEq);
     out['recipe_adaptation_json'] = resolveCell(raw, 'recipe_adaptation_json', t.recipeAdaptationJson, parseJsonSafe, (v) => (v ? JSON.stringify(v) : ''), jsonEq);
     out['cva_intensity_json'] = resolveCell(raw, 'cva_intensity_json', t.cvaIntensityJson, parseJsonSafe, (v) => (v ? JSON.stringify(v) : ''), jsonEq);
 
@@ -1218,6 +1274,16 @@ export function buildCoffeeShelf(
     const rating = t.quick.ratingStars;
     const cvaScore = t.cva.totalScore;
     const brewTimestamp = t.savedAt || t.cuppingDate;
+    const originSplit = splitCombinedOriginAndRegion(t.coffee.origin);
+    const resolvedRegion =
+      t.coffee.region?.trim() || originSplit?.region || undefined;
+    const resolvedOrigin =
+      originSplit &&
+      (!t.coffee.region ||
+        t.coffee.region.trim().toLowerCase() ===
+          originSplit.region.toLowerCase())
+        ? originSplit.country
+        : canonicalizeOriginCountry(t.coffee.origin);
 
     if (!existing) {
       byKey.set(key, {
@@ -1226,7 +1292,8 @@ export function buildCoffeeShelf(
         legacyCoffeeIds: t.coffeeId ? [t.coffeeId] : [],
         roaster: t.coffee.roaster.trim(),
         name: t.coffee.coffeeName.trim(),
-        origin: t.coffee.origin.trim(),
+        origin: resolvedOrigin,
+        region: resolvedRegion,
         varietal: t.coffee.varietal?.trim(),
         species: t.coffee.species ?? 'arabica',
         blend: t.coffee.blend ?? false,
@@ -1284,8 +1351,11 @@ export function buildCoffeeShelf(
       if (existing.process === 'unknown' && t.coffee.process !== 'unknown') {
         existing.process = t.coffee.process;
       }
-      if (!existing.origin && t.coffee.origin.trim()) {
-        existing.origin = t.coffee.origin.trim();
+      if (!existing.origin && resolvedOrigin) {
+        existing.origin = resolvedOrigin;
+      }
+      if (!existing.region && resolvedRegion) {
+        existing.region = resolvedRegion;
       }
       if (!existing.varietal && t.coffee.varietal?.trim()) {
         existing.varietal = t.coffee.varietal.trim();

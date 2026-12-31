@@ -245,11 +245,16 @@
   flex-shrink: 0;
 }
 
-/* Object 1: Barista Brew Clipboard — Saturated Persimmon-Terracotta + Physical 5px 3D Lip */
+/* Object 1: Barista Brew Clipboard — Saturated Persimmon-Terracotta + Foil Edge Highlight + 5px 3D Lip */
 .bt-intent-btn--brew {
   background-color: var(--accent-hero);
+  background-image: linear-gradient(180deg, rgba(255, 248, 231, 0.1) 0%, rgba(255, 248, 231, 0) 38%, rgba(142, 47, 18, 0.14) 100%);
   color: var(--ink-white);
-  box-shadow: 0 5px 0 var(--lip-hero), 0 12px 24px rgba(142, 47, 18, 0.26);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 248, 231, 0.34),
+    inset 0 0 0 1px rgba(255, 248, 231, 0.16),
+    0 5px 0 var(--lip-hero),
+    0 12px 24px rgba(142, 47, 18, 0.28);
 }
 
 .bt-intent-btn--brew:hover {
@@ -258,7 +263,9 @@
 
 .bt-intent-btn--brew:active {
   transform: translateY(3px);
-  box-shadow: 0 2px 0 var(--lip-hero);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 248, 231, 0.24),
+    0 2px 0 var(--lip-hero);
 }
 
 .bt-intent-btn--brew .bt-intent-btn__sub {
@@ -273,15 +280,18 @@
   flex-shrink: 0;
 }
 
-/* Object 2: Warm Tactile Letterpress Café Ticket (#FFF8E7 cardstock + Crisp Forest Perimeter Rule — Pure 60-30-10!) */
+/* Object 2: Warm Tactile Letterpress Café Ticket (#FFF8E7 cardstock + Embossed Inner Foil Rule — Pure 60-30-10!) */
 .bt-intent-btn--shop,
 .bt-intent-btn--add {
   background-color: var(--surface-ticket);
+  background-image: linear-gradient(180deg, rgba(255, 255, 255, 0.55) 0%, rgba(255, 248, 231, 0) 46%, rgba(200, 138, 27, 0.06) 100%);
   color: var(--ink-primary);
   box-shadow:
+    inset 0 0 0 4px rgba(255, 248, 231, 0.9),
+    inset 0 0 0 5px rgba(24, 54, 40, 0.14),
     0 0 0 1.5px var(--surface-forest-band),
     0 4px 0 #c9bfa9,
-    0 10px 22px rgba(22, 40, 31, 0.12);
+    0 10px 22px rgba(22, 40, 31, 0.14);
 }
 
 .bt-intent-btn--shop:hover,
@@ -293,6 +303,8 @@
 .bt-intent-btn--add:active {
   transform: translateY(3px);
   box-shadow:
+    inset 0 0 0 4px rgba(255, 248, 231, 0.9),
+    inset 0 0 0 5px rgba(24, 54, 40, 0.14),
     0 0 0 1.5px var(--surface-forest-band),
     0 1px 0 #c9bfa9;
 }

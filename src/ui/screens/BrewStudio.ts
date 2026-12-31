@@ -99,7 +99,7 @@ function buildStageCoachSnapshot(
     return {
       tone: 'idle',
       glyph: 'ready',
-      badgeTitle: `${methodShort} · Press Start Pour`,
+      badgeTitle: `${methodShort.toUpperCase()} · READY TO POUR`,
       subCue: `Drag to orbit · Tap Pour or ${thirdCam}`,
       stepTargetG: firstTarget,
       waterLeftG: firstTarget,
@@ -326,7 +326,7 @@ export function createBrewStudioScreen(
         <div class="bt-coach-pill" data-coach-pill="1" data-coach-tone="idle">
           <span class="bt-coach-pill__left">
             <span class="bt-coach-pill__icon" data-coach-icon="1">${COACH_GLYPHS.ready}</span>
-            <span class="bt-coach-pill__title" data-coach-title="1">Ready &middot; Press Start Pour</span>
+            <span class="bt-coach-pill__title" data-coach-title="1">READY TO POUR</span>
           </span>
           <span class="bt-coach-pill__pace kp-hidden bt-tnum" data-stage-pace-pill="1">
             <svg class="bt-coach-pill__arc" viewBox="0 0 38 38" width="28" height="28" aria-hidden="true">

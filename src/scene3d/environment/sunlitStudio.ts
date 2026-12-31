@@ -184,84 +184,59 @@ export function createSunlitCafeEnvironmentCube(): {
         return t * t * (3 - 2 * t);
       };
 
-      // +X: Primary studio flank — HDR vertical strip softbox + charcoal negative-fill flag cards
+      // +X: Warm linen-curtain sunlit morning café window (broad cosine-feathered daylight, zero harsh flag stripes!)
       const right = buildHdrFace((u, v) => {
-        let r = 0.88 - v * 0.44;
-        let g = 0.86 - v * 0.46;
-        let b = 0.84 - v * 0.48;
-        if ((u > 0.06 && u < 0.24 && v > 0.08 && v < 0.86) || (u > 0.76 && u < 0.92 && v > 0.08 && v < 0.86)) {
-          return [0.022, 0.024, 0.026];
-        }
-        if (u > 0.28 && u < 0.70 && v > 0.04 && v < 0.80) {
-          const edgeU = smoothstep(0.28, 0.34, u) * smoothstep(0.70, 0.64, u);
-          const edgeV = smoothstep(0.04, 0.10, v) * smoothstep(0.80, 0.70, v);
-          const lum = 1.0 + 3.6 * edgeU * edgeV;
-          r = lum * 1.02;
-          g = lum * 0.99;
-          b = lum * 0.94;
-        }
-        return [r, g, b];
+        const horiz = 1 - smoothstep(0.18, 0.92, v);
+        const du = (u - 0.50) * 1.45;
+        const dv = (v - 0.36) * 1.35;
+        const windowGlow = Math.exp(-(du * du + dv * dv) * 2.1);
+        const baseLum = 0.46 + 0.44 * horiz;
+        const lum = baseLum + 1.15 * windowGlow;
+        return [lum * 1.04, lum * 0.99, lum * 0.90];
       });
 
-      // -X: Secondary studio flank — warm-white vertical strip softbox + opposing dark flag card
+      // -X: Warm sunlit plaster café wall & secondary diffused window bounce
       const left = buildHdrFace((u, v) => {
-        let r = 0.92 - v * 0.46;
-        let g = 0.88 - v * 0.48;
-        let b = 0.82 - v * 0.50;
-        if (u > 0.08 && u < 0.28 && v > 0.10 && v < 0.86) {
-          return [0.024, 0.026, 0.028];
-        }
-        if (u > 0.36 && u < 0.70 && v > 0.06 && v < 0.76) {
-          const edgeU = smoothstep(0.36, 0.42, u) * smoothstep(0.70, 0.64, u);
-          const edgeV = smoothstep(0.06, 0.12, v) * smoothstep(0.76, 0.68, v);
-          const lum = 1.0 + 2.9 * edgeU * edgeV;
-          r = lum * 1.05;
-          g = lum * 0.98;
-          b = lum * 0.88;
-        }
-        return [r, g, b];
+        const horiz = 1 - smoothstep(0.16, 0.94, v);
+        const du = (u - 0.48) * 1.4;
+        const dv = (v - 0.40) * 1.3;
+        const softBounce = Math.exp(-(du * du + dv * dv) * 1.9);
+        const baseLum = 0.44 + 0.36 * horiz;
+        const lum = baseLum + 0.58 * softBounce;
+        return [lum * 1.04, lum * 0.98, lum * 0.89];
       });
 
-      // +Y: Overhead studio silk diffuser cloud kissing glass lips & brushed metal rims
+      // +Y: Overhead diffused morning skylight ceiling
       const top = buildHdrFace((u, v) => {
         const d = Math.hypot(u - 0.52, v - 0.48);
-        const cloud = 1 - smoothstep(0.08, 0.56, d);
-        const lum = 0.86 + 1.65 * cloud;
-        return [lum * 1.02, lum * 1.0, lum * 0.96];
+        const cloud = 1 - smoothstep(0.06, 0.68, d);
+        const lum = 0.78 + 0.78 * cloud;
+        return [lum * 1.03, lum * 1.0, lum * 0.94];
       });
 
-      // -Y: Warm honed Roman travertine stone bounce
+      // -Y: Warm honey-travertine & oiled walnut tabletop bounce (fills clay & ceramic undersides warmly!)
       const bottom = buildHdrFace((u, v) => {
         const d = Math.hypot(u - 0.5, v - 0.5);
-        const k = 1 - smoothstep(0.05, 0.72, d);
-        return [0.34 + 0.42 * k, 0.30 + 0.38 * k, 0.25 + 0.33 * k];
+        const k = 1 - smoothstep(0.05, 0.76, d);
+        return [0.38 + 0.34 * k, 0.32 + 0.28 * k, 0.25 + 0.22 * k];
       });
 
-      // +Z: Camera-side studio reflection panel — charcoal negative-fill center card framed by
-      // twin HDR vertical strip softboxes -> razor-crisp Fellow/Acaia borosilicate glass reflections!
+      // +Z: Camera-side diffused warm fill with soft far-edge daylight rims ONLY (zero front-center
+      // neon mirror streaks on Beanjamin/cup/kettle, while glass carafes retain crisp grazing rim glints!)
       const front = buildHdrFace((u, v) => {
-        const bg = 0.055 - v * 0.032;
-        if (u > 0.74 && u < 0.90 && v > 0.04 && v < 0.80) {
-          const e = smoothstep(0.74, 0.77, u) * smoothstep(0.90, 0.87, u) * smoothstep(0.04, 0.10, v) * smoothstep(0.80, 0.72, v);
-          const lum = bg + 4.8 * e;
-          return [lum * 1.02, lum * 1.0, lum * 0.97];
-        }
-        if (u > 0.10 && u < 0.23 && v > 0.06 && v < 0.74) {
-          const e = smoothstep(0.10, 0.13, u) * smoothstep(0.23, 0.20, u) * smoothstep(0.06, 0.12, v) * smoothstep(0.74, 0.66, v);
-          const lum = bg + 3.6 * e;
-          return [lum * 1.02, lum * 0.99, lum * 0.94];
-        }
-        if (u > 0.45 && u < 0.55 && v > 0.08 && v < 0.44) {
-          const e = smoothstep(0.45, 0.48, u) * smoothstep(0.55, 0.52, u) * smoothstep(0.08, 0.14, v) * smoothstep(0.44, 0.36, v);
-          return [bg + 1.45 * e, bg + 1.24 * e, bg + 0.92 * e];
-        }
-        return [bg, bg * 1.02, bg * 1.06];
+        const horiz = 1 - smoothstep(0.15, 0.95, v);
+        let lum = 0.24 + 0.16 * horiz;
+        const vertFade = smoothstep(0.02, 0.16, v) * smoothstep(0.86, 0.62, v);
+        const rightRim = smoothstep(0.78, 0.90, u) * smoothstep(0.99, 0.93, u) * vertFade;
+        const leftRim = smoothstep(0.22, 0.10, u) * smoothstep(0.01, 0.07, u) * vertFade;
+        lum += 1.45 * rightRim + 1.10 * leftRim;
+        return [lum * 1.03, lum * 0.99, lum * 0.93];
       });
 
-      // -Z: Luminous warm-alabaster studio cyclorama
+      // -Z: Luminous warm sunlit cream studio sweep
       const back = buildHdrFace((_u, v) => {
-        const lum = 1.24 - v * 0.32;
-        return [lum * 1.01, lum * 0.99, lum * 0.95];
+        const lum = 1.06 - v * 0.28;
+        return [lum * 1.02, lum * 0.99, lum * 0.94];
       });
 
       const cube = CubeTexture.from({
@@ -287,46 +262,40 @@ export function createSunlitCafeEnvironmentCube(): {
     }
   }
 
-  // Fallback 8-bit canvas cube (identical studio layout)
+  // Fallback 8-bit canvas cube (matching warm cosine-diffused morning window daylight)
   const right = makeFaceCanvas(S, (ctx, s) => {
     const bg = ctx.createLinearGradient(0, 0, 0, s);
-    bg.addColorStop(0, '#eef0f2');
-    bg.addColorStop(0.55, '#d5d2cc');
-    bg.addColorStop(1, '#8c8378');
+    bg.addColorStop(0, '#fff7ea');
+    bg.addColorStop(0.55, '#e8dfd2');
+    bg.addColorStop(1, '#b6a796');
     ctx.fillStyle = bg;
     ctx.fillRect(0, 0, s, s);
-    ctx.fillStyle = '#181a1c';
-    ctx.fillRect(s * 0.06, s * 0.08, s * 0.18, s * 0.78);
-    ctx.fillRect(s * 0.76, s * 0.08, s * 0.16, s * 0.78);
-    ctx.fillStyle = '#ffffff';
-    ctx.fillRect(s * 0.28, s * 0.04, s * 0.42, s * 0.76);
   });
   const left = makeFaceCanvas(S, (ctx, s) => {
     const bg = ctx.createLinearGradient(0, 0, 0, s);
-    bg.addColorStop(0, '#f4f0e8');
-    bg.addColorStop(0.58, '#dbd4c8');
-    bg.addColorStop(1, '#8e8478');
+    bg.addColorStop(0, '#f7efe3');
+    bg.addColorStop(0.58, '#dfd5c7');
+    bg.addColorStop(1, '#ab9d8d');
     ctx.fillStyle = bg;
     ctx.fillRect(0, 0, s, s);
-    ctx.fillStyle = '#1a1d20';
-    ctx.fillRect(s * 0.08, s * 0.10, s * 0.20, s * 0.76);
-    ctx.fillStyle = '#fffaf0';
-    ctx.fillRect(s * 0.36, s * 0.06, s * 0.34, s * 0.70);
   });
   const top = makeFaceCanvas(S, (ctx, s) => {
-    ctx.fillStyle = '#ffffff';
+    ctx.fillStyle = '#fffcf5';
     ctx.fillRect(0, 0, s, s);
   });
   const bottom = makeFaceCanvas(S, (ctx, s) => {
-    ctx.fillStyle = '#c4b9a8';
+    ctx.fillStyle = '#b9a792';
     ctx.fillRect(0, 0, s, s);
   });
   const front = makeFaceCanvas(S, (ctx, s) => {
-    ctx.fillStyle = '#1d2024';
+    const bg = ctx.createLinearGradient(0, 0, 0, s);
+    bg.addColorStop(0, '#b5aba0');
+    bg.addColorStop(1, '#7c7369');
+    ctx.fillStyle = bg;
     ctx.fillRect(0, 0, s, s);
-    ctx.fillStyle = '#ffffff';
-    ctx.fillRect(s * 0.74, s * 0.04, s * 0.16, s * 0.76);
-    ctx.fillRect(s * 0.10, s * 0.06, s * 0.13, s * 0.68);
+    ctx.fillStyle = 'rgba(255, 250, 240, 0.72)';
+    ctx.fillRect(s * 0.84, s * 0.08, s * 0.12, s * 0.72);
+    ctx.fillRect(s * 0.04, s * 0.10, s * 0.11, s * 0.66);
   });
   const back = makeFaceCanvas(S, (ctx, s) => {
     ctx.fillStyle = '#f6f3ec';
@@ -819,23 +788,24 @@ export class SunlitBarDiorama {
       baseColor: terrazzoMaps ? 0xffffff : 0x4a2c18,
       baseColorTexture: terrazzoMaps?.albedo,
       normalTexture: terrazzoMaps?.normal,
-      normalScale: 0.30,
+      normalScale: 0.32,
       uvTransform: new Matrix().scale(1.55, 1.35),
-      roughness: 0.36,
+      roughness: 0.62,
       metallic: 0,
-      clearcoat: { factor: 0.22, roughness: 0.28 },
+      ior: 1.40,
+      specular: { factor: 0.28, color: 0xffebd6 },
     });
     const walnutRevealMat = new Material3D({
       baseColor: 0x2b190d,
-      roughness: 0.44,
+      roughness: 0.68,
       metallic: 0,
-      clearcoat: { factor: 0.22, roughness: 0.30 },
+      specular: { factor: 0.22, color: 0xffe4c8 },
     });
     const brassMat = new Material3D({
       baseColor: SUNLIT_PALETTE.brushedBrass,
-      metallic: 0.94,
-      roughness: 0.20,
-      anisotropy: { strength: 0.62, rotation: 0 },
+      metallic: 0.90,
+      roughness: 0.26,
+      anisotropy: { strength: 0.56, rotation: 0 },
     });
     this._disposableMats.push(terrazzoMat, walnutRevealMat, brassMat);
 
@@ -1016,51 +986,65 @@ export class SunlitBarDiorama {
    * 4. Foreground: 3 sculpted dark roasted Arabica beans
    */
   private _buildWelcomeBarProps(shadowTex: Texture | null): void {
+    // Hasami-style warm matte stoneware & bisque ceramic props (`S8-3D-MATTE-CLAY` — zero glass lacquer or white sheen halo!)
     const coralGlaze = new Material3D({
       baseColor: SUNLIT_PALETTE.coralTangerine,
-      roughness: 0.16,
-      clearcoat: { factor: 0.9, roughness: 0.05 },
+      roughness: 0.80,
+      metallic: 0,
+      ior: 1.36,
+      specular: { factor: 0.16, color: 0xf0b191 },
     });
     const porcelainGlaze = new Material3D({
       baseColor: SUNLIT_PALETTE.ceramicCream,
-      roughness: 0.19,
-      clearcoat: { factor: 0.86, roughness: 0.06 },
+      roughness: 0.82,
+      metallic: 0,
+      ior: 1.36,
+      specular: { factor: 0.18, color: 0xfff4e8 },
     });
     const jadeGlaze = new Material3D({
       baseColor: SUNLIT_PALETTE.verdigris,
-      roughness: 0.2,
-      clearcoat: { factor: 0.84, roughness: 0.07 },
+      roughness: 0.76,
+      metallic: 0,
+      ior: 1.38,
+      specular: { factor: 0.22, color: 0xdff2ec },
     });
     const leafMat = new Material3D({
       baseColor: SUNLIT_PALETTE.botanicalLeaf,
-      roughness: 0.36,
-      clearcoat: { factor: 0.3, roughness: 0.24 },
+      roughness: 0.74,
+      metallic: 0,
+      ior: 1.36,
+      specular: { factor: 0.18, color: 0x9ecfa8 },
       doubleSided: true,
     });
     const stemMat = new Material3D({
       baseColor: 0x1b5e40,
-      roughness: 0.54,
+      roughness: 0.76,
+      metallic: 0,
+      specular: { factor: 0.18 },
     });
+    // Keep only the brewed coffee liquid meniscus subtly glossy inside the warm matte stoneware cup!
     const cremaMat = new Material3D({
       baseColor: 0x5c2b0e,
       roughness: 0.18,
-      clearcoat: { factor: 0.84, roughness: 0.07 },
+      clearcoat: { factor: 0.42, roughness: 0.14 },
     });
     const beanMat = new Material3D({
       baseColor: SUNLIT_PALETTE.espressoBean,
-      roughness: 0.4,
-      clearcoat: { factor: 0.26, roughness: 0.3 },
+      roughness: 0.74,
+      metallic: 0,
+      specular: { factor: 0.22 },
     });
     const coasterSlateMat = new Material3D({
-      baseColor: 0x2b2724, // Honed dark espresso-basalt coaster contrasting cleanly on light travertine!
-      roughness: 0.62,
-      metallic: 0.08,
-      clearcoat: { factor: 0.24, roughness: 0.28 },
+      baseColor: 0x2b2724, // Honed matte dark espresso-basalt coaster
+      roughness: 0.80,
+      metallic: 0,
+      ior: 1.38,
+      specular: { factor: 0.20, color: 0xfff2e4 },
     });
     const brassMat = new Material3D({
       baseColor: SUNLIT_PALETTE.brushedBrass,
-      metallic: 0.92,
-      roughness: 0.22,
+      metallic: 0.90,
+      roughness: 0.26,
     });
     this._disposableMats.push(
       coralGlaze,

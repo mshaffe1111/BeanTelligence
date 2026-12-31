@@ -1,24 +1,37 @@
-# BeanTelligence: Release & Sprint Summary (`v1.1.0` Phase 2 Flagship Overhaul)
+# BeanTelligence: Master Overnight Roadmap & Sprint Board (`v1.2.0` to `v1.5.0`)
 
 - **Direction & Craft Lock:** [DESIGN.md](./DESIGN.md) · [SCIENCE.md](./SCIENCE.md) · [SCENE3D.md](./SCENE3D.md) · [ARCHITECTURE.md](./ARCHITECTURE.md)
-- **Phase 2 Status:** **RELEASED (`v1.1.0` Phase 2 Flagship Overhaul)**
+- **Execution Mode:** **AUTONOMOUS TURBO OVERNIGHT MARATHON (All 5 Agents Notified, Zero Permission Blocks)**
 
-## Phase 2 Delivered Overhaul (`v1.1.0`)
-- **60-30-10 Specialty Roastery Design System & Zero-Slop Spatial Architecture (`src/styles/**`, `src/ui/**`):**
-  - **60-30-10 Split-Complementary Palette:** 60% Warm Sunlit Cream (`#F6F3EC`), Porcelain (`#FFFFFF`), and Butter-Cream Letterpress Ticket (`#FFF8E7`); 30% Deep Botanical Forest Green (`#183628` / `#1B3B2B` / `#1F4734`), Botanical Sage (`#E6EFE9`), and Midnight Slate-Teal (`#1E3F54` on Iced Café Tickets); 10% Vibrant Persimmon-Terracotta (`#C84620`) and Sunlit Marigold Gold (`#C88A1B` / `#F5BE4F`) with physical 3D-lipped mechanical press buttons (`0 4px 0` lip).
-  - **Machined Braun / Glitch Tokyo Editorial Craft:** Tight architectural corner radii (`3px / 5px / 8px / 10px`), zero read-only pillboxes, zero nested cards-in-cards (`.kp-panel .kp-panel === 0`), zero colored left-border callout stripes, zero redundant `<h1>` subtitles, zero button-inside-button widgets, and one unified tactile control per variable.
-  - **Compact 2-Column Brewing Console (`#/gear`):** Collapses vertical form scrolling down to `1,086px` desktop (`2,124px` mobile) with Top-6 + `Show all 14` brewer keycaps, 4-mode Pour Technique waveform rocker, direct `0.1 g` Coffee and `1 g` Brew Water `Ratio Locked` vs. `Independent g` console, and a sticky Matte Forest Hardware Deck (`#183628`) housing the SVG Rotary Grinder Dial, hairline spec strip, live `Fill Kettle` prediction, Flavor Compass, Beanjamin coaching note, and `Start Brewing >`.
-  - **Interactive Artifacts (`#/entry`, `#/shop`, `#/cupping`):** Direct typing on the DAK Collector Bag Poster (`Roaster`, `Coffee Name`, and `Flip Specs` back-of-bag toggle), 35-drink Café Order Ticket with custom SVG cup silhouettes, inline `Ice Level` / `Serve Temp`, unified `1-5` half-star rating, naked Passport Ledger, and 15-second Quick Taste 2D Balance Pad + Full SCA 2024 CVA (`104-2024`) with expressive 5-pose Beanjamin coaching.
-- **Living PixiJS 3D Sunlit Espresso Bar (`src/scene3d/**`):**
-  - Sunlit `-32 deg` morning window-light shafts over Botanical Sage-Celadon studio depth (`0.0px` `#F6F3EC` canvas seam), Oiled American Walnut tabletop with brushed antique-brass trim, instant cold-cache gooseneck kettle stand-in + preloaded `kettle.glb` and `beanjamin_v2.glb`.
-  - Diegetic 3D Pour Coach across all 14 custom sculpted brewers (`42` bespoke `Bar | Pour | Scale / Close-Up` camera bounds): concentric spiral pour rings with orbiting lead target bead, center bullseye, glistening golden-crema CO₂ bloom micro-bubbles, rotating emerald swirl/drawdown arcs, open-beaker French Press pour, twin-stream Espresso tiger-stripe crema, and unobstructed macro `512x160` 3D OLED barista scale readout (`60.0 FPS` across 56 live brewer swaps and byte-identical `prefers-reduced-motion` compliance).
-- **Peer-Reviewed Coffee Science & 100% Byte-Identical Legacy Vault (`src/core/**`):**
-  - ISA Troposphere + Clausius-Clapeyron altitude boiling-point cap, vapor-pressure kettle boil-off + Gagné Ch. 4 laminar pour buffer (`KettleFillPrediction`), dual `(targetDoseG + targetWaterG)` `0.0 g`-drift ratio reconciliation, Liang et al. (2021) total-water immersion vs. percolation beverage-weight EY, Gagné filter permeability across 6 media (including Cafec T-92 vs. T-90 crêpe physics), Smrke (2018) roast-dependent CO₂ degassing, Hendon (2014/2016) `GH/KH` water chemistry & cryo-frozen grinding, cultivar/species physics (*Coffea eugenioides*, Pink Bourbon, Chiroso, Gesha, SL28, Pacamara, Laurina, Monsooned Malabar, Liberica, Excelsa), and unified DiFluid Omni optical `D50` calibration across all 28 grinders.
-  - Diacritic- and coffee-synonym-tolerant search (`Gesha <-> Geisha`, `Colombia <-> Columbia`, `Cà Phê -> ca phe`), 3-tier grinder shorthand matching, Markdown-table & citation-resilient AI bag parser, crisp whole-gram wet-handed barista pour cues, and 100% byte-identical round-trip across all 6 save containers (`v6 JSON`, `History CSV`, `Prices CSV`, `Shops CSV`, `#PART`, `NB1:`).
-- **Platform, Acoustic Feel & Automated Quality Gates (`src/app/**`, `scripts/verify/**`):**
-  - Leak-free WebAudio marimba/ceramic step chimes, closed-loop roast-anchored dial-in persistence across cold reloads, cross-brewer technique/gram isolation, standalone `git-hygiene-audit.mjs`, 9-gate `npm run verify`, and 42-view real-GPU CDP geometry, WCAG-contrast, zero-pillbox, sticky-deck-clearance, and HUD-truncation audit.
+## Active 4-Sprint Overnight Roadmap (In Exact Product Owner Order)
+
+### 1. Sprint 8 (`v1.2.0`, Active `23:40` to `00:40`): Tactile Instrument Balance & Matte Clay 3D Overhaul
+- **UI Tactile Instrument Parity (`src/ui/**`, `src/styles/**`):** Elevating every underwhelming screen to match the `#/gear` SVG Rotary Grinder Dial:
+  - `#/gear`: Deleting the bare redundant water slider and adding a live SVG **Graduated Borosilicate Carafe Fill & Brass Ratio Caliper Gauge**, plus custom Boiling-Point Thermometer & GH/KH Mineral gauges in the Lab drawer.
+  - `#/entry`: True physical 3D CSS `rotateY(180deg)` **DAK Bag Card Flip** + 2-column **Roaster Field Dossier** with a live 8-slot stampable spec tag in AI Bag Scanner.
+  - `#/cupping`: **Machined Espresso-Bar Sensory Target Scope** on Quick Taste (`+18px` mobile nav clearance on 2-line titles) + **Semicircular `60-100` Specialty Score Arc Gauge** on Full SCA/CVA.
+  - `#/dial-in`: Visual **Before -> After Grind Shift Arc, Thermal Gauge & Ratio Caliper** + Try-by-Try progression sparkline.
+  - `#/shop`: Dynamic **SVG Drink Cutaway Glass** (Espresso crema, Cortado, Latte milk/microfoam layers, Pour-Over carafe, Iced tumbler with floating ice cubes) + stamped Passport summary header.
+  - `#/brew`: Unifying `00:00 IDLE` HUD onto the sleek `#183628` Matte Forest anodized hardware plaque.
+- **3D Matte Clay Beanjamin & Satin Roastery Bar (`src/scene3d/**`):** Eliminating the glassy/shiny plastic sheen on 3D Beanjamin and Front-Door props (`roughness: 0.80-0.88, clearcoat: 0` velvety matte roasted-bean clay/vinyl body, `roughness: 0.92` woven cotton apron, matte Hasami stoneware cup, hand-rubbed satin oiled walnut `clearcoat: 0.02`, and soft cosine-feathered window daylight IBL) + balanced mobile `#/` vertical framing.
+- **Core & Hardware Foundations (`src/core/**`, `src/app/hardware/**`):** Pure TypeScript Taste Analytics engine, Build-145-verified Calculators & Tools engine, xBloom recipe/Omni-grinder model, and hardware-verified xBloom BLE (`FFE1/FFE2/FFE3`) + NFC binary/NDEF/share-link decoders with deterministic unit tests.
+
+### 2. Sprint 9 (`v1.3.0`, `00:40` to `01:40`): Dedicated `Lab` Hub — Area 1: Taste Profile Charts & Graphs
+- Dedicated top-level **`Lab`** workspace with 3 clean sub-areas (**`Charts & Graphs`**, **`Calculators`**, **`Barista Tools`**) built to Rotary-Dial custom SVG instrument quality:
+  - **Sensory Taste Profile Radar & 9-Family Flavor Breakdown** (Personal Sweet-Spot vs. Selected Coffee / Origin / Process / Brewer).
+  - **Historical 2D Taste Balance Scatter Map** & **Live Plotted SCA Extraction Control Chart** (`TDS%` vs. `EY%` across real logged cups).
+  - **Roast-Age Peak Curve, Dial-In Convergence Sparklines & Café Passport Analytics**.
+
+### 3. Sprint 10 (`v1.4.0`, `01:40` to `02:40`): Dedicated `Lab` Hub — Area 2: Calculators & Area 3: Barista Tools
+- **`Calculators`:** Water-Poured vs. Cup-Yield Ratio & Bypass/Dilution Solver, Refractometer `TDS% <-> EY%` Solver, Bedtime Caffeine Half-Life & After-Midnight Decay Curve, 2-Bag Cost-Per-Cup & Yearly Savings Comparator (wired to `Prices CSV`), Custom `GH/KH` Water Mineral Recipe Builder, and Dual-Dial Cross-Grinder Setting Translator.
+- **`Barista Tools`:** Interactive Optical Micron Reference Ruler + DiFluid Omni Calibration Bench, CO2 Roast-Resting & Freezer Window Planner, and Live Tap-Tempo `g/s` Flow-Rate Pacer.
+
+### 4. Sprint 11 (`v1.5.0`, `02:40` to `03:45`): 100% Real xBloom Integration (Phone NFC Card Scan + Web Bluetooth)
+- **Phone NFC Card Auto-Populate (`src/app/hardware/xbloomNfc.ts` + `#/entry` & xBloom Cockpit):** Web NFC (`NDEFReader`) phone scan + binary xBloom `Recipe` block (`XID`, `cupType`, `dose`, `grindSize + 40`, `RPM`, 8-byte `pour` descriptors, Maxim CRC-8), `share-h5.xbloom.com` `xid`/share-URL resolution, and `serialNumber` UID card memory binding so tapping an xBloom card auto-populates bean & multi-pour xBloom settings.
+- **100% Hardware-Verified Web Bluetooth (`src/app/hardware/xbloomBle.ts` + Sculpted 3D xBloom Machine):** `FFE1/FFE2/FFE3` GATT service discovery, `8100` handshake, `<=20B` `ATT-0x52` chunked writes, Android GATT mutex & timeout un-wedging, live machine telemetry, Push Recipe (`8001`/`8004`), and Start/Stop Brew (`8002`) paired with a sculpted 3D xBloom rig on the walnut bar.
 
 ---
 
-## Phase 1 Baseline (`v1.0.0`)
-- Initial ground-up rewrite establishing the 14-method, 28-grinder, lossless v6 save architecture, custom studio icon suite, Beanjamin 2.0 figurine, and automated GitHub Pages pipeline.
+## Shipped Releases
+- **Phase 2 (`v1.1.0`, commit `401fcdd`):** 60-30-10 Specialty Roastery overhaul, Zero-Pillbox editorial craft, diegetic 3D Pour Coach, Clausius-Clapeyron KettleFill physics, DiFluid Omni `D50` unification, and 100% byte-identical 6-format legacy save round-trip (`171/171` Vitest, `42/42` CDP views).
+- **Phase 1 (`v1.0.0`):** Ground-up rewrite establishing 14 brewers, 28 grinders, lossless v6 save architecture, custom icon suite, and Beanjamin 2.0.

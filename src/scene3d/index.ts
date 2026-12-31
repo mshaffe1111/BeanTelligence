@@ -5,6 +5,8 @@
 export { BrewStage3D } from './BrewStage3D.ts';
 export type { BrewStage3DOptions } from './BrewStage3D.ts';
 
+export { loadBeanjaminV2Asset } from './effects/BeanjaminV2Rig.ts';
+
 export {
   BrewEffects,
   computeKettleBrewRestX,
@@ -79,4 +81,5 @@ export type {
   StageDisplayMode,
   ViewportMode,
   ViewportSafeArea,
+  XBloomReadoutTelemetry,
 } from './sceneTypes.ts';

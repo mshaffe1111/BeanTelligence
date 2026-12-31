@@ -25,7 +25,13 @@ import {
 } from '../geometry/lathe.ts';
 import type { DeformableDiscHandle } from '../geometry/lathe.ts';
 import { KILN_POP_PALETTE } from '../sceneTypes.ts';
-import type { BrewMethodId, RoastLevel, Scene3DPhase } from '../sceneTypes.ts';
+import type {
+  BrewMethodId,
+  RoastLevel,
+  Scene3DPhase,
+  XBloomReadoutTelemetry,
+} from '../sceneTypes.ts';
+import { createXBloomStudioVessel } from './xbloomVessel.ts';
 
 export interface VesselUpdateParams {
   readonly timeSec: number;
@@ -40,6 +46,10 @@ export interface VesselUpdateParams {
   /** Local pour target `(x, z)` inside the slurry bed for impact ripples. */
   readonly pourLocalX: number;
   readonly pourLocalZ: number;
+  /** Optional live scale weight in grams for integrated-scale rigs (e.g. xBloom Studio). */
+  readonly scaleWeightG?: number;
+  /** Optional live NFC/BLE telemetry mirrored onto the 3D xBloom Studio OLED & rotary dials. */
+  readonly xbloomReadout?: XBloomReadoutTelemetry;
 }
 
 export interface VesselPourEnvelope {
@@ -240,13 +250,15 @@ function makeBorosilicateGlass(bag: VesselResourceBag, tint = 0x9ab8ba, factor =
   );
 }
 
+/** Hasami-style warm matte stoneware ceramic (`S8-3D-14-VESSEL-MATTE-PARITY` — zero plastic clearcoat!). */
 function makeGlazedCeramic(bag: VesselResourceBag, color: number): Material3D {
   return bag.trackMat(
     new Material3D({
       baseColor: color,
-      roughness: 0.18,
+      roughness: 0.72,
       metallic: 0,
-      clearcoat: { factor: 0.88, roughness: 0.05 },
+      ior: 1.38,
+      specular: { factor: 0.22, color: 0xfff3e6 },
     }),
   );
 }
@@ -272,13 +284,15 @@ function makeBrushedMetal(
   );
 }
 
+/** Hand-rubbed Danish-oil satin American walnut (`S8-3D-14-VESSEL-MATTE-PARITY` — zero lacquer clearcoat!). */
 function makeWalnut(bag: VesselResourceBag): Material3D {
   return bag.trackMat(
     new Material3D({
       baseColor: KILN_POP_PALETTE.walnut,
-      roughness: 0.62,
+      roughness: 0.66,
       metallic: 0,
-      clearcoat: { factor: 0.2, roughness: 0.42 },
+      ior: 1.38,
+      specular: { factor: 0.24, color: 0xffead4 },
     }),
   );
 }
@@ -289,6 +303,8 @@ function makeMattePolymer(bag: VesselResourceBag, color: number, roughness = 0.7
       baseColor: color,
       roughness,
       metallic: 0,
+      ior: 1.38,
+      specular: { factor: 0.24, color: 0xfff5ea },
     }),
   );
 }
@@ -322,9 +338,9 @@ function makeSlurryMaterial(bag: VesselResourceBag): Material3D {
   return bag.trackMat(
     new Material3D({
       baseColor: KILN_POP_PALETTE.roastMedium,
-      roughness: 0.62,
+      roughness: 0.58,
       metallic: 0,
-      clearcoat: { factor: 0.42, roughness: 0.18 },
+      clearcoat: { factor: 0.20, roughness: 0.28 },
     }),
   );
 }
@@ -1306,33 +1322,30 @@ function buildClever(): VesselRig {
     parent: root,
   });
 
-  // BT-067: Clearly readable warm smoky-amber translucent Eastman Tritan cone, handle & lid
-  // (never vanishes against `#F9F7F3`!) while keeping interior coffee strictly hidden at `0.0g IDLE`.
+  // Warm smoky-amber satin translucent Eastman Tritan cone, handle & lid (`S8-3D-14-VESSEL-MATTE-PARITY`)
   const tritanMat = bag.trackMat(
     new Material3D({
       baseColor: 0xd9a874,
-      roughness: 0.08,
-      metallic: 0.04,
-      ior: 1.52,
+      roughness: 0.20,
+      metallic: 0.02,
+      ior: 1.49,
       alphaMode: 'blend',
-      alpha: 0.48,
-      specular: { factor: 1.0, color: 0xfff8eb },
-      clearcoat: { factor: 0.96, roughness: 0.03 },
+      alpha: 0.50,
+      specular: { factor: 0.55, color: 0xfff5e4 },
     }),
   );
   const tritanHandleMat = bag.trackMat(
     new Material3D({
       baseColor: 0xc68e56,
-      roughness: 0.1,
-      metallic: 0.04,
-      ior: 1.52,
+      roughness: 0.24,
+      metallic: 0.02,
+      ior: 1.49,
       alphaMode: 'blend',
-      alpha: 0.62,
-      specular: { factor: 1.0, color: 0xfff6e4 },
-      clearcoat: { factor: 0.92, roughness: 0.04 },
+      alpha: 0.64,
+      specular: { factor: 0.50, color: 0xfff2dc },
     }),
   );
-  const valveBaseMat = makeMattePolymer(bag, KILN_POP_PALETTE.baristaObsidian, 0.44);
+  const valveBaseMat = makeMattePolymer(bag, KILN_POP_PALETTE.baristaObsidian, 0.76);
   const jadeTrimMat = makeGlazedCeramic(bag, KILN_POP_PALETTE.verdigris);
   const brassTrimMat = makeBrushedMetal(bag, KILN_POP_PALETTE.brushedBrass, 0.22, 0.92);
 
@@ -1873,8 +1886,19 @@ function buildAeroPress(): VesselRig {
     parent: root,
   });
 
-  const smokeMat = makeBorosilicateGlass(bag, 0x424d56, 0.56);
-  const rubberMat = makeMattePolymer(bag, 0x1c2024, 0.68);
+  // Authentic satin smoked-Tritan AeroPress chamber + matte silicone rubber seal (zero mirror glass!)
+  const smokeMat = bag.trackMat(
+    new Material3D({
+      baseColor: 0x424d56,
+      roughness: 0.24,
+      metallic: 0.02,
+      ior: 1.49,
+      alphaMode: 'blend',
+      alpha: 0.54,
+      specular: { factor: 0.46, color: 0xedf2f5 },
+    }),
+  );
+  const rubberMat = makeMattePolymer(bag, 0x1c2024, 0.80);
   const goldAccentMat = makeBrushedMetal(bag, KILN_POP_PALETTE.brushedBrass, 0.22, 0.92);
 
   // Threaded black filter cap + flared hexagonal base flange
@@ -2302,24 +2326,10 @@ function buildMoka(): VesselRig {
   const bag = new VesselResourceBag();
   const root = new Container3D({ label: 'vessel_moka' });
 
-  // Sleek cast & polished metallic materials (zero dull flat-faceted grey!)
-  const boilerMat = bag.trackMat(
-    new Material3D({
-      baseColor: 0x262d34,
-      metallic: 0.72,
-      roughness: 0.22,
-      clearcoat: { factor: 0.34, roughness: 0.1 },
-    }),
-  );
-  const collectorMat = bag.trackMat(
-    new Material3D({
-      baseColor: 0xc6d0d8,
-      metallic: 0.94,
-      roughness: 0.16,
-      clearcoat: { factor: 0.38, roughness: 0.08 },
-    }),
-  );
-  const handleMat = makeMattePolymer(bag, 0x1c2024, 0.38);
+  // Authentic satin anodized lower boiler, brushed cast aluminum collector & matte Bakelite handle!
+  const boilerMat = makeBrushedMetal(bag, 0x262d34, 0.34, 0.74);
+  const collectorMat = makeBrushedMetal(bag, 0xc6d0d8, 0.22, 0.94);
+  const handleMat = makeMattePolymer(bag, 0x1c2024, 0.72);
   const walnutMat = makeWalnut(bag);
   const brassMat = makeBrushedMetal(bag, KILN_POP_PALETTE.brushedBrass, 0.2, 0.95);
 
@@ -2904,7 +2914,7 @@ function buildEspresso(): VesselRig {
   const bag = new VesselResourceBag();
   const root = new Container3D({ label: 'vessel_espresso' });
 
-  const chassisMat = makeMattePolymer(bag, KILN_POP_PALETTE.baristaObsidian, 0.38);
+  const chassisMat = makeMattePolymer(bag, KILN_POP_PALETTE.baristaObsidian, 0.66);
   const steelMat = makeBrushedMetal(bag, 0xbec7ce, 0.16, 0.94);
   const chromeMat = makeBrushedMetal(bag, 0xe4eaef, 0.08, 0.98);
   const brassMat = makeBrushedMetal(bag, KILN_POP_PALETTE.brushedBrass, 0.22, 0.94);
@@ -3400,7 +3410,7 @@ function buildDrip(): VesselRig {
   const bag = new VesselResourceBag();
   const root = new Container3D({ label: 'vessel_drip' });
 
-  const slateMat = makeMattePolymer(bag, KILN_POP_PALETTE.baristaObsidian, 0.44);
+  const slateMat = makeMattePolymer(bag, KILN_POP_PALETTE.baristaObsidian, 0.68);
   const steelMat = makeBrushedMetal(bag, 0xa8b4bc, 0.24, 0.9);
   const brassMat = makeBrushedMetal(bag, KILN_POP_PALETTE.brushedBrass, 0.22, 0.94);
   const glassMat = makeBorosilicateGlass(bag, 0xf2fafa, 0.9);
@@ -3841,6 +3851,9 @@ function buildColdBrew(): VesselRig {
  * `BrewMethodId` values in `src/core/contracts.ts`.
  */
 export function createVesselRig(methodId: BrewMethodId): VesselRig {
+  if ((methodId as string) === 'xbloom') {
+    return createXBloomStudioVessel();
+  }
   switch (methodId) {
     case 'v60':
       return buildV60();

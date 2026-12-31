@@ -19,6 +19,10 @@ import { createFlavorWheel } from '../components/FlavorWheel.ts';
 import { renderUiIcon } from '../icons/customIcons.ts';
 import type { ScreenController, UiActions, UiCuppingSubmission, UiViewModel } from '../types.ts';
 import { computeCvaTotalScore, escapeHtml, normalizeBagNotes } from '../utils/formatters.ts';
+import {
+  renderScaScoreArcGaugeSvg,
+  renderSensoryTargetReticleSvg,
+} from '../utils/tactileInstruments.ts';
 import { mapTastePadToDialIn } from '../utils/uiCraftHelpers.ts';
 
 type CupMode = 'quick' | 'cva';
@@ -140,9 +144,7 @@ export function createCuppingReviewScreen(
           <span class="bt-taste-pad__outer-label bt-taste-pad__outer-label--top">Heavy</span>
           <span class="bt-taste-pad__outer-label bt-taste-pad__outer-label--left">Sour</span>
           <div class="bt-taste-pad" data-taste-pad="1" tabindex="0" role="slider" aria-label="2D Taste Balance Pad: Left Sour, Right Bitter, Top Heavy, Bottom Light. Use arrow keys or drag." aria-valuemin="-100" aria-valuemax="100" aria-valuenow="0" aria-valuetext="Balanced and Sweet">
-            <div class="bt-taste-pad__crosshair-h"></div>
-            <div class="bt-taste-pad__crosshair-v"></div>
-            <div class="bt-taste-pad__sweet-ring"></div>
+            ${renderSensoryTargetReticleSvg()}
             <div class="bt-taste-pad__puck" data-taste-puck="1" style="left:50%;top:50%;"></div>
           </div>
           <span class="bt-taste-pad__outer-label bt-taste-pad__outer-label--right">Bitter</span>
@@ -181,12 +183,15 @@ export function createCuppingReviewScreen(
     <div class="bt-cupping-grid kp-hidden" data-pane-cva="1">
       <div class="kp-panel bt-stack">
         <div class="bt-cva-score-flag">
-          <img src="./art/beanjamin/celebrate.png" class="bt-bean-companion" data-cva-beanjamin="1" alt="Beanjamin" width="68" height="68" decoding="async" />
-          <div style="min-width:0;flex:1;">
-            <strong>SCA / CVA Affective Score</strong>
-            <p class="kp-hint" data-cva-tier-hint="1">1 = dislike · 5 = neutral · 9 = love</p>
+          <div class="bt-cva-score-flag__copy">
+            <img src="./art/beanjamin/celebrate.png" class="bt-bean-companion" data-cva-beanjamin="1" alt="Beanjamin" width="64" height="64" decoding="async" />
+            <div style="min-width:0;flex:1;">
+              <strong style="color:var(--ink-white);font-family:var(--font-display);font-size:1.1rem;">SCA / CVA Affective Meter</strong>
+              <p class="bt-cva-score-flag__sub" data-cva-tier-hint="1">1 = dislike · 5 = neutral · 9 = love</p>
+              <span class="kp-sr-only" data-cva-total="1" aria-live="polite">89.50</span>
+            </div>
           </div>
-          <span class="bt-cva-score-flag__num" data-cva-total="1" aria-live="polite">89.50</span>
+          <div class="bt-cva-arc-host" data-cva-arc-gauge="1">${renderScaScoreArcGaugeSvg(89.5)}</div>
         </div>
 
         <div class="bt-stack" data-cva-verniers="1">
@@ -293,6 +298,7 @@ export function createCuppingReviewScreen(
   const padHintEl = root.querySelector('[data-pad-hint]') as HTMLElement;
   const quickFlavorsEl = root.querySelector('[data-quick-flavors]') as HTMLElement;
   const cvaTotalEl = root.querySelector('[data-cva-total]') as HTMLElement;
+  const cvaArcGaugeEl = root.querySelector('[data-cva-arc-gauge]') as HTMLElement;
   const cvaBeanjaminEl = root.querySelector('[data-cva-beanjamin]') as HTMLImageElement;
   const cvaTierHintEl = root.querySelector('[data-cva-tier-hint]') as HTMLElement;
   const wheelSlot = root.querySelector('[data-wheel-slot]') as HTMLElement;
@@ -372,6 +378,7 @@ export function createCuppingReviewScreen(
       defectDeduction,
     });
     cvaTotalEl.textContent = score.toFixed(2);
+    cvaArcGaugeEl.innerHTML = renderScaScoreArcGaugeSvg(score);
     cvaBeanjaminEl.src =
       score >= 85
         ? './art/beanjamin/celebrate.png'
@@ -379,11 +386,13 @@ export function createCuppingReviewScreen(
           ? './art/beanjamin/mug.png'
           : './art/beanjamin/think.png';
     cvaTierHintEl.textContent =
-      score >= 85
-        ? 'Excellent specialty lot · 1 dislike to 9 love'
-        : score >= 80
-          ? 'Solid specialty cup · 1 dislike to 9 love'
-          : 'Needs a dial-in tweak · 1 dislike to 9 love';
+      score >= 90
+        ? 'Presidential specialty lot · 1 to 9 scale'
+        : score >= 85
+          ? 'Excellent specialty lot · 1 to 9 scale'
+          : score >= 80
+            ? 'Very good specialty cup · 1 to 9 scale'
+            : 'Commercial band · dial in grind or ratio';
   };
 
   const syncModeUi = (): void => {

@@ -966,9 +966,9 @@ describe('S7-STAGE2-SCI-UPGRADE — Extraction-Order Flavor, Cultivar, Species, 
     expect(freshLightEsp.warnings.some((w) => /12–21 days|smrke/i.test(w))).toBe(true);
   });
 
-  it('S7-WAVE3-SCI-VERIFY: proves all 28 grinders × 14 brewers (392 combos) are strictly monotonic, in-bounds, and emit honest filter-only/blade/burr-rub warnings', () => {
+  it('S7-WAVE3-SCI-VERIFY: proves all 29 grinders × 14 brewers (406 combos) are strictly monotonic, in-bounds, and emit honest filter-only/blade/burr-rub warnings', () => {
     const medBag = makeBag({ roastLevel: 'medium', process: 'washed', elevationClass: 'mid', elevationM: 1450 });
-    expect(GRINDER_PROFILES.length).toBe(28);
+    expect(GRINDER_PROFILES.length).toBe(29);
     expect(ALL_BREW_METHOD_IDS.length).toBe(14);
 
     let totalCombos = 0;
@@ -1035,7 +1035,7 @@ describe('S7-STAGE2-SCI-UPGRADE — Extraction-Order Flavor, Cultivar, Species, 
       brewDate,
     });
     expect(encoreTurk.grinderSetting).toBeLessThanOrEqual(2);
-    expect(totalCombos).toBe(392);
+    expect(totalCombos).toBe(GRINDER_PROFILES.length * ALL_BREW_METHOD_IDS.length);
   });
 
   it('S7-WAVE3-SCI-VERIFY: proves all 14 brewers × compatible techniques (37 pairs) have exact pour conservation, clean barista copy, zero rinse-onto-ice bugs, and valid 3-level coaching', () => {

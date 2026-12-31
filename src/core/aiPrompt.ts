@@ -18,6 +18,11 @@ import type {
   RoastLevel,
 } from './contracts';
 import {
+  COFFEE_ORIGIN_CATALOG,
+  inferCountryFromRegion,
+  splitCombinedOriginAndRegion,
+} from './coffeeCatalogs';
+import {
   classifyElevationMeters,
   normalizeDecafProcess,
   normalizeElevationClass,
@@ -797,6 +802,24 @@ function extractRawBagHeuristics(text: string): Partial<CoffeeBag> {
   if (matchedOrigins.length > 0) {
     found.origin = matchedOrigins.join(', ');
     if (matchedOrigins.length > 1) found.blend = true;
+  }
+
+  // Producing regions from COFFEE_ORIGIN_CATALOG (and country inference when country wasn't named)
+  for (const entry of COFFEE_ORIGIN_CATALOG) {
+    if (entry.id === 'multi_origin_blend') continue;
+    for (const reg of entry.regions) {
+      const candidates = [reg, ...reg.split(/\s*\/\s*/)].filter((s) => s.length >= 4);
+      for (const cand of candidates) {
+        const re = new RegExp(`\\b${cand.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'i');
+        if (re.test(text)) {
+          if (!found.region) found.region = reg;
+          if (!found.origin) found.origin = entry.country;
+          break;
+        }
+      }
+      if (found.region) break;
+    }
+    if (found.region) break;
   }
 
   // Blend explicit mention (strictly guard against negations like "Blend: No" or "Single Origin: Yes"!)
@@ -1684,6 +1707,7 @@ export function parseCoffeeAiResponse(input: string): AiCoffeeParseResult {
     fillIfMissing('name', 'name', rawExtracted.name);
   }
   fillIfMissing('origin', 'origin', rawExtracted.origin);
+  fillIfMissing('region', 'region', rawExtracted.region);
   fillIfMissing('process', 'process', rawExtracted.process);
   fillIfMissing('roastLevel', 'roastLevel', rawExtracted.roastLevel);
   fillIfMissing('varietal', 'varietal', rawExtracted.varietal);
@@ -1747,6 +1771,38 @@ export function parseCoffeeAiResponse(input: string): AiCoffeeParseResult {
     sourceType = 'mixed';
   }
 
+  // Auto-split combined "Origin: Colombia, Huila" -> origin: "Colombia", region: "Huila"
+  // (even when raw text heuristics already extracted region!) and auto-infer country when only Region is given!
+  if (bag.origin) {
+    const split = splitCombinedOriginAndRegion(bag.origin);
+    if (split) {
+      bag.origin = split.country;
+      parsedFields.add('origin');
+      if (!bag.region && !unknownFields.has('region')) {
+        bag.region = split.region;
+        parsedFields.add('region');
+      }
+    } else if (!bag.region && !unknownFields.has('region')) {
+      // Check if a region name alone (e.g. "Origin: Yirgacheffe") was placed in Origin
+      const inferredCountry = inferCountryFromRegion(bag.origin);
+      if (
+        inferredCountry &&
+        bag.origin.trim().toLowerCase() !== inferredCountry.toLowerCase()
+      ) {
+        bag.region = bag.origin.trim();
+        bag.origin = inferredCountry;
+        parsedFields.add('origin');
+        parsedFields.add('region');
+      }
+    }
+  } else if (bag.region && (!bag.origin || !bag.origin.trim()) && !unknownFields.has('origin')) {
+    const inferredCountry = inferCountryFromRegion(bag.region);
+    if (inferredCountry) {
+      bag.origin = inferredCountry;
+      parsedFields.add('origin');
+    }
+  }
+
   // Defaults for booleans when not explicitly unknown
   if (bag.decaf === undefined) bag.decaf = false;
   if (bag.blend === undefined) bag.blend = false;
@@ -1792,6 +1848,9 @@ export function parseCoffeeAiResponse(input: string): AiCoffeeParseResult {
     warnings,
   };
 }
+
+/** Alias matching Sprint 8 contract terminology (`parseAiCoffeeReply` === `parseCoffeeAiResponse`). */
+export const parseAiCoffeeReply = parseCoffeeAiResponse;
 
 // ---------------------------------------------------------------------------
 // 6. Strict Physical & Financial Coffee Bag Validator (BT-034)

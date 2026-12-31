@@ -1,5 +1,5 @@
 import type { Scene3DState } from "../core/index.ts";
-import { BrewStage3D, preloadKettleModel } from "../scene3d/index.ts";
+import { BrewStage3D, loadBeanjaminV2Asset, preloadKettleModel } from "../scene3d/index.ts";
 import type {
   BarIntentFocus,
   BrewStage3DOptions,
@@ -45,17 +45,18 @@ export interface Stage3DBridge {
 let preloadPromise: Promise<void> | null = null;
 
 /**
- * Eagerly preloads the sculptural Meshy gooseneck `kettle.glb` (+ meshopt decoder)
- * at app startup so Screen 1 & Brew Studio appear smoothly with zero stand-in flash.
+ * Eagerly preloads both the sculptural gooseneck `kettle.glb` AND matte-ceramic
+ * `beanjamin_v2.glb` (+ meshopt decoder) in parallel at app boot so Screen 1 &
+ * Brew Studio appear with 0ms Beanjamin pop-in and zero stand-in flash.
  */
 export function preloadStudioAssets(): Promise<void> {
   if (typeof import.meta !== "undefined" && import.meta.env?.MODE === "test") {
     return Promise.resolve();
   }
   if (preloadPromise) return preloadPromise;
-  preloadPromise = preloadKettleModel()
-    .catch(() => undefined)
-    .then(() => undefined);
+  preloadPromise = Promise.allSettled([preloadKettleModel(), loadBeanjaminV2Asset()]).then(
+    () => undefined,
+  );
   return preloadPromise;
 }
 

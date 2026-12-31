@@ -142,7 +142,8 @@ export class QualityGovernor {
     if (options.initialTier) {
       this._tier = options.initialTier;
     } else if (this._isMobile) {
-      this._tier = cores >= 6 ? 'medium' : 'low';
+      // Modern 6-8 core Retina phones start at crisp 2.0x DPR (`high`); `sample()` still steps down automatically if FPS dips!
+      this._tier = cores >= 6 ? 'high' : 'low';
     } else {
       this._tier = cores >= 8 ? 'ultra' : 'high';
     }

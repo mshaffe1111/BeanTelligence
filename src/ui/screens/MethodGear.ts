@@ -34,6 +34,11 @@ import {
   formatBrewDuration,
   renderTechniquePourSparkline,
 } from '../utils/uiCraftHelpers.ts';
+import {
+  renderBoilPointGaugeSvg,
+  renderCarafeVolumeGaugeSvg,
+  renderMineralWindowGaugeSvg,
+} from '../utils/tactileInstruments.ts';
 
 type CategoryFilter = 'all' | 'pourover' | 'hybrid_immersion' | 'pressure_cold';
 
@@ -289,19 +294,16 @@ export function createMethodGearScreen(
               </div>
             </div>
 
-            <div class="kp-vernier">
-              <div class="kp-vernier__track-wrap">
-                <input id="bt-water-vernier" class="kp-vernier__range" type="range" min="150" max="900" step="1" value="250" aria-labelledby="bt-direct-water-label" />
+            <div class="bt-vessel-gauge-slot" data-vessel-gauge="1"></div>
+
+            <div class="bt-row bt-row--between" style="gap:6px;">
+              <div class="bt-row" data-water-presets="1">
+                <button type="button" class="kp-ticket kp-ticket--btn kp-tnum" data-water-preset="200">200g Solo</button>
+                <button type="button" class="kp-ticket kp-ticket--btn kp-tnum" data-water-preset="250">250g Cup</button>
+                <button type="button" class="kp-ticket kp-ticket--btn kp-tnum" data-water-preset="350">350g Mug</button>
+                <button type="button" class="kp-ticket kp-ticket--btn kp-tnum" data-water-preset="500">500g Carafe</button>
               </div>
-              <div class="bt-row bt-row--between" style="gap:6px;">
-                <div class="bt-row" data-water-presets="1">
-                  <button type="button" class="kp-ticket kp-ticket--btn kp-tnum" data-water-preset="200">200g Solo</button>
-                  <button type="button" class="kp-ticket kp-ticket--btn kp-tnum" data-water-preset="250">250g Cup</button>
-                  <button type="button" class="kp-ticket kp-ticket--btn kp-tnum" data-water-preset="350">350g Mug</button>
-                  <button type="button" class="kp-ticket kp-ticket--btn kp-tnum" data-water-preset="500">500g Carafe</button>
-                </div>
-                <span class="kp-hint bt-tnum kp-sr-only" data-water-readout="1">250 g</span>
-              </div>
+              <span class="kp-hint bt-tnum kp-sr-only" data-water-readout="1">250 g</span>
             </div>
           </div>
         </div>
@@ -320,6 +322,8 @@ export function createMethodGearScreen(
               <p class="kp-hint" data-science-sub="1">Fine-tune water chemistry, filter paper, and altitude boil cap.</p>
               <button type="button" class="bt-btn bt-btn--text bt-btn--compact kp-hidden" data-reset-overrides="1">Reset to Auto</button>
             </div>
+
+            <div class="bt-lab-gauges" data-lab-gauges="1"></div>
 
             <div class="kp-field">
               <div class="bt-row bt-row--between">
@@ -437,7 +441,7 @@ export function createMethodGearScreen(
   const directWaterInput = root.querySelector('#bt-direct-water') as HTMLInputElement;
   const directWaterLabelEl = root.querySelector('[data-direct-water-label]') as HTMLLabelElement;
 
-  const waterRangeEl = root.querySelector('#bt-water-vernier') as HTMLInputElement;
+  const vesselGaugeEl = root.querySelector('[data-vessel-gauge]') as HTMLElement;
   const waterReadoutEl = root.querySelector('[data-water-readout]') as HTMLElement;
   const waterPresetsEl = root.querySelector('[data-water-presets]') as HTMLElement;
   let lastWaterMethodId: BrewMethodId | null = null;
@@ -446,6 +450,7 @@ export function createMethodGearScreen(
   const scienceToggleBtn = root.querySelector('[data-science-drawer-toggle]') as HTMLButtonElement;
   const scienceSummarySpecEl = root.querySelector('[data-science-summary-spec]') as HTMLElement;
   const sciencePanelEl = root.querySelector('[data-science-panel]') as HTMLElement;
+  const labGaugesEl = root.querySelector('[data-lab-gauges]') as HTMLElement;
   const scienceHeadingEl = root.querySelector('[data-science-heading]') as HTMLElement;
   const scienceSubEl = root.querySelector('[data-science-sub]') as HTMLElement;
   const resetOverridesBtn = root.querySelector('[data-reset-overrides]') as HTMLButtonElement;
@@ -640,6 +645,7 @@ export function createMethodGearScreen(
       gearOmniBadgeEl.classList.add('kp-hidden');
     }
 
+    grinderSearchInput.placeholder = `Search ${vm.grinders.length} grinders (Timemore S3, Comandante, Fellow Ode, Baratza...)`;
     const q = grinderSearch.trim().toLowerCase();
     const list = vm.grinders.filter((g) => {
       if (!q) return true;
@@ -687,10 +693,26 @@ export function createMethodGearScreen(
     });
 
     const wp = WATER_PROFILES[wpKey];
+    const boilCapF = vm.activeRecipe?.altitudeBoilCapF ?? 212;
+    const brewTempF = vm.activeRecipe?.tempF ?? 200;
     const boilCap = vm.activeRecipe
-      ? ` · Boil cap ${Math.round(vm.activeRecipe.altitudeBoilCapF)}°F`
+      ? ` · Boil cap ${Math.round(boilCapF)}°F`
       : '';
     labWaterDetailEl.textContent = `${wp.ghPpm} GH · ${wp.khPpm} KH ppm${boilCap}`;
+
+    labGaugesEl.innerHTML = `
+      <div class="bt-lab-gauge-card">
+        ${renderBoilPointGaugeSvg({
+          brewTempF,
+          boilCapF,
+          altitudeFt: altVal,
+          unit: vm.tempUnit,
+        })}
+      </div>
+      <div class="bt-lab-gauge-card">
+        ${renderMineralWindowGaugeSvg(wp.ghPpm, wp.khPpm)}
+      </div>
+    `;
 
     const effectiveMedium = vm.activeRecipe?.effectiveFilterMedium;
     const filterShort = effectiveMedium ? formatFilterMediumLabel(effectiveMedium) : 'Default filter';
@@ -823,9 +845,6 @@ export function createMethodGearScreen(
     const bounds = getMethodWaterBounds(vm.activeMethodId);
     if (lastWaterMethodId !== vm.activeMethodId) {
       lastWaterMethodId = vm.activeMethodId;
-      waterRangeEl.min = String(bounds.minG);
-      waterRangeEl.max = String(bounds.maxG);
-      waterRangeEl.step = '1';
       waterPresetsEl.innerHTML = bounds.presets
         .map(
           (preset) =>
@@ -857,10 +876,16 @@ export function createMethodGearScreen(
     }
 
     const clampedWater = Math.max(bounds.minG, Math.min(bounds.maxG, Math.round(vm.targetWaterG)));
-    if (document.activeElement !== waterRangeEl) {
-      waterRangeEl.value = String(clampedWater);
-    }
-    waterRangeEl.setAttribute('aria-valuetext', `${clampedWater} grams`);
+    const activeRatio = vm.activeRecipe?.ratio ?? (clampedWater / Math.max(1, activeDoseG));
+    vesselGaugeEl.innerHTML = renderCarafeVolumeGaugeSvg({
+      waterG: clampedWater,
+      minG: bounds.minG,
+      maxG: bounds.maxG,
+      doseG: activeDoseG,
+      ratio: activeRatio,
+      isEspresso: vm.activeMethodId === 'espresso',
+      iceG: vm.activeRecipe?.iceG ?? 0,
+    });
     waterReadoutEl.textContent = `${Math.round(vm.targetWaterG)} g`;
     waterPresetsEl.querySelectorAll<HTMLElement>('[data-water-preset]').forEach((btn) => {
       const active = Number(btn.dataset.waterPreset) === Math.round(vm.targetWaterG);
@@ -937,21 +962,11 @@ export function createMethodGearScreen(
       const fallbackWater = latestVm?.activeRecipe?.waterG ?? latestVm?.targetWaterG ?? 250;
       const clamped = Math.max(bounds.minG, Math.min(bounds.maxG, Math.round(fallbackWater)));
       directWaterInput.value = String(clamped);
-      waterRangeEl.value = String(clamped);
     } else {
       const snapped = Math.round(val);
       directWaterInput.value = String(snapped);
-      waterRangeEl.value = String(snapped);
       applyDirectWater(snapped);
     }
-  };
-
-  const onWaterInput = (): void => {
-    const val = Number(waterRangeEl.value);
-    waterRangeEl.setAttribute('aria-valuetext', `${Math.round(val)} grams of water`);
-    waterReadoutEl.textContent = `${Math.round(val)} g`;
-    directWaterInput.value = String(Math.round(val));
-    actions.onSetTargetWater(val);
   };
 
   const onAltitudeChange = (): void => {
@@ -1109,7 +1124,6 @@ export function createMethodGearScreen(
     const presetBtn = target.closest<HTMLElement>('[data-water-preset]');
     if (presetBtn && presetBtn.dataset.waterPreset) {
       const val = Number(presetBtn.dataset.waterPreset);
-      waterRangeEl.value = String(val);
       directWaterInput.value = String(val);
       waterReadoutEl.textContent = `${val} g`;
       actions.onSetTargetWater(val);
@@ -1130,7 +1144,6 @@ export function createMethodGearScreen(
   directWaterInput.addEventListener('input', onDirectWaterInput);
   directWaterInput.addEventListener('blur', onDirectWaterBlur);
   directWaterInput.addEventListener('change', onDirectWaterBlur);
-  waterRangeEl.addEventListener('input', onWaterInput);
   altitudeInput.addEventListener('input', onAltitudeChange);
   altitudeInput.addEventListener('change', onAltitudeChange);
   root.addEventListener('input', onInput);
@@ -1150,7 +1163,6 @@ export function createMethodGearScreen(
       directWaterInput.removeEventListener('input', onDirectWaterInput);
       directWaterInput.removeEventListener('blur', onDirectWaterBlur);
       directWaterInput.removeEventListener('change', onDirectWaterBlur);
-      waterRangeEl.removeEventListener('input', onWaterInput);
       altitudeInput.removeEventListener('input', onAltitudeChange);
       altitudeInput.removeEventListener('change', onAltitudeChange);
       root.removeEventListener('input', onInput);

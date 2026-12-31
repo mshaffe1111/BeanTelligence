@@ -650,6 +650,7 @@ export interface TastingCoffeeSnapshot {
   roaster: string;
   coffeeName: string;
   origin: string;
+  region?: string;
   process: ProcessMethod;
   processRaw: string;
   roastLevel: RoastLevel;
@@ -1084,4 +1085,300 @@ export interface HardwareDevicePort {
       error?: string,
     ) => void,
   ): HardwareUnsubscribe;
+}
+
+// ---------------------------------------------------------------------------
+// 10. Taste Analytics, Barista Calculators & xBloom Smart Brewer Contracts
+// ---------------------------------------------------------------------------
+
+export interface TasteAnalyticsFilter {
+  coffeeId?: string;
+  roaster?: string;
+  origin?: string;
+  process?: ProcessMethod | 'all';
+  roastLevel?: RoastLevel | 'all';
+  methodId?: LegacyRecordMethodId | 'all';
+  /** Trailing window in days relative to `now` (e.g. 30, 90, 365). */
+  dateRangeDays?: number;
+  onlyGold?: boolean;
+  /** Reference ISO date (YYYY-MM-DD) for deterministic date-window filtering. */
+  now?: string;
+}
+
+export interface SensoryRadarAxis {
+  id: string;
+  label: string;
+  /** Normalized [0..100] score for radar polygon plotting. */
+  score0to100: number;
+  rawAverage: number | null;
+  sampleCount: number;
+  colorHex: string;
+}
+
+export interface FlavorFamilyDistributionItem {
+  familyId: string;
+  label: string;
+  colorHex: string;
+  bagNoteHits: number;
+  tastedLikedHits: number;
+  tastedDislikedHits: number;
+  /** Normalized [0..100] dominance intensity across the filtered workspace. */
+  score0to100: number;
+  /** Percentage share of all positive flavor mentions (sums to ~100% when non-empty). */
+  sharePct: number;
+  topNotes: Array<{ note: string; count: number }>;
+}
+
+export interface PalateVsBagOverlay {
+  coffeeId: string;
+  coffeeName: string;
+  roaster: string;
+  axes: Array<{ id: string; label: string; colorHex: string }>;
+  personalPolygon0to100: number[];
+  bagPolygon0to100: number[];
+  /** Cosine/overlap affinity percentage [0..100] between user's liked palate and the target bag. */
+  alignmentScorePct: number;
+  summary: string;
+}
+
+export interface SensoryRadarAndFamiliesReport {
+  totalTastings: number;
+  totalBags: number;
+  cvaAxes: SensoryRadarAxis[];
+  flavorFamilies: FlavorFamilyDistributionItem[];
+  topLikedNotes: Array<{
+    note: string;
+    count: number;
+    familyId: string;
+    colorHex: string;
+  }>;
+  topDislikedNotes: Array<{
+    note: string;
+    count: number;
+    familyId: string;
+    colorHex: string;
+  }>;
+  currentBagOverlay: PalateVsBagOverlay | null;
+}
+
+export interface TasteBalancePoint {
+  tastingId: string;
+  coffeeId: string;
+  coffeeName: string;
+  roaster: string;
+  methodId: LegacyRecordMethodId;
+  cuppingDate: string;
+  /** Extraction balance axis [-1 = sour/under .. 0 = balanced .. +1 = bitter/over]. */
+  extractionX: number;
+  /** Strength axis [-1 = weak/watery .. 0 = balanced .. +1 = heavy/intense]. */
+  strengthY: number;
+  enjoyment0to100: number;
+  ratingStars?: number;
+  cvaTotalScore?: number;
+  symptom?: DialInSymptomId | '';
+  locked: boolean;
+  source: 'cva_pad' | 'measured_ey_tds' | 'symptom_inferred';
+}
+
+export type ControlChartZoneClass =
+  | 'sca_ideal'
+  | 'immersion_ideal'
+  | 'concentrate_ideal'
+  | 'espresso_ideal'
+  | 'under_extracted'
+  | 'over_extracted'
+  | 'weak'
+  | 'strong';
+
+export interface ControlChartBrewPoint {
+  tastingId: string;
+  coffeeId: string;
+  coffeeName: string;
+  roaster: string;
+  methodId: LegacyRecordMethodId;
+  cuppingDate: string;
+  tdsPct: number;
+  eyPct: number;
+  ratio: number;
+  isMeasured: boolean;
+  zoneClass: ControlChartZoneClass;
+  enjoyment0to100: number;
+  locked: boolean;
+}
+
+export interface TasteBalanceAndControlReport {
+  balancePoints: TasteBalancePoint[];
+  sweetSpotCentroid: {
+    extractionX: number;
+    strengthY: number;
+    radius: number;
+    sampleCount: number;
+  };
+  quadrantCounts: {
+    sweetSpot: number;
+    sourWeak: number;
+    sourStrong: number;
+    bitterWeak: number;
+    bitterStrong: number;
+  };
+  controlPoints: ControlChartBrewPoint[];
+  idealZoneSummary: {
+    inIdealCount: number;
+    totalCount: number;
+    hitRatePct: number;
+    measuredCount: number;
+    modeledCount: number;
+  };
+}
+
+export interface RoastAgeBucketPoint {
+  bucketId: string;
+  label: string;
+  minDays: number;
+  maxDays: number | null;
+  midpointDays: number;
+  sampleCount: number;
+  meanEnjoyment0to100: number | null;
+  smoothedEnjoyment0to100: number | null;
+  goldCount: number;
+}
+
+export interface CoffeeDialInProgression {
+  coffeeId: string;
+  coffeeName: string;
+  roaster: string;
+  attemptCount: number;
+  locked: boolean;
+  scoreDeltaFirstToBest: number;
+  grindConvergenceSpanUm: number | null;
+  attempts: Array<{
+    attemptIndex: number;
+    tastingId: string;
+    cuppingDate: string;
+    methodId: LegacyRecordMethodId;
+    enjoyment0to100: number;
+    grindUm?: number;
+    grindSetting?: string;
+    tempF?: number;
+    ratio?: number;
+    symptom?: DialInSymptomId | '';
+    locked: boolean;
+  }>;
+}
+
+export interface CategoryWinRateEntry {
+  key: string;
+  label: string;
+  brewCount: number;
+  goldCount: number;
+  goldRatePct: number;
+  rawMean0to100: number;
+  /** Empirical-Bayes shrinkage score toward workspace prior mean so 1-cup flukes do not outrank 10-cup winners. */
+  bayesianScore0to100: number;
+}
+
+export interface CafePassportSummary {
+  totalDrinks: number;
+  uniqueShops: number;
+  uniqueCities: number;
+  totalSpend: number;
+  meanPrice: number | null;
+  orderAgainRatePct: number;
+  worthThePriceRatePct: number;
+  favoriteCount: number;
+  hotCount: number;
+  icedCount: number;
+  topShops: Array<{
+    shop: string;
+    city: string;
+    visits: number;
+    avgPrice: number | null;
+  }>;
+  topDrinks: Array<{ drink: string; count: number }>;
+}
+
+export interface RoastAgeAndProgressionReport {
+  roastAgeCurve: RoastAgeBucketPoint[];
+  empiricalPeakWindow: {
+    bucketId: string;
+    label: string;
+    minDays: number;
+    maxDays: number | null;
+    peakScore0to100: number;
+    confidence: 'high' | 'medium' | 'low';
+  } | null;
+  dialInSeries: CoffeeDialInProgression[];
+  originLeaderboard: CategoryWinRateEntry[];
+  processLeaderboard: CategoryWinRateEntry[];
+  brewerLeaderboard: CategoryWinRateEntry[];
+  cafePassport: CafePassportSummary;
+}
+
+export interface WorkspaceTasteAnalytics {
+  filter: TasteAnalyticsFilter;
+  filteredBagCount: number;
+  filteredTastingCount: number;
+  sensory: SensoryRadarAndFamiliesReport;
+  balanceAndControl: TasteBalanceAndControlReport;
+  progression: RoastAgeAndProgressionReport;
+}
+
+export type XBloomModelId = 'studio' | 'original';
+export type XBloomCupType = 'xpod' | 'omni_dripper_2' | 'other';
+export type XBloomPourPattern = 'center' | 'circular' | 'spiral' | 'river';
+export type XBloomAgitationMode = 'none' | 'before' | 'after' | 'both';
+export type XBloomSpecialTemp = 'RT' | 'BP';
+export type XBloomGrinderRpm = 60 | 70 | 80 | 90 | 100 | 110 | 120;
+
+export interface XBloomPourStage {
+  pourNumber: number;
+  label: string;
+  /** Integer pour volume in mL (hardware requires exact integer mL). */
+  volumeMl: number;
+  /** Temperature in °C (40-95) or 'RT' (~22°C Samo bloom) / 'BP' (~100°C boil). */
+  tempC: number | XBloomSpecialTemp;
+  /** Resolved numeric temperature in °C used for physics modeling and NFC/BLE encoding. */
+  effectiveTempC: number;
+  /** Kinematic spout flow rate in mL/s (3.0-3.5 in 0.1 steps on Studio; 3.5 fixed on Original). */
+  flowRateMlPerS: number;
+  pattern: XBloomPourPattern;
+  /** Hardware pattern byte: 0 = Centered, 1 = Circular ('river' normalizes here), 2 = Spiral. */
+  hardwarePatternCode: 0 | 1 | 2;
+  /** Post-pour pause duration in integer seconds (0-255 standard, up to 360 extended). */
+  pauseS: number;
+  /** Mechanical dripper-cradle shaker agitation (locked to 'none' when cupType === 'other'). */
+  agitation: XBloomAgitationMode;
+  /** 2-bit bitmask: 0 = none, 1 = before, 2 = after, 3 = both. */
+  hardwareAgitationMask: 0 | 1 | 2 | 3;
+  /** Automatic <=127 mL firmware sub-packet segmentation preview for large pours. */
+  firmwareSubPacketsMl: number[];
+}
+
+export interface XBloomRecipeCard {
+  id: string;
+  /** Up to 7-character ASCII NFC card identifier (e.g. "BT001"). */
+  xid: string;
+  title: string;
+  subtitle?: string;
+  model: XBloomModelId;
+  cupType: XBloomCupType;
+  doseG: number;
+  /** Sum of integer pour volumes in mL (equals Math.round(hotWaterG)). */
+  totalWaterMl: number;
+  /** Optional carafe ice mass (g) for Japanese Flash-Iced xBloom recipes. */
+  carafeIceG: number;
+  /** Total brew ratio ((totalWaterMl + carafeIceG) / doseG). */
+  ratio: number;
+  useBuiltInGrinder: boolean;
+  /** 1-80 on Studio, 1-30 on Original, or null when pre-ground / external grinder. */
+  grindSize: number | null;
+  predictedMicrons: number | null;
+  rpm: XBloomGrinderRpm;
+  rpmReason: string;
+  pours: XBloomPourStage[];
+  estimatedTotalTimeS: number;
+  bypassWaterMl: number;
+  notes: string[];
+  warnings: string[];
+  evidenceTier: EvidenceTier;
 }

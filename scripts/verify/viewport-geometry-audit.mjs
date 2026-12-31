@@ -898,13 +898,55 @@ async function main() {
                   `[${tag}] 3D stage missing WebGL canvas or showing SVG fallback (status=${data.stage.status}, backend=${data.stage.backend}, error=${data.stage.error ?? "none"})`,
                 );
               } else {
-                const minStageH = vp.height < 450 ? 180 : route === "home" ? 240 : 240;
+                const minStageH = vp.height < 450 ? 180 : route === "home" ? 230 : 240;
                 if (data.stage.canvasH < minStageH) {
                   flagshipFindings.push(
                     `[${tag}] BT-080 cramped 3D stage canvas height: ${data.stage.canvasH}px (${data.stage.viewportHeightPct}% vh; target >= ${minStageH}px)`,
                   );
                   if (data.stage.canvasH < 200 && vp.height >= 600) {
                     hardFailures.push(`[${tag}] Severely cramped 3D canvas height: ${data.stage.canvasH}px`);
+                  }
+                }
+              }
+
+              // BT-108: On mobile-390 (390x844) #/home, enforce balanced hero stage height (230..320px)
+              // and tight vertical rhythm between .bt-home-stage.bottom and .bt-home-greeting.top (<= 40px)
+              if (vp.name === "mobile-390" && route === "home") {
+                const homeRhythmRes = await cdp.send(
+                  "Runtime.evaluate",
+                  {
+                    expression: `(() => {
+                      const stage = document.querySelector('[data-screen="home"] .bt-home-stage');
+                      const greeting = document.querySelector('[data-screen="home"] .bt-home-greeting');
+                      const sr = stage ? stage.getBoundingClientRect() : null;
+                      const gr = greeting ? greeting.getBoundingClientRect() : null;
+                      return {
+                        stageH: sr ? Math.round(sr.height) : null,
+                        stageBottom: sr ? Math.round(sr.bottom) : null,
+                        greetingTop: gr ? Math.round(gr.top) : null,
+                        gapPx: sr && gr ? Math.round(gr.top - sr.bottom) : null,
+                      };
+                    })()`,
+                    returnByValue: true,
+                  },
+                  18000,
+                );
+                const hr = homeRhythmRes?.result?.value;
+                if (hr) {
+                  results.push({ vp: vp.name, route: "home-rhythm", homeRhythm: hr });
+                  if (hr.stageH === null || hr.gapPx === null) {
+                    hardFailures.push(`[${tag}] BT-108 Missing .bt-home-stage or .bt-home-greeting on #/home.`);
+                  } else {
+                    if (hr.stageH < 230 || hr.stageH > 320) {
+                      hardFailures.push(
+                        `[${tag}] BT-108 .bt-home-stage height out of 230..320px budget: ${hr.stageH}px`,
+                      );
+                    }
+                    if (hr.gapPx > 40) {
+                      hardFailures.push(
+                        `[${tag}] BT-108 Empty cream desert between .bt-home-stage.bottom (${hr.stageBottom}px) and .bt-home-greeting.top (${hr.greetingTop}px): gap=${hr.gapPx}px > 40px`,
+                      );
+                    }
                   }
                 }
               }
@@ -1062,6 +1104,65 @@ async function main() {
                 hardFailures.push(
                   `[${tag}] BT-100 Clicking [data-shop-temp="Iced"] did NOT make [data-shop-ice] immediately visible without opening extras drawer (visibleIceCount=0)`,
                 );
+              }
+            }
+
+            // BT-111: On mobile-360 & mobile-390 #/entry (Enter Manually), populate weight + price badge
+            // and hard-assert #bt-bag-roaster rendered width >= 180px so flex siblings never crush it to "ROA"
+            if (route === "entry" && (vp.name === "mobile-360" || vp.name === "mobile-390")) {
+              await cdp.send(
+                "Runtime.evaluate",
+                {
+                  expression: `(() => {
+                    const manualTab = document.querySelector('[data-screen="entry"] [data-entry-tab="manual"]');
+                    if (manualTab instanceof HTMLElement) manualTab.click();
+                    const weightEl = document.querySelector('#bt-bag-weight');
+                    const priceEl = document.querySelector('#bt-bag-price');
+                    if (weightEl instanceof HTMLInputElement) {
+                      weightEl.value = '340';
+                      weightEl.dispatchEvent(new Event('input', { bubbles: true }));
+                      weightEl.dispatchEvent(new Event('change', { bubbles: true }));
+                    }
+                    if (priceEl instanceof HTMLInputElement) {
+                      priceEl.value = '24.00';
+                      priceEl.dispatchEvent(new Event('input', { bubbles: true }));
+                      priceEl.dispatchEvent(new Event('change', { bubbles: true }));
+                    }
+                  })()`,
+                },
+                18000,
+              );
+              await sleep(160);
+              const roasterRes = await cdp.send(
+                "Runtime.evaluate",
+                {
+                  expression: `(() => {
+                    const roasterEl = document.querySelector('#bt-bag-roaster');
+                    const badgeEl = document.querySelector('[data-preview-spec-badge="1"]');
+                    const rr = roasterEl ? roasterEl.getBoundingClientRect() : null;
+                    const badgeText = badgeEl ? (badgeEl.textContent || '').replace(/\\s+/g, ' ').trim() : '';
+                    const clearBtn = document.querySelector('[data-screen="entry"] [data-entry-clear-all="1"]');
+                    if (clearBtn instanceof HTMLElement) clearBtn.click();
+                    const aiTab = document.querySelector('[data-screen="entry"] [data-entry-tab="ai"]');
+                    if (aiTab instanceof HTMLElement) aiTab.click();
+                    return {
+                      roasterW: rr ? Math.round(rr.width) : null,
+                      roasterH: rr ? Math.round(rr.height) : null,
+                      badgeText,
+                    };
+                  })()`,
+                  returnByValue: true,
+                },
+                18000,
+              );
+              const ri = roasterRes?.result?.value;
+              if (ri) {
+                results.push({ vp: vp.name, route: "entry-roaster-width", roasterWidth: ri });
+                if (ri.roasterW === null || ri.roasterW < 180) {
+                  hardFailures.push(
+                    `[${tag}] BT-111 #bt-bag-roaster crushed below 180px with populated badge "${ri.badgeText}" (width=${ri.roasterW ?? "missing"}px, height=${ri.roasterH ?? "missing"}px)`,
+                  );
+                }
               }
             }
 
@@ -1316,6 +1417,400 @@ async function main() {
             { expression: "sessionStorage.removeItem('beantelligence:qa-sandbox:v6');" },
             18000,
           );
+
+          // S8-PLATFORM-CDP-DROPDOWN-AND-CORE-BRIDGE-PREP:
+          // Interactive #/entry (Enter Manually) verification on mobile-390 & laptop-1280:
+          //   1. Assert Start Fresh ([data-entry-clear-all="1"]) is visible & >= 44px tall.
+          //   2. Open custom Origin & Region TactileSelectDropdowns ([aria-haspopup="listbox"]),
+          //      assert [role="listbox"] opens unclipped inside the viewport with >= 1 option,
+          //      0 horizontal overflow, and 0 native <select> elements!
+          await cdp.send("Page.navigate", { url: `${BASE_URL}#/entry` });
+          for (let waitTry = 0; waitTry < 20; waitTry += 1) {
+            await sleep(80);
+            const readyRes = await cdp.send(
+              "Runtime.evaluate",
+              {
+                expression: `Boolean(document.querySelector('[data-screen="entry"] [data-entry-tab="manual"]'))`,
+                returnByValue: true,
+              },
+              10000,
+            );
+            if (readyRes?.result?.value === true) break;
+          }
+          await sleep(140);
+          const entryPrep = await cdp.send(
+            "Runtime.evaluate",
+            {
+              expression: `(() => {
+                const manualTab = document.querySelector('[data-screen="entry"] [data-entry-tab="manual"]');
+                if (manualTab) manualTab.click();
+                const clearBtn = document.querySelector('[data-screen="entry"] [data-entry-clear-all="1"]');
+                const cr = clearBtn ? clearBtn.getBoundingClientRect() : null;
+                return {
+                  hasManualTab: Boolean(manualTab),
+                  nativeSelectCount: document.querySelectorAll('select').length,
+                  startFresh: cr ? {
+                    w: Math.round(cr.width),
+                    h: Math.round(cr.height),
+                    left: Math.round(cr.left),
+                    right: Math.round(cr.right),
+                    top: Math.round(cr.top),
+                    bottom: Math.round(cr.bottom),
+                  } : null,
+                  vw: window.innerWidth,
+                  vh: window.innerHeight,
+                };
+              })()`,
+              returnByValue: true,
+            },
+            18000,
+          );
+          await sleep(160);
+          const ep = entryPrep?.result?.value;
+          const entryTag = `${vp.name} (${vp.width}x${vp.height}) #/entry [Manual Dropdowns & Start Fresh]`;
+          const dropdownChecks = {};
+          if (!ep || !ep.hasManualTab) {
+            hardFailures.push(`[${entryTag}] Missing [data-entry-tab="manual"] button.`);
+          } else {
+            if (ep.nativeSelectCount > 0) {
+              hardFailures.push(`[${entryTag}] Found ${ep.nativeSelectCount} native <select> element(s) on manual entry form.`);
+            }
+            if (!ep.startFresh || ep.startFresh.h < 44 || ep.startFresh.w < 44) {
+              hardFailures.push(
+                `[${entryTag}] Start Fresh ([data-entry-clear-all="1"]) missing or < 44px (${ep.startFresh ? `${ep.startFresh.w}x${ep.startFresh.h}` : "missing"}).`,
+              );
+            } else if (ep.startFresh.right > ep.vw + 1 || ep.startFresh.left < -1) {
+              hardFailures.push(
+                `[${entryTag}] Start Fresh button clipped horizontally (left=${ep.startFresh.left}, right=${ep.startFresh.right}, vw=${ep.vw}).`,
+              );
+            }
+
+            for (const ddId of ["bt-bag-origin", "bt-bag-region"]) {
+              await cdp.send(
+                "Runtime.evaluate",
+                {
+                  expression: `(() => {
+                    const trig = document.querySelector('#${ddId}[aria-haspopup="listbox"]');
+                    if (trig) {
+                      trig.scrollIntoView({ block: 'center', behavior: 'instant' });
+                      trig.click();
+                    }
+                  })()`,
+                },
+                18000,
+              );
+              await sleep(160);
+              const ddRes = await cdp.send(
+                "Runtime.evaluate",
+                {
+                  expression: `(() => {
+                    const wrap = document.querySelector('[data-tactile-select="${ddId}"]');
+                    const trig = wrap ? wrap.querySelector('[aria-haspopup="listbox"]') : document.querySelector('#${ddId}[aria-haspopup="listbox"]');
+                    const expanded = trig ? trig.getAttribute('aria-expanded') : null;
+                    const listId = trig ? trig.getAttribute('aria-controls') : null;
+                    const lbById = listId ? document.getElementById(listId) : null;
+                    const panel =
+                      (lbById ? lbById.closest('[data-tsel-panel="1"]:not(.kp-hidden)') : null) ||
+                      document.querySelector('[data-tsel-panel="1"]:not(.kp-hidden)');
+                    const lb = lbById || (panel ? panel.querySelector('[role="listbox"]') : null);
+                    const opts = lb ? lb.querySelectorAll('[role="option"]').length : 0;
+                    const pr = panel ? panel.getBoundingClientRect() : null;
+                    const lr = lb ? lb.getBoundingClientRect() : null;
+                    const overflowPx = Math.max(0, Math.round(document.documentElement.scrollWidth - window.innerWidth));
+                    const nativeSelects = document.querySelectorAll('select').length;
+                    const closeBtn = panel ? panel.querySelector('[data-tsel-close="1"]') : null;
+                    if (closeBtn) closeBtn.click();
+                    return {
+                      expanded,
+                      panelOpen: Boolean(panel),
+                      optionCount: opts,
+                      overflowPx,
+                      nativeSelects,
+                      vw: window.innerWidth,
+                      vh: window.innerHeight,
+                      panelRect: pr ? { l: Math.round(pr.left), r: Math.round(pr.right), t: Math.round(pr.top), b: Math.round(pr.bottom), w: Math.round(pr.width), h: Math.round(pr.height) } : null,
+                      listRect: lr ? { l: Math.round(lr.left), r: Math.round(lr.right), t: Math.round(lr.top), b: Math.round(lr.bottom), w: Math.round(lr.width), h: Math.round(lr.height) } : null,
+                    };
+                  })()`,
+                  returnByValue: true,
+                },
+                18000,
+              );
+              await sleep(80);
+              const dd = ddRes?.result?.value;
+              dropdownChecks[ddId] = dd;
+              if (!dd || dd.expanded !== "true" || !dd.panelOpen || !dd.listRect) {
+                hardFailures.push(`[${entryTag}] Dropdown #${ddId} failed to open [role="listbox"].`);
+              } else {
+                if (dd.optionCount < 1) {
+                  hardFailures.push(`[${entryTag}] Dropdown #${ddId} listbox rendered 0 options.`);
+                }
+                if (dd.nativeSelects > 0) {
+                  hardFailures.push(`[${entryTag}] Dropdown #${ddId} rendered native <select> elements.`);
+                }
+                if (dd.overflowPx > 1) {
+                  hardFailures.push(`[${entryTag}] Dropdown #${ddId} caused horizontal overflow (+${dd.overflowPx}px).`);
+                }
+                const r = dd.listRect;
+                if (r.w < 140 || r.h < 60 || r.l < -1 || r.r > dd.vw + 1 || r.t < -1 || r.b > dd.vh + 1) {
+                  hardFailures.push(
+                    `[${entryTag}] Dropdown #${ddId} [role="listbox"] clipped/collapsed (${r.w}x${r.h} at [${r.l},${r.t}..${r.r},${r.b}] in ${dd.vw}x${dd.vh}).`,
+                  );
+                }
+              }
+            }
+
+            // BT-113: Open #bt-bag-roaster-pick inside transformed 3D .bt-bag-label-card and assert:
+            //   1. Backdrop spans full viewport (not trapped inside 3D card containing block)
+            //   2. document.elementFromPoint(dialogCenterX, dialogCenterY) hits INSIDE the open dialog
+            //   3. document.elementFromPoint(flipBtnX, flipBtnY) hits dialog/backdrop — NEVER Flip Specs or card underneath!
+            const flipCoordsRes = await cdp.send(
+              "Runtime.evaluate",
+              {
+                expression: `(() => {
+                  const trig = document.querySelector('#bt-bag-roaster-pick[aria-haspopup="listbox"]');
+                  if (trig instanceof HTMLElement) {
+                    trig.scrollIntoView({ block: 'center', behavior: 'instant' });
+                  }
+                  const flipBtn = document.querySelector('[data-screen="entry"] [data-bag-face-front="1"] [data-lab-drawer-btn="1"]');
+                  const fr = flipBtn ? flipBtn.getBoundingClientRect() : null;
+                  if (trig instanceof HTMLElement) trig.click();
+                  return {
+                    hasTrig: Boolean(trig),
+                    flipX: fr ? Math.round(fr.left + fr.width / 2) : null,
+                    flipY: fr ? Math.round(fr.top + fr.height / 2) : null,
+                  };
+                })()`,
+                returnByValue: true,
+              },
+              18000,
+            );
+            await sleep(160);
+            const fc = flipCoordsRes?.result?.value;
+            const modalHitRes = await cdp.send(
+              "Runtime.evaluate",
+              {
+                expression: `(() => {
+                  const trig = document.querySelector('#bt-bag-roaster-pick[aria-haspopup="listbox"]');
+                  const listId = trig ? trig.getAttribute('aria-controls') : null;
+                  const lb = listId ? document.getElementById(listId) : null;
+                  const panel =
+                    (lb ? lb.closest('[data-tsel-panel="1"]:not(.kp-hidden)') : null) ||
+                    document.querySelector('[data-tsel-panel="1"]:not(.kp-hidden)');
+                  const backdrop =
+                    (panel?.previousElementSibling?.matches?.('[data-tsel-backdrop="1"]:not(.kp-hidden)')
+                      ? panel.previousElementSibling
+                      : null) ||
+                    document.querySelector('[data-tsel-backdrop="1"]:not(.kp-hidden)');
+                  const vw = document.documentElement.clientWidth || window.innerWidth;
+                  const vh = document.documentElement.clientHeight || window.innerHeight;
+                  const br = backdrop ? backdrop.getBoundingClientRect() : null;
+                  const pr = panel ? panel.getBoundingClientRect() : null;
+                  const describeEl = (el) => {
+                    if (!el) return 'null';
+                    const id = el.id ? '#' + el.id : '';
+                    const cls = (el.className || '').toString().trim().split(/\\s+/).filter(Boolean).slice(0, 2).join('.');
+                    return el.tagName.toLowerCase() + id + (cls ? '.' + cls : '');
+                  };
+
+                  let centerInPanel = false;
+                  let centerHitDesc = 'null';
+                  if (panel && pr && pr.width > 10 && pr.height > 10) {
+                    const cx = Math.max(2, Math.min(vw - 2, Math.round(pr.left + pr.width / 2)));
+                    const cy = Math.max(2, Math.min(vh - 2, Math.round(pr.top + pr.height / 2)));
+                    const hit = document.elementFromPoint(cx, cy);
+                    centerInPanel = Boolean(hit && panel.contains(hit));
+                    centerHitDesc = describeEl(hit);
+                  }
+
+                  let flipInModal = true;
+                  let flipHitDesc = 'skipped';
+                  const fx = ${JSON.stringify(fc?.flipX ?? null)};
+                  const fy = ${JSON.stringify(fc?.flipY ?? null)};
+                  if (panel && typeof fx === 'number' && typeof fy === 'number' && fx >= 1 && fx <= vw - 1 && fy >= 1 && fy <= vh - 1) {
+                    const hitFlip = document.elementFromPoint(fx, fy);
+                    const inPanel = Boolean(hitFlip && panel.contains(hitFlip));
+                    const inBackdrop = Boolean(hitFlip && backdrop && backdrop.contains(hitFlip));
+                    flipInModal = inPanel || inBackdrop;
+                    flipHitDesc = inPanel ? 'panel' : inBackdrop ? 'backdrop' : describeEl(hitFlip);
+                  }
+
+                  const closeBtn = panel ? panel.querySelector('[data-tsel-close="1"]') : null;
+                  if (closeBtn instanceof HTMLElement) closeBtn.click();
+                  return {
+                    panelOpen: Boolean(panel),
+                    backdropRect: br ? { l: Math.round(br.left), t: Math.round(br.top), w: Math.round(br.width), h: Math.round(br.height) } : null,
+                    panelRect: pr ? { w: Math.round(pr.width), h: Math.round(pr.height) } : null,
+                    vw,
+                    vh,
+                    centerInPanel,
+                    centerHitDesc,
+                    flipInModal,
+                    flipHitDesc,
+                  };
+                })()`,
+                returnByValue: true,
+              },
+              18000,
+            );
+            await sleep(80);
+            const mh = modalHitRes?.result?.value;
+            results.push({ vp: vp.name, route: "entry-roaster-modal-hit", roasterModalHit: mh });
+            if (!fc?.hasTrig || !mh || !mh.panelOpen || !mh.backdropRect) {
+              hardFailures.push(`[${entryTag}] BT-113 #bt-bag-roaster-pick modal or backdrop failed to open.`);
+            } else {
+              if (mh.backdropRect.w < mh.vw - 2 || mh.backdropRect.h < mh.vh - 2) {
+                hardFailures.push(
+                  `[${entryTag}] BT-113 #bt-bag-roaster-pick backdrop trapped inside transformed ancestor (${mh.backdropRect.w}x${mh.backdropRect.h} < viewport ${mh.vw}x${mh.vh})`,
+                );
+              }
+              if (!mh.centerInPanel) {
+                hardFailures.push(
+                  `[${entryTag}] BT-113 elementFromPoint(dialogCenter) missed Pick Roaster dialog (hit ${mh.centerHitDesc})`,
+                );
+              }
+              if (!mh.flipInModal) {
+                hardFailures.push(
+                  `[${entryTag}] BT-113 elementFromPoint(Flip Specs overlap) bled through Pick Roaster modal (hit ${mh.flipHitDesc})`,
+                );
+              }
+            }
+
+            // BT-106 & BT-109: Audit touch-target heights (>= 44px) and zero '...' truncation on [data-bag-preview]
+            // across BOTH Bag Front AND Flipped Back after switching to Enter Manually!
+            const auditEntryFace = async (faceLabel) => {
+              const faceRes = await cdp.send(
+                "Runtime.evaluate",
+                {
+                  expression: `(() => {
+                    const hasHiddenAnc = (el) => {
+                      let cur = el;
+                      while (cur && cur.nodeType === 1) {
+                        if (cur.hasAttribute('hidden') || cur.classList?.contains('kp-hidden')) return true;
+                        const s = getComputedStyle(cur);
+                        if (s.display === 'none' || s.visibility === 'hidden') return true;
+                        cur = cur.parentElement;
+                      }
+                      return false;
+                    };
+                    const root = document.querySelector('[data-screen="entry"]');
+                    if (!root) return { under44: [], truncatedSpecs: [], flipped: null };
+                    const preview = root.querySelector('[data-bag-preview="1"]');
+                    const flipped = preview ? preview.getAttribute('data-bag-flipped') : null;
+                    const faceSel = ${JSON.stringify(faceLabel)} === 'front'
+                      ? '[data-bag-face-front="1"]'
+                      : '[data-bag-face-back="1"]';
+                    const targetSel = ${JSON.stringify(faceLabel)} === 'front'
+                      ? '#bt-bag-roaster, #bt-bag-roaster-pick, #bt-bag-name, #bt-bag-origin, #bt-bag-region, #bt-bag-notes, #bt-bag-notes-pick, [data-bag-face-front="1"] [data-lab-drawer-btn="1"], [data-entry-clear-all="1"], [data-entry-primary-btn="1"], [data-bag-front-fields="1"] .bt-tactile-select__pill-trigger, [data-bag-front-fields="1"] .bt-tactile-select__trigger'
+                      : '#bt-bag-varietal, #bt-bag-varietal-pick, [data-bag-face-back="1"] [data-lab-drawer-btn="1"], [data-lab-drawer="1"] [data-lab-drawer-btn="1"], [data-lab-drawer="1"] .bt-tactile-select__pill-trigger, [data-lab-drawer="1"] .bt-tactile-select__trigger';
+                    const seenTargets = new Set();
+                    const under44 = [];
+                    for (const el of root.querySelectorAll(targetSel)) {
+                      if (seenTargets.has(el) || !el.isConnected || hasHiddenAnc(el)) continue;
+                      seenTargets.add(el);
+                      const r = el.getBoundingClientRect();
+                      if (r.width <= 1 || r.height <= 1) continue;
+                      const h = Math.round(r.height);
+                      const w = Math.round(r.width);
+                      if (h < 44) {
+                        under44.push({
+                          el: el.id ? '#' + el.id : el.tagName.toLowerCase() + '.' + (el.className || '').toString().trim().split(/\\s+/).join('.'),
+                          w,
+                          h,
+                        });
+                      }
+                    }
+
+                    const truncatedSpecs = [];
+                    const faceEl = preview ? preview.querySelector(faceSel) : null;
+                    if (faceEl) {
+                      const specSel = ${JSON.stringify(faceLabel)} === 'front'
+                        ? '[data-preview-spec-badge="1"], [data-preview-meta="1"], [data-preview-notes="1"] > *'
+                        : '.bt-bag-back-face__kicker, [data-bag-back-specs="1"] *, [data-bag-back-elev="1"] *';
+                      for (const el of faceEl.querySelectorAll(specSel)) {
+                        if (!el.isConnected || el instanceof SVGElement || hasHiddenAnc(el)) continue;
+                        if (el.children.length > 0 && el.querySelector('span, strong, b, em')) continue;
+                        const cw = Math.round(el.clientWidth);
+                        const sw = Math.round(el.scrollWidth);
+                        if (cw <= 1) continue;
+                        if (sw - cw > 1) {
+                          truncatedSpecs.push({
+                            el: el.tagName.toLowerCase() + '.' + (el.className || '').toString().trim().split(/\\s+/).join('.'),
+                            text: (el.textContent || '').replace(/\\s+/g, ' ').trim().slice(0, 48),
+                            scrollW: sw,
+                            clientW: cw,
+                          });
+                        }
+                      }
+                    }
+                    return { under44, truncatedSpecs, flipped };
+                  })()`,
+                  returnByValue: true,
+                },
+                18000,
+              );
+              return faceRes?.result?.value ?? { under44: [], truncatedSpecs: [], flipped: null };
+            };
+
+            const frontAudit = await auditEntryFace("front");
+            if (frontAudit.under44.length > 0) {
+              hardFailures.push(
+                `[${entryTag}] BT-106 Bag Front control(s) < 44px tall: ${frontAudit.under44.map((c) => `${c.el}(${c.w}x${c.h})`).join(", ")}`,
+              );
+            }
+            if (frontAudit.truncatedSpecs.length > 0) {
+              hardFailures.push(
+                `[${entryTag}] BT-109 Bag Front spec text truncated: ${frontAudit.truncatedSpecs.map((c) => `${c.el} "${c.text}" (${c.scrollW}>${c.clientW})`).join(", ")}`,
+              );
+            }
+
+            // Flip 3D Bag to Back face and audit Flipped Back touch targets + spec truncation
+            await cdp.send(
+              "Runtime.evaluate",
+              {
+                expression: `(() => {
+                  const btn = document.querySelector('[data-screen="entry"] [data-bag-face-front="1"] [data-lab-drawer-btn="1"]');
+                  if (btn instanceof HTMLElement) {
+                    btn.scrollIntoView({ block: 'center', behavior: 'instant' });
+                    btn.click();
+                  }
+                })()`,
+              },
+              18000,
+            );
+            await sleep(220);
+            const backAudit = await auditEntryFace("back");
+            if (backAudit.flipped !== "true") {
+              hardFailures.push(`[${entryTag}] BT-106 Clicking [data-lab-drawer-btn] did not flip bag card (data-bag-flipped=${backAudit.flipped}).`);
+            }
+            if (backAudit.under44.length > 0) {
+              hardFailures.push(
+                `[${entryTag}] BT-106 Flipped Back control(s) < 44px tall: ${backAudit.under44.map((c) => `${c.el}(${c.w}x${c.h})`).join(", ")}`,
+              );
+            }
+            if (backAudit.truncatedSpecs.length > 0) {
+              hardFailures.push(
+                `[${entryTag}] BT-109 Flipped Back spec text truncated: ${backAudit.truncatedSpecs.map((c) => `${c.el} "${c.text}" (${c.scrollW}>${c.clientW})`).join(", ")}`,
+              );
+            }
+            // Flip cleanly back to Front
+            await cdp.send(
+              "Runtime.evaluate",
+              {
+                expression: `(() => {
+                  const btn = document.querySelector('[data-screen="entry"] [data-bag-face-back="1"] [data-lab-drawer-btn="1"]');
+                  if (btn instanceof HTMLElement) btn.click();
+                })()`,
+              },
+              18000,
+            );
+            await sleep(120);
+          }
+          results.push({
+            vp: vp.name,
+            route: "entry-manual-dropdowns",
+            entryManualDropdowns: { startFresh: ep?.startFresh ?? null, dropdowns: dropdownChecks },
+          });
         }
         if (!JSON_MODE) {
           console.log(` done (${((Date.now() - vpStarted) / 1000).toFixed(1)}s)`);
@@ -1387,10 +1882,37 @@ async function main() {
           `    - ${sh.vp.padEnd(12)} #/${sh.route.padEnd(8)} -> ${String(sh.scrollHeight).padStart(4)}px (vh=${sh.viewportHeight}px)`,
         );
       }
+      for (const hEntry of results.filter((r) => r.homeRhythm)) {
+        const hr = hEntry.homeRhythm;
+        console.log(
+          `  Home Stage Rhythm (${hEntry.vp} #/home): stageH=${hr.stageH}px (target 230..320px), stageToGreetingGap=${hr.gapPx}px (cap <= 40px)`,
+        );
+      }
+      for (const rEntry of results.filter((r) => r.roasterWidth)) {
+        const rw = rEntry.roasterWidth;
+        console.log(
+          `  BT-111 Roaster Input Width (${rEntry.vp} #/entry): #bt-bag-roaster=${rw.roasterW}x${rw.roasterH}px (target >= 180px) badge="${rw.badgeText}"`,
+        );
+      }
       for (const sEntry of results.filter((r) => r.stickyDeck)) {
         const s = sEntry.stickyDeck;
         console.log(
           `  Sticky Deck Scroll Check (${sEntry.vp} #/gear @scrollY=${s.actualScrollY}): topbarBottom=${s.topbarBottom}px, deckTop=${s.deckTop}px, dialTop=${s.dialTop}px, deckH=${s.deckHeight}px`,
+        );
+      }
+      for (const eEntry of results.filter((r) => r.entryManualDropdowns)) {
+        const em = eEntry.entryManualDropdowns;
+        const sf = em.startFresh ? `${em.startFresh.w}x${em.startFresh.h}` : "missing";
+        const orig = em.dropdowns?.["bt-bag-origin"]?.listRect;
+        const reg = em.dropdowns?.["bt-bag-region"]?.listRect;
+        console.log(
+          `  Entry Dropdown & Start Fresh (${eEntry.vp} #/entry): StartFresh=${sf}, Origin=${orig ? `${orig.w}x${orig.h}` : "err"} (${em.dropdowns?.["bt-bag-origin"]?.optionCount ?? 0} opts), Region=${reg ? `${reg.w}x${reg.h}` : "err"} (${em.dropdowns?.["bt-bag-region"]?.optionCount ?? 0} opts)`,
+        );
+      }
+      for (const mEntry of results.filter((r) => r.roasterModalHit)) {
+        const m = mEntry.roasterModalHit;
+        console.log(
+          `  BT-113 Roaster Modal Hit-Test (${mEntry.vp} #/entry): backdrop=${m?.backdropRect ? `${m.backdropRect.w}x${m.backdropRect.h}` : "missing"} (vp=${m?.vw}x${m?.vh}), dialog=${m?.panelRect ? `${m.panelRect.w}x${m.panelRect.h}` : "missing"}, centerInPanel=${m?.centerInPanel}, flipOverlapHit=${m?.flipHitDesc}`,
         );
       }
       if (flagshipFindings.length > 0) {

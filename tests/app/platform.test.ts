@@ -3186,7 +3186,8 @@ describe("App Platform & Sprint 3 Integration", () => {
       const vmInit = runtime.getUiViewModel();
       expect(vmInit.brewMethods.length).toBe(14);
       expect(vmInit.techniques.length).toBe(4);
-      expect(vmInit.grinders.length).toBe(28);
+      expect(vmInit.grinders.length).toBe(29);
+      expect(vmInit.grinders.some((g) => g.id === "xbloom-omni")).toBe(true);
 
       for (const method of vmInit.brewMethods) {
         runtime.uiActions.onSelectMethod(method.id);
@@ -3296,5 +3297,98 @@ describe("App Platform & Sprint 3 Integration", () => {
     } finally {
       runtime.dispose();
     }
+  });
+
+  it("S8-REGION-LOSSLESS: preserves CoffeeBag.region across add -> edit -> tasting graduation -> cold reload -> v6 JSON & #PART round-trip", async () => {
+    window.localStorage.clear();
+    const root1 = document.createElement("div");
+    document.body.appendChild(root1);
+    const runtime1 = bootstrapApp(root1);
+    let bagId = "";
+    let v6Export = "";
+    let multiPartExport = "";
+
+    try {
+      runtime1.uiActions.onSaveCoffee(
+        {
+          id: "bag-region-s8",
+          coffeeId: "bag-region-s8",
+          roaster: "Sey Coffee",
+          name: "Worka Sakaro",
+          origin: "Ethiopia",
+          region: "Yirgacheffe",
+          varietal: "Heirloom",
+          species: "arabica",
+          blend: false,
+          roastLevel: "light",
+          process: "washed",
+          decaf: false,
+          elevationClass: "high",
+          elevationM: 2100,
+          bagNotes: ["Jasmine", "White Peach"],
+        },
+        false,
+      );
+      const afterAdd = runtime1.workspace.getWorkspace().coffees.find((c) => c.id === "bag-region-s8");
+      expect(afterAdd?.region).toBe("Yirgacheffe");
+      bagId = afterAdd!.id;
+
+      // Edit region from Yirgacheffe -> Huila
+      runtime1.uiActions.onUpdateCoffee({
+        ...afterAdd!,
+        origin: "Colombia",
+        region: "Huila",
+      });
+      const afterEdit = runtime1.workspace.getWorkspace().coffees.find((c) => c.id === bagId);
+      expect(afterEdit?.region).toBe("Huila");
+
+      // Graduate bag via tasting submission (must NOT lose region when rebuilt from tastings!)
+      runtime1.uiActions.onSaveTasting({
+        coffeeId: bagId,
+        scoreKind: "quick",
+        ratingStars: 5,
+        makeAgain: "yes",
+        quickAreas: {},
+        flavorsLiked: ["Peach"],
+        flavorsNotLiked: [],
+        generalNotes: "",
+        symptom: "great",
+        goToDialInAfter: false,
+      });
+      const afterTaste = runtime1.workspace.getWorkspace().coffees.find((c) => c.id === bagId);
+      expect(afterTaste?.region).toBe("Huila");
+      expect(afterTaste?.brewCount).toBe(1);
+
+      // Verify Sprint 9 WorkspaceController.getTasteAnalytics() live bridge
+      const analytics = runtime1.workspace.getTasteAnalytics();
+      expect(analytics.filteredBagCount).toBeGreaterThanOrEqual(1);
+      expect(analytics.filteredTastingCount).toBeGreaterThanOrEqual(1);
+
+      v6Export = exportSaveV6Json(runtime1.workspace.getWorkspace(), { pretty: false });
+      multiPartExport = exportMultiPartBackup(runtime1.workspace.getWorkspace());
+    } finally {
+      runtime1.dispose();
+    }
+
+    // Cold reload from localStorage
+    const root2 = document.createElement("div");
+    document.body.appendChild(root2);
+    const runtime2 = bootstrapApp(root2);
+    try {
+      const reloaded = runtime2.workspace.getWorkspace().coffees.find((c) => c.id === bagId);
+      expect(reloaded?.region).toBe("Huila");
+    } finally {
+      runtime2.dispose();
+    }
+
+    // Round-trip through v6_json into a fresh isolated controller
+    const v6Ctrl = createWorkspaceController(createLocalPersistence({ storageKey: "bt:test:s8-region-v6" }));
+    const v6Snap = await v6Ctrl.importRawSaveText(v6Export, "v6-region.json");
+    expect(v6Snap.coffees.find((c) => c.coffeeId === bagId)?.region).toBe("Huila");
+
+    // Round-trip through #PART backup into a fresh isolated controller
+    const mpCtrl = createWorkspaceController(createLocalPersistence({ storageKey: "bt:test:s8-region-mp" }));
+    const mpSnap = await mpCtrl.importRawSaveText(multiPartExport, "multipart-region.txt");
+    expect(mpSnap.coffees.find((c) => c.coffeeId === bagId)?.region).toBe("Huila");
   });
 });

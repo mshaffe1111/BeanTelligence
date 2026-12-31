@@ -265,7 +265,7 @@ describe('S7-M4 Extreme Physics Boundary Matrix (14 Brewers x 4 Techniques x 28 
         }
       }
     }
-    expect(count).toBe(37 * 28);
+    expect(count).toBe(37 * GRINDER_PROFILES.length);
   });
 
   it('survives extreme altitudes (-420 m .. 4,500 m), roast ages (0 .. 365d), and extreme independent targetDoseG (1 .. 180 g) x targetWaterG (15 .. 2,500 g)', () => {
