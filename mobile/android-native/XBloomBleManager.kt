@@ -47,8 +47,14 @@ class XBloomBleManager(
         val deviceId: String,
         val deviceName: String,
         val mtu: Int,
+        val notifyActive: Boolean,
         val diagLog: List<String>,
         val error: String? = null,
+    )
+
+    private data class ScannedXBloomDevice(
+        val device: BluetoothDevice,
+        val resolvedName: String,
     )
 
     companion object {
@@ -99,13 +105,21 @@ class XBloomBleManager(
 
     fun getDeviceName(): String = activeDeviceName
 
-    private fun isXBloomCandidate(device: BluetoothDevice?, serviceUuids: List<ParcelUuid>?): Boolean {
-        val name = (device?.name ?: "").trim().uppercase()
+    private fun isXBloomCandidate(
+        device: BluetoothDevice?,
+        serviceUuids: List<ParcelUuid>?,
+        advName: String? = null,
+    ): Boolean {
+        val candidateNames = listOfNotNull(advName, device?.name)
+            .map { it.trim().uppercase() }
+            .filter { it.isNotEmpty() }
         if (
-            name.startsWith("XBLOOM") ||
-            name.startsWith("TBDX") ||
-            name.startsWith("J15") ||
-            name.startsWith("J20")
+            candidateNames.any { name ->
+                name.startsWith("XBLOOM") ||
+                    name.startsWith("TBDX") ||
+                    name.startsWith("J15") ||
+                    name.startsWith("J20")
+            }
         ) {
             return true
         }
@@ -124,7 +138,7 @@ class XBloomBleManager(
         bluetoothManager: BluetoothManager,
         adapter: BluetoothAdapter,
         scanTimeoutMs: Long,
-    ): BluetoothDevice {
+    ): ScannedXBloomDevice {
         val connectedGatt = try {
             bluetoothManager.getConnectedDevices(BluetoothProfile.GATT)
         } catch (_: Throwable) {
@@ -138,17 +152,19 @@ class XBloomBleManager(
         addDiag("OS GATT connected devices: $connectedSummary")
 
         val scanner: BluetoothLeScanner? = adapter.bluetoothLeScanner
-        var foundDevice: BluetoothDevice? = null
+        var foundDevice: ScannedXBloomDevice? = null
 
         if (scanner != null) {
-            val foundDeferred = CompletableDeferred<BluetoothDevice?>()
+            val foundDeferred = CompletableDeferred<ScannedXBloomDevice?>()
             val callback = object : ScanCallback() {
                 override fun onScanResult(callbackType: Int, result: ScanResult?) {
                     val dev = result?.device ?: return
                     val svcUuids = result.scanRecord?.serviceUuids
-                    if (isXBloomCandidate(dev, svcUuids) && !foundDeferred.isCompleted) {
-                        addDiag("BLE scan matched ${dev.name ?: "XBLOOM"} (${dev.address}) RSSI=${result.rssi}")
-                        foundDeferred.complete(dev)
+                    val advName = result.scanRecord?.deviceName?.trim().orEmpty()
+                    if (isXBloomCandidate(dev, svcUuids, advName) && !foundDeferred.isCompleted) {
+                        val resolved = advName.ifEmpty { (dev.name ?: "").trim() }.ifEmpty { "XBLOOM" }
+                        addDiag("BLE scan matched $resolved (${dev.address}) RSSI=${result.rssi}")
+                        foundDeferred.complete(ScannedXBloomDevice(dev, resolved))
                     }
                 }
 
@@ -179,10 +195,11 @@ class XBloomBleManager(
         }
 
         if (foundDevice == null) {
-            val osHeld = connectedGatt.firstOrNull { isXBloomCandidate(it, null) }
+            val osHeld = connectedGatt.firstOrNull { isXBloomCandidate(it, null, null) }
             if (osHeld != null) {
-                addDiag("Scan missed advertising; reusing OS-connected GATT device ${osHeld.name ?: "XBLOOM"} (${osHeld.address})")
-                foundDevice = osHeld
+                val resolved = (osHeld.name ?: "").trim().ifEmpty { "XBLOOM" }
+                addDiag("Scan missed advertising; reusing OS-connected GATT device $resolved (${osHeld.address})")
+                foundDevice = ScannedXBloomDevice(osHeld, resolved)
             }
         }
 
@@ -296,23 +313,24 @@ class XBloomBleManager(
         negotiatedMtu = 23
 
         val bluetoothManager = context.getSystemService(Context.BLUETOOTH_SERVICE) as? BluetoothManager
-            ?: return ConnectResult(false, false, "", "", 23, getDiagSnapshot(), "BluetoothManager unavailable.")
+            ?: return ConnectResult(false, false, "", "", 23, false, getDiagSnapshot(), "BluetoothManager unavailable.")
         val adapter = bluetoothManager.adapter
-            ?: return ConnectResult(false, false, "", "", 23, getDiagSnapshot(), "Bluetooth adapter unavailable.")
+            ?: return ConnectResult(false, false, "", "", 23, false, getDiagSnapshot(), "Bluetooth adapter unavailable.")
         if (!adapter.isEnabled) {
-            return ConnectResult(false, false, "", "", 23, getDiagSnapshot(), "Bluetooth is turned off. Enable Bluetooth and retry.")
+            return ConnectResult(false, false, "", "", 23, false, getDiagSnapshot(), "Bluetooth is turned off. Enable Bluetooth and retry.")
         }
 
         val scanBudget = (timeoutMs * 0.45).toLong().coerceIn(3000L, 6500L)
-        val device = try {
+        val scanned = try {
             scanForXBloomDevice(bluetoothManager, adapter, scanBudget)
         } catch (err: Throwable) {
             addDiag("Scan error: ${err.message}")
-            return ConnectResult(false, false, "", "", 23, getDiagSnapshot(), err.message ?: "Scan failed.")
+            return ConnectResult(false, false, "", "", 23, false, getDiagSnapshot(), err.message ?: "Scan failed.")
         }
 
+        val device = scanned.device
         activeDeviceId = device.address ?: "xbloom-native"
-        activeDeviceName = (device.name ?: "XBLOOM").trim().ifEmpty { "XBLOOM" }
+        activeDeviceName = scanned.resolvedName.ifEmpty { (device.name ?: "XBLOOM").trim().ifEmpty { "XBLOOM" } }
 
         return try {
             gattOpMutex.withLock {
@@ -333,6 +351,8 @@ class XBloomBleManager(
                 if (!connectedOk) {
                     throw IllegalStateException("GATT TRANSPORT_LE connect failed.")
                 }
+                // Realtek RTL8762x post-connect settle before MTU exchange
+                delay(150)
 
                 // 2. Request MTU 185 (3s timeout)
                 val mtuDef = CompletableDeferred<Int>()
@@ -342,6 +362,7 @@ class XBloomBleManager(
                 }
                 mtuDeferred = null
                 addDiag("Negotiated ATT MTU=$negotiatedMtu")
+                delay(100)
 
                 // 3. Discover services (5s timeout) and locate FFE1/FFE2 by 16-bit short UUID
                 val svcDef = CompletableDeferred<Boolean>()
@@ -375,8 +396,10 @@ class XBloomBleManager(
                     ?: throw IllegalStateException("xBloom write characteristic 0xFFE1 not found.")
                 notifyChar = foundNotify
                 addDiag("Resolved FFE1=${foundWrite.uuid}, FFE2=${foundNotify?.uuid ?: "none"}")
+                delay(120)
 
                 // 4. Enable FFE2 CCCD notifications (4s timeout)
+                var notifyOk = false
                 if (foundNotify != null) {
                     newGatt.setCharacteristicNotification(foundNotify, true)
                     val cccd = foundNotify.getDescriptor(CCCD_UUID)
@@ -389,10 +412,11 @@ class XBloomBleManager(
                             BluetoothGattDescriptor.ENABLE_NOTIFICATION_VALUE,
                         )
                         if (started) {
-                            val descOk = withTimeoutOrNull(4000L) { descDef.await() } ?: false
-                            addDiag("FFE2 CCCD notify write ok=$descOk")
+                            notifyOk = withTimeoutOrNull(4000L) { descDef.await() } ?: false
+                            addDiag("FFE2 CCCD notify write ok=$notifyOk")
                         }
                         descriptorDeferred = null
+                        delay(150)
                     }
                 }
 
@@ -416,6 +440,7 @@ class XBloomBleManager(
                     deviceId = activeDeviceId,
                     deviceName = activeDeviceName,
                     mtu = negotiatedMtu,
+                    notifyActive = notifyOk,
                     diagLog = getDiagSnapshot(),
                 )
             }
@@ -428,6 +453,7 @@ class XBloomBleManager(
                 deviceId = activeDeviceId,
                 deviceName = activeDeviceName,
                 mtu = negotiatedMtu,
+                notifyActive = false,
                 diagLog = getDiagSnapshot(),
                 error = err.message ?: "Native BLE connection failed.",
             )
@@ -446,10 +472,12 @@ class XBloomBleManager(
         val activeGatt = gatt ?: throw IllegalStateException("xBloom GATT is not connected.")
         val ch = writeChar ?: throw IllegalStateException("xBloom FFE1 characteristic missing.")
         val maxChunk = minOf(100, maxOf(20, negotiatedMtu - 3))
-        val writeType = if (waitAck) {
-            BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT
-        } else {
+        val supportsNoResp =
+            (ch.properties and BluetoothGattCharacteristic.PROPERTY_WRITE_NO_RESPONSE) != 0
+        val writeType = if (!waitAck && supportsNoResp) {
             BluetoothGattCharacteristic.WRITE_TYPE_NO_RESPONSE
+        } else {
+            BluetoothGattCharacteristic.WRITE_TYPE_DEFAULT
         }
 
         var offset = 0

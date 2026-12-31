@@ -1642,15 +1642,31 @@ describe("xBloom App Orchestrator (Sprint 11 Hardware Seam)", () => {
 
       const otaCalls: Array<{ bundleUrl: string; buildId: string }> = [];
       let otaShouldSucceed = true;
+      let nativeNotifyActive = true;
+
+      // Build realistic 40521 machine_info + 8023 status frames emitted DURING plugin.connect()
+      const infoPayload = new Uint8Array(55);
+      infoPayload.set(new TextEncoder().encode("XB67V09300001"), 0);
+      infoPayload.set(new TextEncoder().encode("STUDIO"), 13);
+      infoPayload.set(new TextEncoder().encode("V12.0D.500"), 19);
+      infoPayload[33] = 1; // waterEnough = true
+      infoPayload[37] = 75; // grindSizeCurrent = 75 - 30 = 45
+      infoPayload.set([0x11, 0x22, 0x33, 0x44], 51); // pro mode
+      const early40521Hex = bytesToHex(buildDeviceNotifyFrame(40521, infoPayload, 0xc1));
+      const early8023Hex = bytesToHex(buildDeviceNotifyFrame(8023, new Uint8Array([0x1e, 0, 0, 0]), 0x00));
 
       const nativePlugin: XBloomNativePluginLike = {
         async connect() {
+          // Emit 40521 + 8023 telemetry BEFORE connect() resolves (matching real Kotlin 8100/8022 flow)
+          emitNative("xbloomNotify", { hex: early40521Hex });
+          emitNative("xbloomNotify", { hex: early8023Hex });
           return {
             ok: true,
             connected: true,
             deviceId: "AA:BB:CC:DD:EE:FF",
             deviceName: "XBLOOM 67V093",
             mtu: 185,
+            notifyActive: nativeNotifyActive,
             diagLog: [
               "OS GATT connected devices: none",
               "Connecting GATT via TRANSPORT_LE to XBLOOM 67V093",
@@ -1714,11 +1730,31 @@ describe("xBloom App Orchestrator (Sprint 11 Hardware Seam)", () => {
       expect(connectedSt.connected).toBe(true);
       expect(connectedSt.deviceName).toBe("XBLOOM 67V093");
       expect(connectedSt.activeGattLabel).toContain("TRANSPORT_LE");
+      expect(connectedSt.notifyMode).toBe("notify");
+      // Early 40521 & 8023 telemetry emitted during plugin.connect() MUST be buffered & decoded
+      expect(connectedSt.serial).toBe("XB67V09300001");
+      expect(connectedSt.fwVersion).toBe("V12.0D.500");
+      expect(connectedSt.activity).toBe(0x1e);
+      expect(connectedSt.stage).toBe("armed");
+      expect(connectedSt.waterOk).toBe(true);
+      expect(connectedSt.grindSizeCurrent).toBe(45);
+      expect(nativeBleClient.getState().serial).toBe("XB67V09300001");
+      expect(nativeBleClient.getState().fwVersion).toBe("V12.0D.500");
+      expect(nativeBleClient.getState().activity).toBe(0x1e);
       expect(
         nativeBleClient
           .getBleDiagnosticLog()
           .some((e) => e.message.includes("Negotiated ATT MTU=185")),
       ).toBe(true);
+
+      // Verify notifyActive: false surfaces notifyMode='paced' cleanly
+      await nativeBleClient.disconnect();
+      nativeNotifyActive = false;
+      const pacedSt = await nativeBleClient.connect();
+      expect(pacedSt.notifyMode).toBe("paced");
+      await nativeBleClient.disconnect();
+      nativeNotifyActive = true;
+      await nativeBleClient.connect();
 
       // Native transport sends whole >20B frames un-sliced to Kotlin XBloomBleManager
       const pushRes = await nativeBleClient.pushRecipe(SAMPLE_STUDIO_PROFILE);

@@ -379,6 +379,7 @@ class XBloomNativePlugin : Plugin() {
             ret.put("deviceId", result.deviceId)
             ret.put("deviceName", result.deviceName)
             ret.put("mtu", result.mtu)
+            ret.put("notifyActive", result.notifyActive)
             ret.put("diagLog", toJsArray(result.diagLog))
             if (result.error != null) ret.put("error", result.error)
             call.resolve(ret)

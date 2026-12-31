@@ -28,6 +28,7 @@ export interface XBloomNativePluginLike {
     readonly deviceId?: string;
     readonly deviceName?: string;
     readonly mtu?: number;
+    readonly notifyActive?: boolean;
     readonly diagLog?: readonly string[];
     readonly error?: string;
   }>;
@@ -2603,13 +2604,19 @@ export function createXBloomBleClient(options?: XBloomBleClientOptions): XBloomB
         };
 
         let activeNativeSess: ActiveSession | null = null;
+        const pendingNotifyChunks: Uint8Array[] = [];
         try {
           const notifyHandle = await Promise.resolve(
             plugin.addListener("xbloomNotify", (payload) => {
               const hex = typeof payload?.hex === "string" ? payload.hex : "";
-              if (!hex || !activeNativeSess) return;
+              if (!hex) return;
               const bytes = hexToBytes(hex);
-              if (bytes.length > 0) handleRxBytes(activeNativeSess, bytes);
+              if (bytes.length === 0) return;
+              if (!activeNativeSess) {
+                pendingNotifyChunks.push(bytes);
+                return;
+              }
+              handleRxBytes(activeNativeSess, bytes);
             }),
           );
           nativeHandles.push(notifyHandle);
@@ -2685,11 +2692,12 @@ export function createXBloomBleClient(options?: XBloomBleClientOptions): XBloomB
             },
           };
 
+          const notifyOk = res.notifyActive !== false;
           const sess: ActiveSession = {
             gatt: nativeGatt,
             profile: nativeProfile,
             services: [],
-            notifyActive: true,
+            notifyActive: notifyOk,
             writeMode: "without-response",
             nativeDirect: true,
             nativeCleanup: cleanupNative,
@@ -2711,15 +2719,18 @@ export function createXBloomBleClient(options?: XBloomBleClientOptions): XBloomB
             deviceName: resolvedDeviceName,
             activeGattLabel: `native/TRANSPORT_LE(MTU ${mtuLabel})`,
             writeMode: "without-response",
-            notifyMode: "notify",
+            notifyMode: notifyOk ? "notify" : "paced",
             handshakeOk: true,
             writeReady: true,
             lastErrorCode: "",
             lastError: "",
           });
+          for (const chunk of pendingNotifyChunks.splice(0)) {
+            handleRxBytes(sess, chunk);
+          }
           logDiag(
             "info",
-            `2/2 Native BLE ready: ${resolvedDeviceName} (TRANSPORT_LE, MTU=${mtuLabel}, FFE2 notify active)`,
+            `2/2 Native BLE ready: ${resolvedDeviceName} (TRANSPORT_LE, MTU=${mtuLabel}, FFE2 notify=${notifyOk ? "active" : "paced"})`,
           );
           return state;
         } catch (nativeErr) {

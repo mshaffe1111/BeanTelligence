@@ -108,6 +108,7 @@ jobs:
           ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
         run: |
           set -euo pipefail
+          trap 'rm -rf /tmp/bt-signing.p12 /tmp/bt-android-build' EXIT
           REPO_ROOT="$PWD"
           VERSION=$(node -e "const p = require('./package.json'); console.log(p.version);")
           VERSION_CODE=$(node -e "const [maj,min,pat] = require('./package.json').version.split('.').map(n => parseInt(n,10) || 0); console.log(maj*10000 + min*100 + pat);")
@@ -204,7 +205,13 @@ jobs:
           }
           fs.writeFileSync(rootGradlePath, rootGradle, 'utf8');
 
-          // 3. android/app/build.gradle -> kotlin-android plugin, jvmTarget 17, versionCode/Name, coroutines, signing
+          // 3. android/app/build.gradle -> kotlin-android plugin, dynamic Java/Kotlin target matching capacitor.build.gradle, versionCode/Name, coroutines, signing
+          const capGradlePath = 'android/app/capacitor.build.gradle';
+          const capGradleText = fs.existsSync(capGradlePath) ? fs.readFileSync(capGradlePath, 'utf8') : '';
+          const javaMatch = capGradleText.match(/JavaVersion\.VERSION_(\d+)/);
+          const targetJavaVer = javaMatch ? javaMatch[1] : '21';
+          console.log(`Aligning Java/Kotlin JVM target with capacitor.build.gradle -> JavaVersion.VERSION_${targetJavaVer}`);
+
           const appGradlePath = 'android/app/build.gradle';
           let appGradle = fs.readFileSync(appGradlePath, 'utf8');
           if (!appGradle.includes("kotlin-android")) {
@@ -219,11 +226,11 @@ jobs:
 
           const kotlinAndJavaBlock = `
               compileOptions {
-                  sourceCompatibility JavaVersion.VERSION_17
-                  targetCompatibility JavaVersion.VERSION_17
+                  sourceCompatibility JavaVersion.VERSION_${targetJavaVer}
+                  targetCompatibility JavaVersion.VERSION_${targetJavaVer}
               }
               kotlinOptions {
-                  jvmTarget = '17'
+                  jvmTarget = '${targetJavaVer}'
               }
           `;
           if (!appGradle.includes('kotlinOptions')) {
@@ -231,14 +238,16 @@ jobs:
           }
 
           if (process.env.HAS_SIGNING === 'true') {
+            const safePass = JSON.stringify(process.env.ANDROID_KEYSTORE_PASS || '').replace(/\$/g, '\\$');
+            const safeAlias = JSON.stringify(process.env.ANDROID_KEY_ALIAS || '').replace(/\$/g, '\\$');
             const signingBlock = `
               signingConfigs {
-                  release {
+                  btRelease {
                       storeFile file('/tmp/bt-signing.p12')
                       storeType 'PKCS12'
-                      storePassword System.getenv('ANDROID_KEYSTORE_PASS')
-                      keyAlias System.getenv('ANDROID_KEY_ALIAS')
-                      keyPassword System.getenv('ANDROID_KEYSTORE_PASS')
+                      storePassword ${safePass}
+                      keyAlias ${safeAlias}
+                      keyPassword ${safePass}
                   }
               }
           `;
@@ -246,9 +255,12 @@ jobs:
               appGradle = appGradle.replace(/buildTypes\s*\{/, `${signingBlock}\n    buildTypes {`);
             }
             appGradle = appGradle.replace(
-              /(\brelease\s*\{)/,
-              '$1\n            signingConfig signingConfigs.release',
+              /(buildTypes\s*\{[\s\S]*?\brelease\s*\{)/,
+              '$1\n            signingConfig signingConfigs.btRelease',
             );
+            if (!appGradle.includes('signingConfig signingConfigs.btRelease')) {
+              throw new Error('Failed to wire signingConfigs.btRelease into buildTypes.release');
+            }
           }
 
           if (!appGradle.includes('kotlinx-coroutines-android')) {
@@ -275,11 +287,18 @@ jobs:
             exit 1
           fi
 
+          SDK_DIR="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-}}"
+          APKSIGNER=$(ls -1 "$SDK_DIR"/build-tools/*/apksigner 2>/dev/null | sort -V | tail -n 1 || true)
+          if [ -n "$APKSIGNER" ]; then
+            echo "Verifying APK cryptographic signature with $APKSIGNER..."
+            VERIFY_OUT=$("$APKSIGNER" verify --verbose "$APK_SRC")
+            printf '%s\n' "$VERIFY_OUT" | head -n 12
+          fi
+
           mkdir -p "$REPO_ROOT/apk-out"
           cp "$APK_SRC" "$REPO_ROOT/apk-out/BeanTelligence-Android.apk"
           cp "$APK_SRC" "$REPO_ROOT/apk-out/BeanTelligence-v${VERSION}.apk"
           ls -lh "$REPO_ROOT/apk-out/"
-          rm -f /tmp/bt-signing.p12
 
       - name: Upload Android APK build artifact
         uses: actions/upload-artifact@v4
