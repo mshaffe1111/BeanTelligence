@@ -1030,7 +1030,7 @@ describe("App Platform & Sprint 3 Integration", () => {
         version: 6,
         exportedAt: new Date().toISOString(),
         keys: {
-          "brew-and-cup-prefs-v1": JSON.stringify({
+          "brew-and-cup-prefs-mirror-v1": JSON.stringify({
             gear: { grinderKey: "timemore-s3", grinderName: "Timemore Chestnut S3" },
           }),
         },
