@@ -1,0 +1,720 @@
+/**
+ * BeanTelligence — Screen 5: Cup & Rate (`cupping`)
+ *  - Reusable 190-coffee-proof `CoffeePickerDropdown` at the very top
+ *  - Mode 1: Quick Taste (15s) — Single-row 5-star half-star touch bar,
+ *    Make Again sliding track, interactive draggable 2D Tactile Taste Balance Pad
+ *    (Sour <-> Bitter vs Thin <-> Heavy -> live Dial-In diagnosis!), and bag notes.
+ *  - Mode 2: Full SCA / CVA Affective Cupping — Symmetrical SVG FlavorWheel,
+ *    1-9 graduated verniers, cooling shift, defects, optional TDS/EY%.
+ */
+
+import type {
+  CoffeeBag,
+  CoolingShift,
+  DialInSymptomId,
+  MakeAgainChoice,
+} from '../../core/contracts.ts';
+import { createCoffeePickerDropdown } from '../components/CoffeePickerDropdown.ts';
+import { createFlavorWheel } from '../components/FlavorWheel.ts';
+import { renderUiIcon } from '../icons/customIcons.ts';
+import type { ScreenController, UiActions, UiCuppingSubmission, UiViewModel } from '../types.ts';
+import { computeCvaTotalScore, escapeHtml, normalizeBagNotes } from '../utils/formatters.ts';
+import { mapTastePadToDialIn } from '../utils/uiCraftHelpers.ts';
+
+type CupMode = 'quick' | 'cva';
+
+const CVA_FIELDS = [
+  { key: 'fragrance', label: 'Fragrance (Dry)' },
+  { key: 'aroma', label: 'Aroma (Wet)' },
+  { key: 'flavor', label: 'Flavor' },
+  { key: 'aftertaste', label: 'Aftertaste' },
+  { key: 'acidity', label: 'Acidity' },
+  { key: 'sweetness', label: 'Sweetness' },
+  { key: 'body', label: 'Mouthfeel / Body' },
+  { key: 'overall', label: 'Overall Impression' },
+] as const;
+
+type CvaKey = (typeof CVA_FIELDS)[number]['key'];
+
+const FALLBACK_QUICK_FLAVORS = [
+  'Berry',
+  'Citrus',
+  'Jasmine',
+  'Honey',
+  'Caramel',
+  'Dark Chocolate',
+  'Stone Fruit',
+  'Toasted Nut',
+  'Black Tea',
+];
+
+function flavorChipToneClass(note: string): string {
+  const n = note.toLowerCase();
+  if (/berry|cherry|currant|hibiscus|grape|wine|plum|jam/.test(n)) return 'bt-flavor-chip--berry';
+  if (/citrus|lemon|lime|orange|yuzu|bergamot|grapefruit/.test(n)) return 'bt-flavor-chip--citrus';
+  if (/jasmine|floral|rose|blossom|peach|apricot|tropical|mango/.test(n)) return 'bt-flavor-chip--floral';
+  if (/honey|caramel|sugar|maple|vanilla|toffee|syrup/.test(n)) return 'bt-flavor-chip--sweet';
+  if (/chocolate|cocoa|cacao|nut|almond|hazelnut|roast|malt/.test(n)) return 'bt-flavor-chip--cocoa';
+  return 'bt-flavor-chip--tea';
+}
+
+export function createCuppingReviewScreen(
+  actions: UiActions,
+  onEditCoffee?: (bag: CoffeeBag) => void,
+): ScreenController {
+  const root = document.createElement('section');
+  root.className = 'bt-container';
+  root.dataset.screen = 'cupping';
+  root.setAttribute('aria-label', 'Cup and Rate Your Coffee');
+
+  let mode: CupMode = 'quick';
+  let ratingStars = 4;
+  let makeAgain: MakeAgainChoice = 'yes';
+  let padX = 0;
+  let padY = 0;
+  let padDragging = false;
+  let quickSymptom: DialInSymptomId | '' = 'great';
+  let selectedFlavors: string[] = [];
+  const cvaScores: Record<CvaKey, number> = {
+    fragrance: 7,
+    aroma: 7,
+    flavor: 7,
+    aftertaste: 7,
+    acidity: 7,
+    sweetness: 7,
+    body: 7,
+    overall: 7,
+  };
+  let defectDeduction = 0;
+  const cooling: { acidity?: CoolingShift; sweetness?: CoolingShift; bitterness?: CoolingShift } = {
+    acidity: 'same',
+    sweetness: 'same',
+    bitterness: 'same',
+  };
+  let activeCoffeeId = '';
+  let lastActiveCoffeeId = '';
+  let lastCoffeeNoteKey = '';
+
+  const coffeePicker = createCoffeePickerDropdown({
+    label: 'Which coffee are you tasting?',
+    compact: true,
+    onSelectCoffee: (coffeeId) => actions.onSelectCoffee(coffeeId, 'cupping'),
+    onAddNewCoffee: () => actions.onNavigate('entry'),
+    onEditCoffee,
+    onToggleBagFinished: actions.onToggleBagFinished
+      ? (coffeeId) => actions.onToggleBagFinished?.(coffeeId)
+      : undefined,
+    onDeleteCoffee: actions.onDeleteCoffee
+      ? (coffeeId) => actions.onDeleteCoffee?.(coffeeId)
+      : undefined,
+  });
+
+  const wheel = createFlavorWheel({
+    initialSelected: [],
+    onChange: (notes) => {
+      selectedFlavors = notes;
+      syncQuickFlavorTickets();
+    },
+  });
+
+  root.innerHTML = `
+    <div class="bt-screen-head">
+      <div class="bt-screen-head__copy">
+        <h1>Cup &amp; Rate</h1>
+        <p class="kp-hint bt-cup-sub">Score a quick cup or run a full SCA / CVA tasting.</p>
+      </div>
+      <div class="bt-sliding-track" role="group" aria-label="Cupping mode">
+        <button type="button" class="bt-sliding-track__opt" data-cup-mode="quick" aria-pressed="true">Quick Taste (15s)</button>
+        <button type="button" class="bt-sliding-track__opt" data-cup-mode="cva" aria-pressed="false">Full SCA / CVA</button>
+      </div>
+    </div>
+
+    <div data-cup-picker-slot="1"></div>
+
+    <div class="bt-cupping-quick-grid" data-pane-quick="1">
+      <div class="kp-panel bt-stack bt-cq-rating">
+        <div class="kp-field">
+          <div class="bt-row bt-row--between">
+            <span class="kp-label">Overall Cup Rating</span>
+            <div class="bt-row" style="gap:6px;">
+              <button type="button" class="bt-btn bt-btn--compact bt-btn--mist bt-tnum" data-star-step="-0.5" aria-label="Decrease rating by half a star">-0.5</button>
+              <span class="kp-ticket kp-ticket--yuzu kp-tnum" data-star-readout="1">4.0 / 5.0</span>
+              <button type="button" class="bt-btn bt-btn--compact bt-btn--mist bt-tnum" data-star-step="0.5" aria-label="Increase rating by half a star">+0.5</button>
+            </div>
+          </div>
+          <div class="bt-star-track" role="group" aria-label="5-star rating — tap same star twice for half-star" data-star-track="1"></div>
+        </div>
+      </div>
+
+      <div class="kp-panel bt-stack bt-taste-pad-wrap bt-cq-pad">
+        <div class="bt-row bt-row--between" style="flex-wrap:nowrap;">
+          <span class="kp-label">Taste Balance (Drag)</span>
+          <button type="button" class="bt-btn bt-btn--text bt-btn--compact" data-pad-center="1">Center</button>
+        </div>
+        <div class="bt-taste-pad-frame">
+          <span class="bt-taste-pad__outer-label bt-taste-pad__outer-label--top">Heavy</span>
+          <span class="bt-taste-pad__outer-label bt-taste-pad__outer-label--left">Sour</span>
+          <div class="bt-taste-pad" data-taste-pad="1" tabindex="0" role="slider" aria-label="2D Taste Balance Pad: Left Sour, Right Bitter, Top Heavy, Bottom Light. Use arrow keys or drag." aria-valuetext="Balanced and Sweet">
+            <div class="bt-taste-pad__crosshair-h"></div>
+            <div class="bt-taste-pad__crosshair-v"></div>
+            <div class="bt-taste-pad__sweet-ring"></div>
+            <div class="bt-taste-pad__puck" data-taste-puck="1" style="left:50%;top:50%;"></div>
+          </div>
+          <span class="bt-taste-pad__outer-label bt-taste-pad__outer-label--right">Bitter</span>
+          <span class="bt-taste-pad__outer-label bt-taste-pad__outer-label--bottom">Light</span>
+        </div>
+        <div class="bt-taste-pad__readout" aria-live="polite">
+          <img src="./art/beanjamin/celebrate.png" class="bt-bean-companion bt-bean-companion--lg" data-cup-beanjamin="1" alt="Beanjamin" width="56" height="56" decoding="async" />
+          <div style="min-width:0;flex:1;">
+            <span class="kp-hint" style="font-size:0.8125rem;">Beanjamin's sensory read</span>
+            <strong style="display:block;font-family:var(--font-display);font-size:1.15rem;color:var(--accent-sprout-ink);" data-pad-label="1">Balanced &amp; Sweet</strong>
+            <p class="kp-hint" data-pad-hint="1">Right in the center — ready to lock as a Gold recipe.</p>
+          </div>
+        </div>
+      </div>
+
+      <div class="kp-panel bt-stack bt-cq-flavors">
+        <div class="kp-field">
+          <span class="kp-label">Would you brew this cup again?</span>
+          <div class="bt-sliding-track bt-sliding-track--full" role="group" aria-label="Make again">
+            <button type="button" class="bt-sliding-track__opt" data-make-again="yes" aria-pressed="true">Yes, love it</button>
+            <button type="button" class="bt-sliding-track__opt" data-make-again="maybe" aria-pressed="false">Tweak it</button>
+            <button type="button" class="bt-sliding-track__opt" data-make-again="no" aria-pressed="false">Not for me</button>
+          </div>
+        </div>
+
+        <div class="kp-field">
+          <span class="kp-label">Flavors You Tasted</span>
+          <div class="bt-row" data-quick-flavors="1"></div>
+        </div>
+      </div>
+    </div>
+
+    <div class="bt-cupping-grid kp-hidden" data-pane-cva="1">
+      <div class="kp-panel bt-stack">
+        <div class="bt-cva-score-flag">
+          <div>
+            <strong>SCA / CVA Affective Score</strong>
+            <p class="kp-hint">1 = dislike · 5 = neutral · 9 = love</p>
+          </div>
+          <span class="bt-cva-score-flag__num" data-cva-total="1" aria-live="polite">89.50</span>
+        </div>
+
+        <div class="bt-stack" data-cva-verniers="1">
+          ${CVA_FIELDS.map(
+            (f) => `
+              <div class="kp-vernier">
+                <div class="kp-vernier__header">
+                  <label class="kp-label" for="bt-cva-${f.key}">${f.label}</label>
+                  <span class="kp-vernier__value kp-tnum" data-cva-val="${f.key}">7 / 9</span>
+                </div>
+                <input id="bt-cva-${f.key}" class="kp-vernier__range" type="range" min="1" max="9" step="1" value="7" aria-valuetext="7 out of 9" data-cva-slider="${f.key}" />
+                <div class="kp-vernier__ticks kp-tnum" aria-hidden="true">
+                  <span class="kp-vernier__tick">1</span>
+                  <span class="kp-vernier__tick">3</span>
+                  <span class="kp-vernier__tick">5</span>
+                  <span class="kp-vernier__tick">7</span>
+                  <span class="kp-vernier__tick">9</span>
+                </div>
+              </div>
+            `,
+          ).join('')}
+        </div>
+
+        <hr class="kp-divider" />
+
+        <div class="bt-form-grid">
+          <div class="kp-field">
+            <span class="kp-label">As Cup Cooled (Sweetness)</span>
+            <div class="bt-sliding-track bt-sliding-track--full" role="group" aria-label="Cooling sweetness shift">
+              <button type="button" class="bt-sliding-track__opt" data-cool-sweet="better" aria-pressed="false">Better</button>
+              <button type="button" class="bt-sliding-track__opt" data-cool-sweet="same" aria-pressed="true">Same</button>
+              <button type="button" class="bt-sliding-track__opt" data-cool-sweet="faded" aria-pressed="false">Faded</button>
+            </div>
+          </div>
+          <div class="kp-field">
+            <span class="kp-label">Cup Defects</span>
+            <div class="bt-sliding-track bt-sliding-track--full" role="group" aria-label="Defect deduction">
+              <button type="button" class="bt-sliding-track__opt" data-defect-deduct="0" aria-pressed="true">Clean (0)</button>
+              <button type="button" class="bt-sliding-track__opt" data-defect-deduct="2" aria-pressed="false">Taint (-2)</button>
+              <button type="button" class="bt-sliding-track__opt" data-defect-deduct="4" aria-pressed="false">Fault (-4)</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="bt-form-grid">
+          <div class="kp-field">
+            <label class="kp-label" for="bt-cup-tds">Measured TDS % (optional)</label>
+            <input id="bt-cup-tds" class="kp-input kp-tnum" type="number" min="0.4" max="20" step="0.01" placeholder="e.g. 1.36" />
+          </div>
+          <div class="kp-field">
+            <label class="kp-label" for="bt-cup-ey">Measured EY % (optional)</label>
+            <input id="bt-cup-ey" class="kp-input kp-tnum" type="number" min="8" max="30" step="0.1" placeholder="e.g. 19.8" />
+          </div>
+        </div>
+      </div>
+
+      <div class="kp-panel bt-stack">
+        <div class="bt-row bt-row--between">
+          <h2>Interactive Flavor Wheel</h2>
+          ${renderUiIcon('flavorWheel', { size: 22 })}
+        </div>
+        <div data-wheel-slot="1"></div>
+      </div>
+    </div>
+
+    <div class="kp-panel bt-stack">
+      <div class="kp-field">
+        <label class="kp-label" for="bt-cup-notes">Tasting Notes</label>
+        <textarea id="bt-cup-notes" class="kp-textarea" style="min-height:84px;" placeholder="What stood out hot vs. warm? Sweetness, florals, finish..."></textarea>
+      </div>
+      <div class="bt-row">
+        <button type="button" class="bt-btn bt-btn--terracotta kp-btn--lg" data-cup-save="dial">
+          ${renderUiIcon('dialIn', { size: 20 })}
+          <span>Save &amp; Perfect Next Cup</span>
+        </button>
+        <button type="button" class="bt-btn kp-btn--lg" data-cup-save="stay">
+          ${renderUiIcon('check', { size: 18 })}
+          <span>Save Tasting</span>
+        </button>
+      </div>
+    </div>
+
+    <div class="bt-stack bt-stack--sm" data-cup-past-wrap="1">
+      <button type="button" class="bt-drawer-toggle" data-cup-past-toggle="1" aria-expanded="false">
+        <span data-cup-past-heading="1">Past Tastings &amp; Notes (0)</span>
+        ${renderUiIcon('chevronDown', { size: 18 })}
+      </button>
+      <div class="kp-panel kp-panel--compact bt-stack bt-stack--sm kp-hidden" data-cup-past-body="1"></div>
+    </div>
+  `;
+
+  const pickerSlot = root.querySelector('[data-cup-picker-slot]') as HTMLElement;
+  pickerSlot.appendChild(coffeePicker.element);
+
+  const paneQuick = root.querySelector('[data-pane-quick]') as HTMLElement;
+  const paneCva = root.querySelector('[data-pane-cva]') as HTMLElement;
+  const starReadoutEl = root.querySelector('[data-star-readout]') as HTMLElement;
+  const starTrackEl = root.querySelector('[data-star-track]') as HTMLElement;
+  const padEl = root.querySelector('[data-taste-pad]') as HTMLElement;
+  const puckEl = root.querySelector('[data-taste-puck]') as HTMLElement;
+  const cupBeanjaminEl = root.querySelector('[data-cup-beanjamin]') as HTMLImageElement;
+  const padLabelEl = root.querySelector('[data-pad-label]') as HTMLElement;
+  const padHintEl = root.querySelector('[data-pad-hint]') as HTMLElement;
+  const quickFlavorsEl = root.querySelector('[data-quick-flavors]') as HTMLElement;
+  const cvaTotalEl = root.querySelector('[data-cva-total]') as HTMLElement;
+  const wheelSlot = root.querySelector('[data-wheel-slot]') as HTMLElement;
+  const tdsInput = root.querySelector('#bt-cup-tds') as HTMLInputElement;
+  const eyInput = root.querySelector('#bt-cup-ey') as HTMLInputElement;
+  const notesInput = root.querySelector('#bt-cup-notes') as HTMLTextAreaElement;
+  const pastToggleBtn = root.querySelector('[data-cup-past-toggle]') as HTMLButtonElement;
+  const pastHeadingEl = root.querySelector('[data-cup-past-heading]') as HTMLElement;
+  const pastBodyEl = root.querySelector('[data-cup-past-body]') as HTMLElement;
+  let pastOpen = false;
+
+  wheelSlot.appendChild(wheel.element);
+
+  let availableQuickFlavors: string[] = [...FALLBACK_QUICK_FLAVORS];
+
+  const renderStars = (): void => {
+    starReadoutEl.textContent = `${ratingStars.toFixed(1)} / 5.0`;
+    starTrackEl.innerHTML = [1, 2, 3, 4, 5]
+      .map((n) => {
+        const isFull = ratingStars >= n;
+        const isHalf = !isFull && ratingStars >= n - 0.5;
+        const iconId = isFull ? 'starFilled' : isHalf ? 'starHalf' : 'starEmpty';
+        return `
+          <button type="button" class="bt-star-btn ${isFull || isHalf ? 'is-lit' : ''}" data-star-index="${n}" aria-label="Rate ${n} stars" aria-pressed="${Math.ceil(ratingStars) === n ? 'true' : 'false'}">
+            ${renderUiIcon(iconId, { size: 22 })}
+            <span class="bt-tnum">${n}</span>
+          </button>
+        `;
+      })
+      .join('');
+  };
+
+  const syncPadUi = (notifySymptom: boolean): void => {
+    const leftPct = ((padX + 1) / 2) * 100;
+    const topPct = ((1 - padY) / 2) * 100;
+    puckEl.style.left = `${leftPct.toFixed(1)}%`;
+    puckEl.style.top = `${topPct.toFixed(1)}%`;
+
+    const mapped = mapTastePadToDialIn(padX, padY);
+    quickSymptom = mapped.symptom;
+    padLabelEl.textContent = mapped.label;
+    padLabelEl.style.color =
+      mapped.symptom === 'great' ? 'var(--accent-sprout-ink)' : 'var(--accent-terracotta-ink)';
+    cupBeanjaminEl.src =
+      mapped.symptom === 'great' ? './art/beanjamin/celebrate.png' : './art/beanjamin/think.png';
+    padHintEl.textContent = mapped.hint;
+    padEl.setAttribute('aria-valuetext', mapped.label);
+    if (notifySymptom) {
+      actions.onSelectDialInSymptom(mapped.symptom);
+    }
+  };
+
+  const updatePadFromPointer = (ev: PointerEvent): void => {
+    const rect = padEl.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return;
+    const nx = ((ev.clientX - rect.left) / rect.width) * 2 - 1;
+    const ny = 1 - ((ev.clientY - rect.top) / rect.height) * 2;
+    padX = Math.max(-1, Math.min(1, Number(nx.toFixed(2))));
+    padY = Math.max(-1, Math.min(1, Number(ny.toFixed(2))));
+    syncPadUi(true);
+  };
+
+  const syncQuickFlavorTickets = (): void => {
+    quickFlavorsEl.innerHTML = availableQuickFlavors
+      .map((note) => {
+        const picked = selectedFlavors.includes(note);
+        const toneCls = flavorChipToneClass(note);
+        return `<button type="button" class="kp-ticket kp-ticket--btn ${toneCls} ${picked ? 'kp-ticket--selected' : ''}" data-quick-flavor="${escapeHtml(note)}" aria-pressed="${picked ? 'true' : 'false'}">${escapeHtml(note)}</button>`;
+      })
+      .join('');
+  };
+
+  const refreshCvaTotal = (): void => {
+    const score = computeCvaTotalScore({
+      ...cvaScores,
+      defectDeduction,
+    });
+    cvaTotalEl.textContent = score.toFixed(2);
+  };
+
+  const syncModeUi = (): void => {
+    root.querySelectorAll<HTMLElement>('[data-cup-mode]').forEach((b) => {
+      b.setAttribute('aria-pressed', b.dataset.cupMode === mode ? 'true' : 'false');
+    });
+    paneQuick.classList.toggle('kp-hidden', mode !== 'quick');
+    paneCva.classList.toggle('kp-hidden', mode !== 'cva');
+  };
+
+  const submit = (goToDialInAfter: boolean): void => {
+    const totalScore = computeCvaTotalScore({ ...cvaScores, defectDeduction });
+    const tdsNum = tdsInput.value.trim() ? Number(tdsInput.value) : undefined;
+    const eyNum = eyInput.value.trim() ? Number(eyInput.value) : undefined;
+
+    const mappedArea: UiCuppingSubmission['quickAreas'] = {
+      taste: ratingStars >= 4 ? 'good' : ratingStars >= 2.5 ? 'okay' : 'notgood',
+      acidity: padX < -0.35 ? 'notgood' : 'good',
+      sweetness: Math.hypot(padX, padY) < 0.35 ? 'good' : 'okay',
+      body: Math.abs(padY) > 0.45 ? 'notgood' : 'good',
+    };
+
+    actions.onSaveTasting({
+      scoreKind: mode === 'cva' ? 'cva_affective' : 'quick',
+      coffeeId: activeCoffeeId,
+      ratingStars,
+      makeAgain,
+      quickAreas: mappedArea,
+      flavorsLiked: [...selectedFlavors],
+      flavorsNotLiked: [],
+      symptom: quickSymptom,
+      padXY: [padX, padY],
+      cva:
+        mode === 'cva'
+          ? {
+              ...cvaScores,
+              defectDeduction,
+              totalScore,
+              cooling: { ...cooling },
+              intensities: { padXY: [padX, padY] },
+              flavorWords: {
+                fragranceAroma: [],
+                flavor: [...selectedFlavors],
+                aftertaste: [],
+                acidity: [],
+                body: [],
+              },
+            }
+          : undefined,
+      cooling: { ...cooling },
+      measuredTdsPct: Number.isFinite(tdsNum) ? tdsNum : undefined,
+      measuredEyPct: Number.isFinite(eyNum) ? eyNum : undefined,
+      generalNotes: notesInput.value.trim(),
+      goToDialInAfter,
+    });
+    // BT-050: Clear written notes right after saving so they never carry over into the next tasting
+    notesInput.value = '';
+  };
+
+  const resetCuppingDraftState = (): void => {
+    ratingStars = 4;
+    makeAgain = 'yes';
+    padX = 0;
+    padY = 0;
+    quickSymptom = 'great';
+    selectedFlavors = [];
+    wheel.setSelected([]);
+    for (const f of CVA_FIELDS) {
+      cvaScores[f.key] = 7;
+      const slider = root.querySelector<HTMLInputElement>(`[data-cva-slider="${f.key}"]`);
+      if (slider) {
+        slider.value = '7';
+        slider.setAttribute('aria-valuetext', '7 out of 9');
+      }
+      const readout = root.querySelector(`[data-cva-val="${f.key}"]`);
+      if (readout) readout.textContent = '7 / 9';
+    }
+    defectDeduction = 0;
+    cooling.acidity = 'same';
+    cooling.sweetness = 'same';
+    cooling.bitterness = 'same';
+    tdsInput.value = '';
+    eyInput.value = '';
+    notesInput.value = '';
+
+    root.querySelectorAll<HTMLElement>('[data-make-again]').forEach((b) => {
+      b.setAttribute('aria-pressed', b.dataset.makeAgain === 'yes' ? 'true' : 'false');
+    });
+    root.querySelectorAll<HTMLElement>('[data-cool-sweet]').forEach((b) => {
+      b.setAttribute('aria-pressed', b.dataset.coolSweet === 'same' ? 'true' : 'false');
+    });
+    root.querySelectorAll<HTMLElement>('[data-defect-deduct]').forEach((b) => {
+      b.setAttribute('aria-pressed', b.dataset.defectDeduct === '0' ? 'true' : 'false');
+    });
+
+    renderStars();
+    syncPadUi(false);
+    syncQuickFlavorTickets();
+    refreshCvaTotal();
+  };
+
+  const onInput = (ev: Event): void => {
+    const target = ev.target as HTMLInputElement | null;
+    if (!target) return;
+    const cvaKey = target.dataset.cvaSlider as CvaKey | undefined;
+    if (cvaKey && cvaKey in cvaScores) {
+      const val = Number(target.value);
+      cvaScores[cvaKey] = val;
+      target.setAttribute('aria-valuetext', `${val} out of 9`);
+      const readout = root.querySelector(`[data-cva-val="${cvaKey}"]`);
+      if (readout) readout.textContent = `${val} / 9`;
+      refreshCvaTotal();
+    }
+  };
+
+  const onPadPointerDown = (ev: PointerEvent): void => {
+    padDragging = true;
+    padEl.setPointerCapture?.(ev.pointerId);
+    updatePadFromPointer(ev);
+  };
+
+  const onPadPointerMove = (ev: PointerEvent): void => {
+    if (!padDragging) return;
+    updatePadFromPointer(ev);
+  };
+
+  const onPadPointerUp = (): void => {
+    padDragging = false;
+  };
+
+  const onPadKeyDown = (ev: KeyboardEvent): void => {
+    const step = 0.2;
+    if (ev.key === 'ArrowLeft') padX = Math.max(-1, Number((padX - step).toFixed(2)));
+    else if (ev.key === 'ArrowRight') padX = Math.min(1, Number((padX + step).toFixed(2)));
+    else if (ev.key === 'ArrowUp') padY = Math.min(1, Number((padY + step).toFixed(2)));
+    else if (ev.key === 'ArrowDown') padY = Math.max(-1, Number((padY - step).toFixed(2)));
+    else return;
+    ev.preventDefault();
+    syncPadUi(true);
+  };
+
+  const onClick = (ev: Event): void => {
+    const target = ev.target as HTMLElement | null;
+    if (!target) return;
+
+    const modeBtn = target.closest<HTMLElement>('[data-cup-mode]');
+    if (modeBtn && (modeBtn.dataset.cupMode === 'quick' || modeBtn.dataset.cupMode === 'cva')) {
+      mode = modeBtn.dataset.cupMode;
+      syncModeUi();
+      return;
+    }
+
+    const starBtn = target.closest<HTMLElement>('[data-star-index]');
+    if (starBtn && starBtn.dataset.starIndex) {
+      const n = Number(starBtn.dataset.starIndex);
+      ratingStars = ratingStars === n ? Math.max(0.5, n - 0.5) : n;
+      renderStars();
+      return;
+    }
+
+    const stepBtn = target.closest<HTMLElement>('[data-star-step]');
+    if (stepBtn && stepBtn.dataset.starStep) {
+      ratingStars = Math.max(0.5, Math.min(5, ratingStars + Number(stepBtn.dataset.starStep)));
+      renderStars();
+      return;
+    }
+
+    const makeBtn = target.closest<HTMLElement>('[data-make-again]');
+    if (makeBtn && makeBtn.dataset.makeAgain) {
+      makeAgain = makeBtn.dataset.makeAgain as MakeAgainChoice;
+      root.querySelectorAll<HTMLElement>('[data-make-again]').forEach((b) => {
+        b.setAttribute('aria-pressed', b.dataset.makeAgain === makeAgain ? 'true' : 'false');
+      });
+      return;
+    }
+
+    if (target.closest('[data-pad-center]')) {
+      padX = 0;
+      padY = 0;
+      syncPadUi(true);
+      return;
+    }
+
+    const flavorBtn = target.closest<HTMLElement>('[data-quick-flavor]');
+    if (flavorBtn && flavorBtn.dataset.quickFlavor) {
+      const note = flavorBtn.dataset.quickFlavor;
+      if (selectedFlavors.includes(note)) {
+        selectedFlavors = selectedFlavors.filter((f) => f !== note);
+      } else {
+        selectedFlavors = [...selectedFlavors, note];
+      }
+      wheel.setSelected(selectedFlavors);
+      syncQuickFlavorTickets();
+      return;
+    }
+
+    const coolBtn = target.closest<HTMLElement>('[data-cool-sweet]');
+    if (coolBtn && coolBtn.dataset.coolSweet) {
+      cooling.sweetness = coolBtn.dataset.coolSweet as CoolingShift;
+      root.querySelectorAll<HTMLElement>('[data-cool-sweet]').forEach((b) => {
+        b.setAttribute(
+          'aria-pressed',
+          b.dataset.coolSweet === cooling.sweetness ? 'true' : 'false',
+        );
+      });
+      return;
+    }
+
+    const defBtn = target.closest<HTMLElement>('[data-defect-deduct]');
+    if (defBtn && defBtn.dataset.defectDeduct !== undefined) {
+      defectDeduction = Number(defBtn.dataset.defectDeduct);
+      root.querySelectorAll<HTMLElement>('[data-defect-deduct]').forEach((b) => {
+        b.setAttribute(
+          'aria-pressed',
+          Number(b.dataset.defectDeduct) === defectDeduction ? 'true' : 'false',
+        );
+      });
+      refreshCvaTotal();
+      return;
+    }
+
+    if (target.closest('[data-cup-past-toggle]')) {
+      pastOpen = !pastOpen;
+      pastToggleBtn.setAttribute('aria-expanded', pastOpen ? 'true' : 'false');
+      pastBodyEl.classList.toggle('kp-hidden', !pastOpen);
+      return;
+    }
+
+    const saveBtn = target.closest<HTMLElement>('[data-cup-save]');
+    if (saveBtn) {
+      submit(saveBtn.dataset.cupSave === 'dial');
+    }
+  };
+
+  padEl.addEventListener('pointerdown', onPadPointerDown);
+  padEl.addEventListener('pointermove', onPadPointerMove);
+  padEl.addEventListener('pointerup', onPadPointerUp);
+  padEl.addEventListener('pointercancel', onPadPointerUp);
+  padEl.addEventListener('keydown', onPadKeyDown);
+  root.addEventListener('input', onInput);
+  root.addEventListener('click', onClick);
+
+  renderStars();
+  syncPadUi(false);
+  refreshCvaTotal();
+
+  const renderPastTastings = (vm: UiViewModel): void => {
+    const coffee = vm.coffees.find((c) => c.id === vm.activeCoffeeId || c.coffeeId === vm.activeCoffeeId);
+    const ids = new Set<string>(
+      coffee ? [coffee.id, coffee.coffeeId, ...(coffee.legacyCoffeeIds ?? [])] : [],
+    );
+    const matching = vm.tastings.filter((t) => ids.has(t.coffeeId));
+    pastHeadingEl.textContent = `Past Tastings & Notes (${matching.length})`;
+
+    if (matching.length === 0) {
+      pastBodyEl.innerHTML =
+        '<p class="kp-hint">No tastings logged for this coffee yet — your scores, flavor tags, and notes will appear here.</p>';
+      return;
+    }
+
+    const recent = matching
+      .map((t, idx) => ({ t, tryNum: idx + 1 }))
+      .slice(-10)
+      .reverse();
+
+    pastBodyEl.innerHTML = recent
+      .map(({ t, tryNum }) => {
+        const flavors = [
+          ...(t.quick.flavorsLiked ?? []),
+          ...(t.cva.flavorWords?.flavor ?? []),
+        ].filter((v, i, arr) => Boolean(v) && arr.indexOf(v) === i);
+        const noteText = (t.generalNotes ?? '').trim();
+        return `
+          <div class="bt-shop-entry" style="padding:10px 4px;">
+            <div class="bt-row bt-row--between">
+              <strong class="bt-tnum">Try #${tryNum} &middot; ${escapeHtml(t.brew.methodRaw || t.brew.methodId)}</strong>
+              <span class="kp-hint bt-tnum">${escapeHtml(t.cuppingDate || t.savedAt.slice(0, 10))}</span>
+            </div>
+            <div class="bt-row">
+              ${
+                typeof t.quick.ratingStars === 'number' && t.quick.ratingStars > 0
+                  ? `<span class="kp-ticket kp-ticket--yuzu bt-tnum">${renderUiIcon('starFilled', { size: 13 })} ${t.quick.ratingStars.toFixed(1)} / 5</span>`
+                  : ''
+              }
+              ${
+                typeof t.cva.totalScore === 'number' && t.cva.totalScore > 0
+                  ? `<span class="kp-ticket kp-ticket--matcha bt-tnum">CVA ${t.cva.totalScore.toFixed(1)}</span>`
+                  : ''
+              }
+              ${t.dialIn.symptom ? `<span class="kp-ticket kp-ticket--cherry">${escapeHtml(t.dialIn.symptom)}</span>` : ''}
+            </div>
+            ${flavors.length > 0 ? `<div class="kp-hint">Flavors: ${escapeHtml(flavors.join(', '))}</div>` : ''}
+            ${noteText ? `<p class="bt-shop-entry__notes">${escapeHtml(noteText)}</p>` : ''}
+          </div>
+        `;
+      })
+      .join('');
+  };
+
+  const update = (vm: UiViewModel): void => {
+    const coffee = vm.coffees.find((c) => c.id === vm.activeCoffeeId);
+    const nextCoffeeId = coffee?.id ?? vm.activeCoffeeId ?? '';
+    // BT-050: Reset cupping draft state cleanly when switching to a different coffee
+    if (lastActiveCoffeeId && nextCoffeeId && nextCoffeeId !== lastActiveCoffeeId) {
+      resetCuppingDraftState();
+    }
+    activeCoffeeId = nextCoffeeId;
+    if (nextCoffeeId) {
+      lastActiveCoffeeId = nextCoffeeId;
+    }
+    coffeePicker.update(vm.coffees, vm.tastings, vm.activeCoffeeId);
+    renderPastTastings(vm);
+
+    const noteKey = `${activeCoffeeId}|${coffee?.bagNotesRaw ?? ''}`;
+    if (noteKey !== lastCoffeeNoteKey) {
+      lastCoffeeNoteKey = noteKey;
+      const bagNotes = coffee ? normalizeBagNotes(coffee.bagNotes, coffee.bagNotesRaw, 6) : [];
+      const merged = new Set<string>([...bagNotes, ...FALLBACK_QUICK_FLAVORS]);
+      availableQuickFlavors = [...merged].slice(0, 12);
+      syncQuickFlavorTickets();
+    }
+  };
+
+  return {
+    element: root,
+    update,
+    dispose(): void {
+      padEl.removeEventListener('pointerdown', onPadPointerDown);
+      padEl.removeEventListener('pointermove', onPadPointerMove);
+      padEl.removeEventListener('pointerup', onPadPointerUp);
+      padEl.removeEventListener('pointercancel', onPadPointerUp);
+      padEl.removeEventListener('keydown', onPadKeyDown);
+      root.removeEventListener('input', onInput);
+      root.removeEventListener('click', onClick);
+      coffeePicker.dispose();
+      wheel.dispose();
+    },
+  };
+}

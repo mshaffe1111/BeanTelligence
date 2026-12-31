@@ -1,0 +1,525 @@
+/**
+ * BeanTelligence — Screen 6: Perfect Your Next Cup / Closed-Loop Dial-In (`dial-in`)
+ *  - ALL 16/16 canonical dial-in sensory cards rendered with cohesive, custom-matted
+ *    52x52 studio miniature PNGs (`public/art/sensory/*.png` — BT-004!)
+ *  - `This Cup -> Next Cup` Calibration Slip (`formatBrewDuration`)
+ *  - Unique chronological `Try #N` Dial-In Trail with full written tasting notes (BT-045)
+ */
+
+import type { DialInSymptomId } from '../../core/contracts.ts';
+import { renderUiIcon } from '../icons/customIcons.ts';
+import type { ScreenController, UiActions, UiViewModel } from '../types.ts';
+import {
+  escapeHtml,
+  evidenceBadgeMeta,
+  formatRatio,
+  formatTemp,
+} from '../utils/formatters.ts';
+import { formatBrewDuration } from '../utils/uiCraftHelpers.ts';
+
+interface SensoryPlateMeta {
+  readonly id: DialInSymptomId;
+  readonly label: string;
+  readonly hint: string;
+  readonly artImg: string;
+  readonly tone: 'gold' | 'marigold' | 'hibiscus' | 'sky' | 'jade' | 'coral';
+  readonly starter: boolean;
+}
+
+/** All 16 canonical dial-in diagnostics backed by cohesive studio miniature PNGs. */
+const SENSORY_PLATES: readonly SensoryPlateMeta[] = [
+  {
+    id: 'great',
+    label: 'Tasted Great',
+    hint: 'Sweet, balanced — lock as Gold',
+    tone: 'gold',
+    starter: true,
+    artImg: './art/sensory/great.png',
+  },
+  {
+    id: 'sour',
+    label: 'Too Sour / Sharp',
+    hint: 'Tart citrus bite, under-extracted',
+    tone: 'marigold',
+    starter: true,
+    artImg: './art/sensory/sour.png',
+  },
+  {
+    id: 'bitter',
+    label: 'Too Bitter / Harsh',
+    hint: 'Heavy finish, over-extracted',
+    tone: 'hibiscus',
+    starter: true,
+    artImg: './art/sensory/bitter.png',
+  },
+  {
+    id: 'thin',
+    label: 'Watery / Thin',
+    hint: 'Pale body, light strength',
+    tone: 'sky',
+    starter: true,
+    artImg: './art/sensory/thin.png',
+  },
+  {
+    id: 'strong',
+    label: 'Too Strong / Heavy',
+    hint: 'Dense, syrupy concentration',
+    tone: 'jade',
+    starter: true,
+    artImg: './art/sensory/strong.png',
+  },
+  {
+    id: 'astringent',
+    label: 'Dry / Astringent',
+    hint: 'Chalky, mouth-drying channeling',
+    tone: 'coral',
+    starter: true,
+    artImg: './art/sensory/astringent.png',
+  },
+  {
+    id: 'muted',
+    label: 'Flat / Muted',
+    hint: 'Flavors hide under dull haze',
+    tone: 'sky',
+    starter: false,
+    artImg: './art/sensory/muted.png',
+  },
+  {
+    id: 'hollow',
+    label: 'Hollow Middle',
+    hint: 'Bright start, empty mid-palate',
+    tone: 'marigold',
+    starter: false,
+    artImg: './art/sensory/hollow.png',
+  },
+  {
+    id: 'muddy',
+    label: 'Muddy / Silty',
+    hint: 'Cloudy cup, excess fines sediment',
+    tone: 'coral',
+    starter: false,
+    artImg: './art/sensory/muddy.png',
+  },
+  {
+    id: 'burnt',
+    label: 'Roasty / Burnt',
+    hint: 'Ashy or smoky heat bite',
+    tone: 'hibiscus',
+    starter: false,
+    artImg: './art/sensory/burnt.png',
+  },
+  {
+    id: 'uneven',
+    label: 'Sour + Bitter',
+    hint: 'Uneven extraction / channeling',
+    tone: 'marigold',
+    starter: false,
+    artImg: './art/sensory/uneven.png',
+  },
+  {
+    id: 'choked',
+    label: 'Stalled / Choked',
+    hint: 'Drawdown clogged or ran long',
+    tone: 'coral',
+    starter: false,
+    artImg: './art/sensory/choked.png',
+  },
+  {
+    id: 'gassy',
+    label: 'Gassy / Fresh CO2',
+    hint: 'Bubbly bloom dome from ultra-fresh beans',
+    tone: 'jade',
+    starter: false,
+    artImg: './art/sensory/gassy.png',
+  },
+  {
+    id: 'papery',
+    label: 'Papery / Filter',
+    hint: 'Unrinsed paper filter taste',
+    tone: 'sky',
+    starter: false,
+    artImg: './art/sensory/papery.png',
+  },
+  {
+    id: 'stale',
+    label: 'Stale / Aged',
+    hint: 'Woody, flat older roast',
+    tone: 'hibiscus',
+    starter: false,
+    artImg: './art/sensory/stale.png',
+  },
+  {
+    id: 'notforme',
+    label: 'Not My Style',
+    hint: 'Clean brew, prefer softer profile',
+    tone: 'gold',
+    starter: false,
+    artImg: './art/sensory/notforme.png',
+  },
+];
+
+export function createPerfectDialInScreen(actions: UiActions): ScreenController {
+  const root = document.createElement('section');
+  root.className = 'bt-container';
+  root.dataset.screen = 'dial-in';
+  root.setAttribute('aria-label', 'Perfect Your Next Cup Dial-In');
+
+  let showAllSymptoms = false;
+  let latestVm: UiViewModel | null = null;
+
+  root.innerHTML = `
+    <div class="bt-screen-head">
+      <div class="bt-screen-head__copy">
+        <h1>Perfect Your Next Cup</h1>
+        <p class="kp-hint" data-dial-coffee-label="1">Pick what stood out in this cup to calculate your exact next-brew calibration.</p>
+      </div>
+      <button type="button" class="bt-btn bt-btn--compact bt-btn--mist" data-dial-go-brew="1">Back to Brew Studio</button>
+    </div>
+
+    <div class="kp-panel bt-stack">
+      <div class="bt-row bt-row--between">
+        <h2>1. How Did That Cup Taste?</h2>
+        <button type="button" class="bt-btn bt-btn--compact bt-btn--text" data-toggle-more-sym="1" aria-expanded="false">More diagnostics (10)</button>
+      </div>
+      <div class="bt-sensory-grid" data-symptom-grid="1"></div>
+    </div>
+
+    <div class="bt-stack" data-advice-panel="1" aria-live="polite"></div>
+
+    <div class="kp-panel bt-stack" data-timeline-panel="1"></div>
+  `;
+
+  const coffeeLabelEl = root.querySelector('[data-dial-coffee-label]') as HTMLElement;
+  const moreBtn = root.querySelector('[data-toggle-more-sym]') as HTMLButtonElement;
+  const symGridEl = root.querySelector('[data-symptom-grid]') as HTMLElement;
+  const advicePanelEl = root.querySelector('[data-advice-panel]') as HTMLElement;
+  const timelinePanelEl = root.querySelector('[data-timeline-panel]') as HTMLElement;
+
+  const renderSymptoms = (vm: UiViewModel): void => {
+    const visible =
+      showAllSymptoms || vm.experienceLevel === 'expert'
+        ? SENSORY_PLATES
+        : SENSORY_PLATES.filter((s) => s.starter || s.id === vm.selectedSymptom);
+
+    moreBtn.textContent = showAllSymptoms
+      ? 'Show top 6 only'
+      : `More diagnostics (${SENSORY_PLATES.length - 6})`;
+    moreBtn.setAttribute('aria-expanded', showAllSymptoms ? 'true' : 'false');
+
+    symGridEl.innerHTML = visible
+      .map((s) => {
+        const active = s.id === vm.selectedSymptom;
+        const greatClass = s.id === 'great' ? 'bt-sensory-plate--great' : '';
+        return `
+          <button type="button" class="bt-sensory-plate ${greatClass}" data-pick-symptom="${s.id}" aria-pressed="${active ? 'true' : 'false'}">
+            <span class="bt-sensory-plate__art">
+              <img src="${s.artImg}" class="bt-sensory-art" alt="" width="52" height="52" loading="lazy" decoding="async" />
+            </span>
+            <strong style="font-size:1rem;">${escapeHtml(s.label)}</strong>
+            <span class="kp-hint" style="font-size:0.8125rem;">${escapeHtml(s.hint)}</span>
+          </button>
+        `;
+      })
+      .join('');
+  };
+
+  const renderAdvice = (vm: UiViewModel): void => {
+    const advice = vm.dialInAdvice;
+    const cur = vm.activeRecipe;
+    const next = vm.nextRecipePreview;
+
+    if (!advice) {
+      advicePanelEl.innerHTML = `
+        <div class="bt-calib-slip">
+          <div class="bt-coaching-note">
+            <img src="./art/beanjamin/think.png" class="bt-bean-companion bt-bean-companion--lg" alt="Beanjamin" width="56" height="56" decoding="async" />
+            <div>
+              <strong>Calibration Slip Ready</strong>
+              <p class="kp-hint" style="margin-top:3px;">Tap any sensory card above and I'll calculate your exact This Cup &rarr; Next Cup grind, temperature, ratio, and time tweak.</p>
+            </div>
+          </div>
+        </div>
+      `;
+      return;
+    }
+
+    const badge = evidenceBadgeMeta(advice.evidenceTier);
+    const d = advice.nextBrewDeltas;
+
+    const grindBefore = cur ? cur.grinderSettingLabel : 'Current';
+    const grindAfter = next
+      ? next.grinderSettingLabel
+      : d.grindDeltaUm !== 0
+        ? `${d.grindDeltaUm < 0 ? 'Finer' : 'Coarser'} (${d.grindDeltaUm > 0 ? '+' : ''}${d.grindDeltaUm} µm)`
+        : 'Keep same';
+
+    const tempBefore = cur ? formatTemp(cur.tempF, cur.tempC, vm.tempUnit) : 'Current';
+    const tempAfter = next
+      ? formatTemp(next.tempF, next.tempC, vm.tempUnit)
+      : d.tempDeltaF !== 0
+        ? `${d.tempDeltaF > 0 ? '+' : ''}${d.tempDeltaF}°F`
+        : 'Keep same';
+
+    const ratioBefore = cur ? formatRatio(cur.ratio) : 'Current';
+    const ratioAfter = next
+      ? formatRatio(next.ratio)
+      : d.ratioDelta !== 0
+        ? `${d.ratioDelta > 0 ? '+' : ''}${d.ratioDelta.toFixed(1)}`
+        : 'Keep same';
+
+    const timeBefore = cur ? formatBrewDuration(cur.totalTimeS) : 'Current';
+    const timeAfter = next
+      ? formatBrewDuration(next.totalTimeS)
+      : d.timeDeltaS !== 0
+        ? `${d.timeDeltaS > 0 ? '+' : ''}${d.timeDeltaS}s`
+        : 'Keep same';
+
+    advicePanelEl.innerHTML = `
+      <div class="bt-calib-slip">
+        <div class="bt-row bt-row--between">
+          <h2>2. This Cup &rarr; Next Cup</h2>
+          <span class="kp-ticket ${badge.ticketClass}">${badge.label}</span>
+        </div>
+
+        <div class="bt-coaching-note">
+          <img src="./art/beanjamin/${advice.canLockAsGold ? 'celebrate' : 'think'}.png" class="bt-bean-companion bt-bean-companion--lg" alt="Beanjamin" width="56" height="56" decoding="async" />
+          <div style="min-width:0;flex:1;">
+            <strong>${escapeHtml(advice.symptomLabel)}:</strong> ${escapeHtml(advice.plainSummary)}
+            <div class="kp-hint" style="margin-top:4px;">Likely cause: ${escapeHtml(advice.likelyCause)}</div>
+          </div>
+        </div>
+
+        <div class="bt-delta-grid kp-tnum">
+          <div class="bt-delta-card ${d.grindDeltaUm !== 0 ? 'bt-delta-card--changed' : ''}">
+            <span class="bt-metric-cell__label">Grind</span>
+            <strong>${escapeHtml(grindBefore)} &rarr; ${escapeHtml(grindAfter)}</strong>
+          </div>
+          <div class="bt-delta-card ${d.tempDeltaF !== 0 ? 'bt-delta-card--changed' : ''}">
+            <span class="bt-metric-cell__label">Water Temp</span>
+            <strong>${escapeHtml(tempBefore)} &rarr; ${escapeHtml(tempAfter)}</strong>
+          </div>
+          <div class="bt-delta-card ${d.ratioDelta !== 0 ? 'bt-delta-card--changed' : ''}">
+            <span class="bt-metric-cell__label">Brew Ratio</span>
+            <strong>${escapeHtml(ratioBefore)} &rarr; ${escapeHtml(ratioAfter)}</strong>
+          </div>
+          <div class="bt-delta-card ${d.timeDeltaS !== 0 ? 'bt-delta-card--changed' : ''}">
+            <span class="bt-metric-cell__label">Contact Time</span>
+            <strong>${escapeHtml(timeBefore)} &rarr; ${escapeHtml(timeAfter)}</strong>
+          </div>
+        </div>
+
+        <div class="bt-stack bt-stack--sm">
+          ${advice.adjustments
+            .map((adj) => {
+              const adjBadge = evidenceBadgeMeta(adj.evidenceTier);
+              return `
+                <div class="kp-band bt-stack bt-stack--sm">
+                  <div class="bt-row bt-row--between">
+                    <strong>#${adj.priority} &middot; ${escapeHtml(adj.magnitudeLabel)}</strong>
+                    <span class="kp-ticket ${adjBadge.ticketClass}">${adjBadge.code}</span>
+                  </div>
+                  <p class="kp-hint">${escapeHtml(adj.why)}</p>
+                </div>
+              `;
+            })
+            .join('')}
+        </div>
+
+        <div class="bt-row">
+          ${
+            advice.canLockAsGold
+              ? `<button type="button" class="bt-btn bt-btn--sprout kp-btn--lg" data-lock-gold="1">
+                   ${renderUiIcon('starFilled', { size: 18 })}
+                   <span>Lock Winning Gold Recipe</span>
+                 </button>`
+              : `<button type="button" class="bt-btn bt-btn--terracotta kp-btn--lg" data-apply-dial="${advice.symptom}">
+                   ${renderUiIcon('dialIn', { size: 18 })}
+                   <span>Apply &amp; Brew Next Try</span>
+                 </button>`
+          }
+          ${
+            !advice.canLockAsGold
+              ? `<button type="button" class="bt-btn kp-btn--lg" data-lock-gold="1">Lock Current as Gold</button>`
+              : `<button type="button" class="bt-btn kp-btn--lg" data-dial-go-brew="1">Brew Gold Cup Again</button>`
+          }
+        </div>
+      </div>
+    `;
+  };
+
+  const renderTimeline = (vm: UiViewModel): void => {
+    if (vm.dialInTrail && vm.dialInTrail.length > 0) {
+      const recent = [...vm.dialInTrail].slice(-8).reverse();
+      const tastingById = new Map(vm.tastings.map((t) => [t.id, t]));
+      timelinePanelEl.innerHTML = `
+        <div class="bt-row bt-row--between">
+          <h3>Past Tastings &amp; Dial-In Trail (${recent.length} recent)</h3>
+          <span class="kp-hint">Newest first</span>
+        </div>
+        <div class="bt-stack bt-stack--sm">
+          ${recent
+            .map((entry) => {
+              const rawTasting = tastingById.get(entry.tastingId);
+              const flavors = rawTasting
+                ? [
+                    ...(rawTasting.quick.flavorsLiked ?? []),
+                    ...(rawTasting.cva.flavorWords?.flavor ?? []),
+                  ].filter((v, i, arr) => Boolean(v) && arr.indexOf(v) === i)
+                : [];
+              const noteText = (rawTasting?.generalNotes ?? '').trim();
+              return `
+                <div class="bt-timeline-row kp-tnum" style="flex-direction:column;align-items:stretch;">
+                  <div class="bt-row bt-row--between">
+                    <div>
+                      <strong>Try #${entry.attempt} &middot; ${escapeHtml(entry.methodRaw || entry.methodId)}</strong>
+                      <span class="kp-hint"> &middot; ${escapeHtml(entry.date)}</span>
+                    </div>
+                    <div class="bt-row">
+                      ${entry.grindSetting ? `<span class="kp-ticket">${escapeHtml(entry.grindSetting)}</span>` : ''}
+                      ${
+                        typeof entry.ratingStars === 'number' && entry.ratingStars > 0
+                          ? `<span class="kp-ticket kp-ticket--yuzu">${renderUiIcon('starFilled', { size: 14 })} ${entry.ratingStars.toFixed(1)}</span>`
+                          : ''
+                      }
+                      ${
+                        typeof entry.cvaScore === 'number' && entry.cvaScore > 0
+                          ? `<span class="kp-ticket kp-ticket--matcha">CVA ${entry.cvaScore.toFixed(1)}</span>`
+                          : ''
+                      }
+                      ${
+                        entry.symptom
+                          ? `<span class="kp-ticket kp-ticket--cherry">${escapeHtml(entry.symptom)}</span>`
+                          : ''
+                      }
+                    </div>
+                  </div>
+                  ${flavors.length > 0 ? `<span class="kp-hint" style="font-size:0.8125rem;">Flavors: ${escapeHtml(flavors.join(', '))}</span>` : ''}
+                  ${noteText ? `<p class="bt-shop-entry__notes">${escapeHtml(noteText)}</p>` : ''}
+                </div>
+              `;
+            })
+            .join('')}
+        </div>
+      `;
+      return;
+    }
+
+    const coffee = vm.coffees.find((c) => c.id === vm.activeCoffeeId);
+    const matchingIds = new Set<string>(
+      coffee ? [coffee.id, coffee.coffeeId, ...(coffee.legacyCoffeeIds ?? [])] : [],
+    );
+    const chronological = vm.tastings.filter((t) => matchingIds.has(t.coffeeId));
+    const numbered = chronological.map((t, idx) => ({ t, tryNum: idx + 1 }));
+    const history = numbered.slice(-8).reverse();
+
+    if (history.length === 0) {
+      timelinePanelEl.innerHTML = `
+        <h3>Dial-In Trail</h3>
+        <p class="kp-hint">No logged tastings for this coffee yet — your brews and tweaks will appear here in chronological order.</p>
+      `;
+      return;
+    }
+
+    timelinePanelEl.innerHTML = `
+      <div class="bt-row bt-row--between">
+        <h3>Dial-In Trail (${history.length} recent)</h3>
+        <span class="kp-hint">Newest first</span>
+      </div>
+      <div class="bt-stack bt-stack--sm">
+        ${history
+          .map(
+            ({ t, tryNum }) => `
+              <div class="bt-timeline-row kp-tnum">
+                <div>
+                  <strong>Try #${tryNum} &middot; ${escapeHtml(t.brew.methodRaw || t.brew.methodId)}</strong>
+                  <span class="kp-hint"> &middot; ${escapeHtml(t.cuppingDate || t.savedAt.slice(0, 10))}</span>
+                </div>
+                <div class="bt-row">
+                  ${t.brew.grindSetting ? `<span class="kp-ticket">${escapeHtml(t.brew.grindSetting)}</span>` : ''}
+                  ${
+                    typeof t.quick.ratingStars === 'number' && t.quick.ratingStars > 0
+                      ? `<span class="kp-ticket kp-ticket--yuzu">${renderUiIcon('starFilled', { size: 14 })} ${t.quick.ratingStars.toFixed(1)}</span>`
+                      : ''
+                  }
+                  ${
+                    typeof t.cva.totalScore === 'number' && t.cva.totalScore > 0
+                      ? `<span class="kp-ticket kp-ticket--matcha">CVA ${t.cva.totalScore.toFixed(1)}</span>`
+                      : ''
+                  }
+                  ${
+                    t.dialIn.symptom
+                      ? `<span class="kp-ticket kp-ticket--cherry">${escapeHtml(t.dialIn.symptom)}</span>`
+                      : ''
+                  }
+                </div>
+              </div>
+            `,
+          )
+          .join('')}
+      </div>
+    `;
+  };
+
+  const update = (vm: UiViewModel): void => {
+    latestVm = vm;
+    const coffee = vm.coffees.find((c) => c.id === vm.activeCoffeeId);
+    coffeeLabelEl.textContent = coffee
+      ? `Dialing in ${coffee.roaster ? `${coffee.roaster} — ` : ''}${coffee.name}`
+      : 'Pick how your cup tasted for an exact next-cup physics tweak.';
+
+    renderSymptoms(vm);
+    renderAdvice(vm);
+    renderTimeline(vm);
+  };
+
+  const onClick = (ev: Event): void => {
+    const target = ev.target as HTMLElement | null;
+    if (!target) return;
+
+    if (target.closest('[data-dial-go-brew]')) {
+      actions.onNavigate('brew');
+      return;
+    }
+
+    if (target.closest('[data-toggle-more-sym]')) {
+      showAllSymptoms = !showAllSymptoms;
+      if (latestVm) renderSymptoms(latestVm);
+      return;
+    }
+
+    const symBtn = target.closest<HTMLElement>('[data-pick-symptom]');
+    if (symBtn && symBtn.dataset.pickSymptom) {
+      actions.onSelectDialInSymptom(symBtn.dataset.pickSymptom as DialInSymptomId);
+      return;
+    }
+
+    const applyBtn = target.closest<HTMLElement>('[data-apply-dial]');
+    if (applyBtn && applyBtn.dataset.applyDial) {
+      actions.onApplyDialIn(applyBtn.dataset.applyDial as DialInSymptomId);
+      return;
+    }
+
+    if (target.closest('[data-lock-gold]')) {
+      actions.onLockGoldRecipe();
+    }
+  };
+
+  const onKeyDown = (ev: KeyboardEvent): void => {
+    if (ev.key === 'Escape' && showAllSymptoms) {
+      showAllSymptoms = false;
+      if (latestVm) renderSymptoms(latestVm);
+    }
+  };
+
+  root.addEventListener('click', onClick);
+  root.addEventListener('keydown', onKeyDown);
+
+  return {
+    element: root,
+    update,
+    dispose(): void {
+      root.removeEventListener('click', onClick);
+      root.removeEventListener('keydown', onKeyDown);
+    },
+  };
+}

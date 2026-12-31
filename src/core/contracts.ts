@@ -1,0 +1,1046 @@
+/**
+ * BeanTelligence — Canonical Core Contracts
+ *
+ * Single source of truth consumed by:
+ *   - src/core/**   (Coffee Science, Storage, AI Prompt Parser)
+ *   - src/ui/**     (UI/UX Views & View-Models)
+ *   - src/scene3d/** (PixiJS v8 + @pixi/3d Stage & Beanjamin)
+ *   - src/app/**    (App Platform, Persistence, Audio, Future BLE Hardware)
+ *
+ * STRICT BOUNDARY: 100% pure TypeScript. Zero DOM, zero UI framework, zero PixiJS imports.
+ */
+
+// ---------------------------------------------------------------------------
+// 1. Experience, Units & Evidence Taxonomy
+// ---------------------------------------------------------------------------
+
+export type ExperienceLevel = 'newbie' | 'enthusiast' | 'expert';
+export type LegacyExperienceLevel = 'new' | 'comfortable' | 'expert';
+
+export type TempUnit = 'F' | 'C';
+export type WeightUnit = 'g' | 'oz';
+export type WaterUnit = 'g' | 'ml' | 'oz';
+export type ElevationUnit = 'ft' | 'm';
+
+/**
+ * Immersion EY accounting basis:
+ * - 'liang': Total-water-poured immersion EY (Liang et al. 2021, Scientific Reports) —
+ *            accounts for dissolved solids suspended in retained interstitial water.
+ * - 'beverage': Classic beverage-mass EY = TDS% * M_beverage / M_dose.
+ */
+export type ImmersionEyBasis = 'liang' | 'beverage';
+
+export type SoundMode = 'off' | 'chime' | 'voice';
+
+export type EvidenceTier =
+  | 'peer_reviewed'
+  | 'physics_model'
+  | 'empirical_personal'
+  | 'craft_convention';
+
+// ---------------------------------------------------------------------------
+// 2. Universal Gear: 14 Brew Methods, 4 Techniques, 24+ Calibrated Grinders
+// ---------------------------------------------------------------------------
+
+export const ALL_BREW_METHOD_IDS = [
+  'v60',
+  'kalita',
+  'chemex',
+  'switch',
+  'clever',
+  'siphon',
+  'aeropress',
+  'press',
+  'moka',
+  'turkish',
+  'phin',
+  'espresso',
+  'drip',
+  'cold',
+] as const;
+
+export type BrewMethodId = (typeof ALL_BREW_METHOD_IDS)[number];
+
+/**
+ * Superset used on historical TastingRecords so legacy entries from super-autos
+ * (e.g. "Philips 5500 LatteGo") or formal "SCA cupping" bowls round-trip losslessly.
+ */
+export type LegacyRecordMethodId = BrewMethodId | 'philips5500' | 'cupping';
+
+export type BrewMethodCategory =
+  | 'percolation'
+  | 'hybrid'
+  | 'immersion'
+  | 'pressure'
+  | 'cold';
+
+export type ExtractionPhysicsMode =
+  | 'percolation'
+  | 'immersion'
+  | 'hybrid'
+  | 'pressure';
+
+export const ALL_BREW_TECHNIQUE_IDS = [
+  'standard',
+  'pulse',
+  'flash',
+  'iceafter',
+] as const;
+
+export type BrewTechniqueId = (typeof ALL_BREW_TECHNIQUE_IDS)[number];
+
+export type FilterMedium =
+  | 'paper_cone'
+  | 'paper_flat'
+  | 'paper_thick'
+  | 'metal_mesh'
+  | 'cloth'
+  | 'pressurized_basket'
+  | 'none';
+
+export type BrewerMaterial = 'plastic' | 'ceramic' | 'glass' | 'metal';
+export type PreheatLevel = 'none' | 'warm_rinse' | 'boiling_rinse';
+
+export interface BrewMethodSpec {
+  id: BrewMethodId;
+  name: string;
+  shortName: string;
+  legacyDisplayNames: string[];
+  category: BrewMethodCategory;
+  extractionPhysics: ExtractionPhysicsMode;
+  supportsTechniques: BrewTechniqueId[];
+  defaultRatio: number;
+  minRatio: number;
+  maxRatio: number;
+  defaultDoseG: number;
+  defaultWaterG: number;
+  defaultTempF: number;
+  defaultGrindUm: number;
+  grindRangeUm: [number, number];
+  defaultBrewTimeS: number;
+  /** Liquid retention ratio (g water retained per g dry coffee, Gagné ~1.8–2.1). */
+  retentionRatio: number;
+  filterMedium: FilterMedium;
+  /** Target beverage TDS% range [min, max]. */
+  targetTdsRangePct: [number, number];
+  /** Target EY% range [min, max]. */
+  targetEyRangePct: [number, number];
+  vesselGeometryKey: string;
+  description: string;
+  scienceNote: string;
+}
+
+export interface BrewTechniqueSpec {
+  id: BrewTechniqueId;
+  legacyKey: 'standard' | 'pulse_4_6' | 'flash_iced' | 'iced_after';
+  name: string;
+  shortName: string;
+  description: string;
+  compatibleMethods: BrewMethodId[];
+  evidenceTier: EvidenceTier;
+}
+
+export type GrinderBurrType =
+  | 'conical_hand'
+  | 'conical_electric'
+  | 'flat_electric'
+  | 'blade'
+  | 'built_in';
+
+export type GrinderScaleUnit =
+  | 'clicks'
+  | 'dial'
+  | 'numbers'
+  | 'rotations_clicks'
+  | 'step';
+
+export interface GrinderCalibrationAnchor {
+  setting: number;
+  microns: number;
+  label?: string;
+}
+
+export interface GrinderProfile {
+  id: string;
+  name: string;
+  brand: string;
+  aliases: string[];
+  burrType: GrinderBurrType;
+  burrSizeMm?: number;
+  scaleUnit: GrinderScaleUnit;
+  minSetting: number;
+  maxSetting: number;
+  stepSize: number;
+  umPerStep: number;
+  minUm: number;
+  maxUm: number;
+  /** Monotonic calibration anchors mapping numeric grinder setting -> median particle size (µm). */
+  anchors: GrinderCalibrationAnchor[];
+  /** Relative fines factor (0.85 unimodal flat, 1.0 conical reference, 1.35 blade). */
+  finesFactor: number;
+  /** Formatting prefix/template e.g. "Click {v}" or "Dial {v}". */
+  settingTemplate: string;
+  /** Optional physical ring/detent notation style (e.g. Timemore S3 tenth-dial, Fellow Ode Gen 2 .0/.1/.2). */
+  dialNotation?: 'default' | 'tenth_dial' | 'third_detent';
+  /** True when grinder is designed for filter/immersion and cannot grind true 9-bar espresso. */
+  filterOnly?: boolean;
+  notes?: string;
+}
+
+export interface OmniParticleCalibration {
+  /** Dial setting label recorded during DiFluid Omni scan (e.g. "6.5"). */
+  dial?: string;
+  /** Parsed numeric dial value if available. */
+  dialNumber?: number;
+  /** 10th-percentile optical particle size (µm). */
+  d10Um?: number;
+  /** Median (50th-percentile) optical particle size (µm). */
+  d50Um?: number;
+  /** 90th-percentile optical particle size (µm). */
+  d90Um?: number;
+  /** Relative distribution span = (D90 - D10) / D50. */
+  span?: number;
+}
+
+export interface UserGrinderCalibration {
+  grinderId: string;
+  /** Positive offset shifts recommended setting coarser (+steps); negative shifts finer. */
+  offsetSteps: number;
+  /** Optional direct micron shift applied before mapping to clicks/dial. */
+  offsetUm?: number;
+  /** Optional multiplicative slope adjustment (default 1.0). */
+  scaleFactor?: number;
+  updatedAt?: string;
+}
+
+// ---------------------------------------------------------------------------
+// 3. Coffee Bag Metadata (All Essential Fields + v6 Extensions)
+// ---------------------------------------------------------------------------
+
+export type RoastLevel =
+  | 'light'
+  | 'medium_light'
+  | 'medium'
+  | 'medium_dark'
+  | 'dark'
+  | 'unknown';
+
+export type ProcessMethod =
+  | 'washed'
+  | 'natural'
+  | 'honey'
+  | 'anaerobic'
+  | 'wet_hulled'
+  | 'carbonic'
+  | 'co_ferment'
+  | 'thermal_shock'
+  | 'unknown';
+
+export type ElevationClass = 'low' | 'mid' | 'high' | 'very_high' | 'unknown';
+
+export type CoffeeSpecies =
+  | 'arabica'
+  | 'robusta'
+  | 'liberica'
+  | 'excelsa'
+  | 'blend'
+  | 'unknown';
+
+export type DecafProcess =
+  | 'none'
+  | 'swiss_water'
+  | 'mountain_water'
+  | 'ea_sugarcane'
+  | 'co2'
+  | 'methylene_chloride'
+  | 'unknown';
+
+export interface CoffeeUnknownFlags {
+  roastLevel?: boolean;
+  process?: boolean;
+  elevation?: boolean;
+  roastDate?: boolean;
+  origin?: boolean;
+  varietal?: boolean;
+  decaf?: boolean;
+}
+
+export interface CoffeeBag {
+  /** Stable local shelf ID. */
+  id: string;
+  /** Canonical coffee_id UUID (matches legacy history rows). */
+  coffeeId: string;
+  /** Additional legacy coffee_id UUIDs merged into this same (roaster, name) shelf entry. */
+  legacyCoffeeIds?: string[];
+  roaster: string;
+  name: string;
+  origin: string;
+  region?: string;
+  varietal?: string;
+  species: CoffeeSpecies;
+  blend: boolean;
+  roastLevel: RoastLevel;
+  process: ProcessMethod;
+  decaf: boolean;
+  decafProcess?: DecafProcess;
+  elevationClass: ElevationClass;
+  elevationM?: number;
+  /** ISO YYYY-MM-DD when available. */
+  roastDate?: string;
+  bagNotes: string[];
+  /** Exact raw bag_notes string preserved (including multiline notes) for lossless CSV round-trip. */
+  bagNotesRaw?: string;
+  bagWeightG?: number;
+  remainingG?: number;
+  price?: number;
+  currency?: string;
+  finished?: boolean;
+  unknownFlags?: CoffeeUnknownFlags;
+  detailsGuessed?: boolean;
+  /** Optional v6 optical color / cryo-freeze metadata preserved across versions. */
+  agtronWhole?: number;
+  agtronGround?: number;
+  agtronScale?: string;
+  isFrozen?: boolean;
+  frozenDate?: string;
+  freezeDaysOffset?: number;
+  purchaseCity?: string;
+  purchaseState?: string;
+  purchaseDate?: string;
+  roasterUrl?: string;
+  /** Derived shelf summary fields (computed from tastings/prices). */
+  brewCount?: number;
+  goldLockedTastingId?: string;
+  bestRatingStars?: number;
+  bestCvaScore?: number;
+  lastBrewedAt?: string;
+  createdAt?: string;
+  updatedAt?: string;
+}
+
+// ---------------------------------------------------------------------------
+// 4. Water Chemistry, Brew Recipe & Timed Pour Steps
+// ---------------------------------------------------------------------------
+
+export type WaterProfileKey =
+  | 'sca_ideal'
+  | 'third_wave_light'
+  | 'soft'
+  | 'filtered'
+  | 'tap_hard'
+  | 'distilled_remin'
+  | 'custom';
+
+export interface WaterProfile {
+  key: WaterProfileKey;
+  name: string;
+  /** Total hardness (GH) as mg/L CaCO3. */
+  ghPpm: number;
+  /** Carbonate hardness / alkalinity (KH) as mg/L CaCO3. */
+  khPpm: number;
+  tdsPpm?: number;
+  description: string;
+}
+
+export interface RecipeReason {
+  factor: string;
+  summary: string;
+  detail: string;
+  deltaSummary?: string;
+  evidenceTier: EvidenceTier;
+  citation?: string;
+}
+
+export type PourPhaseKind =
+  | 'prep'
+  | 'bloom'
+  | 'pour'
+  | 'steep'
+  | 'agitate'
+  | 'press'
+  | 'drawdown'
+  | 'ice'
+  | 'finish';
+
+export interface PourStep {
+  index: number;
+  kind: PourPhaseKind;
+  label: string;
+  instruction: string;
+  startTimeS: number;
+  endTimeS: number;
+  /** Water added during this step (g). */
+  pourWaterG: number;
+  /** Target cumulative scale weight at end of this step (g). */
+  cumulativeWaterG: number;
+  flowRateGps?: number;
+  agitationCue?: string;
+  valveState?: 'open' | 'closed';
+  isIceStep?: boolean;
+}
+
+export interface BrewAdaptationSummary {
+  applied: boolean;
+  source:
+    | 'none'
+    | 'locked_gold'
+    | 'same_coffee_winner'
+    | 'same_coffee_dial'
+    | 'cross_coffee_preference'
+    | 'combined';
+  basedOnCount: number;
+  tempDeltaF: number;
+  grindDeltaUm: number;
+  ratioDelta: number;
+  summary: string;
+  confidence01: number;
+}
+
+export interface Pulse46Options {
+  /** Acidity/sweetness balance in first 40%: bright (more first pour), balanced, sweet (more second pour). */
+  balance: 'bright' | 'balanced' | 'sweet';
+  /** Strength in remaining 60%: light (2 pours), medium (3 pours), strong (4 pours). */
+  strength: 'light' | 'medium' | 'strong';
+}
+
+export interface BrewRecipeRequest {
+  coffee: CoffeeBag;
+  methodId: BrewMethodId;
+  techniqueId: BrewTechniqueId;
+  grinderId: string;
+  grinderCalibration?: UserGrinderCalibration;
+  /** Optional DiFluid Omni optical particle calibration anchor from user gear prefs. */
+  omniCalibration?: OmniParticleCalibration;
+  targetWaterG?: number;
+  targetDoseG?: number;
+  /** Override brew ratio (water : dose). Locked verbatim when provided. */
+  targetRatio?: number;
+  /** Optional ice percentage (15–60%) honored for BOTH Flash Iced and Iced After techniques. */
+  iceSharePct?: number;
+  altitudeFt?: number;
+  altitudeM?: number;
+  waterProfile?: WaterProfile;
+  brewerMaterial?: BrewerMaterial;
+  preheat?: PreheatLevel;
+  immersionBasis?: ImmersionEyBasis;
+  /** Explicit ISO date (YYYY-MM-DD) for deterministic CO2 degassing math. */
+  brewDate?: string;
+  pulse46?: Pulse46Options;
+  /** Prior tastings for closed-loop per-coffee dial-in + conservative cross-coffee adaptation. */
+  history?: TastingRecord[];
+  experienceLevel?: ExperienceLevel;
+}
+
+export type Co2FreshnessStage =
+  | 'peak_degas'
+  | 'fresh'
+  | 'prime'
+  | 'mellow'
+  | 'aged'
+  | 'unknown';
+
+export interface BrewRecipe {
+  methodId: BrewMethodId;
+  techniqueId: BrewTechniqueId;
+  doseG: number;
+  /** Total liquid mass (hotWaterG + iceG). */
+  waterG: number;
+  hotWaterG: number;
+  iceG: number;
+  /** Total water-to-coffee ratio (waterG / doseG). */
+  ratio: number;
+  /** Expected beverage weight out in cup (g) after coffee bed liquid retention. */
+  expectedYieldG: number;
+  tempF: number;
+  tempC: number;
+  altitudeBoilCapF: number;
+  altitudeBoilCapC: number;
+  wasBoilCapped: boolean;
+  grindUm: number;
+  /** Predicted DiFluid Omni optical volume-median D50 (µm) when Omni calibration is present. */
+  predictedOpticalD50Um?: number;
+  grinderId: string;
+  grinderName: string;
+  grinderSetting: number;
+  grinderSettingLabel: string;
+  bloomWaterG: number;
+  bloomTimeS: number;
+  totalTimeS: number;
+  steps: PourStep[];
+  predictedTdsPct: number;
+  /** Primary EY% according to eyBasis. */
+  predictedEyPct: number;
+  /** Beverage-weight EY% = (TDS% * M_bev) / M_dose. */
+  predictedEyBeveragePct: number;
+  /** Total-water EY% via Liang et al. (2021) Eq. 4 for immersion/hybrid (or beverage EY for percolation/pressure). */
+  predictedEyTotalWaterPct: number;
+  eyBasis: ImmersionEyBasis;
+  /** Human-clear EY basis label so UI never confuses Liang total-water EY with cup beverage EY. */
+  eyBasisLabel: 'Liang Total-Water' | 'Cup Beverage';
+  extractionZone: 'under' | 'balanced' | 'over';
+  strengthZone: 'light' | 'balanced' | 'strong' | 'concentrated';
+  co2FreshnessDays: number | null;
+  co2FreshnessStage: Co2FreshnessStage;
+  reasons: RecipeReason[];
+  adaptedFromHistory: BrewAdaptationSummary;
+  warnings: string[];
+}
+
+// ---------------------------------------------------------------------------
+// 5. Two-Mode Cupping (Quick Taste + Full SCA/CVA Affective) & Dial-In
+// ---------------------------------------------------------------------------
+
+export type TastingScoreKind = 'quick' | 'cva_affective' | 'home_1cup';
+export type QuickAreaRating = 'notgood' | 'okay' | 'good';
+export type MakeAgainChoice = 'yes' | 'maybe' | 'no' | '';
+export type VsExpectedChoice = 'less' | 'same' | 'more' | '';
+export type CoolingShift = 'better' | 'same' | 'faded' | 'worse' | '';
+
+export const ALL_DIAL_IN_SYMPTOM_IDS = [
+  'great',
+  'sour',
+  'bitter',
+  'astringent',
+  'thin',
+  'strong',
+  'hollow',
+  'muted',
+  'muddy',
+  'burnt',
+  'uneven',
+  'choked',
+  'gassy',
+  'papery',
+  'stale',
+  'notforme',
+] as const;
+
+export type DialInSymptomId = (typeof ALL_DIAL_IN_SYMPTOM_IDS)[number];
+
+export interface QuickTasteData {
+  ratingStars?: number;
+  makeAgain?: MakeAgainChoice;
+  smell?: QuickAreaRating;
+  taste?: QuickAreaRating;
+  aftertaste?: QuickAreaRating;
+  acidity?: QuickAreaRating;
+  sweetness?: QuickAreaRating;
+  body?: QuickAreaRating;
+  flavorsLiked: string[];
+  flavorsNotLiked: string[];
+  symptom?: DialInSymptomId | '';
+  vsAcidity?: VsExpectedChoice;
+  vsBody?: VsExpectedChoice;
+  vsSweetness?: VsExpectedChoice;
+}
+
+export interface CvaFirstImpressions {
+  flavor?: number;
+  aftertaste?: number;
+  acidity?: number;
+  sweetness?: number;
+  body?: number;
+  overall?: number;
+}
+
+export interface CvaIntensities {
+  acidity?: number;
+  body?: number;
+  sweetness?: number;
+  bitterness?: number;
+  astringency?: number;
+  clarity?: number;
+  fragrance?: number;
+  padXY?: [number, number];
+}
+
+export interface CvaAffectiveData {
+  /** SCA 2024 CVA Affective (1–9 scale) or legacy SCA 2004 (6–10 scale). */
+  fragrance?: number;
+  aroma?: number;
+  fragranceAroma?: number;
+  flavor?: number;
+  aftertaste?: number;
+  acidity?: number;
+  sweetness?: number;
+  body?: number;
+  balance?: number;
+  overall?: number;
+  uniformity?: number;
+  cleanCup?: number;
+  taintCups?: number;
+  faultCups?: number;
+  defectDeduction?: number;
+  defectType?: string;
+  defectNotes?: string;
+  totalScore?: number;
+  retasted?: boolean;
+  firstImpressions?: CvaFirstImpressions;
+  intensities?: CvaIntensities;
+  cooling?: {
+    acidity?: CoolingShift;
+    sweetness?: CoolingShift;
+    bitterness?: CoolingShift;
+  };
+  aftertasteLength?: 'short' | 'medium' | 'long' | '';
+  flavorWords: {
+    fragranceAroma: string[];
+    flavor: string[];
+    aftertaste: string[];
+    acidity: string[];
+    body: string[];
+  };
+  sectionNotes: {
+    fragranceAroma?: string;
+    aroma?: string;
+    flavor?: string;
+    aftertaste?: string;
+    acidity?: string;
+    sweetness?: string;
+    body?: string;
+    balance?: string;
+    overall?: string;
+  };
+  aromaVials: string[];
+  aromaKit: string[];
+}
+
+export interface TastingCoffeeSnapshot {
+  roaster: string;
+  coffeeName: string;
+  origin: string;
+  process: ProcessMethod;
+  processRaw: string;
+  roastLevel: RoastLevel;
+  roastLevelRaw: string;
+  elevationClass: ElevationClass;
+  elevationClassRaw: string;
+  elevationM?: number;
+  roastDate?: string;
+  daysSinceRoast?: number;
+  varietal?: string;
+  bagNotesRaw?: string;
+  decaf: boolean;
+  decafProcess?: DecafProcess;
+  blend?: boolean;
+  blendRaw?: string;
+  species?: CoffeeSpecies;
+  detailsGuessed?: boolean;
+  isFrozen?: boolean;
+  frozenDate?: string;
+  freezeDaysOffset?: number;
+}
+
+export interface TastingBrewSnapshot {
+  methodId: LegacyRecordMethodId;
+  methodRaw: string;
+  techniqueId: BrewTechniqueId;
+  techniqueRaw?: string;
+  techniqueDetail?: string;
+  brewStyle?: string;
+  attempt: number;
+  doseG?: number;
+  waterG?: number;
+  ratio?: number;
+  ratioRecommended?: number;
+  tempF?: number;
+  tempC?: number;
+  tempRecommendedF?: number;
+  grindTargetUm?: number;
+  grindSetting?: string;
+  grinderType?: string;
+  grinderName?: string;
+  targetTimeS?: number;
+  actualTimeS?: number;
+  outG?: number;
+  tdsPct?: number;
+  eyPct?: number;
+  eyModelPct?: number;
+  eyTotalPct?: number;
+  agitation?: string;
+  waterType?: string;
+  waterAlkalinityMgL?: number;
+  waterHardnessMgL?: number;
+  filter?: string;
+  pourNotes?: string;
+  adjustmentNote?: string;
+}
+
+export interface TastingRecord {
+  id: string;
+  coffeeId: string;
+  schemaVersion: string;
+  savedAt: string;
+  cuppingDate: string;
+  mode: string;
+  scoreKind: TastingScoreKind;
+  coffee: TastingCoffeeSnapshot;
+  brew: TastingBrewSnapshot;
+  quick: QuickTasteData;
+  cva: CvaAffectiveData;
+  dialIn: {
+    symptom?: DialInSymptomId | '';
+    change?: string;
+    fromId?: string;
+    locked: boolean;
+  };
+  generalNotes?: string;
+  setupJson?: Record<string, unknown>;
+  recipeAdaptationJson?: Record<string, unknown>;
+  cvaIntensityJson?: Record<string, unknown>;
+  /** Full original CSV cell map (for untouched cell preservation on lossless export). */
+  rawRow?: Record<string, string>;
+  /** Any extra/unknown CSV columns beyond the canonical 129-column schema. */
+  rawExtra: Record<string, string>;
+}
+
+export interface DialInAdjustment {
+  parameter:
+    | 'grind'
+    | 'temp'
+    | 'ratio'
+    | 'time'
+    | 'agitation'
+    | 'bloom'
+    | 'water'
+    | 'beans';
+  direction:
+    | 'finer'
+    | 'coarser'
+    | 'hotter'
+    | 'cooler'
+    | 'stronger'
+    | 'weaker'
+    | 'longer'
+    | 'shorter'
+    | 'gentler'
+    | 'more'
+    | 'rest'
+    | 'check';
+  magnitudeLabel: string;
+  deltaUm?: number;
+  deltaTempF?: number;
+  deltaRatio?: number;
+  deltaTimeS?: number;
+  priority: 1 | 2 | 3;
+  why: string;
+  evidenceTier: EvidenceTier;
+}
+
+export interface DialInAdvice {
+  symptom: DialInSymptomId;
+  symptomLabel: string;
+  plainSummary: string;
+  likelyCause: string;
+  adjustments: DialInAdjustment[];
+  nextBrewDeltas: {
+    grindDeltaUm: number;
+    tempDeltaF: number;
+    ratioDelta: number;
+    timeDeltaS: number;
+  };
+  evidenceTier: EvidenceTier;
+  canLockAsGold: boolean;
+}
+
+export interface LearnedPreferenceProfile {
+  sampleCount: number;
+  preferredRatioOffset: number;
+  preferredTempOffsetF: number;
+  preferredGrindOffsetUm: number;
+  preferredRoastLevels: RoastLevel[];
+  preferredProcesses: ProcessMethod[];
+  likedFlavorTags: Array<{ tag: string; count: number }>;
+  dislikedFlavorTags: Array<{ tag: string; count: number }>;
+  confidence01: number;
+  summary: string;
+}
+
+// ---------------------------------------------------------------------------
+// 6. Legacy Prices CSV (18 cols), Shops CSV (26 cols), Preferences & Save Snapshot
+// ---------------------------------------------------------------------------
+
+export interface PriceBagRecord {
+  coffee: string;
+  roaster: string;
+  currency: string;
+  bagPrice?: number;
+  bagSize?: number;
+  sizeUnit: string;
+  doseG?: number;
+  costPerCup?: number;
+  cupsPerDay?: number;
+  costPerMonth?: number;
+  date: string;
+  kind: string;
+  roastDate: string;
+  finished: boolean;
+  finishedRaw: string;
+  city: string;
+  state: string;
+  roastLevel: string;
+  remainingG?: number;
+  rawRow?: Record<string, string>;
+  rawExtra: Record<string, string>;
+}
+
+export interface ShopDrinkRecord {
+  row: string;
+  date: string;
+  shop: string;
+  city: string;
+  region: string;
+  country: string;
+  drink: string;
+  menuName: string;
+  hotOrIced: string;
+  size: string;
+  amount: string;
+  unit: string;
+  currency: string;
+  price?: number;
+  overall: string;
+  beans: string;
+  orderAgain: string;
+  worthThePrice: string;
+  favorite: string;
+  notes: string;
+  milk: string;
+  extraShots: string;
+  flavor: string;
+  howOrdered: string;
+  strength: string;
+  sweetness: string;
+  rawRow?: Record<string, string>;
+  rawExtra: Record<string, string>;
+}
+
+export interface UserGearPrefs {
+  grinderKey: string;
+  grinderName: string;
+  grinderType: string;
+  waterType?: string;
+  waterAlk?: string;
+  waterGH?: string;
+  waterProfileKey?: WaterProfileKey | string;
+  filter?: string;
+  altitudeFt?: number;
+  kettle?: string;
+  scale?: string;
+  ownedBrewers: LegacyRecordMethodId[];
+  brewerMaterial?: BrewerMaterial;
+  preheat?: PreheatLevel;
+  /** Parsed DiFluid Omni optical particle-size calibration from `gear.ble`. */
+  omniCalibration?: OmniParticleCalibration;
+  ble?: Record<string, unknown>;
+  rawExtra?: Record<string, unknown>;
+}
+
+export interface UserPreferences {
+  experienceLevel: ExperienceLevel;
+  legacyLevel: LegacyExperienceLevel;
+  waterUnit: WaterUnit;
+  coffeeUnit: WeightUnit;
+  tempUnit: TempUnit;
+  elevUnit: ElevationUnit;
+  sound: SoundMode;
+  timerAudioMode?: SoundMode | string;
+  coach: string;
+  theme: string;
+  immersionBasis: ImmersionEyBasis;
+  gear: UserGearPrefs;
+  calibrations: Record<string, UserGrinderCalibration>;
+  rawCalib?: Record<string, unknown>;
+  /** Full original prefs object preserved so zero unknown preference keys are ever lost. */
+  rawPrefs: Record<string, unknown>;
+}
+
+export type SaveFileFormat =
+  | 'v6_json'
+  | 'history_csv'
+  | 'prices_csv'
+  | 'shops_csv'
+  | 'multipart_txt'
+  | 'nb1_code';
+
+export interface WorkspaceCounts {
+  coffeeCount: number;
+  brewCount: number;
+  goldCount: number;
+  cafeCount: number;
+  priceBagCount: number;
+  historyColumnCount: number;
+  pricesColumnCount: number;
+  shopsColumnCount: number;
+}
+
+export interface SavedWorkspaceSnapshot {
+  schema: string;
+  version: number;
+  exportedAt: string;
+  sourceFormat: SaveFileFormat;
+  coffees: CoffeeBag[];
+  tastings: TastingRecord[];
+  priceBags: PriceBagRecord[];
+  shopDrinks: ShopDrinkRecord[];
+  prefs: UserPreferences;
+  aromaKit?: Record<string, unknown>;
+  /** Exact CSV header order preserved for lossless round-trip export. */
+  historyHeaders: string[];
+  pricesHeaders: string[];
+  shopsHeaders: string[];
+  /** Preserved raw `keys` map from v6 JSON / localStorage (draft, safety snapshot, migration meta, null flags, etc.). */
+  preservedKeys: Record<string, string | null>;
+  /** Preserved `extraKeys` map (e.g. `brew-and-cup-aroma-kit-v1`). */
+  preservedExtraKeys: Record<string, string | null>;
+  counts: WorkspaceCounts;
+}
+
+// ---------------------------------------------------------------------------
+// 7. Universal Web-Searching AI Coffee Prompt & Parser
+// ---------------------------------------------------------------------------
+
+export interface AiPromptOptions {
+  coffeeName?: string;
+  roaster?: string;
+  mode?: 'either' | 'bag_photo' | 'name_lookup';
+  extraHint?: string;
+}
+
+export interface AiCoffeeParseResult {
+  bag: Partial<CoffeeBag>;
+  confidence: 'high' | 'medium' | 'low';
+  sourceType: 'structured_ai' | 'json_block' | 'raw_bag_text' | 'mixed';
+  parsedFields: string[];
+  missingRecommendedFields: string[];
+  unknownFields: string[];
+  warnings: string[];
+}
+
+// ---------------------------------------------------------------------------
+// 8. 3D Scene Contract (Consumed by Agent 2's PixiJS v8 + @pixi/3d Stage)
+// ---------------------------------------------------------------------------
+
+export type Scene3DPhase =
+  | 'idle'
+  | 'prep'
+  | 'bloom'
+  | 'pour'
+  | 'steep'
+  | 'drawdown'
+  | 'complete'
+  | 'cupping';
+
+export type BeanjaminMood =
+  | 'greet'
+  | 'curious'
+  | 'brew'
+  | 'pour'
+  | 'sip'
+  | 'celebrate'
+  | 'think'
+  | 'fix';
+
+export interface Scene3DState {
+  methodId: BrewMethodId;
+  techniqueId: BrewTechniqueId;
+  phase: Scene3DPhase;
+  /** Overall brew timeline progress in [0, 1]. */
+  progress01: number;
+  /** Current water fill level inside brewer / carafe in [0, 1]. */
+  waterLevel01: number;
+  /** Coffee bed CO2 bloom swell / crust expansion in [0, 1]. */
+  slurryBloom01: number;
+  /** Active gooseneck pour stream flow rate in [0, 1]. */
+  pourFlowRate01: number;
+  tempC: number;
+  roastLevel: RoastLevel;
+  extractionEyPct: number;
+  tdsPct: number;
+  targetEyPct: number;
+  targetTdsPct: number;
+  beanjaminMood: BeanjaminMood;
+  beanjaminLine: string;
+  reducedMotion: boolean;
+}
+
+// ---------------------------------------------------------------------------
+// 9. Future-Ready Hardware Seam (Phase 2+ BLE Scales, Refractometers, Brewers)
+// ---------------------------------------------------------------------------
+
+export type HardwareDeviceKind =
+  | 'scale'
+  | 'refractometer'
+  | 'smart_brewer'
+  | 'grinder_sensor'
+  | 'thermometer';
+
+export type HardwareConnectionState =
+  | 'disconnected'
+  | 'scanning'
+  | 'connecting'
+  | 'connected'
+  | 'error';
+
+export interface HardwareDeviceDescriptor {
+  id: string;
+  name: string;
+  brand: string;
+  kind: HardwareDeviceKind;
+  transport: 'web-bluetooth' | 'usb-serial' | 'mock';
+  autoConnect?: boolean;
+  lastConnectedAt?: string;
+}
+
+export interface ScaleReading {
+  timestampMs: number;
+  weightG: number;
+  flowRateGps?: number;
+  timerRunning?: boolean;
+  batteryPct?: number;
+}
+
+export interface RefractometerReading {
+  timestampMs: number;
+  tdsPct: number;
+  tempC?: number;
+  refractiveIndex?: number;
+  brand?: string;
+}
+
+export interface SmartBrewerTelemetry {
+  timestampMs: number;
+  state: string;
+  waterTempC?: number;
+  targetTempC?: number;
+  dispensedG?: number;
+}
+
+export type HardwareUnsubscribe = () => void;
+
+export interface HardwareDevicePort {
+  isSupported(): boolean;
+  getConnectionState(kind?: HardwareDeviceKind): HardwareConnectionState;
+  getConnectedDevices(): HardwareDeviceDescriptor[];
+  scan(kind: HardwareDeviceKind): Promise<HardwareDeviceDescriptor[]>;
+  connect(deviceId: string): Promise<HardwareDeviceDescriptor>;
+  disconnect(deviceId?: string): Promise<void>;
+  tareScale?(deviceId?: string): Promise<void>;
+  startScaleTimer?(deviceId?: string): Promise<void>;
+  stopScaleTimer?(deviceId?: string): Promise<void>;
+  requestRefractometerRead?(deviceId?: string): Promise<RefractometerReading>;
+  onScaleReading(cb: (reading: ScaleReading) => void): HardwareUnsubscribe;
+  onRefractometerReading(
+    cb: (reading: RefractometerReading) => void,
+  ): HardwareUnsubscribe;
+  onSmartBrewerTelemetry(
+    cb: (telemetry: SmartBrewerTelemetry) => void,
+  ): HardwareUnsubscribe;
+  onConnectionChange(
+    cb: (
+      state: HardwareConnectionState,
+      device?: HardwareDeviceDescriptor,
+      error?: string,
+    ) => void,
+  ): HardwareUnsubscribe;
+}

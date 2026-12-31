@@ -1,0 +1,3731 @@
+/**
+ * BeanTelligence — All 14 Sculpted 3D Brew Vessels (`@pixi/3d@0.2.1`)
+ *
+ * Zero primitive cube/cylinder slop. Every canonical `BrewMethodId` in
+ * `src/core/contracts.ts` gets an authentic, instantly recognizable sculpted
+ * silhouette built via solid-wall lathe revolution, harmonic ribs/flutes/facets,
+ * Parallel-Transport swept handles/spouts, and calibrated Kiln Pop PBR materials.
+ */
+
+import {
+  Container3D,
+  Material3D,
+  Mesh3D,
+  SphereGeometry,
+  TorusGeometry,
+} from '@pixi/3d';
+import { Color } from 'pixi.js';
+import {
+  createDeformableDiscGeometry,
+  createLatheGeometry,
+  createTubeAlongCurveGeometry,
+  sampleCatmullRom3D,
+  updateDeformableSlurryDisc,
+} from '../geometry/lathe.ts';
+import type { DeformableDiscHandle } from '../geometry/lathe.ts';
+import { KILN_POP_PALETTE } from '../sceneTypes.ts';
+import type { BrewMethodId, RoastLevel, Scene3DPhase } from '../sceneTypes.ts';
+
+export interface VesselUpdateParams {
+  readonly timeSec: number;
+  readonly phase: Scene3DPhase;
+  readonly progress01: number;
+  readonly waterLevel01: number;
+  readonly bloom01: number;
+  readonly pourFlow01: number;
+  readonly roastLevel: RoastLevel;
+  readonly tempC: number;
+  readonly reducedMotion: boolean;
+  /** Local pour target `(x, z)` inside the slurry bed for impact ripples. */
+  readonly pourLocalX: number;
+  readonly pourLocalZ: number;
+}
+
+export interface VesselPourEnvelope {
+  /** Highest solid rim/filter Y in vessel-local space (`SCALE_DECK_Y` = 0). */
+  readonly topRimY: number;
+  /** Outer radius of the vessel rim in vessel-local space. */
+  readonly rimOuterRadius: number;
+  /** Furthest +X extent of vessel/handle in vessel-local space (for idle kettle clearance). */
+  readonly rightExtentX: number;
+}
+
+export interface VesselRig {
+  readonly methodId: BrewMethodId;
+  readonly root: Container3D;
+  /** Local point inside vessel root where gooseneck stream aims (before spiral offset). */
+  readonly pourTargetLocal: { readonly x: number; readonly y: number; readonly z: number };
+  /** Exact geometric collision envelope for zero-interpenetration kettle staging (`BT-040`). */
+  readonly pourEnvelope: VesselPourEnvelope;
+  /** Safe concentric pour spiral radius inside the vessel mouth. */
+  readonly pourSpiralRadius: number;
+  /** Local point where warm steam wisps rise from. */
+  readonly steamOriginLocal: { readonly x: number; readonly y: number; readonly z: number };
+  /** Whether a hand-pour gooseneck stream applies during bloom/pour phases. */
+  readonly usesGooseneckPour: boolean;
+  /** Verified collision-free standing spot on the Kiln Pop plinth for 3D Beanjamin. */
+  readonly beanjaminAnchor: { readonly x: number; readonly z: number; readonly rotY: number };
+  /** Per-frame update driven by smoothed coffee physics. */
+  update(params: VesselUpdateParams): void;
+  /** Clean GPU geometry & material disposal. */
+  dispose(): void;
+}
+
+/** Shared tracker inside each vessel builder so every GPU resource disposes cleanly. */
+class VesselResourceBag {
+  readonly geometries: Array<{ destroy(destroyBuffers?: boolean): void }> = [];
+  readonly materials: Array<{ destroy(): void }> = [];
+
+  trackGeo<T extends { destroy(destroyBuffers?: boolean): void }>(geo: T): T {
+    this.geometries.push(geo);
+    return geo;
+  }
+
+  trackMat<T extends { destroy(): void }>(mat: T): T {
+    this.materials.push(mat);
+    return mat;
+  }
+
+  dispose(): void {
+    for (const g of this.geometries) g.destroy(true);
+    for (const m of this.materials) m.destroy();
+    this.geometries.length = 0;
+    this.materials.length = 0;
+  }
+}
+
+/** Computes realistic roasted dry-to-wet coffee bed RGB tint. */
+function computeCoffeeBedColor(
+  roastLevel: RoastLevel,
+  wetness01: number,
+): number {
+  let dryHex: number = KILN_POP_PALETTE.roastMedium;
+  if (roastLevel === 'light' || roastLevel === 'medium_light') {
+    dryHex = KILN_POP_PALETTE.roastLight;
+  } else if (roastLevel === 'medium_dark' || roastLevel === 'dark') {
+    dryHex = KILN_POP_PALETTE.roastDark;
+  }
+  const c = new Color(dryHex);
+  const w = 1 - Math.min(1, Math.max(0, wetness01)) * 0.44;
+  return new Color([c.red * w, c.green * w, c.blue * w]).toNumber();
+}
+
+/** Computes liquid color from rich translucent amber to deep espresso-mahogany (crisp inside clear glass). */
+function computeLiquidColor(progress01: number, darkConcentrate = false): number {
+  const lightAmber = new Color(darkConcentrate ? 0x1e0903 : 0x3b1606);
+  const richCoffee = new Color(darkConcentrate ? 0x0e0401 : 0x180702);
+  const t = Math.min(1, Math.max(0, progress01));
+  return new Color([
+    lightAmber.red + (richCoffee.red - lightAmber.red) * t,
+    lightAmber.green + (richCoffee.green - lightAmber.green) * t,
+    lightAmber.blue + (richCoffee.blue - lightAmber.blue) * t,
+  ]).toNumber();
+}
+
+/**
+ * Crystal-clear lab-grade borosilicate glass (`BT-005`):
+ * Uses clean alpha-blended Fresnel glass (`alpha ~0.18`) with crisp studio specular &
+ * clearcoat highlights instead of opaque-backbuffer refraction of the dark scale pad below —
+ * so empty `0.0g` V60, Chemex, and Kalita carafes look unmistakably bright, sparkling EMPTY glass!
+ */
+function makeBorosilicateGlass(bag: VesselResourceBag, tint = 0xb4d2cf, factor = 0.94): Material3D {
+  // Optical laboratory borosilicate glass tuned for sunlit travertine daylight (`BT-005` / `BT-067`):
+  // crisp specular white Fresnel highlights + subtle cool optical sea-crystal wall density so
+  // empty `0.0g` carafes & glass cones NEVER vanish into `#EDE4D5` travertine linen!
+  const base = new Color(tint);
+  // Gently anchor ultra-pale white tints toward cool optical sea-glass so glass walls read cleanly
+  const isPaleWhite = base.red > 0.85 && base.green > 0.88 && base.blue > 0.88;
+  const resolvedTint = isPaleWhite
+    ? new Color([
+        base.red * 0.78 + 0.14,
+        base.green * 0.84 + 0.11,
+        base.blue * 0.85 + 0.10,
+      ]).toNumber()
+    : tint;
+  const alpha = Math.max(0.28, Math.min(0.58, 1.0 - factor * 0.70));
+  return bag.trackMat(
+    new Material3D({
+      baseColor: resolvedTint,
+      roughness: 0.03,
+      metallic: 0.08,
+      ior: 1.5,
+      alphaMode: 'blend',
+      alpha,
+      specular: { factor: 1.0, color: 0xffffff },
+      clearcoat: { factor: 1.0, roughness: 0.02 },
+    }),
+  );
+}
+
+function makeGlazedCeramic(bag: VesselResourceBag, color: number): Material3D {
+  return bag.trackMat(
+    new Material3D({
+      baseColor: color,
+      roughness: 0.22,
+      metallic: 0,
+      clearcoat: { factor: 0.86, roughness: 0.07 },
+    }),
+  );
+}
+
+function makeBrushedMetal(
+  bag: VesselResourceBag,
+  color: number,
+  roughness = 0.26,
+  metallic = 0.92,
+  flatShading = false,
+): Material3D {
+  return bag.trackMat(
+    new Material3D({
+      baseColor: color,
+      roughness,
+      metallic,
+      flatShading,
+    }),
+  );
+}
+
+function makeWalnut(bag: VesselResourceBag): Material3D {
+  return bag.trackMat(
+    new Material3D({
+      baseColor: KILN_POP_PALETTE.walnut,
+      roughness: 0.62,
+      metallic: 0,
+      clearcoat: { factor: 0.2, roughness: 0.42 },
+    }),
+  );
+}
+
+function makeMattePolymer(bag: VesselResourceBag, color: number, roughness = 0.78): Material3D {
+  return bag.trackMat(
+    new Material3D({
+      baseColor: color,
+      roughness,
+      metallic: 0,
+    }),
+  );
+}
+
+function makeLiquidMaterial(bag: VesselResourceBag, color: number): Material3D {
+  return bag.trackMat(
+    new Material3D({
+      baseColor: color,
+      roughness: 0.11,
+      metallic: 0,
+      clearcoat: { factor: 0.9, roughness: 0.05 },
+    }),
+  );
+}
+
+function makeSlurryMaterial(bag: VesselResourceBag): Material3D {
+  return bag.trackMat(
+    new Material3D({
+      baseColor: KILN_POP_PALETTE.roastMedium,
+      roughness: 0.62,
+      metallic: 0,
+      clearcoat: { factor: 0.42, roughness: 0.18 },
+    }),
+  );
+}
+
+/**
+ * Shared sculpted borosilicate glass range server (solid-wall rippled carafe +
+ * swept curved handle + rising internal coffee pool) used under pour-over drippers.
+ */
+function addRangeServer(
+  parent: Container3D,
+  bag: VesselResourceBag,
+  heightScale = 1,
+): { liquidMesh: Mesh3D; liquidMat: Material3D; topY: number } {
+  const s = heightScale;
+  const serverGeo = bag.trackGeo(
+    createLatheGeometry({
+      points: [
+        { r: 0, y: 0 },
+        { r: 0.62, y: 0 },
+        { r: 0.72, y: 0.08 * s },
+        { r: 0.76, y: 0.28 * s },
+        { r: 0.72, y: 0.54 * s },
+        { r: 0.58, y: 0.86 * s },
+        { r: 0.5, y: 1.06 * s },
+        { r: 0.54, y: 1.14 * s },
+      ],
+      radialSegments: 52,
+      wallThickness: 0.032,
+      floorThickness: 0.044,
+      modulateRadius: (theta, _v, y, baseR, isInner) => {
+        if (isInner || y < 0.18 * s || y > 0.92 * s) return baseR;
+        const rib = Math.sin((y - 0.18 * s) * 26) * 0.011;
+        const spout = y > 0.95 * s ? Math.pow(Math.max(0, -Math.cos(theta)), 6) * 0.055 : 0;
+        return baseR + rib + spout;
+      },
+    }),
+  );
+  const glassMat = makeBorosilicateGlass(bag, 0xf0f9fb, 0.94);
+  const serverMesh = new Mesh3D({
+    label: 'rangeServerGlass',
+    geometry: serverGeo,
+    material: glassMat,
+    castShadow: false,
+    receiveShadow: false,
+    parent,
+  });
+  serverMesh.renderOrder = 6;
+
+  // Delicate bright glass rim accent so crystal-clear empty carafe edges read crisply against `#F4F8F8`
+  const serverRimGeo = bag.trackGeo(
+    new TorusGeometry({ radius: 0.53, tube: 0.012, radialSegments: 10, tubularSegments: 48 }),
+  );
+  const rimGlassMat = bag.trackMat(
+    new Material3D({
+      baseColor: 0xcbe2e6,
+      roughness: 0.08,
+      metallic: 0.06,
+      alphaMode: 'blend',
+      alpha: 0.42,
+      clearcoat: { factor: 0.95, roughness: 0.03 },
+    }),
+  );
+  const rimMesh = new Mesh3D({
+    label: 'rangeServerLipHighlight',
+    geometry: serverRimGeo,
+    material: rimGlassMat,
+    position: { x: 0, y: 1.13 * s, z: 0 },
+    castShadow: false,
+    receiveShadow: false,
+    parent,
+  });
+  rimMesh.renderOrder = 7;
+
+  const handleGeo = bag.trackGeo(
+    createTubeAlongCurveGeometry({
+      path: sampleCatmullRom3D(
+        [
+          { x: 0.53, y: 0.96 * s, z: 0 },
+          { x: 0.94, y: 0.92 * s, z: 0 },
+          { x: 1.04, y: 0.56 * s, z: 0 },
+          { x: 0.92, y: 0.24 * s, z: 0 },
+          { x: 0.72, y: 0.22 * s, z: 0 },
+        ],
+        7,
+      ),
+      radius: 0.044,
+      ovalScale: 0.65,
+      radialSegments: 14,
+    }),
+  );
+  new Mesh3D({
+    label: 'rangeServerHandle',
+    geometry: handleGeo,
+    material: glassMat,
+    rotation: { x: 0, y: -0.52, z: 0 },
+    castShadow: false,
+    receiveShadow: false,
+    parent,
+  });
+
+  const liquidGeo = bag.trackGeo(
+    createLatheGeometry({
+      points: [
+        { r: 0, y: 0 },
+        { r: 0.58, y: 0 },
+        { r: 0.68, y: 0.09 * s },
+        { r: 0.7, y: 0.3 * s },
+        { r: 0.65, y: 0.56 * s },
+        { r: 0.58, y: 0.74 * s },
+        { r: 0, y: 0.74 * s },
+      ],
+      radialSegments: 44,
+    }),
+  );
+  const liquidMat = makeLiquidMaterial(bag, KILN_POP_PALETTE.brewAmber);
+  const liquidMesh = new Mesh3D({
+    label: 'serverLiquid',
+    geometry: liquidGeo,
+    material: liquidMat,
+    position: { x: 0, y: 0.05, z: 0 },
+    scale: { x: 1, y: 0.02, z: 1 },
+    visible: false,
+    castShadow: false,
+    receiveShadow: true,
+    parent,
+  });
+
+  return { liquidMesh, liquidMat, topY: 1.12 * s };
+}
+
+/** Shared sculpted glazed Kiln Pop stoneware mug used under Clever / AeroPress. */
+function addStonewareMug(
+  parent: Container3D,
+  bag: VesselResourceBag,
+  glazeColor: number,
+): { liquidMesh: Mesh3D; liquidMat: Material3D; topY: number } {
+  const mugGeo = bag.trackGeo(
+    createLatheGeometry({
+      points: [
+        { r: 0, y: 0 },
+        { r: 0.44, y: 0 },
+        { r: 0.5, y: 0.06 },
+        { r: 0.54, y: 0.24 },
+        { r: 0.56, y: 0.66 },
+        { r: 0.57, y: 0.94 },
+        { r: 0.59, y: 1.02 },
+      ],
+      radialSegments: 48,
+      wallThickness: 0.055,
+      floorThickness: 0.07,
+    }),
+  );
+  const mugMat = makeGlazedCeramic(bag, glazeColor);
+  new Mesh3D({
+    label: 'stonewareMug',
+    geometry: mugGeo,
+    material: mugMat,
+    castShadow: true,
+    receiveShadow: true,
+    parent,
+  });
+
+  const mugHandleGeo = bag.trackGeo(
+    createTubeAlongCurveGeometry({
+      path: sampleCatmullRom3D(
+        [
+          { x: 0.55, y: 0.84, z: 0 },
+          { x: 0.86, y: 0.82, z: 0 },
+          { x: 0.9, y: 0.54, z: 0 },
+          { x: 0.82, y: 0.26, z: 0 },
+          { x: 0.53, y: 0.22, z: 0 },
+        ],
+        7,
+      ),
+      radius: 0.052,
+      ovalScale: 0.62,
+      radialSegments: 14,
+    }),
+  );
+  new Mesh3D({
+    label: 'stonewareMugHandle',
+    geometry: mugHandleGeo,
+    material: mugMat,
+    rotation: { x: 0, y: -0.52, z: 0 },
+    castShadow: true,
+    receiveShadow: true,
+    parent,
+  });
+
+  const liquidGeo = bag.trackGeo(
+    createLatheGeometry({
+      points: [
+        { r: 0, y: 0 },
+        { r: 0.48, y: 0 },
+        { r: 0.5, y: 0.78 },
+        { r: 0, y: 0.78 },
+      ],
+      radialSegments: 36,
+    }),
+  );
+  const liquidMat = makeLiquidMaterial(bag, KILN_POP_PALETTE.brewAmber);
+  const liquidMesh = new Mesh3D({
+    label: 'mugLiquid',
+    geometry: liquidGeo,
+    material: liquidMat,
+    position: { x: 0, y: 0.08, z: 0 },
+    scale: { x: 1, y: 0.02, z: 1 },
+    visible: false,
+    castShadow: false,
+    receiveShadow: true,
+    parent,
+  });
+
+  return { liquidMesh, liquidMat, topY: 1.02 };
+}
+
+/** Helper to update a standard slurry disc & rising brewed liquid smoothly. */
+function updateStandardSlurryAndLiquid(
+  slurryDisc: DeformableDiscHandle,
+  slurryMesh: Mesh3D,
+  slurryMat: Material3D,
+  baseSlurryY: number,
+  maxRiseY: number,
+  baseRadiusScale: number,
+  radiusGrowthPerY: number,
+  liquidMesh: Mesh3D | null,
+  liquidMat: Material3D | null,
+  p: VesselUpdateParams,
+  darkConcentrate = false,
+): void {
+  const hasBrew =
+    p.phase !== 'idle' &&
+    p.phase !== 'prep' &&
+    p.waterLevel01 > 0.005;
+
+  slurryMesh.visible = hasBrew;
+  if (hasBrew) {
+    const y =
+      baseSlurryY +
+      Math.min(maxRiseY, p.pourFlow01 * maxRiseY * 0.65 + p.bloom01 * maxRiseY * 0.45);
+    const rScale = baseRadiusScale + (y - baseSlurryY) * radiusGrowthPerY;
+    slurryMesh.position.y = y;
+    slurryMesh.scale.set(rScale, 1, rScale);
+
+    const wetness = Math.min(1, 0.2 + p.progress01 * 0.7 + p.pourFlow01 * 0.35);
+    slurryMat.baseColor = computeCoffeeBedColor(p.roastLevel, wetness);
+    slurryMat.roughness = 0.78 - wetness * 0.55;
+
+    updateDeformableSlurryDisc(slurryDisc, {
+      timeSec: p.timeSec,
+      bloom01: p.bloom01,
+      pourFlow01: p.pourFlow01,
+      pourX: p.pourLocalX,
+      pourZ: p.pourLocalZ,
+      reducedMotion: p.reducedMotion,
+    });
+  }
+
+  if (liquidMesh && liquidMat) {
+    const lvl = Math.max(0.03, Math.min(1, p.waterLevel01));
+    liquidMesh.visible = hasBrew;
+    liquidMesh.scale.set(1, lvl, 1);
+    liquidMat.baseColor = computeLiquidColor(p.progress01, darkConcentrate);
+  }
+}
+
+// =============================================================================
+// 1. HARIO V60 (VDG-02) — Clear Ribbed Borosilicate Glass 60° Cone + Botanical
+//    Sea-Jade Collar & Handle + Ivory Cone Filter + Crystal Range Server
+// =============================================================================
+function buildV60(): VesselRig {
+  const bag = new VesselResourceBag();
+  const root = new Container3D({ label: 'vessel_v60' });
+  const { liquidMesh, liquidMat, topY } = addRangeServer(root, bag);
+
+  const dripper = new Container3D({
+    label: 'v60Dripper',
+    position: { x: 0, y: topY, z: 0 },
+    parent: root,
+  });
+
+  // Sculpted Botanical Sea-Jade (`#0B7268`) architectural base collar anchoring the V60 to server!
+  const jadeCollarMat = makeGlazedCeramic(bag, KILN_POP_PALETTE.verdigris);
+  const collarBaseGeo = bag.trackGeo(
+    createLatheGeometry({
+      points: [
+        { r: 0.24, y: 0 },
+        { r: 0.65, y: 0 },
+        { r: 0.66, y: 0.065 },
+        { r: 0.44, y: 0.085 },
+        { r: 0.42, y: 0.19 },
+        { r: 0.34, y: 0.19 },
+        { r: 0.24, y: 0.04 },
+      ],
+      radialSegments: 64,
+    }),
+  );
+  new Mesh3D({
+    label: 'v60JadeBaseCollar',
+    geometry: collarBaseGeo,
+    material: jadeCollarMat,
+    castShadow: true,
+    receiveShadow: true,
+    parent: dripper,
+  });
+
+  // Crisp Brushed-Brass gallery trim ring between Sea-Jade base & ribbed borosilicate glass cone
+  const ringGeo = bag.trackGeo(
+    new TorusGeometry({ radius: 0.43, tube: 0.014, radialSegments: 12, tubularSegments: 56 }),
+  );
+  new Mesh3D({
+    label: 'v60BrassJoinRing',
+    geometry: ringGeo,
+    material: makeBrushedMetal(bag, KILN_POP_PALETTE.brushedBrass, 0.22, 0.92),
+    position: { x: 0, y: 0.185, z: 0 },
+    parent: dripper,
+  });
+
+  // Clear Ribbed Borosilicate Glass 60° Cone w/ 12 Helical Spiral Ribs (crisp glass highlights!)
+  const coneGeo = bag.trackGeo(
+    createLatheGeometry({
+      points: [
+        { r: 0.35, y: 0.14 },
+        { r: 0.43, y: 0.22 },
+        { r: 0.56, y: 0.46 },
+        { r: 0.75, y: 0.80 },
+        { r: 0.91, y: 1.05 },
+      ],
+      radialSegments: 72,
+      wallThickness: 0.048,
+      floorThickness: 0.04,
+      modulateRadius: (theta, _v, y, baseR, isInner) => {
+        if (y < 0.20 || y > 1.01) return baseR;
+        const spiral = Math.pow(0.5 + 0.5 * Math.sin(theta * 12 + y * 5.6), 2.0);
+        if (isInner) {
+          return Math.max(0.16, baseR - spiral * 0.032);
+        }
+        // Subtle outer flute echo so daylight IBL catches sculptural spiral ribs on the clear glass!
+        return baseR + spiral * 0.012;
+      },
+    }),
+  );
+  const v60GlassMat = makeBorosilicateGlass(bag, 0xeef8fa, 0.92);
+  const v60ConeMesh = new Mesh3D({
+    label: 'v60GlassCone',
+    geometry: coneGeo,
+    material: v60GlassMat,
+    castShadow: false,
+    receiveShadow: false,
+    parent: dripper,
+  });
+  v60ConeMesh.renderOrder = 6;
+
+  // Crisp subtle sea-jade tinted rim ring along upper glass lip for silhouette definition against `#F4F8F8`
+  const lipRingGeo = bag.trackGeo(
+    new TorusGeometry({ radius: 0.89, tube: 0.014, radialSegments: 10, tubularSegments: 64 }),
+  );
+  new Mesh3D({
+    label: 'v60GlassLipAccent',
+    geometry: lipRingGeo,
+    material: jadeCollarMat,
+    position: { x: 0, y: 1.045, z: 0 },
+    parent: dripper,
+  });
+
+  // Signature Botanical Sea-Jade sculpted ergonomic V60 handle
+  const handleGeo = bag.trackGeo(
+    createTubeAlongCurveGeometry({
+      path: sampleCatmullRom3D(
+        [
+          { x: 0.84, y: 0.92, z: 0 },
+          { x: 1.18, y: 0.88, z: 0 },
+          { x: 1.24, y: 0.56, z: 0 },
+          { x: 1.02, y: 0.24, z: 0 },
+          { x: 0.44, y: 0.14, z: 0 },
+        ],
+        7,
+      ),
+      radius: 0.052,
+      ovalScale: 0.58,
+      radialSegments: 14,
+    }),
+  );
+  new Mesh3D({
+    label: 'v60Handle',
+    geometry: handleGeo,
+    material: jadeCollarMat,
+    rotation: { x: 0, y: -0.62, z: 0 },
+    castShadow: true,
+    receiveShadow: true,
+    parent: dripper,
+  });
+
+  // Natural Unbleached Ivory Cone Paper Filter visible through the clear ribbed glass!
+  const filterGeo = bag.trackGeo(
+    createLatheGeometry({
+      points: [
+        { r: 0.24, y: 0.16 },
+        { r: 0.47, y: 0.49 },
+        { r: 0.70, y: 0.85 },
+        { r: 0.84, y: 1.10 },
+      ],
+      radialSegments: 52,
+      wallThickness: 0.012,
+      floorThickness: 0.012,
+    }),
+  );
+  new Mesh3D({
+    label: 'v60Filter',
+    geometry: filterGeo,
+    material: makeMattePolymer(bag, KILN_POP_PALETTE.paperFilter, 0.94),
+    castShadow: false,
+    receiveShadow: true,
+    parent: dripper,
+  });
+
+  const slurry = createDeformableDiscGeometry({ radius: 0.62, rings: 12, radialSegments: 36 });
+  bag.trackGeo(slurry.geometry);
+  const slurryMat = makeSlurryMaterial(bag);
+  const slurryMesh = new Mesh3D({
+    label: 'v60Slurry',
+    geometry: slurry.geometry,
+    material: slurryMat,
+    position: { x: 0, y: 0.64, z: 0 },
+    visible: false,
+    parent: dripper,
+  });
+
+  return {
+    methodId: 'v60',
+    root,
+    pourTargetLocal: { x: 0, y: topY + 0.72, z: 0 },
+    pourEnvelope: { topRimY: topY + 1.11, rimOuterRadius: 0.91, rightExtentX: 1.07 },
+    pourSpiralRadius: 0.26,
+    steamOriginLocal: { x: 0, y: topY + 0.95, z: 0 },
+    usesGooseneckPour: true,
+    beanjaminAnchor: { x: -1.64, z: 0.42, rotY: 0.36 },
+    update(p) {
+      updateStandardSlurryAndLiquid(slurry, slurryMesh, slurryMat, 0.62, 0.22, 0.8, 0.65, liquidMesh, liquidMat, p);
+    },
+    dispose: () => bag.dispose(),
+  };
+}
+
+// =============================================================================
+// 2. KALITA WAVE — Brushed Steel Flat-Bottom Dripper + 20-Flute Wave Filter
+// =============================================================================
+function buildKalita(): VesselRig {
+  const bag = new VesselResourceBag();
+  const root = new Container3D({ label: 'vessel_kalita' });
+  const { liquidMesh, liquidMat, topY } = addRangeServer(root, bag);
+
+  const dripper = new Container3D({
+    label: 'kalitaDripper',
+    position: { x: 0, y: topY, z: 0 },
+    parent: root,
+  });
+
+  const copperMat = makeBrushedMetal(bag, KILN_POP_PALETTE.copper, 0.24, 0.9);
+  const brassMat = makeBrushedMetal(bag, KILN_POP_PALETTE.brushedBrass, 0.22, 0.94);
+  const bodyGeo = bag.trackGeo(
+    createLatheGeometry({
+      points: [
+        { r: 0.36, y: 0 },
+        { r: 0.66, y: 0 },
+        { r: 0.66, y: 0.045 },
+        { r: 0.44, y: 0.06 },
+        { r: 0.48, y: 0.14 },
+        { r: 0.6, y: 0.44 },
+        { r: 0.76, y: 0.82 },
+        { r: 0.82, y: 0.88 },
+      ],
+      radialSegments: 64,
+      wallThickness: 0.03,
+      floorThickness: 0.035,
+    }),
+  );
+  new Mesh3D({
+    label: 'kalitaBody',
+    geometry: bodyGeo,
+    material: copperMat,
+    castShadow: true,
+    receiveShadow: true,
+    parent: dripper,
+  });
+
+  const kalitaBrassRingGeo = bag.trackGeo(
+    new TorusGeometry({ radius: 0.66, tube: 0.015, radialSegments: 10, tubularSegments: 52 }),
+  );
+  new Mesh3D({
+    label: 'kalitaBrassCollar',
+    geometry: kalitaBrassRingGeo,
+    material: brassMat,
+    position: { x: 0, y: 0.028, z: 0 },
+    parent: dripper,
+  });
+
+  // Signature 20-flute sinusoidal wave paper filter
+  const waveFilterGeo = bag.trackGeo(
+    createLatheGeometry({
+      points: [
+        { r: 0, y: 0.09 },
+        { r: 0.43, y: 0.09 },
+        { r: 0.56, y: 0.42 },
+        { r: 0.73, y: 0.84 },
+        { r: 0.79, y: 0.97 },
+      ],
+      radialSegments: 100,
+      wallThickness: 0.012,
+      floorThickness: 0.015,
+      modulateRadius: (theta, _v, y, baseR) => {
+        if (y < 0.12) return baseR;
+        const t = Math.min(1, (y - 0.12) / 0.85);
+        return baseR + Math.sin(theta * 20) * (0.016 + 0.018 * t);
+      },
+    }),
+  );
+  new Mesh3D({
+    label: 'kalitaWaveFilter',
+    geometry: waveFilterGeo,
+    material: makeMattePolymer(bag, KILN_POP_PALETTE.paperFilter, 0.94),
+    castShadow: false,
+    receiveShadow: true,
+    parent: dripper,
+  });
+
+  // Sleek tubular copper & walnut handle
+  const handleGeo = bag.trackGeo(
+    createTubeAlongCurveGeometry({
+      path: sampleCatmullRom3D(
+        [
+          { x: 0.76, y: 0.76, z: 0 },
+          { x: 1.08, y: 0.74, z: 0 },
+          { x: 1.12, y: 0.46, z: 0 },
+          { x: 0.96, y: 0.2, z: 0 },
+          { x: 0.56, y: 0.18, z: 0 },
+        ],
+        7,
+      ),
+      radius: 0.032,
+      radialSegments: 12,
+    }),
+  );
+  new Mesh3D({
+    label: 'kalitaHandle',
+    geometry: handleGeo,
+    material: copperMat,
+    rotation: { x: 0, y: -0.5, z: 0 },
+    castShadow: true,
+    parent: dripper,
+  });
+
+  const slurry = createDeformableDiscGeometry({ radius: 0.62, rings: 12, radialSegments: 36 });
+  bag.trackGeo(slurry.geometry);
+  const slurryMat = makeSlurryMaterial(bag);
+  const slurryMesh = new Mesh3D({
+    label: 'kalitaSlurry',
+    geometry: slurry.geometry,
+    material: slurryMat,
+    position: { x: 0, y: 0.52, z: 0 },
+    visible: false,
+    parent: dripper,
+  });
+
+  return {
+    methodId: 'kalita',
+    root,
+    pourTargetLocal: { x: 0, y: topY + 0.56, z: 0 },
+    pourEnvelope: { topRimY: topY + 0.98, rimOuterRadius: 0.82, rightExtentX: 1.02 },
+    pourSpiralRadius: 0.24,
+    steamOriginLocal: { x: 0, y: topY + 0.88, z: 0 },
+    usesGooseneckPour: true,
+    beanjaminAnchor: { x: -1.58, z: 0.42, rotY: 0.36 },
+    update(p) {
+      updateStandardSlurryAndLiquid(slurry, slurryMesh, slurryMat, 0.48, 0.22, 0.84, 0.4, liquidMesh, liquidMat, p);
+    },
+    dispose: () => bag.dispose(),
+  };
+}
+
+// =============================================================================
+// 3. CHEMEX — Continuous Hourglass Borosilicate Carafe + Walnut Collar + Rawhide
+// =============================================================================
+function buildChemex(): VesselRig {
+  const bag = new VesselResourceBag();
+  const root = new Container3D({ label: 'vessel_chemex' });
+
+  const hourglassGeo = bag.trackGeo(
+    createLatheGeometry({
+      points: [
+        { r: 0, y: 0 },
+        { r: 0.68, y: 0 },
+        { r: 0.78, y: 0.14 },
+        { r: 0.8, y: 0.42 },
+        { r: 0.64, y: 0.82 },
+        { r: 0.42, y: 1.18 },
+        { r: 0.4, y: 1.32 },
+        { r: 0.56, y: 1.62 },
+        { r: 0.78, y: 1.98 },
+        { r: 0.92, y: 2.22 },
+      ],
+      radialSegments: 64,
+      wallThickness: 0.036,
+      floorThickness: 0.05,
+      modulateRadius: (theta, _v, y, baseR, isInner) => {
+        if (isInner || y < 1.25) return baseR;
+        // Iconic Chemex vertical front pouring spout channel along -X
+        const channel = Math.pow(Math.max(0, -Math.cos(theta)), 10) * 0.068 * ((y - 1.25) / 1.0);
+        return baseR + channel;
+      },
+    }),
+  );
+  const glassMat = makeBorosilicateGlass(bag, 0xf0f9fb, 0.94);
+  const chemexGlassMesh = new Mesh3D({
+    label: 'chemexGlass',
+    geometry: hourglassGeo,
+    material: glassMat,
+    castShadow: false,
+    receiveShadow: false,
+    parent: root,
+  });
+  chemexGlassMesh.renderOrder = 6;
+
+  // Crisp subtle crystal rim ring around Chemex upper mouth & base edge for clean glass definition on `#F4F8F8`
+  const chemexRimMat = bag.trackMat(
+    new Material3D({
+      baseColor: 0xcbe2e6,
+      roughness: 0.08,
+      metallic: 0.06,
+      alphaMode: 'blend',
+      alpha: 0.42,
+      clearcoat: { factor: 0.95, roughness: 0.03 },
+    }),
+  );
+  const chemexTopRim = new Mesh3D({
+    label: 'chemexTopLipHighlight',
+    geometry: bag.trackGeo(new TorusGeometry({ radius: 0.915, tube: 0.013, radialSegments: 10, tubularSegments: 56 })),
+    material: chemexRimMat,
+    position: { x: 0, y: 2.21, z: 0 },
+    parent: root,
+  });
+  chemexTopRim.renderOrder = 7;
+
+  // Sculpted hourglass satin walnut wood collar around the waist
+  const collarGeo = bag.trackGeo(
+    createLatheGeometry({
+      points: [
+        { r: 0.58, y: 0.96 },
+        { r: 0.47, y: 1.18 },
+        { r: 0.46, y: 1.32 },
+        { r: 0.57, y: 1.54 },
+      ],
+      radialSegments: 48,
+      wallThickness: 0.055,
+      floorThickness: 0.02,
+    }),
+  );
+  new Mesh3D({
+    label: 'chemexWalnutCollar',
+    geometry: collarGeo,
+    material: makeWalnut(bag),
+    castShadow: true,
+    receiveShadow: true,
+    parent: root,
+  });
+
+  // Braided rawhide tie cord + turned wooden bead
+  const tieGeo = bag.trackGeo(
+    new TorusGeometry({ radius: 0.49, tube: 0.024, radialSegments: 12, tubularSegments: 48 }),
+  );
+  const leatherMat = makeMattePolymer(bag, 0xa87645, 0.82);
+  new Mesh3D({
+    label: 'chemexRawhideTie',
+    geometry: tieGeo,
+    material: leatherMat,
+    position: { x: 0, y: 1.25, z: 0 },
+    castShadow: true,
+    parent: root,
+  });
+
+  const beadGeo = bag.trackGeo(new SphereGeometry({ radius: 0.06, widthSegments: 20, heightSegments: 14 }));
+  new Mesh3D({
+    label: 'chemexWoodBead',
+    geometry: beadGeo,
+    material: makeBrushedMetal(bag, KILN_POP_PALETTE.brushedBrass, 0.22, 0.92),
+    position: { x: 0, y: 1.24, z: 0.53 },
+    castShadow: true,
+    parent: root,
+  });
+
+  // Crisp folded natural ivory Chemex bonded paper filter peeking above rim
+  const filterGeo = bag.trackGeo(
+    createLatheGeometry({
+      points: [
+        { r: 0.16, y: 1.24 },
+        { r: 0.48, y: 1.66 },
+        { r: 0.78, y: 2.08 },
+        { r: 0.88, y: 2.34 },
+      ],
+      radialSegments: 52,
+      wallThickness: 0.014,
+      floorThickness: 0.014,
+    }),
+  );
+  new Mesh3D({
+    label: 'chemexFilter',
+    geometry: filterGeo,
+    material: makeMattePolymer(bag, KILN_POP_PALETTE.paperFilter, 0.94),
+    parent: root,
+  });
+
+  // Lower chamber rising amber brew (empty at 0.0g idle!)
+  const liquidGeo = bag.trackGeo(
+    createLatheGeometry({
+      points: [
+        { r: 0, y: 0 },
+        { r: 0.64, y: 0 },
+        { r: 0.74, y: 0.14 },
+        { r: 0.75, y: 0.42 },
+        { r: 0.62, y: 0.78 },
+        { r: 0, y: 0.78 },
+      ],
+      radialSegments: 44,
+    }),
+  );
+  const liquidMat = makeLiquidMaterial(bag, KILN_POP_PALETTE.brewAmber);
+  const liquidMesh = new Mesh3D({
+    label: 'chemexLiquid',
+    geometry: liquidGeo,
+    material: liquidMat,
+    position: { x: 0, y: 0.055, z: 0 },
+    scale: { x: 1, y: 0.02, z: 1 },
+    visible: false,
+    parent: root,
+  });
+
+  // Upper cone deformable coffee bed
+  const slurry = createDeformableDiscGeometry({ radius: 0.62, rings: 12, radialSegments: 36 });
+  bag.trackGeo(slurry.geometry);
+  const slurryMat = makeSlurryMaterial(bag);
+  const slurryMesh = new Mesh3D({
+    label: 'chemexSlurry',
+    geometry: slurry.geometry,
+    material: slurryMat,
+    position: { x: 0, y: 1.82, z: 0 },
+    visible: false,
+    parent: root,
+  });
+
+  return {
+    methodId: 'chemex',
+    root,
+    pourTargetLocal: { x: 0, y: 1.9, z: 0 },
+    pourEnvelope: { topRimY: 2.35, rimOuterRadius: 0.92, rightExtentX: 0.92 },
+    pourSpiralRadius: 0.25,
+    steamOriginLocal: { x: 0, y: 2.26, z: 0 },
+    usesGooseneckPour: true,
+    beanjaminAnchor: { x: -1.72, z: 0.44, rotY: 0.38 },
+    update(p) {
+      updateStandardSlurryAndLiquid(slurry, slurryMesh, slurryMat, 1.8, 0.22, 0.8, 0.65, liquidMesh, liquidMat, p);
+    },
+    dispose: () => bag.dispose(),
+  };
+}
+
+// =============================================================================
+// 4. HARIO SWITCH — Ribbed Glass Cone + Silicone Valve Base + Articulated Lever
+// =============================================================================
+function buildSwitch(): VesselRig {
+  const bag = new VesselResourceBag();
+  const root = new Container3D({ label: 'vessel_switch' });
+  const { liquidMesh, liquidMat, topY } = addRangeServer(root, bag);
+
+  const dripper = new Container3D({
+    label: 'switchDripper',
+    position: { x: 0, y: topY, z: 0 },
+    parent: root,
+  });
+
+  // Charcoal matte silicone immersion base pedestal
+  const baseGeo = bag.trackGeo(
+    createLatheGeometry({
+      points: [
+        { r: 0.24, y: 0 },
+        { r: 0.66, y: 0 },
+        { r: 0.66, y: 0.08 },
+        { r: 0.44, y: 0.1 },
+        { r: 0.42, y: 0.28 },
+        { r: 0.36, y: 0.3 },
+      ],
+      radialSegments: 48,
+      wallThickness: 0.05,
+      floorThickness: 0.04,
+    }),
+  );
+  const siliconeMat = makeMattePolymer(bag, 0x2a2d32, 0.86);
+  new Mesh3D({
+    label: 'switchSiliconeBase',
+    geometry: baseGeo,
+    material: siliconeMat,
+    castShadow: true,
+    receiveShadow: true,
+    parent: dripper,
+  });
+
+  // Clear ribbed borosilicate V60 immersion cone seated in charcoal silicone collar
+  const glassConeGeo = bag.trackGeo(
+    createLatheGeometry({
+      points: [
+        { r: 0.34, y: 0.2 },
+        { r: 0.56, y: 0.55 },
+        { r: 0.78, y: 0.92 },
+        { r: 0.92, y: 1.16 },
+      ],
+      radialSegments: 64,
+      wallThickness: 0.044,
+      floorThickness: 0.04,
+      modulateRadius: (theta, _v, y, baseR, isInner) => {
+        if (y < 0.28 || y > 1.12) return baseR;
+        const rib = Math.pow(0.5 + 0.5 * Math.sin(theta * 12 + y * 5.2), 2);
+        return isInner ? Math.max(0.18, baseR - rib * 0.028) : baseR + rib * 0.011;
+      },
+    }),
+  );
+  const switchGlassMesh = new Mesh3D({
+    label: 'switchGlassCone',
+    geometry: glassConeGeo,
+    material: makeBorosilicateGlass(bag, 0xeef8fa, 0.92),
+    castShadow: false,
+    receiveShadow: false,
+    parent: dripper,
+  });
+  switchGlassMesh.renderOrder = 6;
+
+  // Botanical Sea-Jade rim accent on Switch glass lip for crisp contrast against `#F4F8F8`
+  const switchRimGeo = bag.trackGeo(
+    new TorusGeometry({ radius: 0.9, tube: 0.014, radialSegments: 10, tubularSegments: 56 }),
+  );
+  new Mesh3D({
+    label: 'switchRimAccent',
+    geometry: switchRimGeo,
+    material: makeGlazedCeramic(bag, KILN_POP_PALETTE.verdigris),
+    position: { x: 0, y: 1.155, z: 0 },
+    parent: dripper,
+  });
+
+  // Polished steel ball-bearing valve inside throat
+  const ballGeo = bag.trackGeo(new SphereGeometry({ radius: 0.12, widthSegments: 24, heightSegments: 16 }));
+  const ballMesh = new Mesh3D({
+    label: 'switchSteelBall',
+    geometry: ballGeo,
+    material: makeBrushedMetal(bag, 0xe8edf2, 0.08, 0.98),
+    position: { x: 0, y: 0.26, z: 0 },
+    parent: dripper,
+  });
+
+  // Articulated Coral-Tangerine Switch valve lever (unmistakable OPEN/CLOSED focal highlight!)
+  const leverPivot = new Container3D({
+    label: 'switchLeverPivot',
+    position: { x: 0.42, y: 0.16, z: 0 },
+    parent: dripper,
+  });
+  const leverGeo = bag.trackGeo(
+    createTubeAlongCurveGeometry({
+      path: [
+        { x: 0, y: 0, z: 0 },
+        { x: 0.22, y: 0.02, z: 0 },
+        { x: 0.44, y: 0.04, z: 0 },
+      ],
+      radius: (t) => 0.036 + t * 0.026,
+      ovalScale: 0.45,
+      radialSegments: 12,
+    }),
+  );
+  const leverMat = makeGlazedCeramic(bag, KILN_POP_PALETTE.coralTangerine);
+  new Mesh3D({
+    label: 'switchLeverBlade',
+    geometry: leverGeo,
+    material: leverMat,
+    castShadow: true,
+    parent: leverPivot,
+  });
+
+  // Paper filter + immersion slurry bed
+  const filterGeo = bag.trackGeo(
+    createLatheGeometry({
+      points: [
+        { r: 0.3, y: 0.26 },
+        { r: 0.54, y: 0.62 },
+        { r: 0.78, y: 0.98 },
+        { r: 0.88, y: 1.2 },
+      ],
+      radialSegments: 48,
+      wallThickness: 0.012,
+      floorThickness: 0.012,
+    }),
+  );
+  new Mesh3D({
+    label: 'switchFilter',
+    geometry: filterGeo,
+    material: makeMattePolymer(bag, KILN_POP_PALETTE.paperFilter, 0.94),
+    parent: dripper,
+  });
+
+  const slurry = createDeformableDiscGeometry({ radius: 0.66, rings: 12, radialSegments: 36 });
+  bag.trackGeo(slurry.geometry);
+  const slurryMat = makeSlurryMaterial(bag);
+  const slurryMesh = new Mesh3D({
+    label: 'switchSlurry',
+    geometry: slurry.geometry,
+    material: slurryMat,
+    position: { x: 0, y: 0.72, z: 0 },
+    visible: false,
+    parent: dripper,
+  });
+
+  return {
+    methodId: 'switch',
+    root,
+    pourTargetLocal: { x: 0, y: topY + 0.82, z: 0 },
+    pourEnvelope: { topRimY: topY + 1.21, rimOuterRadius: 0.92, rightExtentX: 0.96 },
+    pourSpiralRadius: 0.25,
+    steamOriginLocal: { x: 0, y: topY + 1.1, z: 0 },
+    usesGooseneckPour: true,
+    beanjaminAnchor: { x: -1.66, z: 0.42, rotY: 0.36 },
+    update(p) {
+      // Closed during steep/bloom immersion; opens cleanly during drawdown/complete!
+      const valveClosed = p.phase === 'steep' || p.phase === 'bloom';
+      const targetAngle = valveClosed ? 0.38 : -0.34;
+      leverPivot.rotation.z += (targetAngle - leverPivot.rotation.z) * 0.16;
+      ballMesh.position.y = valveClosed ? 0.24 : 0.31;
+      const immersionRise = valveClosed ? 0.3 : 0.16;
+      updateStandardSlurryAndLiquid(
+        slurry,
+        slurryMesh,
+        slurryMat,
+        0.7,
+        immersionRise,
+        0.78,
+        0.65,
+        liquidMesh,
+        liquidMat,
+        p,
+      );
+    },
+    dispose: () => bag.dispose(),
+  };
+}
+
+// =============================================================================
+// 5. CLEVER DRIPPER — Translucent Smoke Tritan Cone + Hinged Lid + Stoneware Mug
+// =============================================================================
+function buildClever(): VesselRig {
+  const bag = new VesselResourceBag();
+  const root = new Container3D({ label: 'vessel_clever' });
+  const { liquidMesh, liquidMat, topY } = addStonewareMug(root, bag, KILN_POP_PALETTE.verdigris);
+
+  const dripper = new Container3D({
+    label: 'cleverDripper',
+    position: { x: 0, y: topY - 0.02, z: 0 },
+    parent: root,
+  });
+
+  // BT-067: Clearly readable warm smoky-amber translucent Eastman Tritan cone, handle & lid
+  // (never vanishes against `#EDE4D5`!) while keeping interior coffee strictly hidden at `0.0g IDLE`.
+  const tritanMat = bag.trackMat(
+    new Material3D({
+      baseColor: 0xd9a874,
+      roughness: 0.08,
+      metallic: 0.04,
+      ior: 1.52,
+      alphaMode: 'blend',
+      alpha: 0.48,
+      specular: { factor: 1.0, color: 0xfff8eb },
+      clearcoat: { factor: 0.96, roughness: 0.03 },
+    }),
+  );
+  const tritanHandleMat = bag.trackMat(
+    new Material3D({
+      baseColor: 0xc68e56,
+      roughness: 0.1,
+      metallic: 0.04,
+      ior: 1.52,
+      alphaMode: 'blend',
+      alpha: 0.62,
+      specular: { factor: 1.0, color: 0xfff6e4 },
+      clearcoat: { factor: 0.92, roughness: 0.04 },
+    }),
+  );
+  const valveBaseMat = makeMattePolymer(bag, KILN_POP_PALETTE.baristaObsidian, 0.44);
+  const jadeTrimMat = makeGlazedCeramic(bag, KILN_POP_PALETTE.verdigris);
+  const brassTrimMat = makeBrushedMetal(bag, KILN_POP_PALETTE.brushedBrass, 0.22, 0.92);
+
+  // Distinct Clever mechanical shut-off valve skirt seated squarely on the stoneware mug rim
+  const valveSkirtGeo = bag.trackGeo(
+    createLatheGeometry({
+      points: [
+        { r: 0.34, y: 0 },
+        { r: 0.62, y: 0 },
+        { r: 0.63, y: 0.095 },
+        { r: 0.45, y: 0.135 },
+        { r: 0.38, y: 0.135 },
+        { r: 0.34, y: 0.03 },
+      ],
+      radialSegments: 52,
+    }),
+  );
+  new Mesh3D({
+    label: 'cleverValveBase',
+    geometry: valveSkirtGeo,
+    material: valveBaseMat,
+    castShadow: true,
+    receiveShadow: true,
+    parent: dripper,
+  });
+
+  // Sculpted warm smoky-amber Tritan cone w/ 18 crisp vertical interior dripper ribs
+  const bodyGeo = bag.trackGeo(
+    createLatheGeometry({
+      points: [
+        { r: 0.41, y: 0.11 },
+        { r: 0.44, y: 0.16 },
+        { r: 0.55, y: 0.48 },
+        { r: 0.72, y: 0.9 },
+        { r: 0.84, y: 1.14 },
+      ],
+      radialSegments: 64,
+      wallThickness: 0.046,
+      floorThickness: 0.045,
+      modulateRadius: (theta, _v, y, baseR, isInner) => {
+        if (y < 0.19 || y > 1.09) return baseR;
+        const rib = Math.pow(0.5 + 0.5 * Math.sin(theta * 18), 2.2);
+        return isInner ? Math.max(0.2, baseR - rib * 0.024) : baseR + rib * 0.009;
+      },
+    }),
+  );
+  const cleverBodyMesh = new Mesh3D({
+    label: 'cleverBody',
+    geometry: bodyGeo,
+    material: tritanMat,
+    castShadow: false,
+    receiveShadow: false,
+    parent: dripper,
+  });
+  cleverBodyMesh.renderOrder = 6;
+
+  // Crisp Sea-Jade valve collar ring & antique-brass rim accent framing the smoky-amber cone
+  const cleverCollarGeo = bag.trackGeo(
+    new TorusGeometry({ radius: 0.62, tube: 0.018, radialSegments: 10, tubularSegments: 52 }),
+  );
+  const cleverRimGeo = bag.trackGeo(
+    new TorusGeometry({ radius: 0.825, tube: 0.014, radialSegments: 10, tubularSegments: 56 }),
+  );
+  new Mesh3D({
+    label: 'cleverValveCollar',
+    geometry: cleverCollarGeo,
+    material: jadeTrimMat,
+    position: { x: 0, y: 0.095, z: 0 },
+    parent: dripper,
+  });
+  new Mesh3D({
+    label: 'cleverRimAccent',
+    geometry: cleverRimGeo,
+    material: brassTrimMat,
+    position: { x: 0, y: 1.138, z: 0 },
+    parent: dripper,
+  });
+
+  const handleGeo = bag.trackGeo(
+    createTubeAlongCurveGeometry({
+      path: sampleCatmullRom3D(
+        [
+          { x: 0.78, y: 0.98, z: 0 },
+          { x: 1.12, y: 0.92, z: 0 },
+          { x: 1.14, y: 0.56, z: 0 },
+          { x: 0.94, y: 0.24, z: 0 },
+          { x: 0.56, y: 0.18, z: 0 },
+        ],
+        7,
+      ),
+      radius: 0.05,
+      ovalScale: 0.58,
+      radialSegments: 14,
+    }),
+  );
+  const cleverHandleMesh = new Mesh3D({
+    label: 'cleverHandle',
+    geometry: handleGeo,
+    material: tritanHandleMat,
+    rotation: { x: 0, y: -0.5, z: 0 },
+    castShadow: false,
+    receiveShadow: false,
+    parent: dripper,
+  });
+  cleverHandleMesh.renderOrder = 6;
+
+  // Matching smoky-amber immersion lid resting cleanly tilted ajar at idle/pour & closed on steep!
+  const lidPivot = new Container3D({
+    label: 'cleverLidPivot',
+    position: { x: -0.82, y: 1.15, z: 0 },
+    rotation: { x: 0, y: 0, z: 0.44 },
+    parent: dripper,
+  });
+  const lidGeo = bag.trackGeo(
+    createLatheGeometry({
+      points: [
+        { r: 0, y: 0.06 },
+        { r: 0.14, y: 0.08 },
+        { r: 0.12, y: 0.04 },
+        { r: 0.84, y: 0.02 },
+        { r: 0.85, y: -0.02 },
+        { r: 0, y: -0.01 },
+      ],
+      radialSegments: 44,
+    }),
+  );
+  const lidKnobRingGeo = bag.trackGeo(
+    new TorusGeometry({ radius: 0.135, tube: 0.012, radialSegments: 8, tubularSegments: 28 }),
+  );
+  const cleverLidMesh = new Mesh3D({
+    label: 'cleverLid',
+    geometry: lidGeo,
+    material: tritanHandleMat,
+    position: { x: 0.82, y: 0, z: 0 },
+    castShadow: false,
+    receiveShadow: false,
+    parent: lidPivot,
+  });
+  cleverLidMesh.renderOrder = 6;
+  new Mesh3D({
+    label: 'cleverLidBrassAccent',
+    geometry: lidKnobRingGeo,
+    material: brassTrimMat,
+    position: { x: 0.82, y: 0.065, z: 0 },
+    parent: lidPivot,
+  });
+
+  const slurry = createDeformableDiscGeometry({ radius: 0.65, rings: 12, radialSegments: 36 });
+  bag.trackGeo(slurry.geometry);
+  const slurryMat = makeSlurryMaterial(bag);
+  const slurryMesh = new Mesh3D({
+    label: 'cleverSlurry',
+    geometry: slurry.geometry,
+    material: slurryMat,
+    position: { x: 0, y: 0.72, z: 0 },
+    visible: false,
+    parent: dripper,
+  });
+
+  return {
+    methodId: 'clever',
+    root,
+    pourTargetLocal: { x: 0, y: topY + 0.78, z: 0 },
+    pourEnvelope: { topRimY: topY + 1.22, rimOuterRadius: 0.85, rightExtentX: 1.02 },
+    pourSpiralRadius: 0.22,
+    steamOriginLocal: { x: 0, y: topY + 1.16, z: 0 },
+    usesGooseneckPour: true,
+    beanjaminAnchor: { x: -1.6, z: 0.42, rotY: 0.36 },
+    update(p) {
+      const lidAjar = p.phase === 'idle' || p.phase === 'prep';
+      const lidWideOpen = p.phase === 'pour' || p.phase === 'bloom';
+      const targetAngle = lidWideOpen ? 1.12 : lidAjar ? 0.44 : 0.02;
+      lidPivot.rotation.z += (targetAngle - lidPivot.rotation.z) * 0.12;
+      updateStandardSlurryAndLiquid(slurry, slurryMesh, slurryMat, 0.68, 0.26, 0.82, 0.52, liquidMesh, liquidMat, p);
+    },
+    dispose: () => bag.dispose(),
+  };
+}
+
+// =============================================================================
+// 6. SIPHON / VACUUM POT — Twin Borosilicate Globes + Brass Stand + Glow Burner
+// =============================================================================
+function buildSiphon(): VesselRig {
+  const bag = new VesselResourceBag();
+  const root = new Container3D({ label: 'vessel_siphon' });
+
+  // BT-073: Clearly visible lab-grade cool-smoky borosilicate glass chambers + antique-brass
+  // silhouette rings so the iconic twin-globe hourglass pops unmistakably against `#EDE4D5`!
+  const glassMat = bag.trackMat(
+    new Material3D({
+      baseColor: 0x8fb5b0,
+      roughness: 0.04,
+      metallic: 0.08,
+      ior: 1.52,
+      alphaMode: 'blend',
+      alpha: 0.44,
+      specular: { factor: 1.0, color: 0xffffff },
+      clearcoat: { factor: 1.0, roughness: 0.02 },
+    }),
+  );
+  const tubeGlassMat = bag.trackMat(
+    new Material3D({
+      baseColor: 0x6f9691,
+      roughness: 0.06,
+      metallic: 0.08,
+      ior: 1.52,
+      alphaMode: 'blend',
+      alpha: 0.62,
+      specular: { factor: 1.0, color: 0xffffff },
+      clearcoat: { factor: 0.96, roughness: 0.03 },
+    }),
+  );
+  const brassMat = makeBrushedMetal(bag, KILN_POP_PALETTE.brushedBrass, 0.24, 0.92);
+  const gasketMat = makeMattePolymer(bag, 0x26292e, 0.84);
+
+  // Brass stand base + vertical support spine + collar clamp
+  const standBaseGeo = bag.trackGeo(
+    createLatheGeometry({
+      points: [
+        { r: 0, y: 0 },
+        { r: 0.64, y: 0 },
+        { r: 0.68, y: 0.04 },
+        { r: 0.62, y: 0.09 },
+        { r: 0.36, y: 0.11 },
+        { r: 0, y: 0.11 },
+      ],
+      radialSegments: 48,
+    }),
+  );
+  new Mesh3D({
+    label: 'siphonStandBase',
+    geometry: standBaseGeo,
+    material: brassMat,
+    castShadow: true,
+    receiveShadow: true,
+    parent: root,
+  });
+
+  const standArmGeo = bag.trackGeo(
+    createTubeAlongCurveGeometry({
+      path: sampleCatmullRom3D(
+        [
+          { x: 0.58, y: 0.06, z: 0 },
+          { x: 0.78, y: 0.48, z: 0 },
+          { x: 0.76, y: 1.05, z: 0 },
+          { x: 0.34, y: 1.24, z: 0 },
+        ],
+        8,
+      ),
+      radius: 0.036,
+      radialSegments: 14,
+    }),
+  );
+  new Mesh3D({
+    label: 'siphonStandSpine',
+    geometry: standArmGeo,
+    material: brassMat,
+    castShadow: true,
+    parent: root,
+  });
+
+  // Glowing Vermilion/Amber halogen heat burner disc
+  const burnerGeo = bag.trackGeo(
+    createLatheGeometry({
+      points: [
+        { r: 0, y: 0.11 },
+        { r: 0.28, y: 0.11 },
+        { r: 0.26, y: 0.22 },
+        { r: 0, y: 0.22 },
+      ],
+      radialSegments: 32,
+    }),
+  );
+  const burnerMat = bag.trackMat(
+    new Material3D({
+      baseColor: KILN_POP_PALETTE.vermilion,
+      roughness: 0.35,
+      emissive: { color: 0xff6224, strength: 1.8 },
+    }),
+  );
+  new Mesh3D({
+    label: 'siphonBurner',
+    geometry: burnerGeo,
+    material: burnerMat,
+    parent: root,
+  });
+
+  // Lower spherical borosilicate bulb
+  const lowerBulbGeo = bag.trackGeo(
+    createLatheGeometry({
+      points: [
+        { r: 0, y: 0.34 },
+        { r: 0.36, y: 0.38 },
+        { r: 0.56, y: 0.58 },
+        { r: 0.58, y: 0.82 },
+        { r: 0.42, y: 1.06 },
+        { r: 0.22, y: 1.2 },
+        { r: 0.25, y: 1.28 },
+      ],
+      radialSegments: 48,
+      wallThickness: 0.028,
+      floorThickness: 0.032,
+    }),
+  );
+  const lowerBulbMesh = new Mesh3D({
+    label: 'siphonLowerBulb',
+    geometry: lowerBulbGeo,
+    material: glassMat,
+    castShadow: false,
+    receiveShadow: false,
+    parent: root,
+  });
+  lowerBulbMesh.renderOrder = 6;
+
+  // Brushed-brass equatorial band framing the lower spherical bulb cleanly against `#EDE4D5`
+  const lowerBandGeo = bag.trackGeo(
+    new TorusGeometry({ radius: 0.582, tube: 0.013, radialSegments: 10, tubularSegments: 48 }),
+  );
+  new Mesh3D({
+    label: 'siphonLowerBrassBand',
+    geometry: lowerBandGeo,
+    material: brassMat,
+    position: { x: 0, y: 0.78, z: 0 },
+    parent: root,
+  });
+
+  // Silicone seal gasket + brushed-brass stand clamp + narrow vacuum siphon draw tube
+  const gasketGeo = bag.trackGeo(
+    createLatheGeometry({
+      points: [
+        { r: 0.16, y: 1.2 },
+        { r: 0.28, y: 1.2 },
+        { r: 0.29, y: 1.38 },
+        { r: 0.16, y: 1.38 },
+      ],
+      radialSegments: 36,
+    }),
+  );
+  new Mesh3D({
+    label: 'siphonGasket',
+    geometry: gasketGeo,
+    material: gasketMat,
+    parent: root,
+  });
+
+  const neckClampGeo = bag.trackGeo(
+    new TorusGeometry({ radius: 0.298, tube: 0.018, radialSegments: 10, tubularSegments: 36 }),
+  );
+  new Mesh3D({
+    label: 'siphonBrassNeckClamp',
+    geometry: neckClampGeo,
+    material: brassMat,
+    position: { x: 0, y: 1.24, z: 0 },
+    parent: root,
+  });
+
+  const stemGeo = bag.trackGeo(
+    createTubeAlongCurveGeometry({
+      path: [
+        { x: 0, y: 0.42, z: 0 },
+        { x: 0, y: 1.44, z: 0 },
+      ],
+      radius: 0.044,
+      radialSegments: 16,
+      capped: false,
+    }),
+  );
+  const siphonTubeMesh = new Mesh3D({
+    label: 'siphonTube',
+    geometry: stemGeo,
+    material: tubeGlassMat,
+    castShadow: false,
+    receiveShadow: false,
+    parent: root,
+  });
+  siphonTubeMesh.renderOrder = 6;
+
+  // Upper tulip borosilicate hopper chamber + brass pouring rim & graduated hairline marks
+  const upperGeo = bag.trackGeo(
+    createLatheGeometry({
+      points: [
+        { r: 0.12, y: 1.36 },
+        { r: 0.22, y: 1.44 },
+        { r: 0.5, y: 1.66 },
+        { r: 0.54, y: 2.02 },
+        { r: 0.58, y: 2.26 },
+      ],
+      radialSegments: 48,
+      wallThickness: 0.028,
+      floorThickness: 0.03,
+    }),
+  );
+  const siphonUpperMesh = new Mesh3D({
+    label: 'siphonUpperChamber',
+    geometry: upperGeo,
+    material: glassMat,
+    castShadow: false,
+    receiveShadow: false,
+    parent: root,
+  });
+  siphonUpperMesh.renderOrder = 6;
+
+  const upperRimGeo = bag.trackGeo(
+    new TorusGeometry({ radius: 0.575, tube: 0.015, radialSegments: 10, tubularSegments: 48 }),
+  );
+  const gradMark1Geo = bag.trackGeo(
+    new TorusGeometry({ radius: 0.522, tube: 0.008, radialSegments: 8, tubularSegments: 44 }),
+  );
+  const gradMark2Geo = bag.trackGeo(
+    new TorusGeometry({ radius: 0.546, tube: 0.008, radialSegments: 8, tubularSegments: 44 }),
+  );
+  new Mesh3D({
+    label: 'siphonUpperRimRing',
+    geometry: upperRimGeo,
+    material: brassMat,
+    position: { x: 0, y: 2.255, z: 0 },
+    parent: root,
+  });
+  new Mesh3D({
+    label: 'siphonGradRing1',
+    geometry: gradMark1Geo,
+    material: brassMat,
+    position: { x: 0, y: 1.78, z: 0 },
+    parent: root,
+  });
+  new Mesh3D({
+    label: 'siphonGradRing2',
+    geometry: gradMark2Geo,
+    material: brassMat,
+    position: { x: 0, y: 2.02, z: 0 },
+    parent: root,
+  });
+
+  // Lower liquid (rises into upper chamber during steep, returns dark on drawdown!)
+  const lowerLiqGeo = bag.trackGeo(
+    createLatheGeometry({
+      points: [
+        { r: 0, y: 0 },
+        { r: 0.34, y: 0.04 },
+        { r: 0.52, y: 0.24 },
+        { r: 0.52, y: 0.46 },
+        { r: 0, y: 0.46 },
+      ],
+      radialSegments: 36,
+    }),
+  );
+  const lowerLiqMat = makeLiquidMaterial(bag, KILN_POP_PALETTE.brewAmber);
+  const lowerLiqMesh = new Mesh3D({
+    label: 'siphonLowerLiquid',
+    geometry: lowerLiqGeo,
+    material: lowerLiqMat,
+    position: { x: 0, y: 0.37, z: 0 },
+    scale: { x: 1, y: 0.02, z: 1 },
+    visible: false,
+    parent: root,
+  });
+
+  // Botanical Sea-Jade accent collar ring on the siphon gasket
+  const siphonJadeRingGeo = bag.trackGeo(
+    new TorusGeometry({ radius: 0.295, tube: 0.016, radialSegments: 10, tubularSegments: 36 }),
+  );
+  new Mesh3D({
+    label: 'siphonJadeCollar',
+    geometry: siphonJadeRingGeo,
+    material: makeGlazedCeramic(bag, KILN_POP_PALETTE.verdigris),
+    position: { x: 0, y: 1.29, z: 0 },
+    parent: root,
+  });
+
+  const slurry = createDeformableDiscGeometry({ radius: 0.48, rings: 12, radialSegments: 36 });
+  bag.trackGeo(slurry.geometry);
+  const slurryMat = makeSlurryMaterial(bag);
+  const slurryMesh = new Mesh3D({
+    label: 'siphonUpperSlurry',
+    geometry: slurry.geometry,
+    material: slurryMat,
+    position: { x: 0, y: 1.72, z: 0 },
+    visible: false,
+    parent: root,
+  });
+
+  return {
+    methodId: 'siphon',
+    root,
+    pourTargetLocal: { x: 0, y: 1.9, z: 0 },
+    pourEnvelope: { topRimY: 2.27, rimOuterRadius: 0.58, rightExtentX: 0.84 },
+    pourSpiralRadius: 0.16,
+    steamOriginLocal: { x: 0, y: 2.24, z: 0 },
+    usesGooseneckPour: false,
+    beanjaminAnchor: { x: -1.46, z: 0.44, rotY: 0.34 },
+    update(p) {
+      const heating = p.phase === 'prep' || p.phase === 'bloom' || p.phase === 'pour' || p.phase === 'steep';
+      if (burnerMat.emissive) {
+        burnerMat.emissive.strength = heating
+          ? 2.2 + (p.reducedMotion ? 0 : 0.45 * Math.sin(p.timeSec * 6))
+          : 0.35;
+      }
+      const hasWater =
+        p.phase !== 'idle' &&
+        p.phase !== 'prep' &&
+        p.waterLevel01 > 0.005;
+      lowerLiqMesh.visible = hasWater;
+      const lowerScale = heating ? Math.max(0.18, 0.85 - p.progress01 * 0.65) : Math.max(0.06, p.waterLevel01);
+      lowerLiqMesh.scale.set(1, lowerScale, 1);
+      lowerLiqMat.baseColor = heating ? 0xd9e8ec : computeLiquidColor(p.progress01);
+
+      updateStandardSlurryAndLiquid(
+        slurry,
+        slurryMesh,
+        slurryMat,
+        heating ? 1.84 : 1.66,
+        0.18,
+        0.92,
+        0.2,
+        null,
+        null,
+        p,
+      );
+    },
+    dispose: () => bag.dispose(),
+  };
+}
+
+// =============================================================================
+// 7. AEROPRESS — Translucent Smoke Chamber + Hex Flange + Animated Plunger
+// =============================================================================
+function buildAeroPress(): VesselRig {
+  const bag = new VesselResourceBag();
+  const root = new Container3D({ label: 'vessel_aeropress' });
+  const { liquidMesh, liquidMat, topY } = addStonewareMug(root, bag, KILN_POP_PALETTE.coralTangerine);
+
+  const aero = new Container3D({
+    label: 'aeroAssembly',
+    position: { x: 0, y: topY, z: 0 },
+    parent: root,
+  });
+
+  const smokeMat = makeBorosilicateGlass(bag, 0x424d56, 0.56);
+  const rubberMat = makeMattePolymer(bag, 0x1c2024, 0.68);
+  const goldAccentMat = makeBrushedMetal(bag, KILN_POP_PALETTE.brushedBrass, 0.22, 0.92);
+
+  // Threaded black filter cap + flared hexagonal base flange
+  const capGeo = bag.trackGeo(
+    createLatheGeometry({
+      points: [
+        { r: 0, y: -0.04 },
+        { r: 0.38, y: -0.04 },
+        { r: 0.4, y: 0.04 },
+        { r: 0.64, y: 0.05 },
+        { r: 0.64, y: 0.12 },
+        { r: 0.38, y: 0.14 },
+      ],
+      radialSegments: 6,
+      faceted: true,
+    }),
+  );
+  new Mesh3D({
+    label: 'aeroFilterCap',
+    geometry: capGeo,
+    material: rubberMat,
+    castShadow: true,
+    parent: aero,
+  });
+
+  // Main translucent smoke brew cylinder with flared upper rim
+  const chamberGeo = bag.trackGeo(
+    createLatheGeometry({
+      points: [
+        { r: 0.36, y: 0.1 },
+        { r: 0.36, y: 1.02 },
+        { r: 0.45, y: 1.06 },
+        { r: 0.45, y: 1.12 },
+      ],
+      radialSegments: 48,
+      wallThickness: 0.032,
+      floorThickness: 0.02,
+    }),
+  );
+  new Mesh3D({
+    label: 'aeroChamber',
+    geometry: chamberGeo,
+    material: smokeMat,
+    castShadow: true,
+    parent: aero,
+  });
+
+  // Subtle gold measurement calibration rings around chamber
+  for (let n = 1; n <= 3; n++) {
+    const tickGeo = bag.trackGeo(
+      new TorusGeometry({ radius: 0.364, tube: 0.006, radialSegments: 8, tubularSegments: 36 }),
+    );
+    new Mesh3D({
+      label: `aeroTick_${n}`,
+      geometry: tickGeo,
+      material: goldAccentMat,
+      position: { x: 0, y: 0.25 + n * 0.22, z: 0 },
+      parent: aero,
+    });
+  }
+
+  // Animated Plunger Assembly (rubber seal + smoke shaft + ergonomic top flange)
+  const plungerGroup = new Container3D({
+    label: 'aeroPlunger',
+    position: { x: 0, y: 0.72, z: 0 },
+    parent: aero,
+  });
+  const sealGeo = bag.trackGeo(
+    createLatheGeometry({
+      points: [
+        { r: 0, y: 0 },
+        { r: 0.32, y: 0 },
+        { r: 0.325, y: 0.14 },
+        { r: 0.28, y: 0.18 },
+        { r: 0, y: 0.18 },
+      ],
+      radialSegments: 40,
+    }),
+  );
+  new Mesh3D({
+    label: 'aeroRubberSeal',
+    geometry: sealGeo,
+    material: rubberMat,
+    parent: plungerGroup,
+  });
+
+  const shaftGeo = bag.trackGeo(
+    createLatheGeometry({
+      points: [
+        { r: 0.27, y: 0.16 },
+        { r: 0.27, y: 0.92 },
+        { r: 0.5, y: 0.96 },
+        { r: 0.5, y: 1.04 },
+        { r: 0, y: 1.04 },
+      ],
+      radialSegments: 40,
+      wallThickness: 0.03,
+      floorThickness: 0.03,
+    }),
+  );
+  new Mesh3D({
+    label: 'aeroPlungerShaft',
+    geometry: shaftGeo,
+    material: smokeMat,
+    castShadow: true,
+    parent: plungerGroup,
+  });
+
+  const slurry = createDeformableDiscGeometry({ radius: 0.31, rings: 10, radialSegments: 32 });
+  bag.trackGeo(slurry.geometry);
+  const slurryMat = makeSlurryMaterial(bag);
+  const slurryMesh = new Mesh3D({
+    label: 'aeroSlurry',
+    geometry: slurry.geometry,
+    material: slurryMat,
+    position: { x: 0, y: 0.52, z: 0 },
+    visible: false,
+    parent: aero,
+  });
+
+  return {
+    methodId: 'aeropress',
+    root,
+    pourTargetLocal: { x: 0, y: topY + 0.95, z: 0 },
+    pourEnvelope: { topRimY: topY + 1.14, rimOuterRadius: 0.46, rightExtentX: 0.82 },
+    pourSpiralRadius: 0.12,
+    steamOriginLocal: { x: 0, y: topY + 1.15, z: 0 },
+    usesGooseneckPour: true,
+    beanjaminAnchor: { x: -1.42, z: 0.42, rotY: 0.34 },
+    update(p) {
+      // Plunger stays lifted/hidden during pour, seats on top during steep, plunges smoothly on drawdown!
+      const isPouring = p.phase === 'pour' || p.phase === 'bloom';
+      plungerGroup.visible = !isPouring;
+      const plungeTargetY =
+        p.phase === 'drawdown' || p.phase === 'complete'
+          ? 0.16 + (1 - p.progress01) * 0.55
+          : 0.78;
+      plungerGroup.position.y += (plungeTargetY - plungerGroup.position.y) * 0.12;
+      updateStandardSlurryAndLiquid(
+        slurry,
+        slurryMesh,
+        slurryMat,
+        0.46,
+        0.24,
+        0.96,
+        0,
+        liquidMesh,
+        liquidMat,
+        p,
+        true,
+      );
+    },
+    dispose: () => bag.dispose(),
+  };
+}
+
+// =============================================================================
+// 8. FRENCH PRESS — Borosilicate Beaker + Brushed Brass Cradle + Animated Plunger
+// =============================================================================
+function buildFrenchPress(): VesselRig {
+  const bag = new VesselResourceBag();
+  const root = new Container3D({ label: 'vessel_press' });
+
+  const glassMat = makeBorosilicateGlass(bag, 0xf2fafa, 0.88);
+  const brassMat = makeBrushedMetal(bag, KILN_POP_PALETTE.brushedBrass, 0.22, 0.94);
+  const darkMat = makeWalnut(bag);
+
+  // Cylindrical solid-wall borosilicate beaker with flared spout lip
+  const beakerGeo = bag.trackGeo(
+    createLatheGeometry({
+      points: [
+        { r: 0, y: 0.06 },
+        { r: 0.58, y: 0.06 },
+        { r: 0.62, y: 0.12 },
+        { r: 0.62, y: 1.56 },
+        { r: 0.65, y: 1.64 },
+      ],
+      radialSegments: 52,
+      wallThickness: 0.035,
+      floorThickness: 0.045,
+      modulateRadius: (theta, _v, y, baseR, isInner) => {
+        if (isInner || y < 1.48) return baseR;
+        return baseR + Math.pow(Math.max(0, -Math.cos(theta)), 8) * 0.075 * ((y - 1.48) / 0.16);
+      },
+    }),
+  );
+  const pressBeakerMesh = new Mesh3D({
+    label: 'pressBeaker',
+    geometry: beakerGeo,
+    material: glassMat,
+    castShadow: false,
+    receiveShadow: false,
+    parent: root,
+  });
+  pressBeakerMesh.renderOrder = 6;
+
+  // Brushed brass protective foot cup + upper collar band + 4 vertical ribs
+  const baseGeo = bag.trackGeo(
+    createLatheGeometry({
+      points: [
+        { r: 0, y: 0 },
+        { r: 0.66, y: 0 },
+        { r: 0.68, y: 0.08 },
+        { r: 0.66, y: 0.24 },
+      ],
+      radialSegments: 48,
+      wallThickness: 0.032,
+      floorThickness: 0.05,
+    }),
+  );
+  new Mesh3D({
+    label: 'pressBrassBase',
+    geometry: baseGeo,
+    material: brassMat,
+    castShadow: true,
+    receiveShadow: true,
+    parent: root,
+  });
+
+  const topBandGeo = bag.trackGeo(
+    new TorusGeometry({ radius: 0.64, tube: 0.028, radialSegments: 12, tubularSegments: 48 }),
+  );
+  new Mesh3D({
+    label: 'pressTopBand',
+    geometry: topBandGeo,
+    material: brassMat,
+    position: { x: 0, y: 1.42, z: 0 },
+    castShadow: true,
+    parent: root,
+  });
+
+  for (let i = 0; i < 4; i++) {
+    const a = (i / 4) * Math.PI * 2 + Math.PI / 4;
+    const ribGeo = bag.trackGeo(
+      createTubeAlongCurveGeometry({
+        path: [
+          { x: Math.cos(a) * 0.65, y: 0.2, z: Math.sin(a) * 0.65 },
+          { x: Math.cos(a) * 0.65, y: 1.44, z: Math.sin(a) * 0.65 },
+        ],
+        radius: 0.022,
+        radialSegments: 10,
+      }),
+    );
+    new Mesh3D({
+      label: `pressRib_${i}`,
+      geometry: ribGeo,
+      material: brassMat,
+      castShadow: true,
+      parent: root,
+    });
+  }
+
+  // Ergonomic matte dark curved handle
+  const handleGeo = bag.trackGeo(
+    createTubeAlongCurveGeometry({
+      path: sampleCatmullRom3D(
+        [
+          { x: 0.64, y: 1.42, z: 0 },
+          { x: 1.04, y: 1.38, z: 0 },
+          { x: 1.08, y: 0.84, z: 0 },
+          { x: 1.0, y: 0.34, z: 0 },
+          { x: 0.65, y: 0.24, z: 0 },
+        ],
+        8,
+      ),
+      radius: 0.056,
+      ovalScale: 0.52,
+      radialSegments: 14,
+    }),
+  );
+  new Mesh3D({
+    label: 'pressHandle',
+    geometry: handleGeo,
+    material: darkMat,
+    castShadow: true,
+    parent: root,
+  });
+
+  // Domed brushed-brass lid
+  const lidGeo = bag.trackGeo(
+    createLatheGeometry({
+      points: [
+        { r: 0.65, y: 1.62 },
+        { r: 0.64, y: 1.7 },
+        { r: 0.44, y: 1.82 },
+        { r: 0.14, y: 1.86 },
+        { r: 0, y: 1.86 },
+      ],
+      radialSegments: 48,
+    }),
+  );
+  new Mesh3D({
+    label: 'pressLid',
+    geometry: lidGeo,
+    material: brassMat,
+    castShadow: true,
+    parent: root,
+  });
+
+  // Animated Plunger Rod + Fine Mesh Screen + Top Knob
+  const plungerGroup = new Container3D({
+    label: 'pressPlungerGroup',
+    position: { x: 0, y: 1.25, z: 0 },
+    parent: root,
+  });
+  const rodGeo = bag.trackGeo(
+    createTubeAlongCurveGeometry({
+      path: [
+        { x: 0, y: 0, z: 0 },
+        { x: 0, y: 1.05, z: 0 },
+      ],
+      radius: 0.022,
+      radialSegments: 12,
+    }),
+  );
+  new Mesh3D({ label: 'pressRod', geometry: rodGeo, material: brassMat, parent: plungerGroup });
+
+  const knobGeo = bag.trackGeo(
+    createLatheGeometry({
+      points: [
+        { r: 0, y: 1.02 },
+        { r: 0.11, y: 1.04 },
+        { r: 0.13, y: 1.12 },
+        { r: 0.09, y: 1.18 },
+        { r: 0, y: 1.19 },
+      ],
+      radialSegments: 28,
+    }),
+  );
+  new Mesh3D({
+    label: 'pressKnob',
+    geometry: knobGeo,
+    material: darkMat,
+    castShadow: true,
+    parent: plungerGroup,
+  });
+
+  const screenGeo = bag.trackGeo(
+    createLatheGeometry({
+      points: [
+        { r: 0, y: -0.02 },
+        { r: 0.56, y: -0.02 },
+        { r: 0.56, y: 0.03 },
+        { r: 0, y: 0.03 },
+      ],
+      radialSegments: 40,
+    }),
+  );
+  new Mesh3D({
+    label: 'pressMeshScreen',
+    geometry: screenGeo,
+    material: makeBrushedMetal(bag, 0xc9cfd6, 0.35, 0.9),
+    parent: plungerGroup,
+  });
+
+  // Brewed liquid inside beaker + floating bloom crust
+  const liquidGeo = bag.trackGeo(
+    createLatheGeometry({
+      points: [
+        { r: 0, y: 0 },
+        { r: 0.56, y: 0 },
+        { r: 0.56, y: 1.24 },
+        { r: 0, y: 1.24 },
+      ],
+      radialSegments: 40,
+    }),
+  );
+  const liquidMat = makeLiquidMaterial(bag, KILN_POP_PALETTE.brewAmber);
+  const liquidMesh = new Mesh3D({
+    label: 'pressLiquid',
+    geometry: liquidGeo,
+    material: liquidMat,
+    position: { x: 0, y: 0.11, z: 0 },
+    scale: { x: 1, y: 0.02, z: 1 },
+    visible: false,
+    parent: root,
+  });
+
+  const slurry = createDeformableDiscGeometry({ radius: 0.55, rings: 10, radialSegments: 32 });
+  bag.trackGeo(slurry.geometry);
+  const slurryMat = makeSlurryMaterial(bag);
+  const slurryMesh = new Mesh3D({
+    label: 'pressCrust',
+    geometry: slurry.geometry,
+    material: slurryMat,
+    position: { x: 0, y: 1.2, z: 0 },
+    visible: false,
+    parent: root,
+  });
+
+  return {
+    methodId: 'press',
+    root,
+    pourTargetLocal: { x: 0, y: 1.48, z: 0 },
+    pourEnvelope: { topRimY: 1.88, rimOuterRadius: 0.66, rightExtentX: 1.12 },
+    pourSpiralRadius: 0.2,
+    steamOriginLocal: { x: 0, y: 1.88, z: 0 },
+    usesGooseneckPour: true,
+    beanjaminAnchor: { x: -1.48, z: 0.42, rotY: 0.35 },
+    update(p) {
+      const targetY =
+        p.phase === 'drawdown' || p.phase === 'complete'
+          ? 0.28 + (1 - p.progress01) * 0.95
+          : 1.32;
+      plungerGroup.position.y += (targetY - plungerGroup.position.y) * 0.12;
+      const crustY = Math.min(1.22, plungerGroup.position.y - 0.04);
+      updateStandardSlurryAndLiquid(slurry, slurryMesh, slurryMat, crustY, 0.08, 0.96, 0, liquidMesh, liquidMat, p);
+    },
+    dispose: () => bag.dispose(),
+  };
+}
+
+// =============================================================================
+// 9. MOKA POT — Studio Brushed-Aluminum Smooth-Beveled Octagonal Bialetti Express
+//    (Satin Anodized Boiler + Gleaming Brushed-Aluminum Collector + Triangular
+//     Spout Beak + Curved Italian Handle + Hinged Lid + Brass Safety Valve)
+// =============================================================================
+function buildMoka(): VesselRig {
+  const bag = new VesselResourceBag();
+  const root = new Container3D({ label: 'vessel_moka' });
+
+  // Sleek cast & polished metallic materials (zero dull flat-faceted grey!)
+  const boilerMat = bag.trackMat(
+    new Material3D({
+      baseColor: 0x262d34,
+      metallic: 0.72,
+      roughness: 0.22,
+      clearcoat: { factor: 0.34, roughness: 0.1 },
+    }),
+  );
+  const collectorMat = bag.trackMat(
+    new Material3D({
+      baseColor: 0xc6d0d8,
+      metallic: 0.94,
+      roughness: 0.16,
+      clearcoat: { factor: 0.38, roughness: 0.08 },
+    }),
+  );
+  const handleMat = makeMattePolymer(bag, 0x1c2024, 0.38);
+  const walnutMat = makeWalnut(bag);
+  const brassMat = makeBrushedMetal(bag, KILN_POP_PALETTE.brushedBrass, 0.2, 0.95);
+
+  // Smoothly beveled 8-sided Bialetti octagon profile (crisp flats + polished specular bevel ribs!)
+  const beveledOctagon = (theta: number, baseR: number): number => {
+    const sector = Math.PI / 4; // 45° per facet (8 facets)
+    const offset = ((theta % sector) + sector) % sector - sector * 0.5;
+    // Softly blend true octagon secant toward smooth circular bevel near facet corners
+    const sharp = 1 / Math.cos(offset);
+    const smooth = 1 + (sharp - 1) * 0.76;
+    return baseR * (0.945 * smooth);
+  };
+
+  // Lower smooth-beveled 8-sided anodized boiler chamber (`y = 0 .. 0.88`)
+  const boilerGeo = bag.trackGeo(
+    createLatheGeometry({
+      points: [
+        { r: 0, y: 0 },
+        { r: 0.70, y: 0 },
+        { r: 0.72, y: 0.05 },
+        { r: 0.53, y: 0.83 },
+        { r: 0.54, y: 0.88 },
+        { r: 0, y: 0.88 },
+      ],
+      radialSegments: 64,
+      modulateRadius: (theta, _v, _y, baseR) => beveledOctagon(theta, baseR),
+    }),
+  );
+  new Mesh3D({
+    label: 'mokaOctagonalBoiler',
+    geometry: boilerGeo,
+    material: boilerMat,
+    castShadow: true,
+    receiveShadow: true,
+    parent: root,
+  });
+
+  // Gleaming brushed-brass threaded waist seal collar
+  const waistRingGeo = bag.trackGeo(
+    new TorusGeometry({ radius: 0.525, tube: 0.032, radialSegments: 14, tubularSegments: 52 }),
+  );
+  new Mesh3D({
+    label: 'mokaBrassWaist',
+    geometry: waistRingGeo,
+    material: brassMat,
+    position: { x: 0, y: 0.91, z: 0 },
+    castShadow: true,
+    parent: root,
+  });
+
+  // Upper smooth-beveled 8-sided brushed-aluminum collector with integrated triangular pouring beak (`-X`)!
+  const collectorGeo = bag.trackGeo(
+    createLatheGeometry({
+      points: [
+        { r: 0, y: 0.93 },
+        { r: 0.50, y: 0.93 },
+        { r: 0.54, y: 1.02 },
+        { r: 0.62, y: 1.42 },
+        { r: 0.69, y: 1.78 },
+        { r: 0.72, y: 1.82 },
+        { r: 0.61, y: 1.82 },
+        { r: 0.48, y: 1.08 },
+        { r: 0, y: 1.08 },
+      ],
+      radialSegments: 64,
+      modulateRadius: (theta, _v, y, baseR, isInner) => {
+        const oct = beveledOctagon(theta, baseR);
+        if (isInner || y < 1.32) return oct;
+        const spoutAlign = Math.pow(Math.max(0, -Math.cos(theta)), 12);
+        const rise = Math.min(1, (y - 1.32) / 0.48);
+        return oct + spoutAlign * 0.24 * rise;
+      },
+    }),
+  );
+  new Mesh3D({
+    label: 'mokaOctagonalCollector',
+    geometry: collectorGeo,
+    material: collectorMat,
+    castShadow: true,
+    receiveShadow: true,
+    parent: root,
+  });
+
+  // Sculpted smooth brushed-aluminum triangular pouring spout crest on `-X`
+  const spoutBeakGeo = bag.trackGeo(
+    createTubeAlongCurveGeometry({
+      path: [
+        { x: -0.56, y: 1.44, z: 0 },
+        { x: -0.77, y: 1.66, z: 0 },
+        { x: -0.92, y: 1.82, z: 0 },
+      ],
+      radius: (t) => 0.125 * (1 - 0.58 * t),
+      ovalScale: 0.56,
+      radialSegments: 14,
+    }),
+  );
+  new Mesh3D({
+    label: 'mokaTriangularSpout',
+    geometry: spoutBeakGeo,
+    material: collectorMat,
+    castShadow: true,
+    receiveShadow: true,
+    parent: root,
+  });
+
+  // Smooth-beveled domed octagonal hinged lid + turned walnut & brass finial knob
+  const lidPivot = new Container3D({
+    label: 'mokaLidPivot',
+    position: { x: 0.62, y: 1.82, z: 0 },
+    parent: root,
+  });
+  const lidGeo = bag.trackGeo(
+    createLatheGeometry({
+      points: [
+        { r: 0.69, y: 0 },
+        { r: 0.50, y: 0.14 },
+        { r: 0.20, y: 0.24 },
+        { r: 0, y: 0.26 },
+      ],
+      radialSegments: 64,
+      modulateRadius: (theta, _v, _y, baseR) => beveledOctagon(theta, baseR),
+    }),
+  );
+  new Mesh3D({
+    label: 'mokaLid',
+    geometry: lidGeo,
+    material: collectorMat,
+    position: { x: -0.62, y: 0, z: 0 },
+    castShadow: true,
+    parent: lidPivot,
+  });
+
+  const knobNeckGeo = bag.trackGeo(
+    new TorusGeometry({ radius: 0.068, tube: 0.015, radialSegments: 12, tubularSegments: 28 }),
+  );
+  new Mesh3D({
+    label: 'mokaKnobBrassRing',
+    geometry: knobNeckGeo,
+    material: brassMat,
+    position: { x: -0.62, y: 0.25, z: 0 },
+    parent: lidPivot,
+  });
+
+  const knobGeo = bag.trackGeo(
+    createLatheGeometry({
+      points: [
+        { r: 0, y: 0.24 },
+        { r: 0.06, y: 0.26 },
+        { r: 0.125, y: 0.38 },
+        { r: 0.095, y: 0.46 },
+        { r: 0, y: 0.47 },
+      ],
+      radialSegments: 24,
+    }),
+  );
+  new Mesh3D({
+    label: 'mokaKnob',
+    geometry: knobGeo,
+    material: walnutMat,
+    position: { x: -0.62, y: 0, z: 0 },
+    castShadow: true,
+    parent: lidPivot,
+  });
+
+  // Iconic ergonomic curved Italian Bialetti handle (`+X`)
+  const handleGeo = bag.trackGeo(
+    createTubeAlongCurveGeometry({
+      path: sampleCatmullRom3D(
+        [
+          { x: 0.62, y: 1.72, z: 0 },
+          { x: 1.06, y: 1.7, z: 0 },
+          { x: 1.18, y: 1.48, z: 0 },
+          { x: 1.06, y: 1.14, z: 0 },
+          { x: 0.88, y: 0.94, z: 0 },
+          { x: 0.56, y: 0.98, z: 0 },
+        ],
+        7,
+      ),
+      radius: (t) => 0.056 + Math.sin(t * Math.PI) * 0.018,
+      ovalScale: 0.5,
+      radialSegments: 16,
+    }),
+  );
+  new Mesh3D({
+    label: 'mokaHandle',
+    geometry: handleGeo,
+    material: handleMat,
+    castShadow: true,
+    parent: root,
+  });
+
+  // Prominent machined brushed-brass safety pressure release valve angled cleanly toward viewer!
+  const valveGeo = bag.trackGeo(
+    createTubeAlongCurveGeometry({
+      path: [
+        { x: -0.44, y: 0.56, z: 0.36 },
+        { x: -0.58, y: 0.58, z: 0.48 },
+      ],
+      radius: (t) => (t < 0.6 ? 0.058 : 0.042),
+      radialSegments: 12,
+    }),
+  );
+  new Mesh3D({
+    label: 'mokaSafetyValve',
+    geometry: valveGeo,
+    material: brassMat,
+    castShadow: true,
+    parent: root,
+  });
+
+  // Central rising brew chimney & dark crema pool inside upper chamber (strictly empty at 0.0g idle!)
+  const brewPoolGeo = bag.trackGeo(
+    createLatheGeometry({
+      points: [
+        { r: 0, y: 0 },
+        { r: 0.5, y: 0 },
+        { r: 0.56, y: 0.48 },
+        { r: 0, y: 0.48 },
+      ],
+      radialSegments: 24,
+    }),
+  );
+  const brewMat = makeLiquidMaterial(bag, 0x220c04);
+  const brewMesh = new Mesh3D({
+    label: 'mokaUpperBrew',
+    geometry: brewPoolGeo,
+    material: brewMat,
+    position: { x: 0, y: 1.12, z: 0 },
+    scale: { x: 1, y: 0.02, z: 1 },
+    visible: false,
+    parent: root,
+  });
+
+  return {
+    methodId: 'moka',
+    root,
+    pourTargetLocal: { x: 0, y: 1.85, z: 0 },
+    pourEnvelope: { topRimY: 2.29, rimOuterRadius: 0.72, rightExtentX: 1.22 },
+    pourSpiralRadius: 0.1,
+    steamOriginLocal: { x: 0, y: 2.04, z: 0 },
+    usesGooseneckPour: false,
+    beanjaminAnchor: { x: -1.48, z: 0.42, rotY: 0.35 },
+    update(p) {
+      const openLid = p.phase === 'pour' || p.phase === 'bloom' || p.phase === 'drawdown';
+      const targetAngle = openLid ? -0.68 : 0;
+      lidPivot.rotation.z += (targetAngle - lidPivot.rotation.z) * 0.1;
+      brewMesh.visible =
+        p.phase !== 'idle' && p.phase !== 'prep' && p.waterLevel01 > 0.005;
+      brewMesh.scale.set(1, Math.max(0.05, Math.min(1, p.waterLevel01)), 1);
+    },
+    dispose: () => bag.dispose(),
+  };
+}
+
+// =============================================================================
+// 10. TURKISH IBRIK / CEZVE — Hand-Formed Hammered Copper + Rising Foam Crest
+// =============================================================================
+function buildTurkish(): VesselRig {
+  const bag = new VesselResourceBag();
+  const root = new Container3D({ label: 'vessel_turkish' });
+
+  const copperMat = makeBrushedMetal(bag, KILN_POP_PALETTE.copper, 0.22, 0.92);
+  const brassMat = makeBrushedMetal(bag, KILN_POP_PALETTE.brushedBrass, 0.22, 0.94);
+  const walnutMat = makeWalnut(bag);
+  const trivetMat = makeMattePolymer(bag, KILN_POP_PALETTE.baristaObsidian, 0.52);
+
+  // Sleek low obsidian & brushed-brass trivet ring grounding the copper cezve cleanly
+  const trivetGeo = bag.trackGeo(
+    createLatheGeometry({
+      points: [
+        { r: 0.42, y: 0.0 },
+        { r: 0.62, y: 0.0 },
+        { r: 0.64, y: 0.032 },
+        { r: 0.58, y: 0.044 },
+        { r: 0.42, y: 0.044 },
+      ],
+      radialSegments: 48,
+    }),
+  );
+  new Mesh3D({ label: 'turkishTrivet', geometry: trivetGeo, material: trivetMat, castShadow: true, receiveShadow: true, parent: root });
+
+  // Sculpted hourglass waisted copper cezve with flared pouring lip & hammered dimple modulation
+  const cezveGeo = bag.trackGeo(
+    createLatheGeometry({
+      points: [
+        { r: 0, y: 0 },
+        { r: 0.54, y: 0 },
+        { r: 0.62, y: 0.12 },
+        { r: 0.56, y: 0.44 },
+        { r: 0.44, y: 0.84 },
+        { r: 0.46, y: 1.04 },
+        { r: 0.56, y: 1.24 },
+      ],
+      radialSegments: 60,
+      wallThickness: 0.036,
+      floorThickness: 0.045,
+      modulateRadius: (theta, _v, y, baseR, isInner) => {
+        if (isInner) return baseR;
+        // Subtle hand-hammered artisanal copper dimples + front pouring beak
+        const hammer =
+          y > 0.1 && y < 1.15 ? Math.sin(theta * 18) * Math.cos(y * 24) * 0.006 : 0;
+        const spout = y > 1.05 ? Math.pow(Math.max(0, -Math.cos(theta)), 7) * 0.08 * ((y - 1.05) / 0.2) : 0;
+        return baseR + hammer + spout;
+      },
+    }),
+  );
+  new Mesh3D({
+    label: 'turkishCopperBody',
+    geometry: cezveGeo,
+    material: copperMat,
+    castShadow: true,
+    receiveShadow: true,
+    parent: root,
+  });
+
+  // Long angled riveted brass + turned walnut handle
+  const brassNeckGeo = bag.trackGeo(
+    createTubeAlongCurveGeometry({
+      path: [
+        { x: 0.45, y: 0.98, z: 0 },
+        { x: 0.86, y: 1.22, z: 0 },
+      ],
+      radius: 0.032,
+      radialSegments: 12,
+    }),
+  );
+  new Mesh3D({ label: 'turkishHandleNeck', geometry: brassNeckGeo, material: brassMat, castShadow: true, parent: root });
+
+  const woodGripGeo = bag.trackGeo(
+    createTubeAlongCurveGeometry({
+      path: [
+        { x: 0.84, y: 1.21, z: 0 },
+        { x: 1.44, y: 1.54, z: 0 },
+      ],
+      radius: (t) => 0.044 + Math.sin(t * Math.PI) * 0.022,
+      radialSegments: 16,
+    }),
+  );
+  new Mesh3D({ label: 'turkishHandleGrip', geometry: woodGripGeo, material: walnutMat, castShadow: true, parent: root });
+
+  // Velvety rising golden-hazelnut Turkish foam crest!
+  const foam = createDeformableDiscGeometry({ radius: 0.44, rings: 12, radialSegments: 36 });
+  bag.trackGeo(foam.geometry);
+  const foamMat = bag.trackMat(
+    new Material3D({
+      baseColor: 0x8f562a,
+      roughness: 0.48,
+      clearcoat: { factor: 0.35, roughness: 0.24 },
+    }),
+  );
+  const foamMesh = new Mesh3D({
+    label: 'turkishFoamCrest',
+    geometry: foam.geometry,
+    material: foamMat,
+    position: { x: 0, y: 0.88, z: 0 },
+    visible: false,
+    parent: root,
+  });
+
+  return {
+    methodId: 'turkish',
+    root,
+    pourTargetLocal: { x: 0, y: 1.05, z: 0 },
+    pourEnvelope: { topRimY: 1.28, rimOuterRadius: 0.56, rightExtentX: 1.46 },
+    pourSpiralRadius: 0.14,
+    steamOriginLocal: { x: 0, y: 1.26, z: 0 },
+    usesGooseneckPour: false,
+    beanjaminAnchor: { x: -1.42, z: 0.42, rotY: 0.34 },
+    update(p) {
+      const hasBrew =
+        p.phase !== 'idle' && p.phase !== 'prep' && p.waterLevel01 > 0.005;
+      foamMesh.visible = hasBrew;
+      if (hasBrew) {
+        // Foam swells dramatically up toward the flared cezve mouth during steep/bloom!
+        const foamRise = 0.82 + Math.min(0.38, p.progress01 * 0.24 + p.bloom01 * 0.22);
+        foamMesh.position.y = foamRise;
+        const scaleR = 0.88 + (foamRise - 0.82) * 0.45;
+        foamMesh.scale.set(scaleR, 1, scaleR);
+        updateDeformableSlurryDisc(foam, {
+          timeSec: p.timeSec,
+          bloom01: Math.max(0.35, p.bloom01 + p.progress01 * 0.5),
+          pourFlow01: 0.25,
+          pourX: 0,
+          pourZ: 0,
+          reducedMotion: p.reducedMotion,
+        });
+      }
+    },
+    dispose: () => bag.dispose(),
+  };
+}
+
+// =============================================================================
+// 11. VIETNAMESE PHIN — Brushed Stainless Chamber + Press + Condensed-Milk Glass
+// =============================================================================
+function buildPhin(): VesselRig {
+  const bag = new VesselResourceBag();
+  const root = new Container3D({ label: 'vessel_phin' });
+
+  const glassMat = makeBorosilicateGlass(bag, 0xf2fafa, 0.9);
+  const steelMat = makeBrushedMetal(bag, 0x74848d, 0.24, 0.9);
+  const jadeMat = makeGlazedCeramic(bag, KILN_POP_PALETTE.verdigris);
+  const brassMat = makeBrushedMetal(bag, KILN_POP_PALETTE.brushedBrass, 0.22, 0.94);
+
+  // Flared clear cafe glass below
+  const glassGeo = bag.trackGeo(
+    createLatheGeometry({
+      points: [
+        { r: 0, y: 0 },
+        { r: 0.44, y: 0 },
+        { r: 0.48, y: 0.16 },
+        { r: 0.54, y: 0.72 },
+        { r: 0.58, y: 1.04 },
+      ],
+      radialSegments: 48,
+      wallThickness: 0.032,
+      floorThickness: 0.06,
+    }),
+  );
+  const phinGlassMesh = new Mesh3D({ label: 'phinGlass', geometry: glassGeo, material: glassMat, castShadow: false, receiveShadow: false, parent: root });
+  phinGlassMesh.renderOrder = 6;
+
+  // Thick ivory sweetened condensed-milk base layer at bottom of glass!
+  const milkGeo = bag.trackGeo(
+    createLatheGeometry({
+      points: [
+        { r: 0, y: 0.065 },
+        { r: 0.42, y: 0.065 },
+        { r: 0.45, y: 0.28 },
+        { r: 0, y: 0.28 },
+      ],
+      radialSegments: 36,
+    }),
+  );
+  new Mesh3D({
+    label: 'phinCondensedMilk',
+    geometry: milkGeo,
+    material: makeGlazedCeramic(bag, 0xf6ebd4),
+    parent: root,
+  });
+
+  // Rising dark Vietnamese robusta drip layer floating dramatically over condensed milk
+  const coffeeLayerGeo = bag.trackGeo(
+    createLatheGeometry({
+      points: [
+        { r: 0, y: 0 },
+        { r: 0.45, y: 0 },
+        { r: 0.5, y: 0.52 },
+        { r: 0, y: 0.52 },
+      ],
+      radialSegments: 36,
+    }),
+  );
+  const liquidMat = makeLiquidMaterial(bag, 0x220c04);
+  const liquidMesh = new Mesh3D({
+    label: 'phinCoffeeLayer',
+    geometry: coffeeLayerGeo,
+    material: liquidMat,
+    position: { x: 0, y: 0.285, z: 0 },
+    scale: { x: 1, y: 0.02, z: 1 },
+    visible: false,
+    parent: root,
+  });
+
+  // Phin stainless brewer assembly perched on glass rim
+  const phin = new Container3D({
+    label: 'phinFilterBody',
+    position: { x: 0, y: 1.04, z: 0 },
+    parent: root,
+  });
+
+  // Wide perforated saucer flange + cylindrical brew chamber
+  const chamberGeo = bag.trackGeo(
+    createLatheGeometry({
+      points: [
+        { r: 0.36, y: 0 },
+        { r: 0.72, y: 0 },
+        { r: 0.72, y: 0.032 },
+        { r: 0.48, y: 0.045 },
+        { r: 0.48, y: 0.78 },
+        { r: 0.52, y: 0.82 },
+      ],
+      radialSegments: 48,
+      wallThickness: 0.025,
+      floorThickness: 0.025,
+    }),
+  );
+  new Mesh3D({ label: 'phinChamber', geometry: chamberGeo, material: steelMat, castShadow: true, parent: phin });
+
+  // Botanical Sea-Jade silicone heat-grip collar + brushed-brass lid accent
+  const phinCollarGeo = bag.trackGeo(
+    new TorusGeometry({ radius: 0.49, tube: 0.022, radialSegments: 10, tubularSegments: 44 }),
+  );
+  new Mesh3D({
+    label: 'phinJadeGrip',
+    geometry: phinCollarGeo,
+    material: jadeMat,
+    position: { x: 0, y: 0.42, z: 0 },
+    parent: phin,
+  });
+
+  // Gravity press inner handle pin + removable domed satin gunmetal lid
+  const lidGroup = new Container3D({
+    label: 'phinLidGroup',
+    position: { x: 0, y: 0.82, z: 0 },
+    parent: phin,
+  });
+  const lidGeo = bag.trackGeo(
+    createLatheGeometry({
+      points: [
+        { r: 0.54, y: 0 },
+        { r: 0.52, y: 0.08 },
+        { r: 0.26, y: 0.14 },
+        { r: 0.08, y: 0.16 },
+        { r: 0, y: 0.17 },
+      ],
+      radialSegments: 40,
+    }),
+  );
+  new Mesh3D({ label: 'phinLid', geometry: lidGeo, material: steelMat, castShadow: true, parent: lidGroup });
+  const phinKnobGeo = bag.trackGeo(new SphereGeometry({ radius: 0.056, widthSegments: 18, heightSegments: 12 }));
+  new Mesh3D({
+    label: 'phinLidBrassKnob',
+    geometry: phinKnobGeo,
+    material: brassMat,
+    position: { x: 0, y: 0.21, z: 0 },
+    castShadow: true,
+    parent: lidGroup,
+  });
+
+  const slurry = createDeformableDiscGeometry({ radius: 0.44, rings: 10, radialSegments: 32 });
+  bag.trackGeo(slurry.geometry);
+  const slurryMat = makeSlurryMaterial(bag);
+  const slurryMesh = new Mesh3D({
+    label: 'phinSlurry',
+    geometry: slurry.geometry,
+    material: slurryMat,
+    position: { x: 0, y: 0.52, z: 0 },
+    visible: false,
+    parent: phin,
+  });
+
+  return {
+    methodId: 'phin',
+    root,
+    pourTargetLocal: { x: 0, y: 1.72, z: 0 },
+    pourEnvelope: { topRimY: 1.88, rimOuterRadius: 0.54, rightExtentX: 0.74 },
+    pourSpiralRadius: 0.14,
+    steamOriginLocal: { x: 0, y: 1.98, z: 0 },
+    usesGooseneckPour: true,
+    beanjaminAnchor: { x: -1.48, z: 0.42, rotY: 0.35 },
+    update(p) {
+      const lidOff = p.phase === 'pour' || p.phase === 'bloom';
+      const targetLidX = lidOff ? 0.65 : 0;
+      const targetLidY = lidOff ? 0.02 : 0.82;
+      lidGroup.position.x += (targetLidX - lidGroup.position.x) * 0.12;
+      lidGroup.position.y += (targetLidY - lidGroup.position.y) * 0.12;
+      updateStandardSlurryAndLiquid(
+        slurry,
+        slurryMesh,
+        slurryMat,
+        0.48,
+        0.18,
+        0.95,
+        0,
+        liquidMesh,
+        liquidMat,
+        p,
+        true,
+      );
+    },
+    dispose: () => bag.dispose(),
+  };
+}
+
+// =============================================================================
+// 12. ESPRESSO — Compact Matte-Charcoal, Walnut & Brass Espresso Machine +
+//     Physically Locked 58mm Portafilter + Stainless Drip Tray + Coral Demitasse
+// =============================================================================
+function buildEspresso(): VesselRig {
+  const bag = new VesselResourceBag();
+  const root = new Container3D({ label: 'vessel_espresso' });
+
+  const chassisMat = makeMattePolymer(bag, KILN_POP_PALETTE.baristaObsidian, 0.38);
+  const steelMat = makeBrushedMetal(bag, 0xbec7ce, 0.16, 0.94);
+  const chromeMat = makeBrushedMetal(bag, 0xe4eaef, 0.08, 0.98);
+  const brassMat = makeBrushedMetal(bag, KILN_POP_PALETTE.brushedBrass, 0.22, 0.94);
+  const walnutMat = makeWalnut(bag);
+  const jadeMat = makeGlazedCeramic(bag, KILN_POP_PALETTE.verdigris);
+  const coralGlaze = makeGlazedCeramic(bag, KILN_POP_PALETTE.coralTangerine);
+  const porcelainMat = makeGlazedCeramic(bag, KILN_POP_PALETTE.ceramicCream);
+
+  // Squircle radial helper for sleek machined architectural espresso chassis (zero boxy primitives!)
+  const squircle = (theta: number, baseR: number, n = 5.5): number => {
+    const c = Math.abs(Math.cos(theta));
+    const s = Math.abs(Math.sin(theta));
+    const denom = Math.pow(Math.pow(c, n) + Math.pow(s, n), 1 / n);
+    return baseR / Math.max(0.5, denom);
+  };
+
+  // 1. Matte-Charcoal Espresso Machine Boiler Tower (`z = -0.62`, front face at `z = -0.30`, grounded at y = 0.000!)
+  const towerGeo = bag.trackGeo(
+    createLatheGeometry({
+      points: [
+        { r: 0, y: 0.0 },
+        { r: 0.98, y: 0.0 },
+        { r: 1.0, y: 0.04 },
+        { r: 1.0, y: 2.04 },
+        { r: 0.96, y: 2.12 },
+        { r: 0, y: 2.12 },
+      ],
+      radialSegments: 64,
+      modulateRadius: (theta, _v, _y, baseR) => squircle(theta, baseR, 6),
+    }),
+  );
+  new Mesh3D({
+    label: 'espressoMachineTower',
+    geometry: towerGeo,
+    material: chassisMat,
+    position: { x: 0, y: 0, z: -0.62 },
+    scale: { x: 0.72, y: 1, z: 0.32 },
+    castShadow: true,
+    receiveShadow: true,
+    parent: root,
+  });
+
+  // Sculpted Botanical Sea-Jade (`#0B7268`) architectural crown collar + brushed-brass cup-warmer rail
+  const crownGeo = bag.trackGeo(
+    createLatheGeometry({
+      points: [
+        { r: 1.01, y: 1.88 },
+        { r: 1.02, y: 1.9 },
+        { r: 1.02, y: 2.02 },
+        { r: 1.01, y: 2.04 },
+      ],
+      radialSegments: 64,
+      modulateRadius: (theta, _v, _y, baseR) => squircle(theta, baseR, 6),
+    }),
+  );
+  new Mesh3D({
+    label: 'espressoJadeCrown',
+    geometry: crownGeo,
+    material: jadeMat,
+    position: { x: 0, y: 0, z: -0.62 },
+    scale: { x: 0.72, y: 1, z: 0.32 },
+    parent: root,
+  });
+
+  const railGeo = bag.trackGeo(
+    createLatheGeometry({
+      points: [
+        { r: 0.88, y: 2.16 },
+        { r: 0.92, y: 2.18 },
+        { r: 0.92, y: 2.22 },
+        { r: 0.88, y: 2.24 },
+      ],
+      radialSegments: 64,
+      modulateRadius: (theta, _v, _y, baseR) => squircle(theta, baseR, 6),
+    }),
+  );
+  new Mesh3D({
+    label: 'espressoBrassWarmerRail',
+    geometry: railGeo,
+    material: brassMat,
+    position: { x: 0, y: 0, z: -0.62 },
+    scale: { x: 0.72, y: 1, z: 0.32 },
+    parent: root,
+  });
+
+  // 2. Overhanging Grouphead Canopy physically connecting the boiler tower to the 58mm portafilter (`z = -0.34 -> +0.46`)!
+  const canopyGeo = bag.trackGeo(
+    createLatheGeometry({
+      points: [
+        { r: 0, y: 1.56 },
+        { r: 0.96, y: 1.56 },
+        { r: 1.0, y: 1.62 },
+        { r: 1.0, y: 2.0 },
+        { r: 0.96, y: 2.06 },
+        { r: 0, y: 2.06 },
+      ],
+      radialSegments: 56,
+      modulateRadius: (theta, _v, _y, baseR) => squircle(theta, baseR, 5),
+    }),
+  );
+  new Mesh3D({
+    label: 'espressoGroupheadCanopy',
+    geometry: canopyGeo,
+    material: chassisMat,
+    position: { x: 0, y: 0, z: 0.06 },
+    scale: { x: 0.62, y: 1, z: 0.40 },
+    castShadow: true,
+    receiveShadow: true,
+    parent: root,
+  });
+
+  // Brushed-stainless front mirror splashback panel (`z = -0.28`, 18cm clear behind cup!)
+  const splashGeo = bag.trackGeo(
+    createLatheGeometry({
+      points: [
+        { r: 0, y: 0.1 },
+        { r: 0.95, y: 0.1 },
+        { r: 0.95, y: 1.56 },
+        { r: 0, y: 1.56 },
+      ],
+      radialSegments: 48,
+      modulateRadius: (theta, _v, _y, baseR) => squircle(theta, baseR, 8),
+    }),
+  );
+  new Mesh3D({
+    label: 'espressoStainlessSplashback',
+    geometry: splashGeo,
+    material: steelMat,
+    position: { x: 0, y: 0, z: -0.28 },
+    scale: { x: 0.58, y: 1, z: 0.03 },
+    receiveShadow: true,
+    parent: root,
+  });
+
+  // 3. Gleaming Brushed-Brass Front Pressure Gauge + Ivory Dial (`z = +0.46, y = 1.82`)
+  const gaugeBezelGeo = bag.trackGeo(
+    new TorusGeometry({ radius: 0.13, tube: 0.022, radialSegments: 12, tubularSegments: 32 }),
+  );
+  new Mesh3D({
+    label: 'espressoGaugeBezel',
+    geometry: gaugeBezelGeo,
+    material: brassMat,
+    position: { x: -0.24, y: 1.82, z: 0.46 },
+    rotation: { x: Math.PI / 2, y: 0, z: 0 },
+    parent: root,
+  });
+  const gaugeFaceGeo = bag.trackGeo(
+    createLatheGeometry({
+      points: [
+        { r: 0, y: 0 },
+        { r: 0.115, y: 0 },
+        { r: 0.115, y: 0.02 },
+        { r: 0, y: 0.02 },
+      ],
+      radialSegments: 24,
+    }),
+  );
+  new Mesh3D({
+    label: 'espressoGaugeFace',
+    geometry: gaugeFaceGeo,
+    material: porcelainMat,
+    position: { x: -0.24, y: 1.82, z: 0.445 },
+    rotation: { x: Math.PI / 2, y: 0, z: 0 },
+    parent: root,
+  });
+
+  // Articulated Walnut-Tipped Manual Brew Paddle (`y = 2.06`, swings smoothly during extraction!)
+  const paddlePivot = new Container3D({
+    label: 'espressoBrewPaddlePivot',
+    position: { x: 0.24, y: 2.06, z: 0.20 },
+    parent: root,
+  });
+  const paddleArmGeo = bag.trackGeo(
+    createTubeAlongCurveGeometry({
+      path: [
+        { x: 0, y: 0, z: 0 },
+        { x: 0, y: 0.08, z: 0.22 },
+      ],
+      radius: 0.022,
+      radialSegments: 10,
+    }),
+  );
+  new Mesh3D({ label: 'espressoPaddleStem', geometry: paddleArmGeo, material: chromeMat, parent: paddlePivot });
+  const paddleKnobGeo = bag.trackGeo(
+    createLatheGeometry({
+      points: [
+        { r: 0, y: 0 },
+        { r: 0.048, y: 0.02 },
+        { r: 0.056, y: 0.1 },
+        { r: 0.04, y: 0.16 },
+        { r: 0, y: 0.17 },
+      ],
+      radialSegments: 16,
+    }),
+  );
+  new Mesh3D({
+    label: 'espressoPaddleWalnutTip',
+    geometry: paddleKnobGeo,
+    material: walnutMat,
+    position: { x: 0, y: 0.08, z: 0.22 },
+    rotation: { x: Math.PI / 2, y: 0, z: 0 },
+    castShadow: true,
+    parent: paddlePivot,
+  });
+
+  // Articulated Chrome Steam Wand + Matte Silicone Grip (`x = -0.54`)
+  const wandGeo = bag.trackGeo(
+    createTubeAlongCurveGeometry({
+      path: sampleCatmullRom3D(
+        [
+          { x: -0.54, y: 1.62, z: -0.10 },
+          { x: -0.64, y: 1.32, z: 0.06 },
+          { x: -0.68, y: 0.92, z: 0.20 },
+          { x: -0.64, y: 0.56, z: 0.26 },
+        ],
+        6,
+      ),
+      radius: 0.022,
+      radialSegments: 12,
+    }),
+  );
+  new Mesh3D({ label: 'espressoSteamWand', geometry: wandGeo, material: chromeMat, castShadow: true, parent: root });
+  const wandGripGeo = bag.trackGeo(
+    createTubeAlongCurveGeometry({
+      path: [
+        { x: -0.65, y: 1.24, z: 0.09 },
+        { x: -0.68, y: 1.0, z: 0.17 },
+      ],
+      radius: 0.036,
+      radialSegments: 12,
+    }),
+  );
+  new Mesh3D({ label: 'espressoWandGrip', geometry: wandGripGeo, material: chassisMat, parent: root });
+
+  // 4. Integrated Brushed-Stainless Drip Tray & Grille (`y = 0.000 .. 0.105`, extending cleanly forward to z = +0.68!)
+  const dripTrayGeo = bag.trackGeo(
+    createLatheGeometry({
+      points: [
+        { r: 0, y: 0.0 },
+        { r: 0.98, y: 0.0 },
+        { r: 1.0, y: 0.02 },
+        { r: 1.0, y: 0.095 },
+        { r: 0.96, y: 0.105 },
+        { r: 0, y: 0.105 },
+      ],
+      radialSegments: 64,
+      modulateRadius: (theta, _v, _y, baseR) => squircle(theta, baseR, 5.5),
+    }),
+  );
+  new Mesh3D({
+    label: 'espressoDripTray',
+    geometry: dripTrayGeo,
+    material: steelMat,
+    position: { x: 0, y: 0, z: 0.16 },
+    scale: { x: 0.72, y: 1, z: 0.56 },
+    castShadow: true,
+    receiveShadow: true,
+    parent: root,
+  });
+
+  // 5. Physically Locked Chrome 58mm Grouphead Collar + Dual-Spout Portafilter + Walnut Handle (`z = +0.18`)!
+  // NOTE: Lathe points ordered strictly BOTTOM-TO-TOP so outward normals & front-face culling render 100% solid chrome!
+  const groupHead = new Container3D({
+    label: 'espressoGroupHead',
+    position: { x: 0, y: 1.38, z: 0.18 },
+    parent: root,
+  });
+
+  const collarGeo = bag.trackGeo(
+    createLatheGeometry({
+      points: [
+        { r: 0, y: -0.26 },
+        { r: 0.14, y: -0.26 },
+        { r: 0.34, y: -0.20 },
+        { r: 0.42, y: -0.08 },
+        { r: 0.40, y: 0.04 },
+        { r: 0.46, y: 0.08 },
+        { r: 0.44, y: 0.22 },
+        { r: 0, y: 0.22 },
+      ],
+      radialSegments: 48,
+    }),
+  );
+  new Mesh3D({ label: 'espressoPortafilterHead', geometry: collarGeo, material: chromeMat, castShadow: true, parent: groupHead });
+
+  for (const side of [-1, 1]) {
+    const spoutGeo = bag.trackGeo(
+      createTubeAlongCurveGeometry({
+        path: [
+          { x: 0, y: -0.25, z: 0 },
+          { x: side * 0.10, y: -0.29, z: 0 },
+          { x: side * 0.13, y: -0.37, z: 0 },
+        ],
+        radius: 0.032,
+        radialSegments: 12,
+      }),
+    );
+    new Mesh3D({ label: `espressoSpout_${side}`, geometry: spoutGeo, material: chromeMat, parent: groupHead });
+  }
+
+  // Turned walnut portafilter handle extending cleanly forward-right
+  const pfNeckGeo = bag.trackGeo(
+    createTubeAlongCurveGeometry({
+      path: [
+        { x: 0.36, y: -0.06, z: 0.08 },
+        { x: 0.62, y: -0.08, z: 0.18 },
+      ],
+      radius: 0.044,
+      radialSegments: 14,
+    }),
+  );
+  new Mesh3D({ label: 'portafilterChromeNeck', geometry: pfNeckGeo, material: chromeMat, castShadow: true, parent: groupHead });
+
+  const pfHandleGeo = bag.trackGeo(
+    createTubeAlongCurveGeometry({
+      path: [
+        { x: 0.58, y: -0.08, z: 0.17 },
+        { x: 0.94, y: -0.12, z: 0.30 },
+        { x: 1.32, y: -0.16, z: 0.44 },
+      ],
+      radius: (t) => 0.052 + Math.sin(t * Math.PI * 0.85) * 0.038,
+      radialSegments: 18,
+    }),
+  );
+  new Mesh3D({ label: 'portafilterHandle', geometry: pfHandleGeo, material: walnutMat, castShadow: true, parent: groupHead });
+
+  // 6. Glazed Coral-Tangerine Demitasse Cup on Porcelain Saucer (`z = +0.18`, 12cm clear in front of splashback!)
+  const cupGroup = new Container3D({
+    label: 'espressoDemitasseGroup',
+    position: { x: 0, y: 0.105, z: 0.18 },
+    parent: root,
+  });
+
+  const saucerGeo = bag.trackGeo(
+    createLatheGeometry({
+      points: [
+        { r: 0, y: 0.002 },
+        { r: 0.28, y: 0.002 },
+        { r: 0.44, y: 0.036 },
+        { r: 0.47, y: 0.056 },
+        { r: 0.28, y: 0.032 },
+        { r: 0, y: 0.032 },
+      ],
+      radialSegments: 48,
+    }),
+  );
+  new Mesh3D({ label: 'espressoSaucer', geometry: saucerGeo, material: porcelainMat, castShadow: true, receiveShadow: true, parent: cupGroup });
+
+  const cupGeo = bag.trackGeo(
+    createLatheGeometry({
+      points: [
+        { r: 0, y: 0.03 },
+        { r: 0.21, y: 0.03 },
+        { r: 0.29, y: 0.14 },
+        { r: 0.33, y: 0.38 },
+        { r: 0.35, y: 0.56 },
+      ],
+      radialSegments: 48,
+      wallThickness: 0.048,
+      floorThickness: 0.058,
+    }),
+  );
+  new Mesh3D({ label: 'espressoCup', geometry: cupGeo, material: coralGlaze, castShadow: true, receiveShadow: true, parent: cupGroup });
+
+  const cupHandleGeo = bag.trackGeo(
+    createTubeAlongCurveGeometry({
+      path: sampleCatmullRom3D(
+        [
+          { x: 0.33, y: 0.46, z: 0 },
+          { x: 0.53, y: 0.44, z: 0 },
+          { x: 0.55, y: 0.28, z: 0 },
+          { x: 0.46, y: 0.15, z: 0 },
+          { x: 0.28, y: 0.14, z: 0 },
+        ],
+        6,
+      ),
+      radius: 0.032,
+      ovalScale: 0.6,
+      radialSegments: 12,
+    }),
+  );
+  new Mesh3D({ label: 'espressoCupHandle', geometry: cupHandleGeo, material: coralGlaze, castShadow: true, parent: cupGroup });
+
+  // Twin live golden-tiger-stripe espresso extraction streams (`y = 1.02 -> 0.42`, `z = +0.18`)!
+  const streamMat = bag.trackMat(
+    new Material3D({
+      baseColor: 0xb36420,
+      roughness: 0.12,
+      emissive: { color: 0x6b3208, strength: 0.48 },
+      clearcoat: { factor: 0.88, roughness: 0.05 },
+    }),
+  );
+  const streams: Mesh3D[] = [];
+  for (const side of [-1, 1]) {
+    const sGeo = bag.trackGeo(
+      createTubeAlongCurveGeometry({
+        path: [
+          { x: side * 0.13, y: 1.02, z: 0.18 },
+          { x: side * 0.11, y: 0.72, z: 0.18 },
+          { x: side * 0.09, y: 0.42, z: 0.18 },
+        ],
+        radius: (t) => 0.024 - t * 0.008,
+        radialSegments: 10,
+      }),
+    );
+    const sm = new Mesh3D({
+      label: `espressoStream_${side}`,
+      geometry: sGeo,
+      material: streamMat,
+      visible: false,
+      parent: root,
+    });
+    streams.push(sm);
+  }
+
+  // Rising velvety hazelnut crema dome inside demitasse (hidden at 0.0g idle!)
+  const crema = createDeformableDiscGeometry({ radius: 0.28, rings: 10, radialSegments: 32 });
+  bag.trackGeo(crema.geometry);
+  const cremaMat = bag.trackMat(
+    new Material3D({
+      baseColor: 0xa6622b,
+      roughness: 0.32,
+      clearcoat: { factor: 0.58, roughness: 0.15 },
+    }),
+  );
+  const cremaMesh = new Mesh3D({
+    label: 'espressoCrema',
+    geometry: crema.geometry,
+    material: cremaMat,
+    position: { x: 0, y: 0.22, z: 0 },
+    visible: false,
+    parent: cupGroup,
+  });
+
+  return {
+    methodId: 'espresso',
+    root,
+    pourTargetLocal: { x: 0, y: 0.65, z: 0.18 },
+    pourEnvelope: { topRimY: 2.24, rimOuterRadius: 0.72, rightExtentX: 1.34 },
+    pourSpiralRadius: 0.06,
+    steamOriginLocal: { x: 0, y: 0.72, z: 0.18 },
+    usesGooseneckPour: false,
+    beanjaminAnchor: { x: -1.56, z: 0.42, rotY: 0.36 },
+    update(p) {
+      const pulling =
+        p.phase === 'pour' ||
+        p.phase === 'bloom' ||
+        p.phase === 'steep' ||
+        p.phase === 'drawdown';
+      const paddleTargetY = pulling ? -0.52 : 0.28;
+      paddlePivot.rotation.y += (paddleTargetY - paddlePivot.rotation.y) * 0.14;
+
+      for (let i = 0; i < streams.length; i++) {
+        streams[i].visible = pulling;
+        const pulse = pulling && !p.reducedMotion ? 1 + 0.12 * Math.sin(p.timeSec * 14 + i) : 1;
+        streams[i].scale.set(pulse, 1, pulse);
+      }
+
+      const hasShot =
+        p.phase !== 'idle' &&
+        p.phase !== 'prep' &&
+        p.waterLevel01 > 0.005;
+      cremaMesh.visible = hasShot;
+      if (hasShot) {
+        const levelY = 0.20 + Math.min(0.30, p.waterLevel01 * 0.30);
+        cremaMesh.position.y = levelY;
+        const rScale = 0.78 + (levelY - 0.20) * 0.52;
+        cremaMesh.scale.set(rScale, 1, rScale);
+        updateDeformableSlurryDisc(crema, {
+          timeSec: p.timeSec,
+          bloom01: pulling ? 0.5 : 0.2,
+          pourFlow01: pulling ? 0.7 : 0,
+          pourX: 0.09,
+          pourZ: 0,
+          reducedMotion: p.reducedMotion,
+        });
+      }
+    },
+    dispose: () => bag.dispose(),
+  };
+}
+
+// =============================================================================
+// 13. AUTO DRIP / BATCH BREWER — Wide Fluted Basket + Thermal Carafe + Plate
+// =============================================================================
+function buildDrip(): VesselRig {
+  const bag = new VesselResourceBag();
+  const root = new Container3D({ label: 'vessel_drip' });
+
+  const slateMat = makeMattePolymer(bag, KILN_POP_PALETTE.baristaObsidian, 0.44);
+  const steelMat = makeBrushedMetal(bag, 0xa8b4bc, 0.24, 0.9);
+  const brassMat = makeBrushedMetal(bag, KILN_POP_PALETTE.brushedBrass, 0.22, 0.94);
+  const glassMat = makeBorosilicateGlass(bag, 0xf2fafa, 0.9);
+  const cobaltMat = makeGlazedCeramic(bag, KILN_POP_PALETTE.verdigris);
+
+  // Warming base plate + rear sculptural brewer tower spine
+  const plateGeo = bag.trackGeo(
+    createLatheGeometry({
+      points: [
+        { r: 0, y: 0 },
+        { r: 0.84, y: 0 },
+        { r: 0.86, y: 0.08 },
+        { r: 0.72, y: 0.1 },
+        { r: 0, y: 0.1 },
+      ],
+      radialSegments: 48,
+    }),
+  );
+  new Mesh3D({ label: 'dripWarmingPlate', geometry: plateGeo, material: slateMat, castShadow: true, receiveShadow: true, parent: root });
+  const plateBrassGeo = bag.trackGeo(
+    new TorusGeometry({ radius: 0.85, tube: 0.014, radialSegments: 10, tubularSegments: 52 }),
+  );
+  new Mesh3D({
+    label: 'dripWarmingBrassTrim',
+    geometry: plateBrassGeo,
+    material: brassMat,
+    position: { x: 0, y: 0.045, z: 0 },
+    parent: root,
+  });
+
+  const spineGeo = bag.trackGeo(
+    createTubeAlongCurveGeometry({
+      path: sampleCatmullRom3D(
+        [
+          { x: -0.78, y: 0.06, z: -0.35 },
+          { x: -0.82, y: 0.95, z: -0.35 },
+          { x: -0.68, y: 1.98, z: -0.25 },
+          { x: 0, y: 2.1, z: 0 },
+        ],
+        8,
+      ),
+      radius: 0.11,
+      ovalScale: 0.65,
+      radialSegments: 16,
+    }),
+  );
+  new Mesh3D({ label: 'dripTowerArm', geometry: spineGeo, material: slateMat, castShadow: true, parent: root });
+
+  // Overhanging precision brew basket head + Kiln Pop Cobalt status trim
+  const basketGeo = bag.trackGeo(
+    createLatheGeometry({
+      points: [
+        { r: 0, y: 1.44 },
+        { r: 0.34, y: 1.48 },
+        { r: 0.64, y: 1.66 },
+        { r: 0.68, y: 2.02 },
+        { r: 0.62, y: 2.12 },
+        { r: 0, y: 2.12 },
+      ],
+      radialSegments: 48,
+    }),
+  );
+  new Mesh3D({ label: 'dripBasketHead', geometry: basketGeo, material: slateMat, castShadow: true, parent: root });
+
+  const trimGeo = bag.trackGeo(
+    new TorusGeometry({ radius: 0.665, tube: 0.018, radialSegments: 10, tubularSegments: 48 }),
+  );
+  new Mesh3D({
+    label: 'dripCobaltBand',
+    geometry: trimGeo,
+    material: cobaltMat,
+    position: { x: 0, y: 1.94, z: 0 },
+    parent: root,
+  });
+
+  // Wide-bellied borosilicate batch carafe with matte collar & grip handle
+  const carafeGeo = bag.trackGeo(
+    createLatheGeometry({
+      points: [
+        { r: 0, y: 0.1 },
+        { r: 0.64, y: 0.1 },
+        { r: 0.78, y: 0.34 },
+        { r: 0.76, y: 0.68 },
+        { r: 0.56, y: 1.1 },
+        { r: 0.58, y: 1.32 },
+      ],
+      radialSegments: 52,
+      wallThickness: 0.032,
+      floorThickness: 0.044,
+    }),
+  );
+  const dripGlassMesh = new Mesh3D({ label: 'dripCarafeGlass', geometry: carafeGeo, material: glassMat, castShadow: false, receiveShadow: false, parent: root });
+  dripGlassMesh.renderOrder = 6;
+
+  const carafeCollarGeo = bag.trackGeo(
+    createLatheGeometry({
+      points: [
+        { r: 0.57, y: 1.08 },
+        { r: 0.61, y: 1.1 },
+        { r: 0.62, y: 1.36 },
+        { r: 0.54, y: 1.38 },
+      ],
+      radialSegments: 44,
+      wallThickness: 0.03,
+      floorThickness: 0.02,
+    }),
+  );
+  new Mesh3D({ label: 'dripCarafeCollar', geometry: carafeCollarGeo, material: steelMat, castShadow: true, parent: root });
+
+  const carafeHandleGeo = bag.trackGeo(
+    createTubeAlongCurveGeometry({
+      path: sampleCatmullRom3D(
+        [
+          { x: 0.6, y: 1.24, z: 0 },
+          { x: 1.02, y: 1.18, z: 0 },
+          { x: 1.06, y: 0.72, z: 0 },
+          { x: 0.94, y: 0.32, z: 0 },
+          { x: 0.72, y: 0.28, z: 0 },
+        ],
+        7,
+      ),
+      radius: 0.056,
+      ovalScale: 0.5,
+      radialSegments: 14,
+    }),
+  );
+  new Mesh3D({ label: 'dripCarafeHandle', geometry: carafeHandleGeo, material: slateMat, castShadow: true, parent: root });
+
+  // Active center drip stream from basket into carafe
+  const streamGeo = bag.trackGeo(
+    createTubeAlongCurveGeometry({
+      path: [
+        { x: 0, y: 1.44, z: 0 },
+        { x: 0, y: 0.4, z: 0 },
+      ],
+      radius: 0.018,
+      radialSegments: 8,
+    }),
+  );
+  const streamMesh = new Mesh3D({
+    label: 'dripStream',
+    geometry: streamGeo,
+    material: makeLiquidMaterial(bag, 0x3b1708),
+    visible: false,
+    parent: root,
+  });
+
+  const liquidGeo = bag.trackGeo(
+    createLatheGeometry({
+      points: [
+        { r: 0, y: 0 },
+        { r: 0.6, y: 0 },
+        { r: 0.73, y: 0.24 },
+        { r: 0.72, y: 0.56 },
+        { r: 0.62, y: 0.82 },
+        { r: 0, y: 0.82 },
+      ],
+      radialSegments: 44,
+    }),
+  );
+  const liquidMat = makeLiquidMaterial(bag, KILN_POP_PALETTE.brewAmber);
+  const liquidMesh = new Mesh3D({
+    label: 'dripCarafeLiquid',
+    geometry: liquidGeo,
+    material: liquidMat,
+    position: { x: 0, y: 0.145, z: 0 },
+    scale: { x: 1, y: 0.02, z: 1 },
+    visible: false,
+    parent: root,
+  });
+
+  return {
+    methodId: 'drip',
+    root,
+    pourTargetLocal: { x: 0, y: 1.8, z: 0 },
+    pourEnvelope: { topRimY: 2.18, rimOuterRadius: 0.86, rightExtentX: 1.1 },
+    pourSpiralRadius: 0.12,
+    steamOriginLocal: { x: 0, y: 1.42, z: 0 },
+    usesGooseneckPour: false,
+    beanjaminAnchor: { x: -1.64, z: 0.48, rotY: 0.38 },
+    update(p) {
+      const active = p.phase === 'pour' || p.phase === 'bloom' || p.phase === 'drawdown';
+      streamMesh.visible = active;
+      liquidMesh.visible =
+        p.phase !== 'idle' && p.phase !== 'prep' && p.waterLevel01 > 0.005;
+      liquidMesh.scale.set(1, Math.max(0.04, Math.min(1, p.waterLevel01)), 1);
+      liquidMat.baseColor = computeLiquidColor(p.progress01);
+    },
+    dispose: () => bag.dispose(),
+  };
+}
+
+// =============================================================================
+// 14. COLD BREW — Crystal Borosilicate Immersion Carafe + Stainless-Mesh Core +
+//     Botanical Sea-Jade Collar & Lid + Steeping Dark Cold-Brew Liquid
+// =============================================================================
+function buildColdBrew(): VesselRig {
+  const bag = new VesselResourceBag();
+  const root = new Container3D({ label: 'vessel_cold' });
+
+  const glassMat = makeBorosilicateGlass(bag, 0xf2fbfc, 0.92);
+  const jadeMat = makeGlazedCeramic(bag, KILN_POP_PALETTE.verdigris);
+  const meshSteelMat = makeBrushedMetal(bag, 0x89979e, 0.32, 0.88);
+  const darkHandleMat = makeMattePolymer(bag, KILN_POP_PALETTE.baristaObsidian, 0.48);
+  const brassMat = makeBrushedMetal(bag, KILN_POP_PALETTE.brushedBrass, 0.22, 0.94);
+
+  // 1. Crystal-Clear Sculpted Borosilicate Immersion Carafe (grounded cleanly at y = 0.000!)
+  const carafeGeo = bag.trackGeo(
+    createLatheGeometry({
+      points: [
+        { r: 0, y: 0.0 },
+        { r: 0.62, y: 0.0 },
+        { r: 0.74, y: 0.14 },
+        { r: 0.76, y: 0.54 },
+        { r: 0.68, y: 1.12 },
+        { r: 0.54, y: 1.56 },
+        { r: 0.54, y: 1.88 },
+        { r: 0.60, y: 2.02 },
+      ],
+      radialSegments: 60,
+      wallThickness: 0.034,
+      floorThickness: 0.05,
+      modulateRadius: (theta, _v, y, baseR, isInner) => {
+        if (isInner || y < 1.82) return baseR;
+        const spout = Math.pow(Math.max(0, -Math.cos(theta)), 10) * 0.07 * ((y - 1.82) / 0.2);
+        return baseR + spout;
+      },
+    }),
+  );
+  const coldCarafeMesh = new Mesh3D({
+    label: 'coldImmersionCarafe',
+    geometry: carafeGeo,
+    material: glassMat,
+    castShadow: false,
+    receiveShadow: false,
+    parent: root,
+  });
+  coldCarafeMesh.renderOrder = 6;
+
+  // 2. Botanical Sea-Jade (`#0B7268`) Silicone Grip Collar + Sculpted Obsidian Handle
+  const collarGeo = bag.trackGeo(
+    createLatheGeometry({
+      points: [
+        { r: 0.555, y: 1.52 },
+        { r: 0.575, y: 1.56 },
+        { r: 0.575, y: 1.86 },
+        { r: 0.555, y: 1.90 },
+      ],
+      radialSegments: 52,
+      wallThickness: 0.025,
+      floorThickness: 0.02,
+    }),
+  );
+  new Mesh3D({
+    label: 'coldJadeCollar',
+    geometry: collarGeo,
+    material: jadeMat,
+    castShadow: true,
+    receiveShadow: true,
+    parent: root,
+  });
+
+  const handleGeo = bag.trackGeo(
+    createTubeAlongCurveGeometry({
+      path: sampleCatmullRom3D(
+        [
+          { x: 0.56, y: 1.76, z: 0 },
+          { x: 0.96, y: 1.72, z: 0 },
+          { x: 1.04, y: 1.18, z: 0 },
+          { x: 0.98, y: 0.58, z: 0 },
+          { x: 0.72, y: 0.48, z: 0 },
+        ],
+        8,
+      ),
+      radius: 0.052,
+      ovalScale: 0.52,
+      radialSegments: 14,
+    }),
+  );
+  new Mesh3D({
+    label: 'coldCarafeHandle',
+    geometry: handleGeo,
+    material: darkHandleMat,
+    castShadow: true,
+    parent: root,
+  });
+
+  // 3. Domed Sea-Jade Seal Lid + Brushed-Brass Perimeter Ring
+  const lidGeo = bag.trackGeo(
+    createLatheGeometry({
+      points: [
+        { r: 0.60, y: 1.98 },
+        { r: 0.62, y: 2.04 },
+        { r: 0.44, y: 2.14 },
+        { r: 0.14, y: 2.18 },
+        { r: 0, y: 2.18 },
+      ],
+      radialSegments: 48,
+    }),
+  );
+  new Mesh3D({
+    label: 'coldSealLid',
+    geometry: lidGeo,
+    material: jadeMat,
+    castShadow: true,
+    parent: root,
+  });
+
+  const lidBrassGeo = bag.trackGeo(
+    new TorusGeometry({ radius: 0.605, tube: 0.015, radialSegments: 10, tubularSegments: 48 }),
+  );
+  new Mesh3D({
+    label: 'coldLidBrassRing',
+    geometry: lidBrassGeo,
+    material: brassMat,
+    position: { x: 0, y: 2.01, z: 0 },
+    parent: root,
+  });
+
+  // 4. Suspended Fine Stainless-Mesh Immersion Filter Basket Core + Horizontal Mesh Ribs!
+  const coreGeo = bag.trackGeo(
+    createLatheGeometry({
+      points: [
+        { r: 0, y: 0.30 },
+        { r: 0.25, y: 0.30 },
+        { r: 0.28, y: 0.40 },
+        { r: 0.30, y: 1.88 },
+        { r: 0.34, y: 1.94 },
+      ],
+      radialSegments: 40,
+      wallThickness: 0.016,
+      floorThickness: 0.02,
+    }),
+  );
+  new Mesh3D({
+    label: 'coldMeshFilterCore',
+    geometry: coreGeo,
+    material: meshSteelMat,
+    parent: root,
+  });
+
+  for (const ry of [0.58, 0.92, 1.26, 1.60]) {
+    const ribGeo = bag.trackGeo(
+      new TorusGeometry({ radius: 0.302, tube: 0.01, radialSegments: 8, tubularSegments: 36 }),
+    );
+    new Mesh3D({
+      label: `coldMeshRib_${ry}`,
+      geometry: ribGeo,
+      material: jadeMat,
+      position: { x: 0, y: ry, z: 0 },
+      parent: root,
+    });
+  }
+
+  // Visible coarse dark-roast steeped coffee grounds packed inside stainless mesh basket!
+  const groundsGeo = bag.trackGeo(
+    createLatheGeometry({
+      points: [
+        { r: 0, y: 0.33 },
+        { r: 0.24, y: 0.33 },
+        { r: 0.26, y: 1.18 },
+        { r: 0, y: 1.18 },
+      ],
+      radialSegments: 32,
+    }),
+  );
+  const groundsMat = makeSlurryMaterial(bag);
+  const groundsMesh = new Mesh3D({
+    label: 'coldCoarseGrounds',
+    geometry: groundsGeo,
+    material: groundsMat,
+    visible: false,
+    parent: root,
+  });
+
+  // 5. Steeped Cold-Brew Immersion Liquid filling the clear carafe (empty at 0.0g idle!)
+  const liquidGeo = bag.trackGeo(
+    createLatheGeometry({
+      points: [
+        { r: 0, y: 0 },
+        { r: 0.58, y: 0 },
+        { r: 0.70, y: 0.14 },
+        { r: 0.71, y: 0.52 },
+        { r: 0.64, y: 1.06 },
+        { r: 0.54, y: 1.44 },
+        { r: 0, y: 1.44 },
+      ],
+      radialSegments: 48,
+    }),
+  );
+  const liquidMat = makeLiquidMaterial(bag, 0x1a0802);
+  const liquidMesh = new Mesh3D({
+    label: 'coldBrewLiquid',
+    geometry: liquidGeo,
+    material: liquidMat,
+    position: { x: 0, y: 0.055, z: 0 },
+    scale: { x: 1, y: 0.02, z: 1 },
+    visible: false,
+    parent: root,
+  });
+
+  return {
+    methodId: 'cold',
+    root,
+    pourTargetLocal: { x: 0, y: 1.78, z: 0 },
+    pourEnvelope: { topRimY: 2.18, rimOuterRadius: 0.76, rightExtentX: 1.07 },
+    pourSpiralRadius: 0.12,
+    steamOriginLocal: { x: 0, y: 2.2, z: 0 }, // Cold brew has zero steam (gated by tempC)
+    usesGooseneckPour: false,
+    beanjaminAnchor: { x: -1.52, z: 0.44, rotY: 0.36 },
+    update(p) {
+      const hasBrew =
+        p.phase !== 'idle' && p.phase !== 'prep' && p.waterLevel01 > 0.005;
+      groundsMesh.visible = hasBrew;
+      liquidMesh.visible = hasBrew;
+      if (hasBrew) {
+        const wetness = Math.min(1, 0.35 + p.progress01 * 0.65);
+        groundsMat.baseColor = computeCoffeeBedColor(p.roastLevel, wetness);
+        const lvl = Math.max(0.04, Math.min(1, p.waterLevel01));
+        liquidMesh.scale.set(1, lvl, 1);
+        liquidMat.baseColor = computeLiquidColor(Math.min(1, 0.25 + p.progress01 * 0.75), true);
+      }
+    },
+    dispose: () => bag.dispose(),
+  };
+}
+
+/**
+ * Factory creating the sculpted custom 3D vessel rig for any of the 14 canonical
+ * `BrewMethodId` values in `src/core/contracts.ts`.
+ */
+export function createVesselRig(methodId: BrewMethodId): VesselRig {
+  switch (methodId) {
+    case 'v60':
+      return buildV60();
+    case 'kalita':
+      return buildKalita();
+    case 'chemex':
+      return buildChemex();
+    case 'switch':
+      return buildSwitch();
+    case 'clever':
+      return buildClever();
+    case 'siphon':
+      return buildSiphon();
+    case 'aeropress':
+      return buildAeroPress();
+    case 'press':
+      return buildFrenchPress();
+    case 'moka':
+      return buildMoka();
+    case 'turkish':
+      return buildTurkish();
+    case 'phin':
+      return buildPhin();
+    case 'espresso':
+      return buildEspresso();
+    case 'drip':
+      return buildDrip();
+    case 'cold':
+      return buildColdBrew();
+  }
+}

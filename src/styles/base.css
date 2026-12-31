@@ -1,0 +1,154 @@
+/* ==========================================================================
+   BeanTelligence — "Beanjamin's Terracotta & Linen Espresso Bar" Base Reset
+   Sun-baked travertine canvas, warm espresso typography, generous mobile
+   scroll-padding so focused inputs never hide behind the bottom bar.
+   ========================================================================== */
+
+*,
+*::before,
+*::after {
+  box-sizing: border-box;
+}
+
+html {
+  font-size: 16px;
+  color-scheme: light;
+  -webkit-text-size-adjust: 100%;
+  background-color: var(--surface-canvas);
+  color: var(--ink-primary);
+  scroll-padding-bottom: 120px;
+}
+
+body {
+  margin: 0;
+  min-height: 100dvh;
+  font-family: var(--font-body);
+  font-size: var(--text-md);
+  line-height: var(--leading-normal);
+  color: var(--ink-primary);
+  background-color: var(--surface-canvas);
+  overflow-x: clip;
+  -webkit-font-smoothing: antialiased;
+  text-rendering: optimizeLegibility;
+}
+
+img,
+svg,
+canvas {
+  display: block;
+  max-width: 100%;
+}
+
+button,
+input,
+select,
+textarea {
+  font: inherit;
+  color: inherit;
+}
+
+option {
+  background-color: var(--surface-card);
+  color: var(--ink-primary);
+}
+
+h1,
+h2,
+h3,
+h4 {
+  margin: 0;
+  font-family: var(--font-display);
+  font-weight: 600;
+  font-variation-settings: 'SOFT' 50, 'WONK' 0;
+  line-height: var(--leading-tight);
+  color: var(--ink-primary);
+  letter-spacing: -0.015em;
+  overflow-wrap: break-word;
+}
+
+h1 {
+  font-size: var(--text-h1);
+}
+
+h2 {
+  font-size: var(--text-h2);
+}
+
+h3 {
+  font-size: var(--text-card-title);
+}
+
+p {
+  margin: 0;
+}
+
+h1,
+h2,
+h3,
+[data-screen] {
+  scroll-margin-top: 64px;
+}
+
+/* ---- Crisp Kiln Terracotta Focus Ring ---- */
+:focus-visible {
+  outline: 2px solid var(--accent-terracotta);
+  outline-offset: 2px;
+}
+
+/* ---- Tabular Numerals on Plus Jakarta Sans (Zero 3rd Monospace) ---- */
+.kp-tnum,
+.bt-tnum {
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: 'tnum' 1;
+}
+
+.kp-timer-readout {
+  font-family: var(--font-body);
+  font-size: var(--text-timer);
+  font-weight: 700;
+  line-height: 1;
+  letter-spacing: -0.025em;
+  font-variant-numeric: tabular-nums;
+  font-feature-settings: 'tnum' 1;
+}
+
+.kp-sr-only {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  padding: 0;
+  margin: -1px;
+  overflow: hidden;
+  clip: rect(0, 0, 0, 0);
+  white-space: nowrap;
+  border: 0;
+}
+
+.kp-hidden,
+[hidden] {
+  display: none !important;
+}
+
+.kp-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-shrink: 0;
+  line-height: 0;
+}
+
+.kp-icon svg {
+  width: 100%;
+  height: 100%;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

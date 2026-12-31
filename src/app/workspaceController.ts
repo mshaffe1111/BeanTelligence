@@ -1,0 +1,1029 @@
+import {
+  buildCoffeeShelf,
+  computeWorkspaceCounts,
+  createDefaultPreferences,
+  createShopDrinkRecord,
+  deleteShopDrink as deleteShopDrinkRecord,
+  exportHistoryCsv,
+  exportMultiPartBackup,
+  exportNb1BackupCode,
+  exportSaveV6Json,
+  extractHomePlace,
+  generateUniversalCoffeePrompt,
+  getShopDrinkId,
+  HISTORY_CANONICAL_COLUMNS,
+  importSaveData,
+  isShopHomeRow,
+  parseCoffeeAiResponse,
+  PRICES_CANONICAL_COLUMNS,
+  SHOPS_CANONICAL_COLUMNS,
+  toggleShopDrinkFavorite as toggleShopDrinkFavoriteRecord,
+  validateCoffeeBag,
+} from "../core/index.ts";
+import type {
+  AiCoffeeParseResult,
+  AiPromptOptions,
+  BrewMethodId,
+  BrewTechniqueId,
+  CoffeeBag,
+  DialInSymptomId,
+  SavedWorkspaceSnapshot,
+  TastingRecord,
+  UserPreferences,
+} from "../core/index.ts";
+import type { ShopDrinkInput as UiShopDrinkInput, ShopHomePlace } from "../ui/types.ts";
+import type { PersistenceAdapter } from "./persistence.ts";
+
+export type { ShopHomePlace };
+
+export interface PersistedDialInOverride {
+  readonly symptom: DialInSymptomId;
+  readonly grindDeltaUm: number;
+  readonly tempDeltaF: number;
+  readonly ratioDelta: number;
+  readonly timeDeltaS: number;
+  readonly appliedAt: string;
+}
+
+export interface PersistedSessionMeta {
+  readonly activeCoffeeId?: string | null;
+  readonly activeMethodId?: BrewMethodId;
+  readonly activeTechniqueId?: BrewTechniqueId;
+  readonly activeGrinderId?: string;
+  readonly targetWaterG?: number;
+  readonly manualRatio?: number | null;
+  readonly manualDoseG?: number | null;
+  readonly dialInOverrides?: Record<string, PersistedDialInOverride>;
+}
+
+export interface SyncExportResult {
+  readonly ok: boolean;
+  readonly filename: string;
+}
+
+export type ShopDrinkInput = Partial<UiShopDrinkInput> & {
+  readonly shop: string;
+  readonly drink: string;
+  readonly amount?: string;
+  readonly unit?: string;
+  readonly beans?: string;
+  readonly howOrdered?: string;
+  readonly strength?: string;
+  readonly sweetness?: string;
+};
+
+export interface WorkspaceController {
+  hydrateFromLocalStorage(): SavedWorkspaceSnapshot | null;
+  getWorkspace(): SavedWorkspaceSnapshot;
+  getShopHomePlace(): ShopHomePlace;
+  getSessionMeta(): PersistedSessionMeta;
+  updateSessionMeta(partial: Partial<PersistedSessionMeta>): PersistedSessionMeta;
+  getDialInOverride(coffeeId: string | null): PersistedDialInOverride | null;
+  setDialInOverride(coffeeId: string, override: PersistedDialInOverride | null): PersistedSessionMeta;
+  importRawSaveText(rawText: string, sourceLabel?: string): Promise<SavedWorkspaceSnapshot>;
+  importSaveFileViaPicker(): Promise<{ imported: boolean; snapshot: SavedWorkspaceSnapshot; fileName?: string }>;
+  downloadV6JsonFile(pretty?: boolean): SyncExportResult;
+  downloadHistoryCsvFile(): SyncExportResult;
+  exportV6JsonFile(pretty?: boolean): Promise<"fs-access" | "download-fallback" | "cancelled">;
+  exportHistoryCsvFile(): Promise<"fs-access" | "download-fallback" | "cancelled">;
+  exportMultiPartBackupFile(): Promise<"fs-access" | "download-fallback" | "cancelled">;
+  getNb1BackupCode(): string;
+  addCoffeeBag(input: Omit<CoffeeBag, "id" | "coffeeId"> & { id?: string; coffeeId?: string }): SavedWorkspaceSnapshot;
+  updateCoffeeBag(bag: CoffeeBag): SavedWorkspaceSnapshot;
+  toggleBagFinished(coffeeId: string): SavedWorkspaceSnapshot;
+  deleteCoffeeBag(coffeeId: string): SavedWorkspaceSnapshot;
+  addTastingRecord(record: TastingRecord): SavedWorkspaceSnapshot;
+  lockGoldForCoffee(coffeeId: string, fallbackRecord?: TastingRecord): SavedWorkspaceSnapshot;
+  addShopDrink(input: ShopDrinkInput): SavedWorkspaceSnapshot;
+  updateShopDrink(rowId: string, input: ShopDrinkInput): SavedWorkspaceSnapshot;
+  toggleShopDrinkFavorite(rowId: string): SavedWorkspaceSnapshot;
+  deleteShopDrink(rowId: string): SavedWorkspaceSnapshot;
+  updatePreferences(partial: Partial<UserPreferences>): SavedWorkspaceSnapshot;
+  buildAiPrompt(options?: AiPromptOptions): string;
+  parseAiCoffeePaste(rawText: string): AiCoffeeParseResult;
+  persistCurrent(): boolean;
+  subscribe(listener: (snapshot: SavedWorkspaceSnapshot) => void): () => void;
+  dispose(): void;
+}
+
+const WORKSPACE_STORAGE_KEY = "beantelligence:workspace:v6";
+const UNBREWED_SHELF_EXTRA_KEY = "beantelligence-unbrewed-shelf-v2";
+const BAG_OVERRIDES_EXTRA_KEY = "beantelligence-bag-overrides-v1";
+const DELETED_BAGS_EXTRA_KEY = "beantelligence-deleted-bags-v1";
+const SESSION_META_EXTRA_KEY = "beantelligence-session-v1";
+
+function createEmptyWorkspace(): SavedWorkspaceSnapshot {
+  return {
+    schema: "beantelligence-save-v6",
+    version: 6,
+    exportedAt: new Date().toISOString(),
+    sourceFormat: "v6_json",
+    coffees: [],
+    tastings: [],
+    priceBags: [],
+    shopDrinks: [],
+    prefs: createDefaultPreferences(),
+    historyHeaders: [...HISTORY_CANONICAL_COLUMNS],
+    pricesHeaders: [...PRICES_CANONICAL_COLUMNS],
+    shopsHeaders: [...SHOPS_CANONICAL_COLUMNS],
+    preservedKeys: {},
+    preservedExtraKeys: {},
+    counts: {
+      coffeeCount: 0,
+      brewCount: 0,
+      goldCount: 0,
+      cafeCount: 0,
+      priceBagCount: 0,
+      historyColumnCount: HISTORY_CANONICAL_COLUMNS.length,
+      pricesColumnCount: PRICES_CANONICAL_COLUMNS.length,
+      shopsColumnCount: SHOPS_CANONICAL_COLUMNS.length,
+    },
+  };
+}
+
+function makeUuid(): string {
+  if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
+    return crypto.randomUUID();
+  }
+  return `bt_${Date.now()}_${Math.random().toString(36).slice(2, 10)}`;
+}
+
+function dateStamp(): string {
+  return new Date().toISOString().slice(0, 10);
+}
+
+function parseUnbrewedBagsFromExtra(extraKeys: Record<string, string | null>): CoffeeBag[] {
+  const raw = extraKeys[UNBREWED_SHELF_EXTRA_KEY];
+  if (!raw) return [];
+  try {
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return [];
+    return parsed.filter(
+      (item): item is CoffeeBag =>
+        Boolean(item && typeof item === "object" && typeof item.id === "string" && typeof item.name === "string"),
+    );
+  } catch {
+    return [];
+  }
+}
+
+function parseBagOverridesFromExtra(
+  extraKeys: Record<string, string | null>,
+): Record<string, Partial<CoffeeBag>> {
+  const raw = extraKeys[BAG_OVERRIDES_EXTRA_KEY];
+  if (!raw) return {};
+  try {
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
+    return parsed as Record<string, Partial<CoffeeBag>>;
+  } catch {
+    return {};
+  }
+}
+
+function parseDeletedBagIdsFromExtra(extraKeys: Record<string, string | null>): Set<string> {
+  const raw = extraKeys[DELETED_BAGS_EXTRA_KEY];
+  if (!raw) return new Set();
+  try {
+    const parsed = JSON.parse(raw);
+    if (!Array.isArray(parsed)) return new Set();
+    return new Set(parsed.filter((item): item is string => typeof item === "string" && item.length > 0));
+  } catch {
+    return new Set();
+  }
+}
+
+function parseSessionMetaFromExtra(extraKeys: Record<string, string | null>): PersistedSessionMeta {
+  const raw = extraKeys[SESSION_META_EXTRA_KEY];
+  if (!raw) return {};
+  try {
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
+    return parsed as PersistedSessionMeta;
+  } catch {
+    return {};
+  }
+}
+
+function syncJsonExtraKey(
+  extraKeys: Record<string, string | null>,
+  key: string,
+  value: unknown,
+  isEmpty: boolean,
+): Record<string, string | null> {
+  const next = { ...extraKeys };
+  if (isEmpty) {
+    delete next[key];
+  } else {
+    next[key] = JSON.stringify(value);
+  }
+  return next;
+}
+
+function applyBagOverridesAndDeletes(
+  bags: readonly CoffeeBag[],
+  overrides: Record<string, Partial<CoffeeBag>>,
+  deletedIds: ReadonlySet<string>,
+): CoffeeBag[] {
+  const result: CoffeeBag[] = [];
+  for (const bag of bags) {
+    const allIds = [bag.id, bag.coffeeId, ...(bag.legacyCoffeeIds ?? [])];
+    if (allIds.some((id) => deletedIds.has(id))) {
+      continue;
+    }
+    const override = overrides[bag.coffeeId] ?? overrides[bag.id];
+    result.push(override ? { ...bag, ...override, id: bag.id, coffeeId: bag.coffeeId } : bag);
+  }
+  return result;
+}
+
+function mergeShelfWithUnbrewed(
+  candidateUnbrewed: readonly CoffeeBag[],
+  tastings: readonly TastingRecord[],
+  priceBags: SavedWorkspaceSnapshot["priceBags"],
+  overrides: Record<string, Partial<CoffeeBag>> = {},
+  deletedIds: ReadonlySet<string> = new Set(),
+): { coffees: CoffeeBag[]; unbrewed: CoffeeBag[] } {
+  const rebuilt = applyBagOverridesAndDeletes(
+    buildCoffeeShelf([...tastings], [...priceBags]),
+    overrides,
+    deletedIds,
+  );
+  const rebuiltIds = new Set<string>();
+  for (const bag of rebuilt) {
+    rebuiltIds.add(bag.id);
+    rebuiltIds.add(bag.coffeeId);
+    for (const legacyId of bag.legacyCoffeeIds ?? []) {
+      rebuiltIds.add(legacyId);
+    }
+  }
+  const seenUnbrewed = new Set<string>();
+  const unbrewed: CoffeeBag[] = [];
+  for (const bag of candidateUnbrewed) {
+    if (deletedIds.has(bag.id) || deletedIds.has(bag.coffeeId)) continue;
+    if (rebuiltIds.has(bag.id) || rebuiltIds.has(bag.coffeeId)) continue;
+    if (seenUnbrewed.has(bag.id) || seenUnbrewed.has(bag.coffeeId)) continue;
+    seenUnbrewed.add(bag.id);
+    seenUnbrewed.add(bag.coffeeId);
+    const override = overrides[bag.coffeeId] ?? overrides[bag.id];
+    unbrewed.push(override ? { ...bag, ...override, id: bag.id, coffeeId: bag.coffeeId } : bag);
+  }
+  return { coffees: [...unbrewed, ...rebuilt], unbrewed };
+}
+
+function syncUnbrewedExtraKey(
+  extraKeys: Record<string, string | null>,
+  unbrewed: readonly CoffeeBag[],
+): Record<string, string | null> {
+  return syncJsonExtraKey(extraKeys, UNBREWED_SHELF_EXTRA_KEY, unbrewed, unbrewed.length === 0);
+}
+
+function hydrateImportedSnapshot(imported: SavedWorkspaceSnapshot): SavedWorkspaceSnapshot {
+  const savedUnbrewed = parseUnbrewedBagsFromExtra(imported.preservedExtraKeys);
+  const overrides = parseBagOverridesFromExtra(imported.preservedExtraKeys);
+  const deletedIds = parseDeletedBagIdsFromExtra(imported.preservedExtraKeys);
+  if (savedUnbrewed.length === 0 && Object.keys(overrides).length === 0 && deletedIds.size === 0) {
+    return imported;
+  }
+  const { coffees, unbrewed } = mergeShelfWithUnbrewed(
+    savedUnbrewed,
+    imported.tastings,
+    imported.priceBags,
+    overrides,
+    deletedIds,
+  );
+  return {
+    ...imported,
+    coffees,
+    preservedExtraKeys: syncUnbrewedExtraKey(imported.preservedExtraKeys, unbrewed),
+    counts: computeWorkspaceCounts({
+      coffeesCount: coffees.length,
+      tastings: imported.tastings,
+      priceBags: imported.priceBags,
+      shopDrinks: imported.shopDrinks,
+      historyHeaders: imported.historyHeaders,
+      pricesHeaders: imported.pricesHeaders,
+      shopsHeaders: imported.shopsHeaders,
+    }),
+  };
+}
+
+export function createWorkspaceController(persistence: PersistenceAdapter): WorkspaceController {
+  let workspace: SavedWorkspaceSnapshot = createEmptyWorkspace();
+  const listeners = new Set<(snapshot: SavedWorkspaceSnapshot) => void>();
+
+  const emit = (): void => {
+    for (const listener of listeners) {
+      listener(workspace);
+    }
+  };
+
+  const persistCurrent = (): boolean => {
+    try {
+      const serialized = exportSaveV6Json(workspace, { pretty: false });
+      return persistence.saveRawState(serialized, WORKSPACE_STORAGE_KEY);
+    } catch {
+      return false;
+    }
+  };
+
+  const hydrateFromLocalStorage = (): SavedWorkspaceSnapshot | null => {
+    const raw = persistence.loadRawState(WORKSPACE_STORAGE_KEY);
+    if (!raw) return null;
+    try {
+      workspace = hydrateImportedSnapshot(importSaveData(raw));
+      emit();
+      return workspace;
+    } catch {
+      return null;
+    }
+  };
+
+  const importRawSaveText = async (
+    rawText: string,
+    sourceLabel = "manual-import",
+  ): Promise<SavedWorkspaceSnapshot> => {
+    if (workspace.coffees.length > 0 || workspace.tastings.length > 0) {
+      const backupPayload = exportSaveV6Json(workspace, { pretty: false });
+      await persistence.writeSafetySnapshot(`pre-import:${sourceLabel}`, backupPayload);
+    }
+
+    const imported = hydrateImportedSnapshot(importSaveData(rawText));
+    workspace = imported;
+    persistCurrent();
+    await persistence.writeSafetySnapshot(`imported:${sourceLabel}`, exportSaveV6Json(imported, { pretty: false }));
+    emit();
+    return workspace;
+  };
+
+  return {
+    hydrateFromLocalStorage,
+    getWorkspace(): SavedWorkspaceSnapshot {
+      return workspace;
+    },
+    getShopHomePlace(): ShopHomePlace {
+      const place = extractHomePlace(workspace.shopDrinks);
+      return {
+        city: place.city,
+        region: place.region,
+        country: place.country,
+      };
+    },
+    getSessionMeta(): PersistedSessionMeta {
+      return parseSessionMetaFromExtra(workspace.preservedExtraKeys);
+    },
+    updateSessionMeta(partial: Partial<PersistedSessionMeta>): PersistedSessionMeta {
+      const prev = parseSessionMetaFromExtra(workspace.preservedExtraKeys);
+      const next: PersistedSessionMeta = {
+        ...prev,
+        ...partial,
+        dialInOverrides: partial.dialInOverrides ?? prev.dialInOverrides,
+      };
+      const isEmpty =
+        !next.activeCoffeeId &&
+        !next.activeMethodId &&
+        !next.activeTechniqueId &&
+        !next.activeGrinderId &&
+        next.targetWaterG === undefined &&
+        next.manualRatio == null &&
+        next.manualDoseG == null &&
+        (!next.dialInOverrides || Object.keys(next.dialInOverrides).length === 0);
+      workspace = {
+        ...workspace,
+        preservedExtraKeys: syncJsonExtraKey(
+          workspace.preservedExtraKeys,
+          SESSION_META_EXTRA_KEY,
+          next,
+          isEmpty,
+        ),
+      };
+      persistCurrent();
+      return next;
+    },
+    getDialInOverride(coffeeId: string | null): PersistedDialInOverride | null {
+      if (!coffeeId) return null;
+      const meta = parseSessionMetaFromExtra(workspace.preservedExtraKeys);
+      const overrides = meta.dialInOverrides;
+      if (!overrides) return null;
+      if (overrides[coffeeId]) return overrides[coffeeId]!;
+      const bag = workspace.coffees.find((c) => c.id === coffeeId || c.coffeeId === coffeeId);
+      if (bag) {
+        return overrides[bag.coffeeId] ?? overrides[bag.id] ?? null;
+      }
+      return null;
+    },
+    setDialInOverride(
+      coffeeId: string,
+      override: PersistedDialInOverride | null,
+    ): PersistedSessionMeta {
+      const prev = parseSessionMetaFromExtra(workspace.preservedExtraKeys);
+      const nextOverrides: Record<string, PersistedDialInOverride> = {
+        ...prev.dialInOverrides,
+      };
+      const bag = workspace.coffees.find((c) => c.id === coffeeId || c.coffeeId === coffeeId);
+      const canonicalKey = bag?.coffeeId ?? coffeeId;
+      if (override === null) {
+        delete nextOverrides[canonicalKey];
+        delete nextOverrides[coffeeId];
+      } else {
+        nextOverrides[canonicalKey] = override;
+      }
+      const next: PersistedSessionMeta = {
+        ...prev,
+        activeCoffeeId: bag?.id ?? coffeeId,
+        dialInOverrides: Object.keys(nextOverrides).length > 0 ? nextOverrides : undefined,
+      };
+      workspace = {
+        ...workspace,
+        preservedExtraKeys: syncJsonExtraKey(
+          workspace.preservedExtraKeys,
+          SESSION_META_EXTRA_KEY,
+          next,
+          false,
+        ),
+      };
+      persistCurrent();
+      return next;
+    },
+    importRawSaveText,
+    async importSaveFileViaPicker(): Promise<{
+      imported: boolean;
+      snapshot: SavedWorkspaceSnapshot;
+      fileName?: string;
+    }> {
+      const picked = await persistence.openTextFile([".json", ".csv", ".txt"]);
+      if (!picked) {
+        return { imported: false, snapshot: workspace };
+      }
+      const next = await importRawSaveText(picked.content, picked.name);
+      return { imported: true, snapshot: next, fileName: picked.name };
+    },
+    downloadV6JsonFile(pretty = true): SyncExportResult {
+      const filename = `BeanTelligence_Save_${dateStamp()}.json`;
+      const json = exportSaveV6Json(workspace, { exportedAt: new Date().toISOString(), pretty });
+      const ok = persistence.downloadTextFile(filename, json, "application/json;charset=utf-8");
+      return { ok, filename };
+    },
+    downloadHistoryCsvFile(): SyncExportResult {
+      const filename = `BeanTelligence_History_${dateStamp()}.csv`;
+      const csv = exportHistoryCsv(workspace);
+      const ok = persistence.downloadTextFile(filename, csv, "text/csv;charset=utf-8");
+      return { ok, filename };
+    },
+    async exportV6JsonFile(pretty = true): Promise<"fs-access" | "download-fallback" | "cancelled"> {
+      const json = exportSaveV6Json(workspace, { exportedAt: new Date().toISOString(), pretty });
+      return persistence.saveTextFile(
+        `BeanTelligence_Save_${dateStamp()}.json`,
+        json,
+        "application/json;charset=utf-8",
+      );
+    },
+    async exportHistoryCsvFile(): Promise<"fs-access" | "download-fallback" | "cancelled"> {
+      const csv = exportHistoryCsv(workspace);
+      return persistence.saveTextFile(
+        `BeanTelligence_History_${dateStamp()}.csv`,
+        csv,
+        "text/csv;charset=utf-8",
+      );
+    },
+    async exportMultiPartBackupFile(): Promise<"fs-access" | "download-fallback" | "cancelled"> {
+      const text = exportMultiPartBackup(workspace);
+      return persistence.saveTextFile(
+        `BeanTelligence_Backup_${dateStamp()}.txt`,
+        text,
+        "text/plain;charset=utf-8",
+      );
+    },
+    getNb1BackupCode(): string {
+      return exportNb1BackupCode(workspace);
+    },
+    addCoffeeBag(
+      input: Omit<CoffeeBag, "id" | "coffeeId"> & { id?: string; coffeeId?: string },
+    ): SavedWorkspaceSnapshot {
+      // BT-034: Defense-in-depth validation guard — never persist impossible bag values
+      const validation = validateCoffeeBag(input);
+      if (!validation.valid) {
+        throw new Error(validation.issues.map((i) => i.message).join(" "));
+      }
+      const now = new Date().toISOString();
+      const coffeeId = input.coffeeId || makeUuid();
+      const bag: CoffeeBag = {
+        ...input,
+        id: input.id || coffeeId,
+        coffeeId,
+        createdAt: input.createdAt ?? now,
+        updatedAt: now,
+      };
+      const overrides = parseBagOverridesFromExtra(workspace.preservedExtraKeys);
+      const deletedIds = parseDeletedBagIdsFromExtra(workspace.preservedExtraKeys);
+      deletedIds.delete(bag.id);
+      deletedIds.delete(bag.coffeeId);
+
+      const existingUnbrewed = parseUnbrewedBagsFromExtra(workspace.preservedExtraKeys).filter(
+        (c) => c.id !== bag.id && c.coffeeId !== bag.coffeeId,
+      );
+      const { coffees, unbrewed } = mergeShelfWithUnbrewed(
+        [bag, ...existingUnbrewed],
+        workspace.tastings,
+        workspace.priceBags,
+        overrides,
+        deletedIds,
+      );
+      const prevSession = parseSessionMetaFromExtra(workspace.preservedExtraKeys);
+      const nextSession: PersistedSessionMeta = {
+        ...prevSession,
+        activeCoffeeId: bag.id,
+      };
+      let nextExtra = syncUnbrewedExtraKey(workspace.preservedExtraKeys, unbrewed);
+      nextExtra = syncJsonExtraKey(nextExtra, DELETED_BAGS_EXTRA_KEY, [...deletedIds], deletedIds.size === 0);
+      nextExtra = syncJsonExtraKey(nextExtra, SESSION_META_EXTRA_KEY, nextSession, false);
+
+      workspace = {
+        ...workspace,
+        exportedAt: now,
+        coffees,
+        preservedExtraKeys: nextExtra,
+        counts: computeWorkspaceCounts({
+          coffeesCount: coffees.length,
+          tastings: workspace.tastings,
+          priceBags: workspace.priceBags,
+          shopDrinks: workspace.shopDrinks,
+          historyHeaders: workspace.historyHeaders,
+          pricesHeaders: workspace.pricesHeaders,
+          shopsHeaders: workspace.shopsHeaders,
+        }),
+      };
+      persistCurrent();
+      emit();
+      return workspace;
+    },
+    updateCoffeeBag(updatedBag: CoffeeBag): SavedWorkspaceSnapshot {
+      // BT-034: Defense-in-depth validation guard on coffee edits
+      const validation = validateCoffeeBag(updatedBag);
+      if (!validation.valid) {
+        throw new Error(validation.issues.map((i) => i.message).join(" "));
+      }
+      const now = new Date().toISOString();
+      const existing = workspace.coffees.find(
+        (c) => c.id === updatedBag.id || c.coffeeId === updatedBag.coffeeId,
+      );
+      const canonicalId = existing?.id ?? updatedBag.id;
+      const canonicalCoffeeId = existing?.coffeeId ?? updatedBag.coffeeId;
+      const mergedBag: CoffeeBag = {
+        ...(existing ?? updatedBag),
+        ...updatedBag,
+        id: canonicalId,
+        coffeeId: canonicalCoffeeId,
+        updatedAt: now,
+      };
+
+      const overrides = parseBagOverridesFromExtra(workspace.preservedExtraKeys);
+      overrides[canonicalCoffeeId] = {
+        roaster: mergedBag.roaster,
+        name: mergedBag.name,
+        origin: mergedBag.origin,
+        region: mergedBag.region,
+        varietal: mergedBag.varietal,
+        species: mergedBag.species,
+        blend: mergedBag.blend,
+        roastLevel: mergedBag.roastLevel,
+        process: mergedBag.process,
+        decaf: mergedBag.decaf,
+        decafProcess: mergedBag.decafProcess,
+        elevationClass: mergedBag.elevationClass,
+        elevationM: mergedBag.elevationM,
+        roastDate: mergedBag.roastDate,
+        bagNotes: [...mergedBag.bagNotes],
+        bagNotesRaw: mergedBag.bagNotesRaw,
+        bagWeightG: mergedBag.bagWeightG,
+        remainingG: mergedBag.remainingG,
+        price: mergedBag.price,
+        currency: mergedBag.currency,
+        finished: mergedBag.finished,
+        isFrozen: mergedBag.isFrozen,
+        updatedAt: now,
+      };
+
+      const deletedIds = parseDeletedBagIdsFromExtra(workspace.preservedExtraKeys);
+      const existingUnbrewed = parseUnbrewedBagsFromExtra(workspace.preservedExtraKeys).map((c) =>
+        c.id === canonicalId || c.coffeeId === canonicalCoffeeId ? mergedBag : c,
+      );
+      const priceBags = workspace.priceBags.map((pb) => {
+        if (
+          pb.coffee.trim().toLowerCase() === mergedBag.name.trim().toLowerCase() &&
+          pb.roaster.trim().toLowerCase() === mergedBag.roaster.trim().toLowerCase() &&
+          typeof mergedBag.finished === "boolean"
+        ) {
+          return {
+            ...pb,
+            finished: mergedBag.finished,
+            finishedRaw: mergedBag.finished ? "yes" : "",
+          };
+        }
+        return pb;
+      });
+
+      const { coffees, unbrewed } = mergeShelfWithUnbrewed(
+        existingUnbrewed,
+        workspace.tastings,
+        priceBags,
+        overrides,
+        deletedIds,
+      );
+      let nextExtra = syncUnbrewedExtraKey(workspace.preservedExtraKeys, unbrewed);
+      nextExtra = syncJsonExtraKey(
+        nextExtra,
+        BAG_OVERRIDES_EXTRA_KEY,
+        overrides,
+        Object.keys(overrides).length === 0,
+      );
+
+      workspace = {
+        ...workspace,
+        exportedAt: now,
+        coffees,
+        priceBags,
+        preservedExtraKeys: nextExtra,
+        counts: computeWorkspaceCounts({
+          coffeesCount: coffees.length,
+          tastings: workspace.tastings,
+          priceBags,
+          shopDrinks: workspace.shopDrinks,
+          historyHeaders: workspace.historyHeaders,
+          pricesHeaders: workspace.pricesHeaders,
+          shopsHeaders: workspace.shopsHeaders,
+        }),
+      };
+      persistCurrent();
+      emit();
+      return workspace;
+    },
+    toggleBagFinished(coffeeId: string): SavedWorkspaceSnapshot {
+      const target = workspace.coffees.find((c) => c.id === coffeeId || c.coffeeId === coffeeId);
+      if (!target) return workspace;
+      return this.updateCoffeeBag({
+        ...target,
+        finished: !target.finished,
+      });
+    },
+    deleteCoffeeBag(coffeeId: string): SavedWorkspaceSnapshot {
+      const now = new Date().toISOString();
+      const target = workspace.coffees.find((c) => c.id === coffeeId || c.coffeeId === coffeeId);
+      const deletedIds = parseDeletedBagIdsFromExtra(workspace.preservedExtraKeys);
+      deletedIds.add(coffeeId);
+      if (target) {
+        deletedIds.add(target.id);
+        deletedIds.add(target.coffeeId);
+        for (const legacyId of target.legacyCoffeeIds ?? []) {
+          deletedIds.add(legacyId);
+        }
+      }
+
+      const overrides = parseBagOverridesFromExtra(workspace.preservedExtraKeys);
+      delete overrides[coffeeId];
+      if (target) {
+        delete overrides[target.id];
+        delete overrides[target.coffeeId];
+      }
+
+      const remainingUnbrewed = parseUnbrewedBagsFromExtra(workspace.preservedExtraKeys).filter(
+        (c) => !deletedIds.has(c.id) && !deletedIds.has(c.coffeeId),
+      );
+      const { coffees, unbrewed } = mergeShelfWithUnbrewed(
+        remainingUnbrewed,
+        workspace.tastings,
+        workspace.priceBags,
+        overrides,
+        deletedIds,
+      );
+
+      let nextExtra = syncUnbrewedExtraKey(workspace.preservedExtraKeys, unbrewed);
+      nextExtra = syncJsonExtraKey(
+        nextExtra,
+        BAG_OVERRIDES_EXTRA_KEY,
+        overrides,
+        Object.keys(overrides).length === 0,
+      );
+      nextExtra = syncJsonExtraKey(
+        nextExtra,
+        DELETED_BAGS_EXTRA_KEY,
+        [...deletedIds],
+        deletedIds.size === 0,
+      );
+
+      const prevSession = parseSessionMetaFromExtra(workspace.preservedExtraKeys);
+      if (prevSession.activeCoffeeId && deletedIds.has(prevSession.activeCoffeeId)) {
+        const nextSession: PersistedSessionMeta = {
+          ...prevSession,
+          activeCoffeeId: coffees[0]?.id ?? null,
+        };
+        nextExtra = syncJsonExtraKey(nextExtra, SESSION_META_EXTRA_KEY, nextSession, false);
+      }
+
+      workspace = {
+        ...workspace,
+        exportedAt: now,
+        coffees,
+        preservedExtraKeys: nextExtra,
+        counts: computeWorkspaceCounts({
+          coffeesCount: coffees.length,
+          tastings: workspace.tastings,
+          priceBags: workspace.priceBags,
+          shopDrinks: workspace.shopDrinks,
+          historyHeaders: workspace.historyHeaders,
+          pricesHeaders: workspace.pricesHeaders,
+          shopsHeaders: workspace.shopsHeaders,
+        }),
+      };
+      persistCurrent();
+      emit();
+      return workspace;
+    },
+    addTastingRecord(record: TastingRecord): SavedWorkspaceSnapshot {
+      const now = new Date().toISOString();
+      const tastings = [record, ...workspace.tastings];
+      const overrides = parseBagOverridesFromExtra(workspace.preservedExtraKeys);
+      const deletedIds = parseDeletedBagIdsFromExtra(workspace.preservedExtraKeys);
+      const existingUnbrewed = parseUnbrewedBagsFromExtra(workspace.preservedExtraKeys);
+      const { coffees, unbrewed } = mergeShelfWithUnbrewed(
+        existingUnbrewed,
+        tastings,
+        workspace.priceBags,
+        overrides,
+        deletedIds,
+      );
+      workspace = {
+        ...workspace,
+        exportedAt: now,
+        coffees,
+        tastings,
+        preservedExtraKeys: syncUnbrewedExtraKey(workspace.preservedExtraKeys, unbrewed),
+        counts: computeWorkspaceCounts({
+          coffeesCount: coffees.length,
+          tastings,
+          priceBags: workspace.priceBags,
+          shopDrinks: workspace.shopDrinks,
+          historyHeaders: workspace.historyHeaders,
+          pricesHeaders: workspace.pricesHeaders,
+          shopsHeaders: workspace.shopsHeaders,
+        }),
+      };
+      persistCurrent();
+      emit();
+      return workspace;
+    },
+    lockGoldForCoffee(coffeeId: string, fallbackRecord?: TastingRecord): SavedWorkspaceSnapshot {
+      const now = new Date().toISOString();
+      const matchingBag = workspace.coffees.find((c) => c.id === coffeeId || c.coffeeId === coffeeId);
+      const idSet = new Set<string>([coffeeId]);
+      if (matchingBag) {
+        idSet.add(matchingBag.id);
+        idSet.add(matchingBag.coffeeId);
+        for (const leg of matchingBag.legacyCoffeeIds ?? []) idSet.add(leg);
+      }
+
+      let foundLatest = false;
+      let tastings = workspace.tastings.map((t) => {
+        if (!foundLatest && idSet.has(t.coffeeId)) {
+          foundLatest = true;
+          return {
+            ...t,
+            dialIn: { ...t.dialIn, locked: true },
+          };
+        }
+        return t;
+      });
+
+      if (!foundLatest && fallbackRecord) {
+        tastings = [{ ...fallbackRecord, dialIn: { ...fallbackRecord.dialIn, locked: true } }, ...tastings];
+      }
+
+      const overrides = parseBagOverridesFromExtra(workspace.preservedExtraKeys);
+      const deletedIds = parseDeletedBagIdsFromExtra(workspace.preservedExtraKeys);
+      const existingUnbrewed = parseUnbrewedBagsFromExtra(workspace.preservedExtraKeys);
+      const { coffees, unbrewed } = mergeShelfWithUnbrewed(
+        existingUnbrewed,
+        tastings,
+        workspace.priceBags,
+        overrides,
+        deletedIds,
+      );
+      workspace = {
+        ...workspace,
+        exportedAt: now,
+        coffees,
+        tastings,
+        preservedExtraKeys: syncUnbrewedExtraKey(workspace.preservedExtraKeys, unbrewed),
+        counts: computeWorkspaceCounts({
+          coffeesCount: coffees.length,
+          tastings,
+          priceBags: workspace.priceBags,
+          shopDrinks: workspace.shopDrinks,
+          historyHeaders: workspace.historyHeaders,
+          pricesHeaders: workspace.pricesHeaders,
+          shopsHeaders: workspace.shopsHeaders,
+        }),
+      };
+      persistCurrent();
+      emit();
+      return workspace;
+    },
+    addShopDrink(input: ShopDrinkInput): SavedWorkspaceSnapshot {
+      const now = new Date().toISOString();
+      const homePlace = extractHomePlace(workspace.shopDrinks);
+      const record = createShopDrinkRecord({
+        date: input.date || dateStamp(),
+        shop: input.shop,
+        city: input.city?.trim() ? input.city : homePlace.city,
+        region: input.region?.trim() ? input.region : homePlace.region,
+        country: input.country?.trim() ? input.country : homePlace.country,
+        drink: input.drink,
+        menuName: input.menuName,
+        hotOrIced: input.hotOrIced,
+        size: input.size,
+        amount: input.amount,
+        unit: input.unit,
+        currency: input.currency || "$",
+        price: input.price,
+        overall: input.overall,
+        beans: input.beans,
+        orderAgain: input.orderAgain,
+        worthThePrice: input.worthThePrice,
+        favorite: Boolean(input.favorite),
+        notes: input.notes,
+        milk: input.milk,
+        extraShots: input.extraShots,
+        flavor: input.flavor,
+        howOrdered: input.howOrdered,
+        strength: input.strength,
+        sweetness: input.sweetness,
+      });
+
+      // Preserve any 'home' row at its position while keeping newest drink entries easy to scan
+      const homeRows = workspace.shopDrinks.filter(isShopHomeRow);
+      const drinkRows = workspace.shopDrinks.filter((r) => !isShopHomeRow(r));
+      const shopDrinks = [...homeRows, record, ...drinkRows];
+
+      workspace = {
+        ...workspace,
+        exportedAt: now,
+        shopDrinks,
+        counts: computeWorkspaceCounts({
+          coffeesCount: workspace.coffees.length,
+          tastings: workspace.tastings,
+          priceBags: workspace.priceBags,
+          shopDrinks,
+          historyHeaders: workspace.historyHeaders,
+          pricesHeaders: workspace.pricesHeaders,
+          shopsHeaders: workspace.shopsHeaders,
+        }),
+      };
+      persistCurrent();
+      emit();
+      return workspace;
+    },
+    updateShopDrink(rowId: string, input: ShopDrinkInput): SavedWorkspaceSnapshot {
+      const target = rowId.trim();
+      if (!target || target.toLowerCase() === "home") return workspace;
+      const now = new Date().toISOString();
+      const homePlace = extractHomePlace(workspace.shopDrinks);
+      let matched = false;
+
+      const shopDrinks = workspace.shopDrinks.map((existing, idx) => {
+        if (isShopHomeRow(existing)) return existing;
+        if (getShopDrinkId(existing, idx) !== target && existing.row.trim() !== target) {
+          return existing;
+        }
+        matched = true;
+        const normalizedFavorite =
+          input.favorite === undefined
+            ? existing.favorite.trim().toLowerCase() === "yes" ||
+              existing.favorite.trim().toLowerCase() === "true" ||
+              existing.favorite.trim() === "1"
+            : typeof input.favorite === "boolean"
+              ? input.favorite
+              : ["yes", "true", "1", "favorite"].includes(input.favorite.trim().toLowerCase());
+
+        const rebuilt = createShopDrinkRecord({
+          id: existing.row || target,
+          date: input.date?.trim() ? input.date : existing.date,
+          shop: input.shop.trim() || existing.shop,
+          city: input.city !== undefined ? input.city : existing.city || homePlace.city,
+          region: input.region !== undefined ? input.region : existing.region || homePlace.region,
+          country:
+            input.country !== undefined ? input.country : existing.country || homePlace.country,
+          drink: input.drink.trim() || existing.drink,
+          menuName: input.menuName !== undefined ? input.menuName : existing.menuName,
+          hotOrIced: input.hotOrIced !== undefined ? input.hotOrIced : existing.hotOrIced,
+          size: input.size !== undefined ? input.size : existing.size,
+          amount: input.amount !== undefined ? input.amount : existing.amount,
+          unit: input.unit !== undefined ? input.unit : existing.unit,
+          currency: input.currency !== undefined ? input.currency : existing.currency || "$",
+          price: input.price !== undefined ? input.price : existing.price,
+          overall: input.overall !== undefined ? input.overall : existing.overall,
+          beans: input.beans !== undefined ? input.beans : existing.beans,
+          orderAgain: input.orderAgain !== undefined ? input.orderAgain : existing.orderAgain,
+          worthThePrice:
+            input.worthThePrice !== undefined ? input.worthThePrice : existing.worthThePrice,
+          favorite: normalizedFavorite,
+          notes: input.notes !== undefined ? input.notes : existing.notes,
+          milk: input.milk !== undefined ? input.milk : existing.milk,
+          extraShots: input.extraShots !== undefined ? input.extraShots : existing.extraShots,
+          flavor: input.flavor !== undefined ? input.flavor : existing.flavor,
+          howOrdered: input.howOrdered !== undefined ? input.howOrdered : existing.howOrdered,
+          strength: input.strength !== undefined ? input.strength : existing.strength,
+          sweetness: input.sweetness !== undefined ? input.sweetness : existing.sweetness,
+        });
+
+        return {
+          ...rebuilt,
+          rawExtra: { ...existing.rawExtra },
+        };
+      });
+
+      if (!matched) return workspace;
+
+      workspace = {
+        ...workspace,
+        exportedAt: now,
+        shopDrinks,
+        counts: computeWorkspaceCounts({
+          coffeesCount: workspace.coffees.length,
+          tastings: workspace.tastings,
+          priceBags: workspace.priceBags,
+          shopDrinks,
+          historyHeaders: workspace.historyHeaders,
+          pricesHeaders: workspace.pricesHeaders,
+          shopsHeaders: workspace.shopsHeaders,
+        }),
+      };
+      persistCurrent();
+      emit();
+      return workspace;
+    },
+    toggleShopDrinkFavorite(drinkKey: string): SavedWorkspaceSnapshot {
+      const now = new Date().toISOString();
+      const shopDrinks = toggleShopDrinkFavoriteRecord(workspace.shopDrinks, drinkKey);
+      workspace = {
+        ...workspace,
+        exportedAt: now,
+        shopDrinks,
+      };
+      persistCurrent();
+      emit();
+      return workspace;
+    },
+    deleteShopDrink(drinkKey: string): SavedWorkspaceSnapshot {
+      const now = new Date().toISOString();
+      const shopDrinks = deleteShopDrinkRecord(workspace.shopDrinks, drinkKey);
+      workspace = {
+        ...workspace,
+        exportedAt: now,
+        shopDrinks,
+        counts: computeWorkspaceCounts({
+          coffeesCount: workspace.coffees.length,
+          tastings: workspace.tastings,
+          priceBags: workspace.priceBags,
+          shopDrinks,
+          historyHeaders: workspace.historyHeaders,
+          pricesHeaders: workspace.pricesHeaders,
+          shopsHeaders: workspace.shopsHeaders,
+        }),
+      };
+      persistCurrent();
+      emit();
+      return workspace;
+    },
+    updatePreferences(partial: Partial<UserPreferences>): SavedWorkspaceSnapshot {
+      const now = new Date().toISOString();
+      workspace = {
+        ...workspace,
+        exportedAt: now,
+        prefs: {
+          ...workspace.prefs,
+          ...partial,
+          gear: partial.gear ? { ...workspace.prefs.gear, ...partial.gear } : workspace.prefs.gear,
+        },
+      };
+      persistCurrent();
+      emit();
+      return workspace;
+    },
+    buildAiPrompt(options?: AiPromptOptions): string {
+      return generateUniversalCoffeePrompt(options);
+    },
+    parseAiCoffeePaste(rawText: string): AiCoffeeParseResult {
+      return parseCoffeeAiResponse(rawText);
+    },
+    persistCurrent,
+    subscribe(listener: (snapshot: SavedWorkspaceSnapshot) => void): () => void {
+      listeners.add(listener);
+      return () => {
+        listeners.delete(listener);
+      };
+    },
+    dispose(): void {
+      listeners.clear();
+    },
+  };
+}

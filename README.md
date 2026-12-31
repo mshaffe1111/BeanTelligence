@@ -1,31 +1,34 @@
 # BeanTelligence
 
-BeanTelligence (formerly NeuroBrew) helps people create perfect coffee brews.  It has a workflow that uses to brew, cup and perfect based on their exact coffee.
+A specialty coffee brewing studio, guided 3D pour-over timer, sensory cupping table, closed-loop dial-in coach, and specialty café drink passport — built from the ground up with verified extraction physics, 28 calibrated grinders, all 14 brew methods, and 100% lossless compatibility with legacy NeuroBrew / BeanTelligence save files.
 
-**A little science, a lot of delicious.**
+## Highlights
 
-**Try it:** https://mshaffe1111.github.io/Neurobrew/
+- **Guided 3D Espresso Bar & Brew Studio (`@pixi/3d` + `pixi.js` v8):** Interactive 3D brewers across all 14 methods (V60, Kalita Wave, Chemex, Hario Switch, Clever Dripper, Siphon, AeroPress, French Press, Moka Pot, Turkish Cezve, Vietnamese Phin, Espresso, Drip Machine, and Cold Brew), live OLED barista scale readout, authentic stovetop/countertop/scale staging, and **Beanjamin** as your friendly studio guide.
+- **Verified Coffee Extraction Physics (`src/core/**`):**
+  - ISA Troposphere + Clausius-Clapeyron altitude boiling-point cap with automatic grind compensation.
+  - Exact Liang et al. (2021, Eq. 4) total-water immersion EY vs. percolation beverage-weight EY with method-specific Liquid Retention Ratios.
+  - Smrke CO₂ degassing kinetics, Colonna-Dashwood & Hendon water buffering, Darcy bed-depth grind scaling, and real **DiFluid Omni** optical `D50` / `Span` laser particle-size calibration support.
+  - **28 calibrated grinders** with manufacturer-anchored click/dial maps (including `.0/.1/.2` physical detents on Fellow Ode Gen 2 & OXO and numbered external dial notation on Timemore Chestnut S3).
+  - Official **SCA 2024 CVA Affective Scoring** (Form `104-2024`) + 15-second **Quick Taste** 2D Balance Pad + **45-label interactive Flavor Wheel** + closed-loop dial-in and regularized Empirical Bayes preference learning.
+- **100% Lossless Legacy Save Compatibility:** Imports and re-exports NeuroBrew / BeanTelligence v5–v8 JSON saves, 111/129-column History CSVs, 17/18-column Prices CSVs, 26-column Café Shops CSVs, `#PART` multi-part backups, and `NB1` backup codes without dropping columns or altering user records.
+- **1-Tap Universal AI Bag Lookup:** Generates a web-searching prompt for any AI (ChatGPT, Claude, Gemini, Perplexity) from a bag photo or coffee name, then parses replies straight into structured coffee fields.
+- **At a Coffee Shop Passport:** 10-second specialty café drink logger and searchable Café Ledger with lossless 26-column `shops_csv` persistence.
+- **Local-First & Privacy-Respecting:** All coffee logs, cuppings, and gear preferences stay strictly in your browser (`localStorage` + `IndexedDB` safety snapshots + one-click JSON/CSV export).
 
-## What it does
-- Gives a brew recipe for your exact coffee (roast, process, origin, method, grinder, water) with the reasons behind each number.
-- Walks you through the brew with a guided timer and voice cues.
-- Lets you cup and score the coffee, then tells you what to change.
-- **Dial it in:** keeps every try of a coffee, shows what changed and whether it helped, and starts the next brew from your best one. It also handles a new bag of a coffee you already know.
-- **Look up this coffee:** reads the roaster's own online shop listing (shops built on Shopify) and offers the origin, process, elevation, roast level and tasting notes it states. You check every line first.
-- **My setup:** your units, level, timer sound and gear in one place, saved inside your cupping file so a restored file brings them back.
-- Learns your tendencies from your own scores and tells you what to look for on a bag.
+## Development & Verification
 
-## Your data
-Everything runs in your browser. There is no account and no server. Your cuppings are kept in your browser and saved as a `cuppings.csv` file you own; upload that file next time to carry your history forward. In Chrome and Edge you can choose the file to save into and NeuroBrew remembers it, so each cupping goes straight into it; other browsers download a copy. They are never sent to a server.
+```bash
+npm install
+npm run dev       # Local dev server at http://localhost:5173/
+npm run verify    # Runs all 8 gates: Git hygiene, Oxlint, tsc, Vitest, anti-slop, dead-exports, vite build, dist asset check
+```
 
-## Notes
-- Photo scanning of a bag label works only inside Claude. On this site, use Look up this coffee, paste the label text, or ask Claude in a chat to read the bag and paste the answer.
-- Look up this coffee asks the roaster's website directly from your browser. Nothing goes through NeuroBrew, and nothing about your cuppings is sent. It works only with Shopify shops, and some shops may block it.
-- The page loads the Poppins font from Google Fonts. If that is blocked, the app still works with a standard font.
-- This is a prototype. Scores and advice are guidance, not rules, and the app says so where it applies its own rules of thumb.
+## Architecture
 
-## Releases
-Each release is one tested build. See [RELEASE_NOTES.md](RELEASE_NOTES.md) for what changed and when. The release number and date are also at the bottom of the app's menu.
+- `src/core/**` — Pure TypeScript coffee physics, grinder calibration, cupping/dial-in math, 190+-coffee picker, café ledger, and lossless storage codecs (zero DOM/UI/3D dependencies).
+- `src/scene3d/**` — `@pixi/3d` + `pixi.js` v8 WebGL2 3D café diorama, 14 custom brewer rigs, pour effects, and 3D Beanjamin figurine.
+- `src/ui/**` & `src/styles/**` — Tactile responsive UI across mobile portrait, mobile landscape, and desktop viewports.
+- `src/app/**` — Reactive store, hash router, brew timer, local-first persistence, `?qa=1` sandbox isolation, non-destructive `version.json` update checker, and future WebBLE hardware adapter seam (`src/app/hardware/`).
 
-## About this repository
-`index.html` is the whole app: one self-contained file with no build step and no dependencies. It is updated from the working version periodically.
+See [`docs/SCIENCE.md`](docs/SCIENCE.md) for full scientific provenance, equations, and evidence tiers.

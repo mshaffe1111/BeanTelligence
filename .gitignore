@@ -1,0 +1,11 @@
+# Local-only personal fixtures & internal agent orchestration state (NEVER commit to public repo)
+.local-fixtures/
+.agents/
+AGENTS.md
+node_modules/
+dist/
+coverage/
+.vite/
+*.tsbuildinfo
+.DS_Store
+Thumbs.db

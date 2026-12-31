@@ -1,0 +1,1296 @@
+/* ==========================================================================
+   BeanTelligence — "Beanjamin's Terracotta & Linen Espresso Bar" Screen Styles
+   - Zero white square sticker boxes on 30 studio miniatures
+   - Zero colored vertical left-edge card stripes anywhere
+   - Physical Roaster Bag Label (horizontal top Agtron roast band!)
+   - Embossed Café Order Ticket with perforated tear-line
+   - Calm stoneware Braun-inspired Brew Scale Console with inline Beanjamin
+   - Balanced 2-col Cupping with warm chromatic 4-Quadrant Taste Pad
+   ========================================================================== */
+
+.bt-screen-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  justify-content: space-between;
+  gap: var(--space-3);
+}
+
+.bt-screen-head__copy {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.bt-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.bt-row--between {
+  justify-content: space-between;
+}
+
+.bt-stack {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+}
+
+.bt-stack--sm {
+  gap: var(--space-2);
+}
+
+.bt-search-wrap {
+  position: relative;
+  display: flex;
+  align-items: center;
+}
+
+.bt-search-wrap__icon {
+  position: absolute;
+  left: var(--space-3);
+  pointer-events: none;
+  color: var(--ink-muted);
+}
+
+.bt-search-wrap .kp-input {
+  padding-left: 40px;
+}
+
+/* ---- Beanjamin 2.0 Inline Companion Portraits (Zero Overlap, Native Blend!) ---- */
+.bt-bean-companion {
+  width: 48px;
+  height: 48px;
+  object-fit: contain;
+  flex-shrink: 0;
+}
+
+.bt-bean-companion--sm {
+  width: 38px;
+  height: 38px;
+}
+
+.bt-bean-companion--lg {
+  width: 58px;
+  height: 58px;
+}
+
+/* ---- Coffee Entry: Warm Tactile AI Bag Scanner ---- */
+.bt-ai-workshop {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  background-color: var(--surface-card);
+  border: 1px solid var(--hairline-strong);
+  border-radius: var(--radius-card);
+  padding: var(--space-4);
+  box-shadow: var(--shadow-soft);
+}
+
+.bt-ai-workshop__head {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+}
+
+.bt-ai-workshop__steps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.bt-prompt-preview {
+  width: 100%;
+  min-height: 112px;
+  padding: var(--space-2) var(--space-3);
+  background-color: var(--surface-canvas);
+  border: 1px solid var(--hairline-strong);
+  border-radius: var(--radius-md);
+  font-size: var(--text-sm);
+  line-height: 1.4;
+  color: var(--ink-primary);
+  resize: vertical;
+}
+
+/* ---- Coffee Entry: Physical Collector Roaster Bag Label (Horizontal Top Agtron Band!) ---- */
+.bt-bag-label-card {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  background-color: var(--surface-card);
+  border: 1px solid var(--hairline-strong);
+  border-radius: var(--radius-card);
+  box-shadow: var(--shadow-soft);
+}
+
+.bt-bag-label-card__ribbon {
+  height: 10px;
+  width: 100%;
+  background-color: var(--roast-2);
+  transition: background-color var(--dur-ui) var(--ease-tactile);
+}
+
+.bt-bag-label-card[data-bag-roast='light'] .bt-bag-label-card__ribbon { background-color: var(--roast-1); }
+.bt-bag-label-card[data-bag-roast='medium_light'] .bt-bag-label-card__ribbon { background-color: var(--roast-2); }
+.bt-bag-label-card[data-bag-roast='medium'] .bt-bag-label-card__ribbon { background-color: var(--roast-3); }
+.bt-bag-label-card[data-bag-roast='medium_dark'] .bt-bag-label-card__ribbon { background-color: var(--roast-4); }
+.bt-bag-label-card[data-bag-roast='dark'] .bt-bag-label-card__ribbon { background-color: var(--roast-5); }
+.bt-bag-label-card[data-bag-roast='unknown'] .bt-bag-label-card__ribbon { background-color: var(--accent-sprout); }
+
+.bt-bag-label-card__body {
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 14px 16px;
+  min-width: 0;
+}
+
+.bt-bag-label-card__top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.bt-bag-label-card__roaster {
+  font-size: var(--text-xs);
+  font-weight: 700;
+  color: var(--accent-sprout-ink);
+  letter-spacing: 0.03em;
+}
+
+.bt-bag-label-card__name {
+  font-family: var(--font-display);
+  font-size: 1.32rem;
+  font-weight: 600;
+  line-height: 1.18;
+  color: var(--ink-primary);
+  overflow-wrap: break-word;
+}
+
+.bt-bag-label-card__meta {
+  font-size: var(--text-xs);
+  font-weight: 600;
+  color: var(--ink-secondary);
+}
+
+.bt-bag-label-card__notes {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+/* Physical Monotonic Agtron Roast Selector */
+.bt-roast-track {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 4px;
+  padding: 4px;
+  background-color: var(--surface-well);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-inset-well);
+}
+
+.bt-roast-step {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 5px;
+  min-height: 54px;
+  padding: 6px 4px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background-color: transparent;
+  color: var(--ink-secondary);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  cursor: pointer;
+  touch-action: manipulation;
+  transition:
+    background-color var(--dur-ui) var(--ease-tactile),
+    border-color var(--dur-ui) var(--ease-tactile),
+    color var(--dur-ui) var(--ease-tactile);
+}
+
+.bt-roast-step__swatch {
+  width: 28px;
+  height: 10px;
+  border-radius: 4px;
+  border: 1px solid rgba(43, 26, 17, 0.24);
+}
+
+.bt-roast-step[aria-pressed='true'] {
+  background-color: var(--surface-card);
+  border-color: var(--accent-terracotta);
+  color: var(--ink-primary);
+  font-weight: 700;
+  box-shadow: var(--shadow-thumb);
+}
+
+.bt-drawer-toggle {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  width: 100%;
+  min-height: var(--tap-min);
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--hairline-strong);
+  border-radius: var(--radius-md);
+  background-color: var(--surface-card);
+  color: var(--ink-primary);
+  font-weight: 600;
+  cursor: pointer;
+  transition:
+    background-color var(--dur-ui) var(--ease-tactile),
+    border-color var(--dur-ui) var(--ease-tactile);
+}
+
+.bt-drawer-toggle:hover {
+  background-color: var(--surface-well);
+}
+
+/* ---- Make Coffee Setup (#/gear): Native Handmade Cotton Brewer Tiles (Zero Sticker Boxes!) ---- */
+.bt-method-tile {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  min-height: 128px;
+  padding: 12px;
+  text-align: left;
+  background-color: var(--surface-card);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-card);
+  box-shadow: var(--shadow-soft);
+  cursor: pointer;
+  touch-action: manipulation;
+  transition:
+    background-color var(--dur-ui) var(--ease-tactile),
+    border-color var(--dur-ui) var(--ease-tactile),
+    box-shadow var(--dur-ui) var(--ease-tactile);
+}
+
+.bt-method-tile:hover {
+  background-color: #fbf6ec;
+  border-color: var(--hairline-strong);
+}
+
+.bt-method-tile[aria-pressed='true'] {
+  background-color: var(--accent-brass-wash);
+  border-color: var(--accent-terracotta);
+  box-shadow: 0 0 0 2px rgba(194, 78, 45, 0.2), var(--shadow-soft);
+}
+
+.bt-brewer-art {
+  width: 56px;
+  height: 56px;
+  object-fit: contain;
+  flex-shrink: 0;
+}
+
+.bt-sensory-art {
+  width: 52px;
+  height: 52px;
+  object-fit: contain;
+  flex-shrink: 0;
+}
+
+.bt-science-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 14px 16px;
+  background-color: var(--surface-card);
+  border: 1px solid var(--hairline-strong);
+  border-radius: var(--radius-card);
+}
+
+.bt-science-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 12px;
+}
+
+@media (min-width: 680px) {
+  .bt-science-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+.bt-method-tile__head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  width: 100%;
+  gap: var(--space-2);
+}
+
+.bt-method-tile__name {
+  font-family: var(--font-display);
+  font-size: var(--text-md);
+  font-weight: 600;
+  line-height: 1.2;
+  color: var(--ink-primary);
+}
+
+.bt-method-tile__cat {
+  font-size: var(--text-xs);
+  font-weight: 600;
+  color: var(--ink-muted);
+}
+
+.bt-tech-wave-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-2);
+}
+
+@media (min-width: 820px) {
+  .bt-tech-wave-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+
+.bt-tech-wave-card {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 6px;
+  min-height: 112px;
+  padding: 12px;
+  text-align: left;
+  background-color: var(--surface-card);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-card);
+  cursor: pointer;
+  touch-action: manipulation;
+  transition:
+    background-color var(--dur-ui) var(--ease-tactile),
+    border-color var(--dur-ui) var(--ease-tactile);
+}
+
+.bt-tech-wave-card[aria-pressed='true'] {
+  background-color: var(--accent-brass-wash);
+  border-color: var(--accent-terracotta);
+}
+
+.bt-tech-wave-card:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+}
+
+.bt-tech-wave-card__svg {
+  width: 100%;
+  display: flex;
+  align-items: center;
+}
+
+.bt-tech-wave-card__svg svg {
+  width: 100%;
+  max-width: 124px;
+  height: auto;
+}
+
+/* Tactile Grinder Brass Vernier Strip */
+.bt-grinder-strip {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 14px 16px;
+  background-color: var(--surface-card);
+  border: 1px solid var(--hairline-strong);
+  border-radius: var(--radius-card);
+  box-shadow: var(--shadow-soft);
+}
+
+.bt-grinder-strip__info {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.bt-grinder-strip__val {
+  font-family: var(--font-display);
+  font-size: 1.25rem;
+  font-weight: 600;
+  color: var(--accent-terracotta-ink);
+  font-variant-numeric: tabular-nums;
+}
+
+.bt-grinder-sheet {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  background-color: var(--surface-well);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-card);
+}
+
+.bt-grinder-list {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: 6px;
+  max-height: 248px;
+  overflow-y: auto;
+}
+
+@media (min-width: 720px) {
+  .bt-grinder-list {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+.bt-grinder-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  min-height: 46px;
+  padding: 8px 12px;
+  text-align: left;
+  background-color: var(--surface-card);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-md);
+  cursor: pointer;
+}
+
+.bt-grinder-row[aria-pressed='true'] {
+  background-color: var(--accent-sprout);
+  border-color: var(--accent-sprout);
+  color: var(--ink-cream);
+}
+
+.bt-grinder-row[aria-pressed='true'] .bt-grinder-row__meta {
+  color: rgba(253, 249, 242, 0.88);
+}
+
+.bt-grinder-row__meta {
+  font-size: var(--text-xs);
+  font-weight: 600;
+  color: var(--ink-muted);
+}
+
+.bt-metric-cell {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: var(--space-2) var(--space-3);
+  background-color: var(--surface-card);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-md);
+}
+
+.bt-metric-cell__label {
+  font-size: var(--text-xs);
+  font-weight: 600;
+  color: var(--ink-muted);
+}
+
+.bt-metric-cell__value {
+  font-family: var(--font-body);
+  font-size: 0.9375rem;
+  font-weight: 700;
+  line-height: 1.25;
+  color: var(--ink-primary);
+  font-variant-numeric: tabular-nums;
+  overflow-wrap: break-word;
+}
+
+/* Beanjamin Barista Coaching Note & Visible Recipe Warnings (Zero Left-Edge AI Stripes!) */
+.bt-coaching-note {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 14px;
+  background-color: var(--surface-well);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-card);
+  font-size: var(--text-sm);
+  color: var(--ink-primary);
+  line-height: 1.45;
+}
+
+.bt-warning-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.bt-warning-strip {
+  padding: 10px 13px;
+  background-color: var(--accent-rust-wash);
+  border: 1px solid rgba(179, 54, 46, 0.34);
+  border-radius: var(--radius-md);
+  color: var(--ink-primary);
+  font-size: var(--text-sm);
+  line-height: 1.4;
+}
+
+.bt-warning-strip strong {
+  color: var(--accent-rust);
+}
+
+/* ---- Brew Studio (#/brew): Calm Braun-Inspired Cotton & Brass Scale Console ---- */
+.bt-cam-bar {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  padding: 3px;
+  background-color: rgba(247, 241, 229, 0.94);
+  border: 1px solid var(--hairline-strong);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-soft);
+}
+
+/* BT-057: Hard >=44px touch target floor on Bar/Pour/Scale while staying 0px-clip at 360px! */
+.bt-cam-btn {
+  min-height: 44px;
+  min-width: 44px;
+  padding: 6px 9px;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: transparent;
+  color: var(--ink-secondary);
+  font-size: var(--text-xs);
+  font-weight: 700;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.bt-cam-btn[aria-pressed='true'] {
+  background-color: var(--surface-canopy);
+  color: var(--ink-on-canopy);
+}
+
+.bt-timer-panel {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px;
+  background-color: var(--surface-card);
+  border: 1px solid var(--hairline-strong);
+  border-radius: var(--radius-card);
+  box-shadow: var(--shadow-soft);
+}
+
+.bt-timer-hero {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 8px;
+}
+
+.bt-timer-hero__clock {
+  font-family: var(--font-body);
+  font-size: clamp(2.4rem, 10.5vw, 3.2rem);
+  font-weight: 700;
+  line-height: 1;
+  letter-spacing: -0.03em;
+  color: var(--ink-primary);
+  font-variant-numeric: tabular-nums;
+}
+
+.bt-timer-hero__scale {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 2px;
+}
+
+.bt-scale-target {
+  font-size: clamp(1.3rem, 5.6vw, 1.9rem);
+  font-weight: 700;
+  line-height: 1.05;
+  color: var(--accent-brass-ink);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.bt-timer-cue {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 8px 11px;
+  background-color: var(--surface-well);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-sm);
+  font-size: 0.9375rem;
+  font-weight: 600;
+  line-height: 1.32;
+  color: var(--ink-primary);
+}
+
+.bt-cue-bean {
+  width: 38px;
+  height: 38px;
+  object-fit: contain;
+  flex-shrink: 0;
+}
+
+.bt-studio-controls {
+  display: grid;
+  grid-template-columns: 52px minmax(0, 1fr) auto;
+  gap: 8px;
+  align-items: stretch;
+}
+
+.bt-studio-controls--complete {
+  grid-template-columns: auto minmax(0, 1fr);
+}
+
+.bt-studio-controls .bt-btn--primary-pour {
+  min-height: 54px;
+  font-size: var(--text-md);
+}
+
+.bt-step-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.bt-step-item {
+  display: grid;
+  grid-template-columns: 54px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-sm);
+  background-color: var(--surface-card);
+  font-size: var(--text-sm);
+}
+
+.bt-step-item--active {
+  background-color: var(--accent-terracotta-wash);
+  border-color: rgba(194, 78, 45, 0.36);
+  font-weight: 600;
+}
+
+.bt-step-item--done {
+  background-color: var(--accent-sprout-wash);
+  border-color: rgba(47, 102, 66, 0.25);
+  opacity: 0.88;
+}
+
+.bt-sca-chart-wrap {
+  padding: 12px;
+  background-color: var(--surface-card);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-md);
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+}
+
+/* ---- Cupping Review (#/cupping): Mobile Above-Fold Taste Pad + Balanced Desktop 2-Col ---- */
+.bt-cupping-quick-grid {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr);
+  gap: var(--space-3);
+}
+
+.bt-cupping-quick-grid .kp-panel {
+  padding: var(--space-3) 0 0;
+}
+
+/* BT-072: Tight mobile vertical rhythm on #/cupping so bottom Light label sits above bottom nav at scrollY=0! */
+@media (max-width: 680px) {
+  [data-screen='cupping'].bt-container {
+    padding-top: 10px;
+    gap: 8px;
+  }
+
+  [data-screen='cupping'] .bt-screen-head {
+    gap: 6px;
+  }
+
+  [data-screen='cupping'] .bt-cup-sub {
+    display: none;
+  }
+
+  [data-screen='cupping'] .bt-coffee-picker--compact {
+    gap: 4px;
+    padding-bottom: 6px;
+  }
+
+  [data-screen='cupping'] .bt-cupping-quick-grid {
+    gap: 6px;
+  }
+
+  [data-screen='cupping'] .bt-cupping-quick-grid .kp-panel {
+    padding-top: 8px;
+    gap: 6px;
+  }
+
+  [data-screen='cupping'] .bt-star-btn {
+    min-height: 44px;
+    padding: 3px 4px;
+    gap: 1px;
+  }
+
+  [data-screen='cupping'] .bt-taste-pad-frame {
+    grid-template-columns: auto minmax(168px, 184px) auto;
+    grid-template-rows: auto minmax(168px, 184px) auto;
+    gap: 4px 6px;
+  }
+}
+
+@media (min-width: 900px) {
+  .bt-cupping-quick-grid {
+    grid-template-columns: minmax(0, 1.02fr) minmax(0, 0.98fr);
+    grid-template-rows: auto 1fr;
+    column-gap: var(--space-5);
+    row-gap: var(--space-3);
+    align-items: start;
+  }
+
+  .bt-cq-rating {
+    grid-column: 1;
+    grid-row: 1;
+  }
+
+  .bt-cq-flavors {
+    grid-column: 1;
+    grid-row: 2;
+    border-top: 0;
+    padding-top: 0;
+  }
+
+  .bt-cq-pad {
+    grid-column: 2;
+    grid-row: 1 / span 2;
+  }
+}
+
+.bt-star-track {
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 6px;
+  width: 100%;
+}
+
+.bt-star-btn {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 3px;
+  min-height: 50px;
+  padding: 5px 4px;
+  background-color: var(--surface-card);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-md);
+  color: var(--ink-muted);
+  font-size: var(--text-xs);
+  font-weight: 700;
+  cursor: pointer;
+  touch-action: manipulation;
+  transition:
+    background-color var(--dur-ui) var(--ease-tactile),
+    color var(--dur-ui) var(--ease-tactile),
+    border-color var(--dur-ui) var(--ease-tactile);
+}
+
+.bt-star-btn.is-lit {
+  background-color: var(--accent-brass-wash);
+  border-color: var(--accent-brass);
+  color: var(--accent-brass-ink);
+}
+
+.bt-taste-pad-wrap {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.bt-taste-pad-frame {
+  display: grid;
+  grid-template-columns: auto minmax(186px, 224px) auto;
+  grid-template-rows: auto minmax(186px, 224px) auto;
+  align-items: center;
+  justify-items: center;
+  gap: 6px 8px;
+  margin: 0 auto;
+}
+
+.bt-taste-pad__outer-label {
+  font-size: var(--text-xs);
+  font-weight: 700;
+  user-select: none;
+}
+
+.bt-taste-pad__outer-label--top { grid-column: 2; grid-row: 1; color: var(--accent-terracotta-ink); }
+.bt-taste-pad__outer-label--left { grid-column: 1; grid-row: 2; color: var(--accent-brass-ink); }
+.bt-taste-pad__outer-label--right { grid-column: 3; grid-row: 2; color: var(--accent-rust); }
+.bt-taste-pad__outer-label--bottom { grid-column: 2; grid-row: 3; color: var(--accent-delft); }
+
+/* Harmonious Sun-Warmed 4-Quadrant Chromatic Taste Pad */
+.bt-taste-pad {
+  grid-column: 2;
+  grid-row: 2;
+  position: relative;
+  width: 100%;
+  aspect-ratio: 1 / 1;
+  background:
+    radial-gradient(circle at 50% 50%, rgba(47, 102, 66, 0.22) 0%, rgba(47, 102, 66, 0.03) 38%, transparent 58%),
+    radial-gradient(circle at 8% 50%, rgba(224, 166, 66, 0.34) 0%, transparent 58%),
+    radial-gradient(circle at 92% 50%, rgba(179, 54, 46, 0.28) 0%, transparent 58%),
+    radial-gradient(circle at 50% 8%, rgba(194, 78, 45, 0.28) 0%, transparent 58%),
+    radial-gradient(circle at 50% 92%, rgba(46, 96, 126, 0.26) 0%, transparent 58%),
+    var(--surface-card);
+  border: 1px solid var(--hairline-strong);
+  border-radius: var(--radius-card);
+  box-shadow: var(--shadow-inset-well);
+  touch-action: none;
+  cursor: crosshair;
+  user-select: none;
+}
+
+.bt-taste-pad__crosshair-h {
+  position: absolute;
+  left: 12px;
+  right: 12px;
+  top: 50%;
+  height: 1px;
+  background-color: rgba(43, 26, 17, 0.16);
+  pointer-events: none;
+}
+
+.bt-taste-pad__crosshair-v {
+  position: absolute;
+  top: 12px;
+  bottom: 12px;
+  left: 50%;
+  width: 1px;
+  background-color: rgba(43, 26, 17, 0.16);
+  pointer-events: none;
+}
+
+.bt-taste-pad__sweet-ring {
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 30%;
+  height: 30%;
+  transform: translate(-50%, -50%);
+  border: 2px dashed var(--accent-sprout);
+  background-color: rgba(47, 102, 66, 0.1);
+  border-radius: 50%;
+  pointer-events: none;
+}
+
+.bt-taste-pad__puck {
+  position: absolute;
+  width: 28px;
+  height: 28px;
+  transform: translate(-50%, -50%);
+  border-radius: 50%;
+  background-color: var(--accent-terracotta);
+  border: 3px solid var(--surface-card);
+  box-shadow: 0 3px 10px rgba(43, 26, 17, 0.34);
+  pointer-events: none;
+}
+
+.bt-taste-pad__readout {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 12px 14px;
+  background-color: var(--surface-card);
+  border: 1px solid var(--hairline-strong);
+  border-radius: var(--radius-card);
+  box-shadow: var(--shadow-soft);
+}
+
+.bt-wheel-wrap {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-3);
+}
+
+.bt-wheel-ceramic-plate {
+  width: 100%;
+  max-width: 420px;
+  padding: 12px;
+  background-color: var(--surface-card);
+  border: 1px solid var(--hairline-strong);
+  border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-soft);
+  display: flex;
+  justify-content: center;
+}
+
+.bt-wheel-svg {
+  width: 100%;
+  max-width: 390px;
+  height: auto;
+  overflow: visible;
+}
+
+.bt-wheel-wedge {
+  cursor: pointer;
+  transition: opacity var(--dur-ui) var(--ease-tactile);
+}
+
+.bt-wheel-wedge:hover {
+  opacity: 0.88;
+}
+
+.bt-cva-score-flag {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-3);
+  padding: var(--space-3) var(--space-4);
+  background-color: var(--accent-sprout-wash);
+  border: 1px solid rgba(47, 102, 66, 0.28);
+  border-radius: var(--radius-md);
+}
+
+.bt-cva-score-flag__num {
+  font-family: var(--font-display);
+  font-size: 2rem;
+  font-weight: 600;
+  line-height: 1;
+  color: var(--accent-sprout-ink);
+  font-variant-numeric: tabular-nums;
+}
+
+/* ---- Perfect Dial-In (#/dial-in): 16 Native Cotton Sensory Plates (Zero Left Stripes!) ---- */
+.bt-sensory-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-2);
+}
+
+@media (min-width: 720px) {
+  .bt-sensory-grid {
+    grid-template-columns: repeat(3, minmax(0, 1fr));
+  }
+}
+
+.bt-sensory-plate {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: 8px;
+  min-height: 118px;
+  padding: 12px;
+  text-align: left;
+  background-color: var(--surface-card);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-card);
+  box-shadow: var(--shadow-soft);
+  cursor: pointer;
+  touch-action: manipulation;
+  transition:
+    background-color var(--dur-ui) var(--ease-tactile),
+    border-color var(--dur-ui) var(--ease-tactile),
+    box-shadow var(--dur-ui) var(--ease-tactile);
+}
+
+.bt-sensory-plate:hover {
+  background-color: #fbf6ec;
+  border-color: var(--hairline-strong);
+}
+
+.bt-sensory-plate[aria-pressed='true'] {
+  background-color: var(--accent-terracotta-wash);
+  border-color: var(--accent-terracotta);
+  box-shadow: 0 0 0 2px rgba(194, 78, 45, 0.2);
+}
+
+.bt-sensory-plate--great[aria-pressed='true'] {
+  background-color: var(--accent-sprout-wash);
+  border-color: var(--accent-sprout);
+  box-shadow: 0 0 0 2px rgba(47, 102, 66, 0.2);
+}
+
+.bt-sensory-plate__art {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.bt-calib-slip {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  padding: 16px;
+  background-color: var(--surface-card);
+  border: 1px solid var(--hairline-strong);
+  border-radius: var(--radius-card);
+  box-shadow: var(--shadow-soft);
+}
+
+.bt-delta-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--space-2);
+}
+
+@media (min-width: 720px) {
+  .bt-delta-grid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+
+.bt-delta-card {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: var(--space-3);
+  background-color: var(--surface-canvas);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-md);
+}
+
+.bt-delta-card--changed {
+  background-color: var(--accent-terracotta-wash);
+  border-color: rgba(194, 78, 45, 0.34);
+}
+
+.bt-timeline-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-sm);
+  background-color: var(--surface-card);
+}
+
+.bt-family-swatch {
+  display: inline-block;
+  width: 14px;
+  height: 14px;
+  border-radius: 3px;
+  flex-shrink: 0;
+}
+
+/* ---- At a Coffee Shop (#/shop): Embossed Perforated Café Order Stub & Passport ---- */
+.bt-cafe-ticket {
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+  border-radius: var(--radius-card);
+  background-color: var(--surface-card);
+  border: 1px solid var(--hairline-strong);
+  box-shadow: var(--shadow-soft);
+}
+
+.bt-cafe-ticket__band {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 9px 14px;
+  font-size: var(--text-xs);
+  font-weight: 700;
+  letter-spacing: 0.03em;
+  color: var(--ink-cream);
+  background-color: var(--accent-terracotta);
+  border-bottom: 1px dashed rgba(253, 249, 242, 0.45);
+  transition: background-color var(--dur-ui) var(--ease-tactile);
+}
+
+.bt-cafe-ticket[data-ticket-temp='Iced'] .bt-cafe-ticket__band {
+  background-color: var(--accent-delft);
+}
+
+.bt-cafe-ticket__body {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 13px 15px;
+}
+
+.bt-cafe-ticket__main {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  min-width: 0;
+  flex: 1;
+}
+
+.bt-cafe-ticket__title {
+  font-family: var(--font-display);
+  font-size: 1.25rem;
+  font-weight: 600;
+  color: var(--ink-primary);
+  line-height: 1.2;
+}
+
+.bt-cafe-ticket__sub {
+  font-size: var(--text-sm);
+  color: var(--ink-secondary);
+}
+
+.bt-cafe-ticket__tags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  padding-top: 2px;
+}
+
+/* Compact 1-Line Clickable Location Ribbon */
+.bt-location-ribbon {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  min-height: 44px;
+  padding: 8px 13px;
+  background-color: var(--surface-card);
+  border: 1px solid var(--hairline-strong);
+  border-radius: var(--radius-md);
+  color: var(--ink-secondary);
+  font-size: var(--text-sm);
+  cursor: pointer;
+  touch-action: manipulation;
+  transition:
+    background-color var(--dur-ui) var(--ease-tactile),
+    border-color var(--dur-ui) var(--ease-tactile);
+}
+
+.bt-location-ribbon:hover {
+  background-color: var(--surface-well);
+}
+
+.bt-location-ribbon__val {
+  color: var(--ink-primary);
+  font-weight: 600;
+}
+
+.bt-location-ribbon__cta {
+  color: var(--accent-terracotta-ink);
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+/* Clean Editorial Drink Groups (Zero Left-Edge AI Stripes!) */
+.bt-shop-drink-group {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 11px 13px;
+  background-color: var(--surface-card);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-md);
+}
+
+.bt-shop-drink-group__title {
+  font-size: var(--text-xs);
+  font-weight: 700;
+  color: var(--accent-sprout-ink);
+}
+
+.bt-shop-drink-grid {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}
+
+.bt-shop-drink-btn {
+  min-height: 44px;
+  padding: 6px 12px;
+  border: 1px solid var(--hairline-strong);
+  border-radius: var(--radius-sm);
+  background-color: var(--surface-canvas);
+  color: var(--ink-primary);
+  font-size: var(--text-sm);
+  font-weight: 600;
+  cursor: pointer;
+  touch-action: manipulation;
+  transition:
+    background-color var(--dur-ui) var(--ease-tactile),
+    border-color var(--dur-ui) var(--ease-tactile),
+    color var(--dur-ui) var(--ease-tactile);
+}
+
+.bt-shop-drink-btn:hover {
+  background-color: var(--surface-well);
+}
+
+.bt-shop-drink-btn[aria-pressed='true'] {
+  background-color: var(--accent-terracotta);
+  border-color: var(--accent-terracotta);
+  color: var(--ink-cream);
+}
+
+.bt-shop-drink-group[data-drink-cat='filter'] .bt-shop-drink-btn[aria-pressed='true'] {
+  background-color: var(--accent-sprout);
+  border-color: var(--accent-sprout);
+  color: var(--ink-cream);
+}
+
+.bt-shop-drink-group[data-drink-cat='cold'] .bt-shop-drink-btn[aria-pressed='true'] {
+  background-color: var(--accent-delft);
+  border-color: var(--accent-delft);
+  color: var(--ink-cream);
+}
+
+/* Stamped Café Passport Ledger Postcards (Zero Left-Edge AI Stripes!) */
+.bt-shop-ledger-list {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.bt-shop-entry {
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+  padding: 14px 15px;
+  background-color: var(--surface-card);
+  border: 1px solid var(--hairline-strong);
+  border-radius: var(--radius-card);
+  box-shadow: var(--shadow-soft);
+}
+
+.bt-shop-entry[data-entry-fav='true'] {
+  border-color: var(--accent-brass);
+  background-color: #fbf4e2;
+}
+
+.bt-shop-entry__head {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 10px;
+}
+
+.bt-shop-entry__title {
+  font-family: var(--font-display);
+  font-size: 1.0625rem;
+  font-weight: 600;
+  color: var(--ink-primary);
+  line-height: 1.25;
+}
+
+.bt-shop-entry__sub {
+  font-size: var(--text-xs);
+  color: var(--ink-secondary);
+}
+
+.bt-shop-entry__notes {
+  font-family: var(--font-display);
+  font-style: italic;
+  font-size: var(--text-sm);
+  color: var(--ink-secondary);
+}

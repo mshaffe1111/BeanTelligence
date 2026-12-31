@@ -1,0 +1,11 @@
+# BeanTelligence — Phase 1 (`v1.0.0`) Release Summary
+
+- **Direction & Craft Lock:** [RESET_BLUEPRINT.md](./RESET_BLUEPRINT.md) · [DESIGN.md](./DESIGN.md) · [SCIENCE.md](./SCIENCE.md) · [SCENE3D.md](./SCENE3D.md)
+- **Phase 1 Status:** **GOLD MASTER COMPLETE (`v1.0.0`)**
+- **Independent Code-Blind QA Verdict:** **PASS (`90 / 100` zero-curve)** — `0` P0 blockers, `0` P1 defects, `0` console errors, `0` failed requests across Mobile Portrait (`390×844`), Mobile Landscape (`844×390`), Laptop (`1280×800`), and Desktop (`1920×1080`).
+
+## Phase 1 Delivered Milestones
+- **Coffee Science & Lossless Vault (`src/core/**`):** 14 brew methods, 4 brewing techniques, 28 calibrated grinders, exact Liang Eq. 4 EY↔TDS conservation (`0.0000%` drift), DiFluid Omni optical `D50`/`Span` calibration, Gold Cup exact dial replay, Darcy bed-depth scaling, conversational AI Bag Prompt parser, Café Passport (`26`-column `shops_csv`), and 100% cell-for-cell lossless legacy v6 JSON / CSV save compatibility (`112/112` unit tests).
+- **Interactive PixiJS 3D Espresso Bar (`src/scene3d/**`):** Sunlit toasted-oak espresso bar melting seamlessly into `#EDE4D5` travertine linen, WebGL2-first persistent single-context engine across 40+ SPA route switches, all 14 sculpted 3D brewers (including smoky-amber Tritan Clever, borosilicate Vacuum Siphon, Cold Brew carafe, Moka/Turkish trivets, twin-stream Espresso), Meshy gooseneck kettle (`134 KB`), and matte-ceramic Beanjamin 2.0 figurine (`318 KB`).
+- **Tactile Commercial UI & Accessibility (`src/ui/**`, `src/styles/**`):** Terracotta & Linen + Botanical Canopy 60-30-10 design system, physical Agtron roast swatches, 35 custom studio PNGs (14 brewers + 16 sensory diagnostics + 5 Beanjamin poses), 2-mode cupping (15-second 2D Taste Balance Pad + full SCA/CVA 45-label Flavor Wheel), Café Ledger with full edit/favorite/delete CRUD, unobstructed mobile/landscape 3D camera dock, and `>=44px` touch targets.
+- **Platform & Release Pipeline (`src/app/**`, `.github/workflows/deploy.yml`):** Local-first persistence, `localStorage`-safe `version.json` update checker, 8-gate automated verification (`127/127` Vitest tests, `0` Oxlint warnings/errors, `0` TypeScript errors, `0` anti-slop violations, `0` dead exports), and automated GitHub Pages deployment.

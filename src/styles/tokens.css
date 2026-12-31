@@ -1,0 +1,184 @@
+/* ==========================================================================
+   BeanTelligence — "Beanjamin's Terracotta & Linen Espresso Bar" Tokens
+   Non-white, non-black tactile physical-craft design system derived directly
+   from Beanjamin 2.0's ceramic materials (strict 60-30-10 harmony):
+     - Rich Canopy Chrome (#2A4A3A botanical coffee-leaf awning + #E0A642 brass)
+     - 60% Sun-Baked Travertine Linen Canvas (#EDE4D5 — matches 3D stage!)
+     - 30% Handmade Cotton Cardstock (#F7F1E5) & Clay-Oat Wells (#E1D5C1)
+     - 10% Kiln Terracotta (#C24E2D) + Coffee-Sprout (#2F6642) + Brass (#9E6816)
+   Monotonic SCA Agtron Roast Ramp (#C68B59 -> #2B170E). Zero white void,
+   zero dark/black mode, zero neon glows, zero left stripes, zero AI slop.
+   ========================================================================== */
+
+@import url('https://fonts.googleapis.com/css2?family=Fraunces:ital,opsz,SOFT,wght@0,9..144,50,500..700;1,9..144,50,400..500&family=Plus+Jakarta+Sans:wght@400;500;600;700&display=swap');
+
+:root {
+  /* ---- Rich Botanical Coffee-Leaf Café Awning Chrome ---- */
+  --surface-canopy: #2a4a3a;
+  --surface-canopy-deep: #213c2f;
+  --surface-canopy-hover: rgba(250, 243, 232, 0.12);
+
+  /* ---- 60% Travertine Linen Tabletop + 30% Cotton Stock & Clay-Oat Wells ---- */
+  --surface-canvas: #ede4d5;      /* Visibly warm sun-baked travertine (NOT white!) */
+  --surface-card: #f7f1e5;        /* Handmade unbleached cotton cardstock */
+  --surface-well: #e1d5c1;        /* Recessed warm clay-oat track/well */
+  --surface-well-deep: #d4c5ad;   /* Deeper tactile groove */
+  --surface-tint: #dceadb;        /* Soft coffee-sprout confirmation wash */
+
+  /* ---- Deep Roasted Espresso-Bean Inks (WCAG AAA/AA Verified) ---- */
+  --ink-primary: #1f1510;         /* 14.1:1 on #ede4d5, 15.6:1 on #f7f1e5 */
+  --ink-secondary: #544033;       /* 7.9:1 on #ede4d5 */
+  --ink-muted: #6c5749;           /* 5.5:1 on #ede4d5, 6.1:1 on #f7f1e5 */
+  --ink-on-canopy: #faf3e8;       /* 10.1:1 on #2a4a3a */
+  --ink-on-canopy-muted: #c2d4c8; /* 6.8:1 on #2a4a3a */
+  --ink-cream: #ffffff;
+  --ink-white: #ffffff;
+
+  /* ---- Quiet Letterpress Hairlines & Subtle Matte Ceramic Depth (Zero Neon!) ---- */
+  --hairline: rgba(43, 26, 17, 0.12);
+  --hairline-strong: rgba(43, 26, 17, 0.22);
+  --hairline-canopy: rgba(224, 166, 66, 0.34);
+  --shadow-soft: 0 3px 12px rgba(43, 26, 17, 0.08), 0 1px 2px rgba(43, 26, 17, 0.06);
+  --shadow-thumb: 0 2px 5px rgba(43, 26, 17, 0.14), 0 1px 1px rgba(43, 26, 17, 0.08);
+  --shadow-inset-well: inset 0 1px 3px rgba(43, 26, 17, 0.12);
+  --shadow-drawer: -12px 0 34px rgba(43, 26, 17, 0.2);
+
+  /* ---- 10% Disciplined Beanjamin Accent Family (Zero Neon / Crayon Clash!) ---- */
+  /* Primary Hero CTA: Beanjamin's Hand-Thrown Kiln Terracotta Mug */
+  --accent-terracotta: #c24e2d;        /* 4.75:1 with #ffffff */
+  --accent-terracotta-hover: #a63e20;
+  --accent-terracotta-ledge: #822d15;
+  --accent-terracotta-ink: #a43b1e;    /* 5.3:1 on #ede4d5, 5.9:1 on #f7f1e5 */
+  --accent-terracotta-wash: #f4ded5;
+
+  /* Secondary Door & Positive: Beanjamin's Fresh Coffee-Sprout Leaves */
+  --accent-sprout: #2f6642;            /* 6.7:1 with #ffffff */
+  --accent-sprout-hover: #234f33;
+  --accent-sprout-ledge: #183a25;
+  --accent-sprout-ink: #245435;        /* 7.8:1 on #f7f1e5 */
+  --accent-sprout-wash: #dceadb;
+
+  /* Tactile Hardware Highlight: Beanjamin's Antique-Brass V60 Apron Pin */
+  --accent-brass: #e0a642;             /* 8.27:1 with #1f1510, 4.54:1 on #2a4a3a */
+  --accent-brass-hover: #cf9430;
+  --accent-brass-ink: #7a4d09;         /* 5.9:1 on #ede4d5, 6.6:1 on #f7f1e5 */
+  --accent-brass-wash: #f4e7cc;
+
+  /* Strictly Semantic Iced / Cool Water: Glazed Delft Pottery Blue */
+  --accent-delft: #2e607e;             /* 6.6:1 with #fdf9f2 */
+  --accent-delft-hover: #234c66;
+  --accent-delft-wash: #dae5ec;
+
+  /* Semantic Error / Destructive: Roasted Brick-Red (Zero Hot Pink!) */
+  --accent-rust: #b3362e;              /* 5.8:1 with #fdf9f2 */
+  --accent-rust-hover: #942923;
+  --accent-rust-wash: #f4dcda;
+
+  /* ---- 7 Warm Botanical Flavor Mark Tones (Harmonious With Travertine) ---- */
+  --flavor-floral: #b57b1b;
+  --flavor-berry: #a83c52;
+  --flavor-citrus: #c96228;
+  --flavor-stonefruit: #c24e2d;
+  --flavor-cacao: #6b4228;
+  --flavor-herbal: #2f6642;
+  --flavor-winey: #8a384c;
+
+  /* ---- Strict Physical Monotonic SCA Agtron Roast Progression (Light -> Dark) ---- */
+  --roast-1: #c68b59;  /* Light Cinnamon (Agtron ~85-95) */
+  --roast-2: #a46434;  /* Med-Light Caramel (Agtron ~65-75) */
+  --roast-3: #7c4321;  /* Medium Chestnut (Agtron ~45-55) */
+  --roast-4: #4e2a16;  /* Med-Dark Espresso Walnut (Agtron ~35-40) */
+  --roast-5: #2b170e;  /* Dark French Cocoa (Agtron ~25-30) */
+  --roast-off: #d5c7b2;
+
+  /* ---- Semantic Compatibility Aliases ---- */
+  --surface-bone: var(--surface-card);
+  --surface-raised: var(--surface-card);
+  --surface-elevated: var(--surface-well);
+  --surface-mist: var(--surface-well);
+  --surface-mist-deep: var(--surface-well-deep);
+  --surface-chrome: var(--surface-canopy);
+  --accent-jade: var(--accent-sprout);
+  --accent-jade-hover: var(--accent-sprout-hover);
+  --accent-jade-ledge: var(--accent-sprout-ledge);
+  --accent-jade-wash: var(--accent-sprout-wash);
+  --accent-coral: var(--accent-terracotta);
+  --accent-tangerine: var(--accent-terracotta);
+  --accent-tangerine-hover: var(--accent-terracotta-hover);
+  --accent-tangerine-ledge: var(--accent-terracotta-ledge);
+  --accent-tangerine-wash: var(--accent-terracotta-wash);
+  --accent-gold: var(--accent-brass);
+  --accent-gold-ink: var(--accent-brass-ink);
+  --accent-yuzu: var(--accent-brass);
+  --accent-yuzu-ink: var(--accent-brass-ink);
+  --accent-yuzu-wash: var(--accent-brass-wash);
+  --accent-cerulean: var(--accent-delft);
+  --accent-cerulean-wash: var(--accent-delft-wash);
+  --accent-sky: var(--accent-delft);
+  --accent-berry: var(--accent-rust);
+  --accent-berry-hover: var(--accent-rust-hover);
+  --accent-berry-wash: var(--accent-rust-wash);
+
+  --color-roast-light: var(--roast-1);
+  --color-roast-med-light: var(--roast-2);
+  --color-roast-medium: var(--roast-3);
+  --color-roast-med-dark: var(--roast-4);
+  --color-roast-dark: var(--roast-5);
+
+  /* ---- Typography (Strictly 2 Font Families, Zero 3rd Monospace) ---- */
+  --font-display: 'Fraunces', Georgia, 'Iowan Old Style', serif;
+  --font-body: 'Plus Jakarta Sans', 'Segoe UI', system-ui, -apple-system, sans-serif;
+
+  /* 3 Body Sizes Only (13px hard floor above the fold) */
+  --text-xs: 0.8125rem;  /* 13px */
+  --text-sm: 0.875rem;   /* 14px */
+  --text-md: 1rem;       /* 16px */
+
+  --text-card-title: 1.1875rem;
+  --text-h2: 1.375rem;
+  --text-h1: clamp(1.5rem, 3.2vw, 2rem);
+  --text-timer: clamp(2.25rem, 7vw, 3rem);
+
+  --leading-tight: 1.18;
+  --leading-snug: 1.35;
+  --leading-normal: 1.5;
+
+  /* ---- Spacing Scale ---- */
+  --space-1: 0.25rem;
+  --space-2: 0.5rem;
+  --space-3: 0.75rem;
+  --space-4: 1rem;
+  --space-5: 1.25rem;
+  --space-6: 1.5rem;
+  --space-8: 2rem;
+
+  /* ---- Tactile Ceramic Radii (Zero 999px Pills) ---- */
+  --radius-sm: 8px;
+  --radius-md: 10px;
+  --radius-card: 14px;
+  --radius-lg: 18px;
+
+  /* ---- Tactile Ergonomics & Shell Dimensions ---- */
+  --tap-min: 44px;
+  --tap-primary: 46px;
+  --topbar-h: 48px;
+  --nav-mobile-h: 60px;
+  --nav-rail-w: 74px;
+  --nav-landscape-w: 62px;
+  --workbench-max-w: 500px;
+  --content-max-w: 1200px;
+
+  /* ---- Explicit Smooth Tactile Motion ---- */
+  --ease-tactile: cubic-bezier(0.22, 1, 0.36, 1);
+  --dur-press: 100ms;
+  --dur-ui: 180ms;
+
+  /* ---- Clean Z-Index Layers ---- */
+  --z-base: 1;
+  --z-stage-hud: 10;
+  --z-sticky: 20;
+  --z-nav: 30;
+  --z-drawer-backdrop: 45;
+  --z-drawer: 50;
+  --z-toast: 60;
+}

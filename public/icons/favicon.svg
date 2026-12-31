@@ -1,0 +1,21 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64" width="64" height="64" fill="none">
+  <defs>
+    <radialGradient id="daylightBadge" cx="50%" cy="24%" r="78%">
+      <stop offset="0%" stop-color="#F7FBFB"/>
+      <stop offset="100%" stop-color="#D4ECE8"/>
+    </radialGradient>
+  </defs>
+  <!-- Crisp Sunlit Botanical Daylight Ceramic Tile (Zero Black Border, Zero Brown/Tan, Zero Creepy Eyes) -->
+  <rect x="2" y="2" width="60" height="60" rx="15" fill="url(#daylightBadge)"/>
+  <!-- Sculpted Botanical Jade Pour-Over Cone & Carafe Silhouette -->
+  <path d="M16 21h32l-9.5 19h-13L16 21z" fill="#0B7268"/>
+  <path d="M24 25.5c2.8 1.8 5.2 4.6 6.4 9.5M32.5 24.5c2 2.2 3.4 5 4 9.5" stroke="#DCF0EC" stroke-width="2" stroke-linecap="round"/>
+  <!-- Brushed Gold Yuzu Collar Ring -->
+  <rect x="22" y="38.5" width="20" height="4" rx="2" fill="#D4920A"/>
+  <!-- Sleek Botanical Coffee-Cherry Droplet Rising / Pouring -->
+  <path d="M32 9.5c0 0 6 6 6 9.5a6 6 0 1 1-12 0c0-3.5 6-9.5 6-9.5z" fill="#D94B22"/>
+  <path d="M29.6 19.2a2.4 2.4 0 0 0 2.4 2.4" stroke="#FDEBE5" stroke-width="1.6" stroke-linecap="round"/>
+  <!-- Subtle Server Base Arc -->
+  <path d="M22.5 42.5h19l3.2 8.2a3.5 3.5 0 0 1-3.3 4.8H22.6a3.5 3.5 0 0 1-3.3-4.8l3.2-8.2z" fill="#0F242B"/>
+  <path d="M22.4 49.5h19.2l1.2 3a2.2 2.2 0 0 1-2 3H23.2a2.2 2.2 0 0 1-2-3l1.2-3z" fill="#0B7268" opacity="0.6"/>
+</svg>

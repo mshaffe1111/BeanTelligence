@@ -1,0 +1,1163 @@
+/* ==========================================================================
+   BeanTelligence — "Beanjamin's Terracotta & Linen Espresso Bar" Components
+   Honest matte ceramic buttons (ZERO neon glows!), unified Start Screen door
+   iconography, ZERO vertical left-edge card stripes, Agtron roast meter bars,
+   and strict >=44px touch targets everywhere.
+   ========================================================================== */
+
+/* ---- Sculpted Matte Tactile Buttons (Zero Neon Glows, Zero Dark Comic Borders) ---- */
+.bt-btn,
+.kp-btn {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-2);
+  min-height: var(--tap-min);
+  padding: 10px 18px;
+  border: 1px solid var(--hairline-strong);
+  border-radius: var(--radius-md);
+  background-color: var(--surface-card);
+  color: var(--ink-primary);
+  font-family: var(--font-body);
+  font-size: var(--text-sm);
+  font-weight: 600;
+  line-height: 1.25;
+  text-align: center;
+  text-decoration: none;
+  white-space: normal;
+  box-shadow: 0 2px 0 rgba(43, 26, 17, 0.1), 0 2px 6px rgba(43, 26, 17, 0.06);
+  cursor: pointer;
+  user-select: none;
+  touch-action: manipulation;
+  transition:
+    transform var(--dur-press) var(--ease-tactile),
+    box-shadow var(--dur-press) var(--ease-tactile),
+    background-color var(--dur-ui) var(--ease-tactile),
+    border-color var(--dur-ui) var(--ease-tactile),
+    color var(--dur-ui) var(--ease-tactile);
+}
+
+.bt-btn:hover:not(:disabled),
+.kp-btn:hover:not(:disabled) {
+  background-color: var(--surface-well);
+  border-color: rgba(43, 26, 17, 0.3);
+}
+
+.bt-btn:active:not(:disabled),
+.kp-btn:active:not(:disabled) {
+  transform: translateY(2px);
+  box-shadow: 0 1px 2px rgba(43, 26, 17, 0.12);
+}
+
+.bt-btn:disabled,
+.kp-btn:disabled {
+  opacity: 0.45;
+  cursor: not-allowed;
+  box-shadow: none;
+}
+
+/* Primary Hero CTA: Beanjamin's Kiln Terracotta (4.9:1 w/ cream, ZERO neon glow!) */
+.bt-btn--terracotta,
+.bt-btn--tangerine,
+.bt-btn--coral,
+.kp-btn--primary {
+  border-color: transparent;
+  background-color: var(--accent-terracotta);
+  color: var(--ink-cream);
+  font-weight: 700;
+  box-shadow: 0 3px 0 var(--accent-terracotta-ledge), 0 4px 12px rgba(43, 26, 17, 0.14);
+}
+
+.bt-btn--terracotta:hover:not(:disabled),
+.bt-btn--tangerine:hover:not(:disabled),
+.bt-btn--coral:hover:not(:disabled),
+.kp-btn--primary:hover:not(:disabled) {
+  background-color: var(--accent-terracotta-hover);
+}
+
+.bt-btn--terracotta:active:not(:disabled),
+.bt-btn--tangerine:active:not(:disabled),
+.bt-btn--coral:active:not(:disabled),
+.kp-btn--primary:active:not(:disabled) {
+  box-shadow: 0 1px 0 var(--accent-terracotta-ledge);
+}
+
+/* Companion Sprout-Leaf Action: Beanjamin's Coffee Leaf (6.7:1 w/ cream) */
+.bt-btn--jade,
+.bt-btn--sprout,
+.kp-btn--matcha,
+.kp-btn--cobalt {
+  border-color: transparent;
+  background-color: var(--accent-sprout);
+  color: var(--ink-cream);
+  font-weight: 700;
+  box-shadow: 0 3px 0 var(--accent-sprout-ledge), 0 4px 12px rgba(43, 26, 17, 0.14);
+}
+
+.bt-btn--jade:hover:not(:disabled),
+.bt-btn--sprout:hover:not(:disabled),
+.kp-btn--matcha:hover:not(:disabled),
+.kp-btn--cobalt:hover:not(:disabled) {
+  background-color: var(--accent-sprout-hover);
+}
+
+.bt-btn--jade:active:not(:disabled),
+.bt-btn--sprout:active:not(:disabled),
+.kp-btn--matcha:active:not(:disabled),
+.kp-btn--cobalt:active:not(:disabled) {
+  box-shadow: 0 1px 0 var(--accent-sprout-ledge);
+}
+
+/* Warm Antique-Brass Highlight Action */
+.bt-btn--gold {
+  border-color: rgba(43, 26, 17, 0.18);
+  background-color: var(--accent-brass);
+  color: var(--ink-primary);
+  font-weight: 700;
+  box-shadow: 0 2px 0 rgba(142, 93, 18, 0.45);
+}
+
+.bt-btn--gold:hover:not(:disabled) {
+  background-color: var(--accent-brass-hover);
+}
+
+/* Calm Clay-Oat Secondary Control (Used for Next step & Setup — never fights primary CTA!) */
+.bt-btn--mist,
+.bt-btn--clay {
+  border-color: var(--hairline-strong);
+  background-color: var(--surface-well);
+  color: var(--ink-primary);
+  box-shadow: 0 2px 0 rgba(43, 26, 17, 0.08);
+}
+
+.bt-btn--mist:hover:not(:disabled),
+.bt-btn--clay:hover:not(:disabled) {
+  background-color: var(--surface-well-deep);
+}
+
+.bt-btn--text,
+.kp-btn--ghost {
+  border-color: transparent;
+  background-color: transparent;
+  color: var(--ink-secondary);
+  box-shadow: none;
+  padding: 8px 10px;
+}
+
+.bt-btn--text:hover:not(:disabled),
+.kp-btn--ghost:hover:not(:disabled) {
+  background-color: var(--surface-well);
+  color: var(--ink-primary);
+  border-color: transparent;
+}
+
+.bt-btn--compact,
+.kp-btn--sm {
+  min-height: var(--tap-min);
+  padding: 8px 14px;
+  font-size: var(--text-sm);
+}
+
+.kp-btn--lg {
+  min-height: var(--tap-primary);
+  padding: 12px 20px;
+  font-size: var(--text-md);
+}
+
+.kp-btn--icon {
+  min-width: var(--tap-min);
+  min-height: var(--tap-min);
+  padding: 8px;
+}
+
+/* ---- Screen 1: Unified Symmetrical Tactile Front Door Choices (Zero White Sticker Clash!) ---- */
+.bt-intent-stack {
+  display: flex;
+  flex-direction: column;
+  gap: 12px;
+  width: 100%;
+}
+
+.bt-intent-btn {
+  display: grid;
+  grid-template-columns: 44px minmax(0, 1fr) 20px;
+  align-items: center;
+  gap: 14px;
+  width: 100%;
+  min-height: 74px;
+  padding: 13px 18px;
+  border: 1px solid rgba(253, 249, 242, 0.22);
+  border-radius: var(--radius-card);
+  text-align: left;
+  cursor: pointer;
+  touch-action: manipulation;
+  transition:
+    transform var(--dur-press) var(--ease-tactile),
+    box-shadow var(--dur-press) var(--ease-tactile),
+    background-color var(--dur-ui) var(--ease-tactile);
+}
+
+.bt-intent-btn:active {
+  transform: translateY(2px);
+}
+
+/* Symmetrical Warm Translucent Medallion on BOTH Doors */
+.bt-intent-btn__badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 44px;
+  height: 44px;
+  border-radius: 11px;
+  background-color: rgba(253, 249, 242, 0.16);
+  border: 1px solid rgba(253, 249, 242, 0.28);
+  color: var(--ink-cream);
+  flex-shrink: 0;
+}
+
+.bt-intent-btn__copy {
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  min-width: 0;
+}
+
+.bt-intent-btn__title {
+  font-family: var(--font-display);
+  font-size: 1.24rem;
+  font-weight: 600;
+  font-variation-settings: 'SOFT' 50, 'WONK' 0;
+  line-height: 1.15;
+}
+
+.bt-intent-btn__sub {
+  font-size: var(--text-sm);
+  font-weight: 500;
+  line-height: 1.3;
+}
+
+/* Door 1: Kiln Terracotta (Beanjamin's Mug) */
+.bt-intent-btn--brew {
+  background-color: var(--accent-terracotta);
+  color: var(--ink-cream);
+  box-shadow: 0 4px 0 var(--accent-terracotta-ledge), 0 8px 20px rgba(43, 26, 17, 0.16);
+}
+
+.bt-intent-btn--brew:hover {
+  background-color: var(--accent-terracotta-hover);
+}
+
+.bt-intent-btn--brew:active {
+  box-shadow: 0 1px 0 var(--accent-terracotta-ledge);
+}
+
+.bt-intent-btn--brew .bt-intent-btn__sub {
+  color: rgba(253, 249, 242, 0.92);
+}
+
+/* Door 2: Coffee-Sprout Botanical Leaf (Beanjamin's Leaves) */
+.bt-intent-btn--shop,
+.bt-intent-btn--add {
+  background-color: var(--accent-sprout);
+  color: var(--ink-cream);
+  box-shadow: 0 4px 0 var(--accent-sprout-ledge), 0 8px 20px rgba(43, 26, 17, 0.16);
+}
+
+.bt-intent-btn--shop:hover,
+.bt-intent-btn--add:hover {
+  background-color: var(--accent-sprout-hover);
+}
+
+.bt-intent-btn--shop:active,
+.bt-intent-btn--add:active {
+  box-shadow: 0 1px 0 var(--accent-sprout-ledge);
+}
+
+.bt-intent-btn--shop .bt-intent-btn__sub,
+.bt-intent-btn--add .bt-intent-btn__sub {
+  color: rgba(253, 249, 242, 0.92);
+}
+
+.bt-home-foot {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding-top: 2px;
+  font-size: var(--text-xs);
+  font-weight: 600;
+  color: var(--ink-secondary);
+  text-align: center;
+}
+
+/* ---- Frameless 44x44px Utility Icon Button ---- */
+.bt-icon-action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: var(--tap-min);
+  height: var(--tap-min);
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-md);
+  background-color: transparent;
+  color: var(--ink-primary);
+  cursor: pointer;
+  touch-action: manipulation;
+  transition:
+    background-color var(--dur-ui) var(--ease-tactile),
+    color var(--dur-ui) var(--ease-tactile);
+}
+
+.bt-icon-action:hover {
+  background-color: var(--surface-well);
+  color: var(--accent-terracotta-ink);
+}
+
+.bt-icon-action[aria-expanded='true'],
+.bt-icon-action.is-active {
+  background-color: var(--accent-brass-wash);
+  color: var(--accent-brass-ink);
+}
+
+.bt-quiet-link {
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--tap-min);
+  padding: 6px 2px;
+  border: 0;
+  background: transparent;
+  color: var(--accent-sprout-ink);
+  font-size: var(--text-sm);
+  font-weight: 700;
+  text-decoration: underline;
+  text-underline-offset: 4px;
+  text-decoration-color: rgba(47, 102, 66, 0.45);
+  cursor: pointer;
+  transition: color var(--dur-ui) var(--ease-tactile);
+}
+
+.bt-quiet-link:hover {
+  color: var(--accent-terracotta-ink);
+  text-decoration-color: var(--accent-terracotta-ink);
+}
+
+/* ---- Searchable 190-Coffee Dropdown (Zero Left-Edge Card Stripes!) ---- */
+.bt-coffee-picker {
+  position: relative;
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding-bottom: 12px;
+  border-bottom: 1px solid var(--hairline);
+}
+
+.bt-coffee-picker--compact {
+  gap: 6px;
+  padding-bottom: 8px;
+}
+
+.bt-coffee-picker__trigger {
+  display: grid;
+  grid-template-columns: 36px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 12px;
+  width: 100%;
+  min-height: 64px;
+  padding: 10px 14px;
+  border: 1px solid var(--hairline-strong);
+  border-radius: var(--radius-card);
+  background-color: var(--surface-card);
+  box-shadow: var(--shadow-soft);
+  text-align: left;
+  cursor: pointer;
+  touch-action: manipulation;
+  transition:
+    background-color var(--dur-ui) var(--ease-tactile),
+    border-color var(--dur-ui) var(--ease-tactile);
+}
+
+.bt-coffee-picker--compact .bt-coffee-picker__trigger {
+  min-height: 54px;
+  padding: 8px 12px;
+}
+
+.bt-coffee-picker__trigger:hover {
+  background-color: #fbf6ec;
+  border-color: var(--accent-terracotta);
+}
+
+.bt-coffee-picker__trigger[aria-expanded='true'] {
+  border-color: var(--accent-terracotta);
+  box-shadow: 0 0 0 2px rgba(194, 78, 45, 0.2);
+}
+
+.bt-coffee-picker__summary {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+
+.bt-coffee-picker__roaster {
+  font-size: var(--text-xs);
+  font-weight: 600;
+  color: var(--ink-muted);
+  overflow-wrap: break-word;
+}
+
+.bt-coffee-picker__specs {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  font-size: var(--text-xs);
+  font-weight: 600;
+  color: var(--ink-secondary);
+}
+
+.bt-coffee-picker__name {
+  font-family: var(--font-display);
+  font-size: 1.1rem;
+  font-weight: 600;
+  line-height: 1.22;
+  color: var(--ink-primary);
+  overflow-wrap: break-word;
+}
+
+.bt-coffee-picker__notes {
+  font-family: var(--font-display);
+  font-style: italic;
+  font-size: var(--text-xs);
+  color: var(--ink-secondary);
+  overflow-wrap: break-word;
+}
+
+.bt-coffee-picker__switch {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  font-size: var(--text-sm);
+  font-weight: 700;
+  color: var(--accent-terracotta-ink);
+  white-space: nowrap;
+}
+
+.bt-cp-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: var(--z-drawer-backdrop);
+  background-color: rgba(43, 26, 17, 0.42);
+}
+
+.bt-coffee-picker__dropdown {
+  position: relative;
+  z-index: var(--z-drawer);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 14px;
+  background-color: var(--surface-card);
+  border: 1px solid var(--hairline-strong);
+  border-radius: var(--radius-card);
+  box-shadow: 0 16px 38px rgba(43, 26, 17, 0.22);
+}
+
+@media (max-width: 640px) {
+  .bt-coffee-picker__dropdown {
+    position: fixed;
+    left: 0;
+    right: 0;
+    bottom: 0;
+    max-height: 82dvh;
+    border-radius: 16px 16px 0 0;
+    border-bottom: 0;
+    padding: 16px 16px calc(16px + env(safe-area-inset-bottom, 0px));
+    box-shadow: 0 -10px 32px rgba(43, 26, 17, 0.26);
+  }
+
+  .bt-coffee-picker__list {
+    max-height: 46dvh;
+  }
+}
+
+.bt-cp-tier-head {
+  padding: 10px 8px 4px;
+  font-size: var(--text-xs);
+  font-weight: 700;
+  color: var(--accent-sprout-ink);
+  letter-spacing: 0.01em;
+}
+
+.bt-cp-tier-head:first-child {
+  padding-top: 2px;
+}
+
+.bt-coffee-picker__list {
+  display: flex;
+  flex-direction: column;
+  max-height: 340px;
+  overflow-y: auto;
+  padding-right: 2px;
+}
+
+.bt-cp-item-row {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  padding: 12px 10px;
+  border-bottom: 1px solid var(--hairline);
+  border-radius: var(--radius-sm);
+  transition: background-color var(--dur-ui) var(--ease-tactile);
+}
+
+.bt-cp-item-row:last-child {
+  border-bottom: 0;
+}
+
+.bt-cp-item-row:hover {
+  background-color: var(--surface-canvas);
+}
+
+.bt-cp-item-row.is-selected {
+  background-color: var(--accent-brass-wash);
+}
+
+.bt-coffee-option {
+  display: grid;
+  grid-template-columns: 32px minmax(0, 1fr) auto;
+  align-items: flex-start;
+  gap: 10px;
+  width: 100%;
+  height: auto;
+  min-height: 52px;
+  padding: 0;
+  border: 0;
+  background-color: transparent;
+  text-align: left;
+  line-height: 1.35;
+  cursor: pointer;
+  touch-action: manipulation;
+}
+
+.bt-cp-item-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding-left: 42px;
+}
+
+.bt-cp-action-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  min-height: 44px;
+  padding: 8px 12px;
+  border: 1px solid var(--hairline-strong);
+  border-radius: var(--radius-sm);
+  background-color: var(--surface-card);
+  color: var(--ink-secondary);
+  font-size: var(--text-xs);
+  font-weight: 600;
+  cursor: pointer;
+  touch-action: manipulation;
+  transition:
+    background-color var(--dur-ui) var(--ease-tactile),
+    color var(--dur-ui) var(--ease-tactile),
+    border-color var(--dur-ui) var(--ease-tactile);
+}
+
+.bt-cp-action-btn:hover {
+  background-color: var(--surface-well);
+  color: var(--ink-primary);
+  border-color: var(--accent-terracotta);
+}
+
+.bt-cp-action-btn--danger {
+  color: var(--accent-rust);
+  border-color: rgba(179, 54, 46, 0.3);
+}
+
+.bt-cp-action-btn--danger:hover,
+.bt-cp-action-btn--confirm {
+  background-color: var(--accent-rust);
+  border-color: var(--accent-rust);
+  color: var(--ink-cream);
+}
+
+.bt-selected-bag-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 2px;
+}
+
+.bt-coffee-option__meta {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-end;
+  gap: 3px;
+  font-size: var(--text-xs);
+  font-weight: 700;
+  color: var(--ink-secondary);
+  white-space: nowrap;
+  padding-top: 2px;
+}
+
+.bt-coffee-picker__footer {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--hairline);
+}
+
+.bt-flavor-mark {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 32px;
+  height: 32px;
+  flex-shrink: 0;
+}
+
+/* Inline 5-Segment Physical Agtron Roast Meter */
+.bt-roast-bar {
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  flex-shrink: 0;
+}
+
+.bt-roast-bar__seg {
+  display: block;
+  width: 6px;
+  height: 5px;
+  border-radius: 1px;
+  background-color: var(--roast-off);
+}
+
+.bt-roast-bar__seg--1 { background-color: var(--roast-1); }
+.bt-roast-bar__seg--2 { background-color: var(--roast-2); }
+.bt-roast-bar__seg--3 { background-color: var(--roast-3); }
+.bt-roast-bar__seg--4 { background-color: var(--roast-4); }
+.bt-roast-bar__seg--5 { background-color: var(--roast-5); }
+
+/* ---- Editorial Underline Index (BT-057: Hard >=44px Touch Target Floor!) ---- */
+.bt-underline-index {
+  display: flex;
+  align-items: center;
+  gap: var(--space-3);
+  width: 100%;
+  border-bottom: 1px solid var(--hairline-strong);
+  overflow-x: auto;
+  scrollbar-width: none;
+}
+
+.bt-underline-index::-webkit-scrollbar {
+  display: none;
+}
+
+.bt-underline-index__tab {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 44px;
+  min-width: 48px;
+  flex-shrink: 0;
+  padding: 10px 6px;
+  border: 0;
+  background: transparent;
+  color: var(--ink-muted);
+  font-size: var(--text-sm);
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+  touch-action: manipulation;
+  transition: color var(--dur-ui) var(--ease-tactile);
+}
+
+.bt-underline-index__tab::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: -1px;
+  height: 2.5px;
+  background-color: transparent;
+  transition: background-color var(--dur-ui) var(--ease-tactile);
+}
+
+.bt-underline-index__tab:hover {
+  color: var(--ink-primary);
+}
+
+.bt-underline-index__tab[aria-pressed='true'] {
+  color: var(--accent-terracotta-ink);
+  font-weight: 700;
+}
+
+.bt-underline-index__tab[aria-pressed='true']::after {
+  background-color: var(--accent-terracotta);
+}
+
+/* ---- Warm Clay-Oat Tactile Sliding Track ---- */
+.bt-sliding-track,
+.kp-rocker {
+  display: inline-grid;
+  grid-auto-flow: column;
+  grid-auto-columns: minmax(0, 1fr);
+  gap: 4px;
+  padding: 4px;
+  background-color: var(--surface-well);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-inset-well);
+}
+
+.bt-sliding-track--full {
+  display: grid;
+  width: 100%;
+}
+
+.kp-rocker--wrap {
+  display: flex;
+  flex-wrap: wrap;
+}
+
+.bt-sliding-track__opt,
+.kp-rocker__key {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-1);
+  min-height: 44px;
+  padding: 8px 12px;
+  border: 1px solid transparent;
+  border-radius: var(--radius-sm);
+  background-color: transparent;
+  color: var(--ink-secondary);
+  font-size: var(--text-sm);
+  font-weight: 600;
+  line-height: 1.2;
+  text-align: center;
+  cursor: pointer;
+  touch-action: manipulation;
+  transition:
+    background-color var(--dur-ui) var(--ease-tactile),
+    color var(--dur-ui) var(--ease-tactile),
+    box-shadow var(--dur-ui) var(--ease-tactile);
+}
+
+.bt-sliding-track__opt:hover:not([aria-pressed='true']),
+.kp-rocker__key:hover:not([aria-pressed='true']) {
+  color: var(--ink-primary);
+  background-color: rgba(247, 241, 229, 0.55);
+}
+
+.bt-sliding-track__opt[aria-pressed='true'],
+.kp-rocker__key[aria-pressed='true'],
+.kp-rocker__key.is-active {
+  background-color: var(--surface-card);
+  border-color: var(--hairline-strong);
+  color: var(--ink-primary);
+  font-weight: 700;
+  box-shadow: var(--shadow-thumb);
+}
+
+/* ---- Settings & Backup Vault Slide-Over Drawer (Zero Backdrop Blur!) ---- */
+.bt-drawer-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: var(--z-drawer-backdrop);
+  background-color: rgba(43, 26, 17, 0.42);
+}
+
+.bt-settings-drawer {
+  position: fixed;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  z-index: var(--z-drawer);
+  width: min(370px, 92vw);
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-5);
+  padding: var(--space-5);
+  background-color: var(--surface-canvas);
+  border-left: 1px solid var(--hairline-strong);
+  box-shadow: var(--shadow-drawer);
+  overflow-y: auto;
+}
+
+.bt-drawer-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding-bottom: var(--space-3);
+  border-bottom: 1px solid var(--hairline);
+}
+
+.bt-drawer-section {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.bt-drawer-section__title {
+  font-family: var(--font-body);
+  font-size: var(--text-xs);
+  font-weight: 700;
+  color: var(--accent-sprout-ink);
+}
+
+.bt-drawer-vault-well {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: var(--space-4);
+  background-color: var(--surface-card);
+  border: 1px solid var(--hairline-strong);
+  border-radius: var(--radius-card);
+}
+
+/* ---- Tactile Warm Paper Form Inputs ---- */
+.bt-search-bar {
+  position: relative;
+  display: flex;
+  align-items: center;
+  width: 100%;
+}
+
+.bt-search-bar__icon {
+  position: absolute;
+  left: 14px;
+  pointer-events: none;
+  color: var(--ink-muted);
+}
+
+.kp-field {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.kp-label {
+  font-size: var(--text-sm);
+  font-weight: 600;
+  color: var(--ink-primary);
+}
+
+.kp-hint {
+  font-size: var(--text-sm);
+  color: var(--ink-secondary);
+}
+
+.kp-input,
+.kp-select,
+.kp-textarea {
+  width: 100%;
+  min-height: var(--tap-min);
+  padding: 10px 14px;
+  font-size: var(--text-md);
+  color: var(--ink-primary);
+  background-color: var(--surface-card);
+  border: 1px solid var(--hairline-strong);
+  border-radius: var(--radius-md);
+  box-shadow: var(--shadow-inset-well);
+  transition:
+    border-color var(--dur-ui) var(--ease-tactile),
+    box-shadow var(--dur-ui) var(--ease-tactile),
+    background-color var(--dur-ui) var(--ease-tactile);
+}
+
+.bt-search-bar .kp-input {
+  padding-left: 42px;
+  background-color: var(--surface-canvas);
+}
+
+.kp-input::placeholder,
+.kp-textarea::placeholder {
+  color: var(--ink-muted);
+  opacity: 0.9;
+}
+
+.kp-input:focus,
+.kp-select:focus,
+.kp-textarea:focus {
+  outline: none;
+  border-color: var(--accent-terracotta);
+  box-shadow: 0 0 0 3px rgba(194, 78, 45, 0.16);
+}
+
+.kp-input--invalid {
+  border-color: var(--accent-rust);
+  background-color: var(--accent-rust-wash);
+}
+
+.kp-input--invalid:focus {
+  border-color: var(--accent-rust);
+  box-shadow: 0 0 0 3px rgba(179, 54, 46, 0.22);
+}
+
+.kp-textarea {
+  min-height: 104px;
+  resize: vertical;
+  line-height: var(--leading-normal);
+}
+
+/* ---- Open Editorial Dividers & Soft Cardstock Bands ---- */
+.kp-panel {
+  background-color: transparent;
+  border: 0;
+  border-top: 1px solid var(--hairline);
+  border-radius: 0;
+  padding: var(--space-4) 0;
+}
+
+.kp-panel--compact {
+  padding: var(--space-3) 0;
+}
+
+.kp-band {
+  background-color: var(--surface-card);
+  border: 1px solid var(--hairline);
+  border-radius: var(--radius-md);
+  padding: var(--space-3) var(--space-4);
+}
+
+.kp-band--cobalt { background-color: var(--accent-delft-wash); }
+.kp-band--cherry { background-color: var(--accent-terracotta-wash); }
+.kp-band--yuzu { background-color: var(--accent-brass-wash); }
+.kp-band--matcha { background-color: var(--accent-sprout-wash); }
+.kp-band--berry { background-color: var(--accent-rust-wash); }
+
+.kp-divider {
+  border: 0;
+  border-top: 1px solid var(--hairline);
+  margin: var(--space-4) 0;
+}
+
+/* ---- Tactile Stamped Tickets & Peelable Flavor Stickers ---- */
+.kp-ticket {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  min-height: 28px;
+  padding: 3px 10px;
+  font-size: var(--text-xs);
+  font-weight: 600;
+  line-height: 1.3;
+  border-radius: 7px;
+  border: 1px solid var(--hairline-strong);
+  background-color: var(--surface-card);
+  color: var(--ink-secondary);
+  white-space: normal;
+  overflow-wrap: break-word;
+}
+
+.kp-ticket--btn {
+  min-height: var(--tap-min);
+  padding: 8px 13px;
+  cursor: pointer;
+  touch-action: manipulation;
+  transition:
+    background-color var(--dur-ui) var(--ease-tactile),
+    border-color var(--dur-ui) var(--ease-tactile),
+    color var(--dur-ui) var(--ease-tactile);
+}
+
+.kp-ticket--btn:hover:not(:disabled) {
+  background-color: var(--surface-well);
+  border-color: var(--accent-terracotta);
+  color: var(--ink-primary);
+}
+
+.kp-ticket--selected {
+  background-color: var(--accent-terracotta);
+  border-color: var(--accent-terracotta);
+  color: var(--ink-cream);
+  font-weight: 700;
+}
+
+.kp-ticket--cobalt {
+  background-color: var(--accent-delft-wash);
+  border-color: rgba(46, 96, 126, 0.28);
+  color: #214a63;
+}
+
+.kp-ticket--matcha {
+  background-color: var(--accent-sprout-wash);
+  border-color: rgba(47, 102, 66, 0.28);
+  color: var(--accent-sprout-ink);
+}
+
+.kp-ticket--cherry {
+  background-color: var(--accent-terracotta-wash);
+  border-color: rgba(194, 78, 45, 0.3);
+  color: var(--accent-terracotta-ink);
+}
+
+.kp-ticket--yuzu {
+  background-color: var(--accent-brass-wash);
+  border-color: rgba(138, 90, 16, 0.3);
+  color: var(--accent-brass-ink);
+}
+
+.kp-ticket--berry {
+  background-color: var(--accent-rust-wash);
+  border-color: rgba(179, 54, 46, 0.32);
+  color: var(--accent-rust);
+}
+
+/* Harmonious Botanical Quick-Taste Chips */
+.bt-flavor-chip--berry[aria-pressed='true'] {
+  background-color: #9e354a;
+  border-color: #9e354a;
+  color: var(--ink-cream);
+}
+
+.bt-flavor-chip--citrus[aria-pressed='true'] {
+  background-color: var(--accent-brass);
+  border-color: var(--accent-brass-ink);
+  color: var(--ink-primary);
+}
+
+.bt-flavor-chip--floral[aria-pressed='true'] {
+  background-color: var(--accent-terracotta);
+  border-color: var(--accent-terracotta);
+  color: var(--ink-cream);
+}
+
+.bt-flavor-chip--sweet[aria-pressed='true'] {
+  background-color: #a46434;
+  border-color: #a46434;
+  color: var(--ink-cream);
+}
+
+.bt-flavor-chip--cocoa[aria-pressed='true'] {
+  background-color: #6b4228;
+  border-color: #6b4228;
+  color: var(--ink-cream);
+}
+
+.bt-flavor-chip--tea[aria-pressed='true'] {
+  background-color: var(--accent-sprout);
+  border-color: var(--accent-sprout);
+  color: var(--ink-cream);
+}
+
+/* ---- Antique Brass Vernier Sliders ---- */
+.kp-vernier {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+}
+
+.kp-vernier__header {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.kp-vernier__value {
+  font-size: var(--text-md);
+  font-weight: 700;
+  color: var(--accent-brass-ink);
+  font-variant-numeric: tabular-nums;
+}
+
+.kp-vernier__track-wrap {
+  padding: var(--space-2) 0;
+}
+
+.kp-vernier__range {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 100%;
+  height: 10px;
+  margin: 0;
+  background-color: var(--surface-well-deep);
+  border: 1px solid var(--hairline);
+  border-radius: 5px;
+  box-shadow: var(--shadow-inset-well);
+  cursor: pointer;
+}
+
+.kp-vernier__range::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 24px;
+  height: 28px;
+  background-color: var(--accent-terracotta);
+  border: 2px solid var(--surface-card);
+  border-radius: 7px;
+  box-shadow: 0 2px 6px rgba(43, 26, 17, 0.25);
+  cursor: grab;
+}
+
+.kp-vernier__range::-moz-range-thumb {
+  width: 24px;
+  height: 28px;
+  background-color: var(--accent-terracotta);
+  border: 2px solid var(--surface-card);
+  border-radius: 7px;
+  box-shadow: 0 2px 6px rgba(43, 26, 17, 0.25);
+  cursor: grab;
+}
+
+.kp-vernier__ticks {
+  display: flex;
+  justify-content: space-between;
+  gap: 2px;
+  padding: 0 4px;
+}
+
+.kp-vernier__tick {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 2px;
+  font-size: var(--text-xs);
+  font-weight: 600;
+  color: var(--ink-muted);
+}
+
+.kp-vernier__tick::before {
+  content: '';
+  display: block;
+  width: 1.5px;
+  height: 5px;
+  background-color: var(--hairline-strong);
+}
+
+.kp-meter {
+  width: 100%;
+  height: 9px;
+  background-color: var(--surface-well);
+  border-radius: 5px;
+  overflow: hidden;
+}
+
+.kp-meter__fill {
+  height: 100%;
+  background-color: var(--accent-terracotta);
+  border-radius: 5px;
+  transition: width var(--dur-ui) var(--ease-tactile);
+}
+
+.kp-meter__fill--cherry {
+  background-color: var(--accent-terracotta);
+}
+
+.kp-meter__fill--matcha {
+  background-color: var(--accent-sprout);
+}
