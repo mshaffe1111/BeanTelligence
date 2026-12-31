@@ -1083,6 +1083,10 @@ export interface Scene3DState {
   isPaused?: boolean;
   /** Monotonically incrementing nonce firing on Start Pour & step transitions for Beanjamin celebration hops. */
   stepTriggerNonce?: number;
+  /** Dynamic active-bag flavor palette spine accent hex harmonizing 3D stoneware cup glaze & saucer rim. */
+  activeBagAccentHex?: string | null;
+  /** True when user toggles `#bt-brew-stall-rescue` on `#/brew`, shifting Beanjamin into a calm coach nod. */
+  stallRescueActive?: boolean;
 }
 
 // ---------------------------------------------------------------------------
@@ -1482,4 +1486,52 @@ export interface XBloomRecipeCard {
   notes: string[];
   warnings: string[];
   evidenceTier: EvidenceTier;
+}
+
+// ---------------------------------------------------------------------------
+// 11. Sprint 13 Commercial Gold Master Contracts (`BT-131`, `BT-133`, `BT-135`)
+// ---------------------------------------------------------------------------
+
+export interface MidBrewStallRescuePlan {
+  readonly methodId: BrewMethodId;
+  readonly techniqueId: BrewTechniqueId;
+  readonly headline: string;
+  /** Primary concise kettle-in-hand rescue sentence for live `#/brew` banner. */
+  readonly immediateAction: string;
+  /** Structured 2-3 bullet actions tailored to the active brewer's hydrodynamics. */
+  readonly immediateActions: readonly string[];
+  /** Hard contact-time cutoff (s) to pull the dripper/finish before bitter astringent tail extraction. */
+  readonly cutoffTimeS: number;
+  /** Formatted M:SS clock label for `cutoffTimeS` (e.g. `"3:35"`). */
+  readonly cutoffClockLabel: string;
+  /** Clean hot kettle water bypass grams to top into the carafe if pulled early (`0` when not applicable). */
+  readonly hotBypassTopUpG: number;
+  /** Formatted kettle temperature label in user's `TempUnit` (e.g. `"201°F"` or `"94°C"`). */
+  readonly bypassTempLabel: string;
+  /** Warm 1-line explanation of early-pull + hot-bypass mass-balance rescue. */
+  readonly bypassCoaching: string;
+  /** Adapted live `PourStep[]` stripping remaining swirl/spin agitation cues from unfinished steps. */
+  readonly rescuedSteps: readonly PourStep[];
+  /** Recommended coarser micron delta for the next brew from `diagnoseBrew('choked', ...)`. */
+  readonly nextBrewGrindDeltaUm: number;
+  /** Pre-selected symptom ready for 1-tap `Taste + Fix Next Brew` (`#/cupping`). */
+  readonly queuedSymptom: DialInSymptomId;
+  /** Encouraging next-brew preview line for `#/brew` -> `#/cupping` handoff. */
+  readonly nextBrewCoaching: string;
+}
+
+export interface UsualCafeOrderPreset {
+  readonly id: string;
+  readonly label: string;
+  readonly sublabel: string;
+  readonly shop: string;
+  readonly drink: string;
+  readonly hotOrIced: string;
+  readonly milk: string;
+  readonly price?: number;
+  readonly currency?: string;
+  readonly count: number;
+  readonly favorite: boolean;
+  /** Full 26-column + `rawExtra` template preserved for lossless 1-tap repeat logging. */
+  readonly template: Partial<ShopDrinkRecord>;
 }

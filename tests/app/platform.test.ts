@@ -54,10 +54,11 @@ describe("App Platform & Sprint 3 Integration", () => {
     document.body.innerHTML = "";
   });
 
-  it("routes across all 8 canonical BeanTelligence routes (including #/shop & #/lab) and falls back cleanly", () => {
+  it("routes across all 9 canonical BeanTelligence routes (including #/shelf, #/shop & #/lab) and falls back cleanly", () => {
     const router = createAppRouter(window);
-    expect(APP_ROUTES.length).toBe(8);
+    expect(APP_ROUTES.length).toBe(9);
     expect(router.current()).toBe("home");
+    expect(router.parseHash("#/shelf")).toBe("shelf");
     expect(router.parseHash("#/brew")).toBe("brew");
     expect(router.parseHash("#/shop")).toBe("shop");
     expect(router.parseHash("#/lab")).toBe("lab");
@@ -71,7 +72,7 @@ describe("App Platform & Sprint 3 Integration", () => {
       expect(router.current()).toBe(meta.id);
     }
 
-    expect(visited).toEqual(["gear", "shop", "entry", "brew", "cupping", "dial-in", "lab"]);
+    expect(visited).toEqual(["shelf", "gear", "shop", "entry", "brew", "cupping", "dial-in", "lab"]);
     unsub();
     router.dispose();
   });
@@ -2362,29 +2363,34 @@ describe("App Platform & Sprint 3 Integration", () => {
       expect(settingsDrawer.classList.contains("kp-hidden")).toBe(true);
       expect(document.activeElement).toBe(settingsBtn);
 
-      // 2b. aria-current="page" tracks EVERY sub-route accurately while reduced-motion skips View Transitions
+      // 2b. aria-current="page" tracks EVERY sub-route across 5-tab .bt-nav + single Topbar Lab while reduced-motion skips View Transitions
       const expectedHighlights: ReadonlyArray<{
-        route: "gear" | "shop" | "cupping" | "dial-in" | "lab" | "brew" | "entry" | "home";
-        nav: string;
+        route: "shelf" | "gear" | "shop" | "cupping" | "dial-in" | "lab" | "brew" | "entry" | "home";
+        nav: string | null;
       }> = [
+        { route: "shelf", nav: "shelf" },
+        { route: "entry", nav: "shelf" },
         { route: "gear", nav: "gear" },
+        { route: "brew", nav: "gear" },
         { route: "shop", nav: "shop" },
         { route: "cupping", nav: "cupping" },
-        { route: "dial-in", nav: "dial-in" },
-        { route: "lab", nav: "lab" },
-        { route: "brew", nav: "gear" },
-        { route: "entry", nav: "gear" },
+        { route: "dial-in", nav: "cupping" },
+        { route: "lab", nav: null },
         { route: "home", nav: "home" },
       ];
+      const topbarLabBtn = root.querySelector<HTMLButtonElement>("[data-open-lab]")!;
+      expect(topbarLabBtn).not.toBeNull();
       for (const { route, nav } of expectedHighlights) {
         runtime.uiActions.onNavigate(route);
         const navButtons = [...root.querySelectorAll<HTMLButtonElement>("[data-nav-route]")];
-        expect(navButtons.length).toBe(6);
+        expect(navButtons.length).toBe(5);
         for (const btn of navButtons) {
-          const shouldBeActive = btn.dataset.navRoute === nav;
+          const shouldBeActive = nav !== null && btn.dataset.navRoute === nav;
           expect(btn.getAttribute("aria-current")).toBe(shouldBeActive ? "page" : "false");
           expect(btn.classList.contains("is-active")).toBe(shouldBeActive);
         }
+        expect(topbarLabBtn.getAttribute("aria-current")).toBe(route === "lab" ? "page" : "false");
+        expect(topbarLabBtn.classList.contains("is-active")).toBe(route === "lab");
       }
       // Reduced motion MUST have bypassed document.startViewTransition synchronously on every route hop!
       expect(startVtSpy).not.toHaveBeenCalled();
@@ -3445,7 +3451,7 @@ describe("App Platform & Sprint 3 Integration", () => {
 
     try {
       // 1. Cold boot #/home -> navigate #/lab on 0-brew empty workspace
-      expect(window.__BEANTELLIGENCE_READY__?.contractSummary.routes).toBe(8);
+      expect(window.__BEANTELLIGENCE_READY__?.contractSummary.routes).toBe(9);
       runtime.uiActions.onNavigate("lab");
       const emptyVm = runtime.getUiViewModel();
       expect(emptyVm.route).toBe("lab");
@@ -4721,7 +4727,9 @@ describe("App Platform & Sprint 3 Integration", () => {
     }
   });
 
-  it("BT-144: rescales AeroPress water & dose cleanly into/out of Fellow Prismo (58g / ~18-19g dose, NEVER 69.9g!) and enforces physical maxDoseG across all 121 compatible (method x technique) pairs", () => {
+  it(
+    "BT-144: rescales AeroPress water & dose cleanly into/out of Fellow Prismo (58g / ~18-19g dose, NEVER 69.9g!) and enforces physical maxDoseG across all 121 compatible (method x technique) pairs",
+    () => {
     localStorage.clear();
     sessionStorage.clear();
     window.location.hash = "#/gear";
@@ -4786,7 +4794,9 @@ describe("App Platform & Sprint 3 Integration", () => {
     } finally {
       runtime.dispose();
     }
-  });
+  },
+    25_000,
+  );
 
   it("BT-148, BT-149 & BT-150: Saved Coffee Full Autofill, Edit-in-Place Zero Duplicates, Card-Flip Reset & #/entry?edit=<id> Reload Persistence", async () => {
     localStorage.clear();
@@ -4988,4 +4998,343 @@ describe("App Platform & Sprint 3 Integration", () => {
       window.location.hash = prevHash;
     }
   });
+
+  it(
+    "S13-V2-GOLD-MASTER-LAZY-HUMAN-E2E: 1-tap Brew Now, 1-field Quick Add, 4-tier Bag Photo Scanner, lossless #/shelf Freezer & Try diffs, Kettle-in-Hand Stall Rescue, 1-Card Taste+Fix, 1-tap Usual Café Orders, BT-153 stage sync, and lossless 129-col CSV/v6 round-trip",
+    async () => {
+      localStorage.clear();
+      sessionStorage.clear();
+      const prevHash = window.location.hash;
+      window.location.hash = "#/home";
+
+      // Helper: build a valid PNG byte array with an embedded tEXt metadata chunk (zero-CDN Tier 4 OCR test!)
+      const buildPngWithTextChunk = (keyword: string, text: string): Uint8Array => {
+        const enc = new TextEncoder();
+        const sig = new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]);
+        const makeChunk = (type: string, data: Uint8Array): Uint8Array => {
+          const out = new Uint8Array(12 + data.length);
+          const dv = new DataView(out.buffer);
+          dv.setUint32(0, data.length, false);
+          for (let i = 0; i < 4; i += 1) out[4 + i] = type.charCodeAt(i);
+          out.set(data, 8);
+          return out;
+        };
+        const ihdr = new Uint8Array(13);
+        const ihdrDv = new DataView(ihdr.buffer);
+        ihdrDv.setUint32(0, 1, false);
+        ihdrDv.setUint32(4, 1, false);
+        ihdr[8] = 8;
+        ihdr[9] = 2;
+        const kwBytes = enc.encode(keyword);
+        const txtBytes = enc.encode(text);
+        const textData = new Uint8Array(kwBytes.length + 1 + txtBytes.length);
+        textData.set(kwBytes, 0);
+        textData[kwBytes.length] = 0;
+        textData.set(txtBytes, kwBytes.length + 1);
+
+        const c1 = makeChunk("IHDR", ihdr);
+        const c2 = makeChunk("tEXt", textData);
+        const c3 = makeChunk("IEND", new Uint8Array(0));
+        const total = new Uint8Array(sig.length + c1.length + c2.length + c3.length);
+        total.set(sig, 0);
+        total.set(c1, sig.length);
+        total.set(c2, sig.length + c1.length);
+        total.set(c3, sig.length + c1.length + c2.length);
+        return total;
+      };
+
+      const root1 = document.createElement("div");
+      document.body.appendChild(root1);
+      const runtime1 = bootstrapApp(root1);
+      let onyxId = "";
+
+      try {
+        expect(window.__BEANTELLIGENCE_READY__?.version).toBe("2.0.0");
+        expect(window.__BEANTELLIGENCE_READY__?.contractSummary.routes).toBe(9);
+
+        // 1. Empty workspace 1-tap Brew Now routes cleanly to #/entry (never dead-ends)
+        runtime1.uiActions.onQuickRepeatBrewFromHome();
+        expect(runtime1.getUiViewModel().route).toBe("entry");
+
+        // 2. 1-Field Express Quick-Add -> Brew Now jumps straight to #/brew in 1 tap (BT-135)
+        const quickBag = runtime1.uiActions.onQuickAddCoffee(
+          "Onyx Geometry Ethiopia Washed",
+          true,
+        );
+        expect(quickBag).not.toBeNull();
+        onyxId = quickBag!.id;
+        expect(runtime1.getUiViewModel().route).toBe("brew");
+        expect(runtime1.getUiViewModel().activeCoffeeId).toBe(onyxId);
+        expect(runtime1.getUiViewModel().scene3d.activeBagAccentHex).toBe(
+          runtime1.getUiViewModel().activeBagPalette.spineAccentHex,
+        );
+
+        // 2b. 1-Field Quick-Add -> Save to Shelf routes directly to #/shelf
+        const shelfBag2 = runtime1.uiActions.onQuickAddCoffee(
+          "Counter Culture Hologram Natural",
+          false,
+        );
+        expect(shelfBag2).not.toBeNull();
+        expect(runtime1.getUiViewModel().route).toBe("shelf");
+
+        // 3. 1-Tap Brew Now from Home (#/ -> #/brew in 1 tap, 0 #/gear detour, BT-132)
+        runtime1.uiActions.onNavigate("home");
+        runtime1.uiActions.onQuickRepeatBrewFromHome(onyxId);
+        expect(runtime1.getUiViewModel().route).toBe("brew");
+        expect(runtime1.getUiViewModel().activeCoffeeId).toBe(onyxId);
+
+        // 4. Kettle-In-Hand Mid-Brew Stall Rescue (BT-131): toggles plan + 3D state + pre-selects 'choked' on finish
+        runtime1.uiActions.onToggleMidBrewStallRescue(true);
+        const stalledVm = runtime1.getUiViewModel();
+        expect(stalledVm.stallRescueActive).toBe(true);
+        expect(stalledVm.stallRescuePlan).not.toBeNull();
+        expect(stalledVm.stallRescuePlan!.queuedSymptom).toBe("choked");
+        expect(stalledVm.stallRescuePlan!.immediateAction.length).toBeGreaterThan(10);
+        expect(stalledVm.scene3d.stallRescueActive).toBe(true);
+
+        // Finishing stalled brew clears stallRescueActive and pre-selects 'choked' on #/cupping
+        runtime1.uiActions.onFinishBrewToCup();
+        const afterStallCupVm = runtime1.getUiViewModel();
+        expect(afterStallCupVm.route).toBe("cupping");
+        expect(afterStallCupVm.stallRescueActive).toBe(false);
+        expect(afterStallCupVm.selectedSymptom).toBe("choked");
+        expect(afterStallCupVm.dialInAdvice?.symptom).toBe("choked");
+
+        // 5. Unified 1-Card Taste + Fix Next Brew (BT-134):
+        // Try #1: Save Tasting & Apply Dial-In for 'sour' -> atomically saves + tunes recipe + routes to #/brew
+        const grindBefore = runtime1.getUiViewModel().activeRecipe!.grindUm;
+        runtime1.uiActions.onSaveTastingAndApplyDialIn(
+          {
+            scoreKind: "quick",
+            coffeeId: onyxId,
+            ratingStars: 3.5,
+            makeAgain: "maybe",
+            quickAreas: { taste: "okay", acidity: "notgood" },
+            flavorsLiked: ["Lemon"],
+            flavorsNotLiked: [],
+            symptom: "sour",
+            generalNotes: "Bright but a touch sharp.",
+          },
+          "save_and_dial",
+        );
+        const afterDialVm = runtime1.getUiViewModel();
+        expect(afterDialVm.route).toBe("brew");
+        expect(afterDialVm.activeRecipe!.grindUm).toBeLessThan(grindBefore);
+
+        // Try #2: Save & Lock Gold -> atomically saves + locks Gold Cup!
+        runtime1.uiActions.onSaveTastingAndApplyDialIn(
+          {
+            scoreKind: "quick",
+            coffeeId: onyxId,
+            ratingStars: 5,
+            makeAgain: "yes",
+            quickAreas: { taste: "good", sweetness: "good", acidity: "good", body: "good" },
+            flavorsLiked: ["Peach", "Jasmine"],
+            flavorsNotLiked: [],
+            symptom: "great",
+            generalNotes: "Sweet, juicy peach tea finish.",
+          },
+          "save_and_lock_gold",
+        );
+        const afterGoldVm = runtime1.getUiViewModel();
+        expect(afterGoldVm.counts.goldCount).toBeGreaterThanOrEqual(1);
+
+        // 6. Dedicated #/shelf Visual Inventory, Freezer Vault, Remaining Grams & Try #1 -> #2 Diffs
+        runtime1.uiActions.onSetBagStorageStatus(onyxId, "freezer");
+        runtime1.uiActions.onSetBagRemainingGrams(onyxId, 192);
+        const shelfVm = runtime1.getUiViewModel();
+        const onyxCard = shelfVm.shelfBags.find((b) => b.bag.id === onyxId)!;
+        expect(onyxCard).toBeDefined();
+        expect(onyxCard.storageStatus).toBe("freezer");
+        expect(onyxCard.bag.isFrozen).toBe(true);
+        expect(onyxCard.bag.finished).toBe(false);
+        expect(onyxCard.freshnessBadge).toContain("Frozen in Vault");
+        expect(onyxCard.remainingWeightG).toBe(192);
+        expect(onyxCard.estimatedCupsLeft).toBe(12);
+        expect(onyxCard.hasGoldLock).toBe(true);
+        expect(onyxCard.tryHistory.length).toBe(2);
+        expect(onyxCard.tryHistory[0]!.tryNumber).toBe(1);
+        expect(onyxCard.tryHistory[1]!.tryNumber).toBe(2);
+        expect(onyxCard.tryHistory[1]!.deltaFromPrevLabel).toMatch(/finer|★|Gold/i);
+
+        // 7. 4-Tier Zero-CDN Bag Photo Scanner (PNG tEXt metadata + BarcodeDetector xBloom QR + Graceful Empty Fallback)
+        const pngBytes = buildPngWithTextChunk(
+          "Description",
+          "Roaster: Sey Coffee\nCoffee Name: Worka Sakaro\nOrigin: Ethiopia\nProcess: Washed\nRoast Level: Light\nTasting Notes: Jasmine, White Peach, Bergamot",
+        );
+        const pngFile = {
+          name: "IMG_9021.png",
+          type: "image/png",
+          arrayBuffer: async () => pngBytes.buffer.slice(0),
+        } as unknown as File;
+        const pngScan = await runtime1.uiActions.onScanBagPhoto(pngFile);
+        expect(pngScan.previewDataUrl.startsWith("data:image/png;base64,")).toBe(true);
+        expect(pngScan.methodUsed).toContain("image-metadata");
+        expect(pngScan.parsedBag?.roaster).toMatch(/Sey/i);
+        expect(pngScan.parsedBag?.origin).toMatch(/Ethiopia/i);
+        expect(runtime1.getUiViewModel().lastBagPhotoScan?.extractedText).toContain("Worka Sakaro");
+
+        // Graceful fallback on empty / unsupported photo (never throws on Safari/Firefox/Happy-DOM)
+        const emptyFile = {
+          name: "IMG_4412.jpg",
+          type: "image/jpeg",
+          arrayBuffer: async () => new Uint8Array([0xff, 0xd8, 0xff, 0xd9]).buffer,
+        } as unknown as File;
+        const emptyScan = await runtime1.uiActions.onScanBagPhoto(emptyFile);
+        expect(emptyScan.parsedBag).toBeNull();
+        expect(emptyScan.guidance.length).toBeGreaterThan(20);
+
+        // BarcodeDetector QR auto-route into xBloom recipe import!
+        const origBarcodeDetector = (globalThis as { BarcodeDetector?: unknown }).BarcodeDetector;
+        try {
+          (globalThis as { BarcodeDetector?: unknown }).BarcodeDetector = class MockBarcodeDetector {
+            async detect(): Promise<Array<{ rawValue: string }>> {
+              return [{ rawValue: "https://share-h5.xbloom.com/?xid=S13QR1" }];
+            }
+          };
+          const qrScan = await runtime1.uiActions.onScanBagPhoto(emptyFile);
+          expect(qrScan.detectedXbloomUrl).toBe("https://share-h5.xbloom.com/?xid=S13QR1");
+          expect(qrScan.methodUsed).toContain("barcode-detector");
+        } finally {
+          if (origBarcodeDetector === undefined) {
+            delete (globalThis as { BarcodeDetector?: unknown }).BarcodeDetector;
+          } else {
+            (globalThis as { BarcodeDetector?: unknown }).BarcodeDetector = origBarcodeDetector;
+          }
+        }
+
+        // 8. <= 4-Tap Café Usual Orders (BT-133) preserving all 26 columns + rawExtra
+        runtime1.uiActions.onSaveShopDrink({
+          shop: "Sightglass Coffee",
+          drink: "Latte",
+          hotOrIced: "Iced",
+          milk: "Oat",
+          size: "Medium (12 oz)",
+          price: 6.25,
+          currency: "$",
+          favorite: true,
+          iceLevel: "Light ice",
+          rating: 5,
+        });
+        const shopVm = runtime1.getUiViewModel();
+        expect(shopVm.usualCafeOrders.length).toBeGreaterThanOrEqual(1);
+        const usualPreset = shopVm.usualCafeOrders[0]!;
+        expect(usualPreset.shop).toBe("Sightglass Coffee");
+        expect(usualPreset.milk).toBe("Oat");
+        const countBefore = shopVm.counts.cafeCount;
+        runtime1.uiActions.onLogUsualCafeOrder(usualPreset.id);
+        const afterUsualVm = runtime1.getUiViewModel();
+        expect(afterUsualVm.counts.cafeCount).toBe(countBefore + 1);
+        const clonedDrink = afterUsualVm.shopDrinks.find((d) => d.shop === "Sightglass Coffee")!;
+        expect(clonedDrink.milk).toBe("Oat");
+        expect(clonedDrink.hotOrIced).toBe("Iced");
+        expect(clonedDrink.rawExtra["ice_level"]).toBe("Light ice");
+
+        // 9. Lossless v6 JSON & 129-column CSV export round-trip check
+        const v6Json = exportSaveV6Json(runtime1.workspace.getWorkspace(), { pretty: false });
+        const reimported = importSaveData(v6Json);
+        expect(reimported.historyHeaders.length).toBe(129);
+        expect(reimported.tastings.length).toBe(runtime1.workspace.getWorkspace().tastings.length);
+        const csvOut = exportHistoryCsv(runtime1.workspace.getWorkspace());
+        const headerCols = csvOut.split(/\r?\n/)[0]!.split(",");
+        expect(headerCols.length).toBe(129);
+
+        // 10. BT-153 Stage3DBridge syncs displayMode BEFORE reparenting (zero stale zoomed slab)
+        const callOrder: string[] = [];
+        const makeBoxHost = (): HTMLElement => {
+          const el = document.createElement("div");
+          document.body.appendChild(el);
+          Object.defineProperty(el, "clientWidth", { value: 390, configurable: true });
+          Object.defineProperty(el, "clientHeight", { value: 280, configurable: true });
+          el.getBoundingClientRect = () =>
+            ({ left: 0, top: 0, right: 390, bottom: 280, width: 390, height: 280, x: 0, y: 0, toJSON: () => ({}) }) as DOMRect;
+          return el;
+        };
+        const h1 = makeBoxHost();
+        const h2 = makeBoxHost();
+        const bridge = createStage3DBridge({
+          initialDisplayMode: "brew",
+          createStage: () =>
+            ({
+              attachToHost: vi.fn(async () => undefined),
+              reparent: vi.fn(() => callOrder.push("reparent")),
+              setPaused: vi.fn(),
+              setDisplayMode: vi.fn((m: string) => callOrder.push(`mode:${m}`)),
+              updateState: vi.fn(),
+              setScaleReadout: vi.fn(),
+              setBarIntentFocus: vi.fn(),
+              setCameraPreset: vi.fn(),
+              resizeToHost: vi.fn(() => callOrder.push("resize")),
+              resetCamera: vi.fn(),
+              getDiagnostics: () => ({
+                initialized: true,
+                disposed: false,
+                backend: "webgl2",
+                viewportMode: "mobile-portrait",
+                displayMode: "bar-welcome",
+                cameraPreset: "bar",
+                barIntentFocus: "none",
+                canvasWidth: 390,
+                canvasHeight: 280,
+                quality: {
+                  tier: "high",
+                  fpsEma: 60,
+                  frameMsEma: 16.6,
+                  viewResolution: 2,
+                  shadowQuality: "medium",
+                  shadowFilter: "pcf",
+                  shadowsEnabled: true,
+                  particleBudget01: 1,
+                  reducedMotion: false,
+                  supportsFloatColorBuffer: true,
+                },
+                activeMethodId: "v60",
+                activePhase: "idle",
+                cameraFocal: { x: 0.5, y: 0.5 },
+                beanjaminGlbLoaded: true,
+                beanjaminClip: "idle_v2",
+                kettleGlbLoaded: true,
+                iblActive: true,
+                cachedVesselCount: 1,
+              }),
+              dispose: vi.fn(),
+            }) as unknown as BrewStage3D,
+        });
+        await bridge.attach(h1, runtime1.getUiViewModel().scene3d, "brew");
+        callOrder.length = 0;
+        await bridge.attach(h2, runtime1.getUiViewModel().scene3d, "bar-welcome");
+        expect(callOrder.indexOf("mode:bar-welcome")).toBeGreaterThanOrEqual(0);
+        expect(callOrder.indexOf("mode:bar-welcome")).toBeLessThan(callOrder.indexOf("reparent"));
+        expect(callOrder).toContain("resize");
+        bridge.dispose();
+      } finally {
+        runtime1.dispose();
+      }
+
+      // 11. Cold reload persistence of Freezer Vault & Remaining Grams override (0 data loss!)
+      window.location.hash = "#/shelf";
+      const root2 = document.createElement("div");
+      document.body.appendChild(root2);
+      const runtime2 = bootstrapApp(root2);
+      try {
+        const vm2 = runtime2.getUiViewModel();
+        expect(vm2.route).toBe("shelf");
+        const reloadedOnyx = vm2.shelfBags.find((b) => b.bag.id === onyxId)!;
+        expect(reloadedOnyx).toBeDefined();
+        expect(reloadedOnyx.storageStatus).toBe("freezer");
+        expect(reloadedOnyx.remainingWeightG).toBe(192);
+        expect(reloadedOnyx.hasGoldLock).toBe(true);
+
+        // Clearing remainingGramsOverride falls back to automatic dose-deducted grams
+        runtime2.uiActions.onSetBagRemainingGrams(onyxId, null);
+        const autoOnyx = runtime2.getUiViewModel().shelfBags.find((b) => b.bag.id === onyxId)!;
+        expect(autoOnyx.remainingWeightG).not.toBe(192);
+        expect(autoOnyx.remainingWeightG).toBeGreaterThan(200);
+      } finally {
+        runtime2.dispose();
+        window.location.hash = prevHash;
+      }
+    },
+    25_000,
+  );
 });

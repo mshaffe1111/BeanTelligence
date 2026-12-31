@@ -500,6 +500,11 @@ const BOTANICAL_TO_PALETTE_ID: Record<BotanicalFlavorFamily, BagFlavorPaletteId>
   stonefruit: 'tropical_coral',
 };
 
+const WARM_BAKING_SPICE_RE =
+  /\b(?:cardamom|cinnamon|clove|nutmeg|ginger|allspice|star\s+anise|chai|spiced?)\b/i;
+const TEA_OR_BLOSSOM_RE =
+  /\b(?:tea|jasmine|rose|blossom|chamomile|lavender|mint|sage|lemongrass|floral)\b/i;
+
 /**
  * Classify any CoffeeBag (even partial or uncupped bags) into a cohesive 60-30-10
  * DAK/Onyx-inspired `BagFlavorPalette` for `#/gear`, `#/shelf`, and `#/entry`.
@@ -519,6 +524,16 @@ export function classifyBagFlavorPalette(
     origin: bag.origin ?? '',
     varietal: bag.varietal,
   });
-  const paletteId = BOTANICAL_TO_PALETTE_ID[botanical.family];
+  let paletteId = BOTANICAL_TO_PALETTE_ID[botanical.family];
+  if (paletteId === 'floral_sage') {
+    const notesBlob = [
+      ...(bag.bagNotes ?? []),
+      bag.bagNotesRaw ?? '',
+      bag.name ?? '',
+    ].join(' ');
+    if (WARM_BAKING_SPICE_RE.test(notesBlob) && !TEA_OR_BLOSSOM_RE.test(notesBlob)) {
+      paletteId = 'spiced_terracotta';
+    }
+  }
   return BAG_FLAVOR_PALETTES[paletteId];
 }

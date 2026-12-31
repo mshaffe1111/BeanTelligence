@@ -12,7 +12,14 @@ import type { BrewMethodId, BrewRecipe, CoffeeBag, PourStep, SoundMode } from '.
 import { createCoffeeLearningDrawer } from '../components/CoffeeLearningDrawer.ts';
 import { createCoffeePickerDropdown } from '../components/CoffeePickerDropdown.ts';
 import { renderUiIcon } from '../icons/customIcons.ts';
-import type { CameraPreset, KettleFillInfo, ScreenController, UiActions, UiViewModel } from '../types.ts';
+import type {
+  CameraPreset,
+  KettleFillInfo,
+  MidBrewStallRescuePlan,
+  ScreenController,
+  UiActions,
+  UiViewModel,
+} from '../types.ts';
 import {
   escapeHtml,
   evidenceBadgeMeta,
@@ -89,6 +96,7 @@ interface StageCoachSnapshot {
   readonly subCue: string;
   readonly stepTargetG: number;
   readonly waterLeftG: number;
+  readonly flowRateGps: number;
   readonly stepRemainingS: number;
   readonly stepProgressPct: number;
   readonly showTelemetry: boolean;
@@ -112,9 +120,10 @@ function buildStageCoachSnapshot(
       tone: 'done',
       glyph: 'done',
       badgeTitle: 'BREW COMPLETE · SWIRL & SERVE',
-      subCue: 'Tap Cup This Brew below to rate & dial in',
+      subCue: 'Tap Done · Taste & Fix below to dial in',
       stepTargetG: Math.round(totalTargetG),
       waterLeftG: 0,
+      flowRateGps: 0,
       stepRemainingS: 0,
       stepProgressPct: 100,
       showTelemetry: true,
@@ -132,6 +141,7 @@ function buildStageCoachSnapshot(
         subCue: 'Spout & grinder armed · Start or run BLE',
         stepTargetG: Math.round(totalTargetG),
         waterLeftG: Math.round(totalTargetG),
+        flowRateGps: 0,
         stepRemainingS: activeStep ? Math.max(0, Math.round(activeStep.endTimeS - activeStep.startTimeS)) : 0,
         stepProgressPct: 0,
         showTelemetry: false,
@@ -156,6 +166,7 @@ function buildStageCoachSnapshot(
       subCue: activeStep?.agitationCue || 'Automated kinematic nozzle & cradle control active',
       stepTargetG,
       waterLeftG,
+      flowRateGps: activeStep?.flowRateGps ?? 3.2,
       stepRemainingS,
       stepProgressPct,
       showTelemetry: true,
@@ -191,6 +202,7 @@ function buildStageCoachSnapshot(
       subCue: `Drag to orbit · Tap Pour or ${thirdCam}`,
       stepTargetG: firstTarget,
       waterLeftG: firstTarget,
+      flowRateGps: 0,
       stepRemainingS: activeStep ? Math.max(0, Math.round(activeStep.endTimeS - activeStep.startTimeS)) : 0,
       stepProgressPct: 0,
       showTelemetry: false,
@@ -254,6 +266,7 @@ function buildStageCoachSnapshot(
         : 'Precision dual-showerhead pulse cycle',
       stepTargetG,
       waterLeftG: 0,
+      flowRateGps: isAidenPrep || isAidenDrawdown ? 0 : rawFlow,
       stepRemainingS,
       stepProgressPct,
       showTelemetry: !isAidenPrep,
@@ -282,6 +295,7 @@ function buildStageCoachSnapshot(
         : 'Pull walnut T-handle lever steadily, watch the pressure gauge',
       stepTargetG,
       waterLeftG: isFlairPrep ? 0 : waterLeftG,
+      flowRateGps: isFlairPrep ? 0 : rawFlow,
       stepRemainingS,
       stepProgressPct,
       showTelemetry: !isFlairPrep,
@@ -298,6 +312,7 @@ function buildStageCoachSnapshot(
         subCue: activeStep.agitationCue || 'Distribute evenly, tamp level, lock portafilter',
         stepTargetG,
         waterLeftG: 0,
+        flowRateGps: 0,
         stepRemainingS,
         stepProgressPct,
         showTelemetry: false,
@@ -315,6 +330,7 @@ function buildStageCoachSnapshot(
           : 'Watch steady honey-thick stream'),
       stepTargetG,
       waterLeftG,
+      flowRateGps: rawFlow,
       stepRemainingS,
       stepProgressPct,
       showTelemetry: true,
@@ -330,6 +346,7 @@ function buildStageCoachSnapshot(
         subCue: activeStep.agitationCue || 'Saturate coarse grounds evenly to target weight',
         stepTargetG,
         waterLeftG,
+        flowRateGps: rawFlow,
         stepRemainingS,
         stepProgressPct,
         showTelemetry: true,
@@ -343,6 +360,7 @@ function buildStageCoachSnapshot(
         subCue: activeStep.agitationCue || 'Press mesh screen slowly and stop above the fines bed',
         stepTargetG,
         waterLeftG: 0,
+        flowRateGps: 0,
         stepRemainingS,
         stepProgressPct,
         showTelemetry: true,
@@ -355,6 +373,7 @@ function buildStageCoachSnapshot(
       subCue: activeStep.agitationCue || 'Let grounds steep undisturbed until crust settles',
       stepTargetG,
       waterLeftG: 0,
+      flowRateGps: 0,
       stepRemainingS,
       stepProgressPct,
       showTelemetry: true,
@@ -411,6 +430,7 @@ function buildStageCoachSnapshot(
       subCue: activeStep.agitationCue || spec.fallbackCue,
       stepTargetG,
       waterLeftG,
+      flowRateGps: 0,
       stepRemainingS,
       stepProgressPct,
       showTelemetry: true,
@@ -422,12 +442,13 @@ function buildStageCoachSnapshot(
     return {
       tone: 'pour',
       glyph: isSpiral ? 'spiral' : 'center',
-      badgeTitle: `${isSpiral ? 'SPIRAL POUR' : 'CENTER POUR'}${flowStr}`,
+      badgeTitle: isSpiral ? 'SPIRAL POUR' : 'CENTER POUR',
       subCue:
         activeStep.agitationCue ||
         (isSpiral ? 'Center to outward, stay off ribs' : 'Steady concentric pour over coffee bed'),
       stepTargetG,
       waterLeftG,
+      flowRateGps: rawFlow,
       stepRemainingS,
       stepProgressPct,
       showTelemetry: true,
@@ -442,6 +463,7 @@ function buildStageCoachSnapshot(
       subCue: activeStep.agitationCue || 'Gentle even downward pressure',
       stepTargetG,
       waterLeftG,
+      flowRateGps: 0,
       stepRemainingS,
       stepProgressPct,
       showTelemetry: true,
@@ -456,6 +478,7 @@ function buildStageCoachSnapshot(
       subCue: activeStep.agitationCue || 'Settle grounds cleanly off filter walls',
       stepTargetG,
       waterLeftG,
+      flowRateGps: 0,
       stepRemainingS,
       stepProgressPct,
       showTelemetry: true,
@@ -480,6 +503,7 @@ function buildStageCoachSnapshot(
     subCue: holdSub,
     stepTargetG,
     waterLeftG,
+    flowRateGps: 0,
     stepRemainingS,
     stepProgressPct,
     showTelemetry: true,
@@ -498,6 +522,7 @@ export function createBrewStudioScreen(
   let activeCam: CameraPreset = 'bar';
   let whyOpen = false;
   let physicsOpen = false;
+  let localStallRescue = false;
   let lastStepsKey = '';
   let lastReasonsKey = '';
   let lastCoachGlyph = '';
@@ -622,7 +647,6 @@ export function createBrewStudioScreen(
     <div class="bt-cockpit-kettle-prep bt-tnum kp-hidden" data-cockpit-kettle-prep="1"></div>
 
     <div class="bt-timer-cue">
-      <img src="./art/beanjamin/wave.png" class="bt-cue-bean" data-cue-beanjamin="1" alt="Beanjamin" width="38" height="38" decoding="async" />
       <p data-timer-instruction="1">Press Start Pour when your kettle is ready.</p>
     </div>
 
@@ -641,17 +665,25 @@ export function createBrewStudioScreen(
       </button>
     </div>
 
-    <div class="bt-row bt-row--between" style="flex-wrap:nowrap;gap:6px;padding-top:2px;">
-      <div class="bt-sliding-track" role="group" aria-label="Timer audio cues">
-        <button type="button" class="bt-sliding-track__opt" style="min-height:44px;padding:6px 9px;font-size:0.8125rem;" data-sound-mode="voice" aria-pressed="false">Voice</button>
-        <button type="button" class="bt-sliding-track__opt" style="min-height:44px;padding:6px 9px;font-size:0.8125rem;" data-sound-mode="chime" aria-pressed="true">Chime</button>
-        <button type="button" class="bt-sliding-track__opt" style="min-height:44px;padding:6px 9px;font-size:0.8125rem;" data-sound-mode="off" aria-pressed="false">Silent</button>
+    <div class="bt-brew-util-row">
+      <div class="bt-sliding-track bt-brew-util-row__sound" role="group" aria-label="Timer audio cues">
+        <button type="button" class="bt-sliding-track__opt" data-sound-mode="voice" aria-pressed="false">Voice</button>
+        <button type="button" class="bt-sliding-track__opt" data-sound-mode="chime" aria-pressed="true">Chime</button>
+        <button type="button" class="bt-sliding-track__opt" data-sound-mode="off" aria-pressed="false">Silent</button>
       </div>
-      <button type="button" class="bt-btn bt-btn--compact bt-btn--mist" style="min-height:44px;padding:8px 12px;white-space:nowrap;" data-finish-to-cup="1">
-        ${renderUiIcon('cuppingSpoon', { size: 16 })}
-        <span>Done &middot; Cup</span>
-      </button>
+      <div class="bt-brew-util-row__actions">
+        <button type="button" id="bt-brew-stall-rescue" class="bt-btn bt-btn--compact bt-brew-rescue-btn" data-brew-stall-rescue="1" aria-pressed="false" title="Mid-brew slow drawdown rescue">
+          ${renderUiIcon('rescueDroplet', { size: 15 })}
+          <span>Stalling?</span>
+        </button>
+        <button type="button" class="bt-btn bt-btn--compact bt-btn--mist bt-brew-done-btn" data-finish-to-cup="1">
+          ${renderUiIcon('cuppingSpoon', { size: 16 })}
+          <span>Done &middot; Taste</span>
+        </button>
+      </div>
     </div>
+
+    <div class="bt-stall-rescue-banner kp-hidden" data-brew-stall-banner="1" role="status" aria-live="polite"></div>
   `;
 
   // Tailored Recipe Strip + Step Schedule (Editorial Botanical Forest Header Band)
@@ -774,7 +806,6 @@ export function createBrewStudioScreen(
   const timerTotalEl = timerPanel.querySelector('[data-timer-total]') as HTMLElement;
   const timerBarWrapEl = timerPanel.querySelector('[data-timer-bar-wrap]') as HTMLElement;
   const timerBarEl = timerPanel.querySelector('[data-timer-bar]') as HTMLElement;
-  const cueBeanjaminEl = timerPanel.querySelector('[data-cue-beanjamin]') as HTMLImageElement;
   const timerInstructionEl = timerPanel.querySelector('[data-timer-instruction]') as HTMLElement;
   const studioControlsEl = timerPanel.querySelector('[data-studio-controls]') as HTMLElement;
   const timerResetBtn = timerPanel.querySelector('[data-timer-reset]') as HTMLButtonElement;
@@ -784,6 +815,8 @@ export function createBrewStudioScreen(
   const timerToggleLabelEl = timerPanel.querySelector('[data-timer-toggle-label]') as HTMLElement;
   const timerNextBtn = timerPanel.querySelector('[data-timer-next]') as HTMLButtonElement;
   const finishToCupBtn = timerPanel.querySelector('[data-finish-to-cup]') as HTMLButtonElement;
+  const stallRescueBtn = timerPanel.querySelector('#bt-brew-stall-rescue') as HTMLButtonElement;
+  const stallBannerEl = timerPanel.querySelector('[data-brew-stall-banner]') as HTMLElement;
 
   const recipeRatioEl = recipePanel.querySelector('[data-recipe-ratio]') as HTMLElement;
   const recDoseEl = recipePanel.querySelector('[data-rec-dose]') as HTMLElement;
@@ -800,7 +833,6 @@ export function createBrewStudioScreen(
   const whyBody = whyWrap.querySelector('[data-why-body]') as HTMLElement;
 
   let lastToggleKey = '';
-  let lastBeanPose = 'wave';
   let lastSoundState: SoundMode | null = null;
 
   const onCanvasInteract = (): void => {
@@ -844,7 +876,7 @@ export function createBrewStudioScreen(
       : coach.tone === 'done'
         ? `${pouredRound} g`
         : coach.waterLeftG > 0
-          ? `To ${coach.stepTargetG} g (+${coach.waterLeftG}g)`
+          ? `${pouredRound} g → ${coach.stepTargetG} g${coach.flowRateGps > 0 ? ` · ~${coach.flowRateGps.toFixed(1)} g/s` : ''}`
           : `At ${coach.stepTargetG} g`;
     const arcCircumference = 97.4;
     paceArcEl.setAttribute(
@@ -910,10 +942,53 @@ export function createBrewStudioScreen(
     const steps = recipe?.steps ?? [];
     const activeStep = steps[vm.timer.currentStepIndex] ?? steps[0];
     const isComplete = vm.timer.completed || vm.scene3d.phase === 'complete';
+    const rescueActive =
+      typeof vm.stallRescueActive === 'boolean' ? vm.stallRescueActive : localStallRescue;
+    const effectiveRescuePlan: MidBrewStallRescuePlan | null = rescueActive
+      ? (vm.stallRescuePlan ?? {
+          headline: 'Mid-Brew Stall Rescue Active',
+          immediateAction:
+            'Skip remaining swirls, pour gently dead-center, and lift the dripper at target +25s so bitter fines stay out of your mug.',
+          cutoffTimeS: (recipe?.totalTimeS ?? 180) + 25,
+          hotBypassTopUpG: 15,
+          nextBrewGrindDeltaUm: 45,
+          queuedSymptom: 'choked',
+        })
+      : null;
+
+    stallRescueBtn.setAttribute('aria-pressed', rescueActive ? 'true' : 'false');
+    stallRescueBtn.classList.toggle('is-active', rescueActive);
+    stallRescueBtn.classList.toggle('kp-hidden', isComplete);
+    if (rescueActive && effectiveRescuePlan) {
+      stallBannerEl.classList.remove('kp-hidden');
+      const bypassBit =
+        effectiveRescuePlan.hotBypassTopUpG > 0
+          ? ` · Top with +${Math.round(effectiveRescuePlan.hotBypassTopUpG)}g hot bypass water if intense`
+          : '';
+      stallBannerEl.innerHTML = `
+        <div class="bt-stall-rescue-banner__head">
+          <strong>${escapeHtml(effectiveRescuePlan.headline)}</strong>
+          <span class="bt-tnum">Lift at ${formatTimer(effectiveRescuePlan.cutoffTimeS)}</span>
+        </div>
+        <p>${escapeHtml(effectiveRescuePlan.immediateAction)}${escapeHtml(bypassBit)}</p>
+        <button type="button" class="bt-btn bt-btn--compact bt-btn--terracotta" data-stall-finish-fix="1">
+          <span>Finish &amp; Queue Coarser Fix</span>
+        </button>
+      `;
+    } else {
+      stallBannerEl.classList.add('kp-hidden');
+      stallBannerEl.innerHTML = '';
+    }
+
     syncStageCoachHud(vm, method?.shortName ?? vm.activeMethodId, activeStep, isComplete);
     if (isComplete) {
       timerStepLabelEl.textContent = 'Brew complete · Ready to taste';
-      timerInstructionEl.textContent = 'Swirl gently, let it cool a moment, and tap Cup This Brew to dial in.';
+      timerInstructionEl.textContent = 'Swirl gently, let it cool a moment, and tap Done · Taste & Fix to dial in.';
+    } else if (rescueActive && effectiveRescuePlan) {
+      const stepNumber = activeStep ? Math.max(0, steps.indexOf(activeStep)) + 1 : 1;
+      timerStepLabelEl.textContent = `Step ${stepNumber}/${Math.max(1, steps.length)} · Stall Rescue`;
+      timerInstructionEl.textContent = effectiveRescuePlan.immediateAction;
+      coachSubEl.textContent = 'Stall rescue: Skip swirls, pour gently dead-center';
     } else if (activeStep) {
       const stepNumber = Math.max(0, steps.indexOf(activeStep)) + 1;
       timerStepLabelEl.textContent = `Step ${stepNumber}/${steps.length} · ${activeStep.label}`;
@@ -931,17 +1006,6 @@ export function createBrewStudioScreen(
     timerBarEl.classList.toggle('kp-meter__fill--matcha', isComplete);
     studioControlsEl.classList.toggle('bt-studio-controls--complete', isComplete);
 
-    // Live inline Beanjamin 2.0 pose in Step Cue bar (ZERO 3D brewer obstruction!)
-    const nextPose = isComplete
-      ? 'celebrate'
-      : vm.timer.running || vm.timer.elapsedS > 0
-        ? 'mug'
-        : 'wave';
-    if (lastBeanPose !== nextPose) {
-      lastBeanPose = nextPose;
-      cueBeanjaminEl.src = `./art/beanjamin/${nextPose}.png`;
-    }
-
     // BT-051 & BT-071: Track complete|running|elapsed>0 so Complete shows "Cup This Brew" + "Brew Again"!
     const toggleKey = `${isComplete ? 1 : 0}|${vm.timer.running ? 1 : 0}|${vm.timer.elapsedS > 0 ? 1 : 0}`;
     if (lastToggleKey !== toggleKey) {
@@ -953,7 +1017,7 @@ export function createBrewStudioScreen(
       timerToggleBtn.classList.toggle('bt-btn--terracotta', !isComplete);
       if (isComplete) {
         timerToggleIconEl.innerHTML = renderUiIcon('cuppingSpoon', { size: 20 });
-        timerToggleLabelEl.textContent = 'Cup This Brew';
+        timerToggleLabelEl.textContent = 'Done · Taste & Fix →';
       } else {
         timerToggleIconEl.innerHTML = renderUiIcon(vm.timer.running ? 'pause' : 'play', { size: 20 });
         timerToggleLabelEl.textContent = vm.timer.running
@@ -1294,7 +1358,27 @@ export function createBrewStudioScreen(
       return;
     }
     if (target.closest('[data-timer-reset]')) {
+      localStallRescue = false;
+      actions.onToggleMidBrewStallRescue?.(false);
       actions.onTimerReset();
+      return;
+    }
+    if (target.closest('[data-brew-stall-rescue]')) {
+      const cur =
+        typeof latestVm?.stallRescueActive === 'boolean'
+          ? latestVm.stallRescueActive
+          : localStallRescue;
+      localStallRescue = !cur;
+      actions.onToggleMidBrewStallRescue?.(localStallRescue);
+      if (latestVm) update(latestVm);
+      return;
+    }
+    if (target.closest('[data-stall-finish-fix]')) {
+      const sym = latestVm?.stallRescuePlan?.queuedSymptom ?? 'choked';
+      localStallRescue = false;
+      actions.onToggleMidBrewStallRescue?.(false);
+      actions.onSelectDialInSymptom(sym);
+      actions.onFinishBrewToCup();
       return;
     }
     if (target.closest('[data-finish-to-cup]')) {

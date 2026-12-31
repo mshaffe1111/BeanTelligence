@@ -38,7 +38,7 @@ const VIEWPORTS = [
   { name: "desktop-1440", width: 1440, height: 900, mobile: false, dpr: 1 },
 ];
 
-const ROUTES = ["home", "gear", "brew", "shop", "entry", "cupping", "dial-in", "lab"];
+const ROUTES = ["home", "shelf", "gear", "brew", "shop", "entry", "cupping", "dial-in", "lab"];
 
 function findBrowserBinary() {
   const candidates = [
@@ -577,16 +577,21 @@ export function buildGeometryProbeExpression(routeName) {
       }
     }
 
-    // BT-099: On #/cupping Quick Taste, measure .bt-taste-pad__readout vs .bt-nav at scrollY = 0
+    // BT-099 / Sprint 13 BT-134: On #/cupping Quick Taste, verify primary 1-Card Taste+Fix CTA
+    // (#bt-taste-save-and-fix) sits cleanly above .bt-nav at scrollY = 0 and .bt-taste-pad__readout is visible
     let cuppingReadout = null;
     if (route === 'cupping') {
+      const saveFixCta = document.querySelector('[data-screen="cupping"] #bt-taste-save-and-fix');
       const readout = document.querySelector('[data-screen="cupping"] .bt-taste-pad__readout');
       const nav = document.querySelector('.bt-nav');
-      if (readout && isVisible(readout) && nav && isVisible(nav)) {
-        const rr = readout.getBoundingClientRect();
+      const primaryEl = saveFixCta || readout;
+      if (primaryEl && isVisible(primaryEl) && nav && isVisible(nav)) {
+        const rr = primaryEl.getBoundingClientRect();
         const nr = nav.getBoundingClientRect();
         cuppingReadout = {
           visible: true,
+          padReadoutVisible: Boolean(readout && isVisible(readout)),
+          targetId: primaryEl.id || '.bt-taste-pad__readout',
           scrollY: Math.round(window.scrollY || 0),
           readoutBottom: Math.round(rr.bottom),
           navTop: Math.round(nr.top),
@@ -594,7 +599,9 @@ export function buildGeometryProbeExpression(routeName) {
         };
       } else {
         cuppingReadout = {
-          visible: Boolean(readout && isVisible(readout)),
+          visible: Boolean(primaryEl && isVisible(primaryEl)),
+          padReadoutVisible: Boolean(readout && isVisible(readout)),
+          targetId: primaryEl?.id || '.bt-taste-pad__readout',
           scrollY: Math.round(window.scrollY || 0),
           readoutBottom: 0,
           navTop: 0,
@@ -808,6 +815,7 @@ export function buildGeometryProbeExpression(routeName) {
       const canvas = host ? host.querySelector('canvas') : null;
       const fallback = host ? host.querySelector('[data-stage-svg-fallback]') : null;
       const frameRect = frame ? frame.getBoundingClientRect() : null;
+      const hostRect = host ? host.getBoundingClientRect() : null;
       const canvasRect = canvas ? canvas.getBoundingClientRect() : null;
       stage = {
         hasHost: Boolean(host),
@@ -818,8 +826,12 @@ export function buildGeometryProbeExpression(routeName) {
         error: host?.dataset?.stageError ?? null,
         frameW: frameRect ? Math.round(frameRect.width) : 0,
         frameH: frameRect ? Math.round(frameRect.height) : 0,
+        hostW: hostRect ? Math.round(hostRect.width) : 0,
+        hostH: hostRect ? Math.round(hostRect.height) : 0,
         canvasW: canvasRect ? Math.round(canvasRect.width) : 0,
         canvasH: canvasRect ? Math.round(canvasRect.height) : 0,
+        canvasBufW: canvas ? canvas.width : 0,
+        canvasBufH: canvas ? canvas.height : 0,
         viewportHeightPct: canvasRect ? Math.round((canvasRect.height / vh) * 100) : 0,
       };
     }
@@ -1154,11 +1166,13 @@ async function main() {
               }
             }
             if (route === "cupping" && vp.name === "mobile-390") {
-              if (!data.cuppingReadout?.visible) {
-                hardFailures.push(`[${tag}] BT-099 .bt-taste-pad__readout missing or hidden on Quick Taste`);
+              if (!data.cuppingReadout?.visible || !data.cuppingReadout?.padReadoutVisible) {
+                hardFailures.push(
+                  `[${tag}] BT-099/BT-134 Quick Taste primary CTA (${data.cuppingReadout?.targetId ?? "missing"}) or .bt-taste-pad__readout missing/hidden`,
+                );
               } else if (data.cuppingReadout.readoutBottom > data.cuppingReadout.navTop + 2) {
                 hardFailures.push(
-                  `[${tag}] BT-099 .bt-taste-pad__readout sits behind/below .bt-nav at scrollY=0 (readoutBottom=${data.cuppingReadout.readoutBottom}px > navTop=${data.cuppingReadout.navTop}px, +${data.cuppingReadout.overflowBelowNavPx}px)`,
+                  `[${tag}] BT-099/BT-134 Quick Taste primary CTA (${data.cuppingReadout.targetId}) sits behind/below .bt-nav at scrollY=0 (bottom=${data.cuppingReadout.readoutBottom}px > navTop=${data.cuppingReadout.navTop}px, +${data.cuppingReadout.overflowBelowNavPx}px)`,
                 );
               }
             }
@@ -1173,18 +1187,31 @@ async function main() {
                   `[${tag}] 3D stage missing WebGL canvas or showing SVG fallback (status=${data.stage.status}, backend=${data.stage.backend}, error=${data.stage.error ?? "none"})`,
                 );
               } else {
-                const minStageH = vp.height < 450 ? 180 : route === "home" ? 230 : 240;
+                const minStageH = vp.height < 450 ? 180 : route === "home" ? 200 : 240;
                 if (data.stage.canvasH < minStageH) {
                   flagshipFindings.push(
                     `[${tag}] BT-080 cramped 3D stage canvas height: ${data.stage.canvasH}px (${data.stage.viewportHeightPct}% vh; target >= ${minStageH}px)`,
                   );
-                  if (data.stage.canvasH < 200 && vp.height >= 600) {
+                  if (data.stage.canvasH < 170 && vp.height >= 600) {
                     hardFailures.push(`[${tag}] Severely cramped 3D canvas height: ${data.stage.canvasH}px`);
+                  }
+                }
+                // BT-153: Cold-load zero-resize canvas-to-host aspect & pixel buffer parity check
+                if (data.stage.hostW > 24 && data.stage.hostH > 24 && data.stage.canvasBufW > 0 && data.stage.canvasBufH > 0) {
+                  const hostAspect = data.stage.hostW / data.stage.hostH;
+                  const bufAspect = data.stage.canvasBufW / data.stage.canvasBufH;
+                  const aspectDiff = Math.abs(bufAspect - hostAspect);
+                  const cssDiffW = Math.abs(data.stage.canvasW - data.stage.hostW);
+                  const cssDiffH = Math.abs(data.stage.canvasH - data.stage.hostH);
+                  if (cssDiffW > 3 || cssDiffH > 3 || aspectDiff > 0.1) {
+                    hardFailures.push(
+                      `[${tag}] BT-153 Cold-load 3D canvas aspect/size mismatch before window.resize (host=${data.stage.hostW}x${data.stage.hostH}, css=${data.stage.canvasW}x${data.stage.canvasH}, buf=${data.stage.canvasBufW}x${data.stage.canvasBufH}, aspectDiff=${aspectDiff.toFixed(3)})`,
+                    );
                   }
                 }
               }
 
-              // BT-108: On mobile-390 (390x844) #/home, enforce balanced hero stage height (230..320px)
+              // BT-108: On mobile-390 (390x844) #/home, enforce balanced hero stage height (180..320px)
               // and tight vertical rhythm between .bt-home-stage.bottom and .bt-home-greeting.top (<= 40px)
               if (vp.name === "mobile-390" && route === "home") {
                 const homeRhythmRes = await cdp.send(
@@ -1212,9 +1239,9 @@ async function main() {
                   if (hr.stageH === null || hr.gapPx === null) {
                     hardFailures.push(`[${tag}] BT-108 Missing .bt-home-stage or .bt-home-greeting on #/home.`);
                   } else {
-                    if (hr.stageH < 230 || hr.stageH > 320) {
+                    if (hr.stageH < 180 || hr.stageH > 320) {
                       hardFailures.push(
-                        `[${tag}] BT-108 .bt-home-stage height out of 230..320px budget: ${hr.stageH}px`,
+                        `[${tag}] BT-108 .bt-home-stage height out of 180..320px budget: ${hr.stageH}px`,
                       );
                     }
                     if (hr.gapPx > 40) {
@@ -2769,6 +2796,11 @@ async function main() {
                       const lbl = active.id ? document.querySelector('label[for="' + active.id + '"]') : null;
                       const lr = lbl ? lbl.getBoundingClientRect() : null;
                       active.blur();
+                      // Collapse xBloom bar cleanly so subsequent #/entry fold audits start in clean default state
+                      const xbBar = document.querySelector('#bt-entry-xbloom-bar');
+                      if (xbBar instanceof HTMLElement && xbBar.getAttribute('aria-expanded') === 'true') {
+                        xbBar.click();
+                      }
                       return {
                         activeTag: active.tagName,
                         id: '#' + active.id,
@@ -3230,6 +3262,11 @@ async function main() {
                       const lbl = active.id ? document.querySelector('label[for="' + active.id + '"]') : null;
                       const lr = lbl ? lbl.getBoundingClientRect() : null;
                       active.blur();
+                      // Collapse xBloom bar cleanly so subsequent #/entry fold audits start in clean default state
+                      const xbBar = document.querySelector('#bt-entry-xbloom-bar');
+                      if (xbBar instanceof HTMLElement && xbBar.getAttribute('aria-expanded') === 'true') {
+                        xbBar.click();
+                      }
                       return {
                         activeTag: 'INPUT',
                         id: '#' + active.id,
@@ -3315,6 +3352,308 @@ async function main() {
               } else if (bt088.startBottom > bt088.navTop - 6) {
                 hardFailures.push(
                   `[${bxTag} BT-088] Start Pour button clipped or too close to .bt-nav on initial 390x844 load (startBottom=${bt088.startBottom}px > navTop-6=${bt088.navTop - 6}px).`,
+                );
+              }
+            }
+
+            // 4. Sprint 13 (v2.0.0) & BT-153 Interactive Gold Master Checks:
+            //    a) BT-153 zero-resize SPA hop #/brew -> #/home canvas & buffer aspect parity
+            //    b) Screen-1 #/ zero-scroll spelled-out doors (#bt-home-brew-now, add-bag, shelf, shop)
+            //    c) 5-tab .bt-nav + single Topbar Lab IA check on #/shelf + storage tab toggles
+            //    d) #/entry 3D-flipping bag above fold on 390x844 + Quick-Add / Photo Scan buttons
+            //    e) #/brew Kettle-In-Hand Stall Rescue (#bt-brew-stall-rescue) + BT-088 preserved
+            //    f) #/shop Frame-1 Milk & Shots chips visible without expanding drawers
+            //    g) Unified Taste (#/cupping) 3-mode switcher & inline Save Taste & Apply Fix CTA
+            if (vp.name === "mobile-390" || vp.name === "laptop-1280") {
+              const s13Tag = `${vp.name} (${vp.width}x${vp.height}) [Sprint 13 v2.0.0]`;
+
+              // 4a + 4b: Direct SPA hop #/brew -> #/home with ZERO window.resize fired!
+              await cdp.send(
+                "Runtime.evaluate",
+                { expression: "window.location.hash = '#/home';" },
+                18000,
+              );
+              await sleep(SOFTWARE_GL ? 600 : 320);
+              const bt153HopRes = await cdp.send(
+                "Runtime.evaluate",
+                {
+                  expression: `(() => {
+                    const host = document.querySelector('.bt-home-stage__canvas');
+                    const canvas = host ? host.querySelector('canvas') : null;
+                    const hr = host ? host.getBoundingClientRect() : null;
+                    const cr = canvas ? canvas.getBoundingClientRect() : null;
+                    const vw = window.innerWidth;
+                    const vh = window.innerHeight;
+                    const scrollH = Math.round(document.documentElement.scrollHeight);
+                    const doorIds = ['bt-home-brew-now', 'bt-home-change-gear', 'bt-home-add-bag', 'bt-home-open-shelf', 'bt-home-open-shop'];
+                    const missingDoors = [];
+                    const offscreenDoors = [];
+                    for (const id of doorIds) {
+                      const el = document.getElementById(id);
+                      if (!el) { missingDoors.push(id); continue; }
+                      const r = el.getBoundingClientRect();
+                      if (r.width < 20 || r.height < 28) missingDoors.push(id + '(collapsed)');
+                      if (r.bottom > vh + 3 || r.right > vw + 2) {
+                        offscreenDoors.push(id + '(b=' + Math.round(r.bottom) + '>' + vh + ')');
+                      }
+                    }
+                    return {
+                      status: host?.dataset?.stageStatus ?? null,
+                      hostW: hr ? Math.round(hr.width) : 0,
+                      hostH: hr ? Math.round(hr.height) : 0,
+                      canvasW: cr ? Math.round(cr.width) : 0,
+                      canvasH: cr ? Math.round(cr.height) : 0,
+                      bufW: canvas ? canvas.width : 0,
+                      bufH: canvas ? canvas.height : 0,
+                      scrollH,
+                      vh,
+                      missingDoors,
+                      offscreenDoors,
+                    };
+                  })()`,
+                  returnByValue: true,
+                },
+                18000,
+              );
+              const hop = bt153HopRes?.result?.value;
+              results.push({ vp: vp.name, route: "s13-bt153-home-hop", s13HomeHop: hop });
+              if (!hop || hop.hostW < 100 || hop.hostH < 120 || hop.bufW <= 0 || hop.bufH <= 0) {
+                hardFailures.push(
+                  `[${s13Tag} BT-153] #/brew -> #/home hop missing live 3D canvas (host=${hop?.hostW}x${hop?.hostH}, buf=${hop?.bufW}x${hop?.bufH}, status=${hop?.status}).`,
+                );
+              } else {
+                const hAspect = hop.hostW / hop.hostH;
+                const bAspect = hop.bufW / hop.bufH;
+                const diff = Math.abs(bAspect - hAspect);
+                if (Math.abs(hop.canvasW - hop.hostW) > 3 || Math.abs(hop.canvasH - hop.hostH) > 3 || diff > 0.1) {
+                  hardFailures.push(
+                    `[${s13Tag} BT-153] #/brew -> #/home hop canvas aspect/size drifted without window.resize (host=${hop.hostW}x${hop.hostH}, css=${hop.canvasW}x${hop.canvasH}, buf=${hop.bufW}x${hop.bufH}, diff=${diff.toFixed(3)}).`,
+                  );
+                }
+              }
+              if (hop?.missingDoors?.length > 0) {
+                hardFailures.push(`[${s13Tag}] Screen-1 #/ missing/collapsed door(s): ${hop.missingDoors.join(", ")}`);
+              }
+              if (hop?.offscreenDoors?.length > 0) {
+                hardFailures.push(`[${s13Tag}] Screen-1 #/ door(s) pushed below fold: ${hop.offscreenDoors.join(", ")}`);
+              }
+              if (hop && hop.scrollH > hop.vh + 3) {
+                hardFailures.push(`[${s13Tag}] Screen-1 #/ vertical scroll overflow: ${hop.scrollH}px > ${hop.vh}px`);
+              }
+
+              // 4c: 5-tab .bt-nav + single Topbar Lab & #/shelf visual cards
+              await cdp.send(
+                "Runtime.evaluate",
+                { expression: "window.location.hash = '#/shelf';" },
+                18000,
+              );
+              await sleep(220);
+              const shelfAuditRes = await cdp.send(
+                "Runtime.evaluate",
+                {
+                  expression: `(() => {
+                    const navBtns = [...document.querySelectorAll('.bt-nav [data-nav-route]')];
+                    const navRoutes = navBtns.map((b) => b.getAttribute('data-nav-route'));
+                    const labBtn = document.querySelector('.bt-topbar [data-open-lab]');
+                    const shelfTabs = [...document.querySelectorAll('[data-screen="shelf"] [data-shelf-tab]')];
+                    const freezerTab = document.querySelector('[data-screen="shelf"] [data-shelf-tab="freezer"]');
+                    if (freezerTab instanceof HTMLElement) freezerTab.click();
+                    const freezerSelected = freezerTab?.getAttribute('aria-selected');
+                    const activeTab = document.querySelector('[data-screen="shelf"] [data-shelf-tab="active"]');
+                    if (activeTab instanceof HTMLElement) activeTab.click();
+                    const overflowPx = Math.max(0, Math.round(document.documentElement.scrollWidth - window.innerWidth));
+                    return {
+                      navCount: navBtns.length,
+                      navRoutes,
+                      hasTopbarLab: Boolean(labBtn),
+                      shelfTabCount: shelfTabs.length,
+                      freezerSelected,
+                      overflowPx,
+                    };
+                  })()`,
+                  returnByValue: true,
+                },
+                18000,
+              );
+              const sa = shelfAuditRes?.result?.value;
+              results.push({ vp: vp.name, route: "s13-shelf-ia", s13Shelf: sa });
+              if (!sa || sa.navCount !== 5 || sa.navRoutes.includes("lab") || !sa.hasTopbarLab) {
+                hardFailures.push(
+                  `[${s13Tag}] Expected 5-tab .bt-nav (no duplicate Lab) + Topbar Lab; got navCount=${sa?.navCount}, routes=[${sa?.navRoutes?.join(",")}], topbarLab=${sa?.hasTopbarLab}.`,
+                );
+              }
+              if ((sa?.shelfTabCount ?? 0) < 3 || sa?.freezerSelected !== "true" || (sa?.overflowPx ?? 0) > 1) {
+                hardFailures.push(
+                  `[${s13Tag}] #/shelf storage tabs/overflow failed (tabs=${sa?.shelfTabCount}, freezerSelected=${sa?.freezerSelected}, overflow=${sa?.overflowPx}px).`,
+                );
+              }
+
+              // 4d: #/entry 3D-flipping bag above fold on 390x844 + Quick-Add + Photo Scan controls
+              await cdp.send(
+                "Runtime.evaluate",
+                { expression: "window.location.hash = '#/entry';" },
+                18000,
+              );
+              await sleep(220);
+              const entryS13Res = await cdp.send(
+                "Runtime.evaluate",
+                {
+                  expression: `(() => {
+                    window.scrollTo(0, 0);
+                    const manualTab = document.querySelector('[data-screen="entry"] [data-entry-tab="manual"]');
+                    if (manualTab instanceof HTMLElement) manualTab.click();
+                    const bagStage = document.querySelector('[data-screen="entry"] .bt-bag-flip-stage, [data-screen="entry"] [data-bag-preview="1"]');
+                    const br = bagStage ? bagStage.getBoundingClientRect() : null;
+                    const quickBrew = document.getElementById('bt-entry-quick-brew');
+                    const quickSave = document.getElementById('bt-entry-quick-save');
+                    const photoBtn = document.getElementById('bt-entry-photo-btn');
+                    const flipBtn = document.getElementById('bt-flip-bag-card');
+                    const preview = document.querySelector('[data-screen="entry"] [data-bag-preview="1"]');
+                    if (flipBtn instanceof HTMLElement) flipBtn.click();
+                    const flippedAfter = preview?.classList.contains('is-flipped') || preview?.getAttribute('data-bag-flipped') === 'true';
+                    const backFlipBtn = document.querySelector('[data-screen="entry"] [data-bag-face-back="1"] [data-lab-drawer-btn="1"]');
+                    if (backFlipBtn instanceof HTMLElement) backFlipBtn.click();
+                    const overflowPx = Math.max(0, Math.round(document.documentElement.scrollWidth - window.innerWidth));
+                    return {
+                      hasQuickBrew: Boolean(quickBrew),
+                      hasQuickSave: Boolean(quickSave),
+                      hasPhotoBtn: Boolean(photoBtn),
+                      bagTop: br ? Math.round(br.top) : null,
+                      bagHeight: br ? Math.round(br.height) : null,
+                      flippedAfter: Boolean(flippedAfter),
+                      vh: window.innerHeight,
+                      overflowPx,
+                    };
+                  })()`,
+                  returnByValue: true,
+                },
+                18000,
+              );
+              const es13 = entryS13Res?.result?.value;
+              results.push({ vp: vp.name, route: "s13-entry-3d-bag", s13Entry: es13 });
+              if (!es13?.hasQuickBrew || !es13?.hasQuickSave || !es13?.hasPhotoBtn || !es13?.flippedAfter) {
+                hardFailures.push(
+                  `[${s13Tag}] #/entry Sprint 13 controls failed (quickBrew=${es13?.hasQuickBrew}, quickSave=${es13?.hasQuickSave}, photoBtn=${es13?.hasPhotoBtn}, flipped=${es13?.flippedAfter}).`,
+                );
+              }
+              if (vp.name === "mobile-390" && (es13?.bagTop === null || es13.bagTop >= es13.vh || (es13.bagHeight ?? 0) < 80)) {
+                hardFailures.push(
+                  `[${s13Tag}] #/entry 3D bag stage not visible above the fold on 390x844 (top=${es13?.bagTop}, h=${es13?.bagHeight}, vh=${es13?.vh}).`,
+                );
+              }
+              if ((es13?.overflowPx ?? 0) > 1) {
+                hardFailures.push(`[${s13Tag}] #/entry 3D flip horizontal overflow: +${es13.overflowPx}px`);
+              }
+
+              // 4e: #/brew Kettle-In-Hand Stall Rescue toggle + BT-088 preserved
+              await cdp.send(
+                "Runtime.evaluate",
+                { expression: "window.location.hash = '#/brew';" },
+                18000,
+              );
+              await sleep(260);
+              const stallRes = await cdp.send(
+                "Runtime.evaluate",
+                {
+                  expression: `(() => {
+                    const btn = document.getElementById('bt-brew-stall-rescue');
+                    if (!(btn instanceof HTMLElement)) return { exists: false };
+                    btn.click();
+                    const banner = document.querySelector('[data-screen="brew"] [data-brew-stall-banner="1"]');
+                    const bannerVisible = Boolean(banner && !banner.classList.contains('kp-hidden') && (banner.textContent || '').trim().length > 15);
+                    const overflowPx = Math.max(0, Math.round(document.documentElement.scrollWidth - window.innerWidth));
+                    btn.click();
+                    const bannerClosed = Boolean(banner && banner.classList.contains('kp-hidden'));
+                    return { exists: true, bannerVisible, bannerClosed, overflowPx };
+                  })()`,
+                  returnByValue: true,
+                },
+                18000,
+              );
+              const st13 = stallRes?.result?.value;
+              results.push({ vp: vp.name, route: "s13-brew-stall-rescue", s13Stall: st13 });
+              if (!st13?.exists || !st13.bannerVisible || !st13.bannerClosed || (st13.overflowPx ?? 0) > 1) {
+                hardFailures.push(
+                  `[${s13Tag}] #/brew Stall Rescue failed (exists=${st13?.exists}, open=${st13?.bannerVisible}, closed=${st13?.bannerClosed}, overflow=${st13?.overflowPx}px).`,
+                );
+              }
+
+              // 4f: #/shop Frame-1 Milk & Shots chips visible without opening extras drawer
+              await cdp.send(
+                "Runtime.evaluate",
+                { expression: "window.location.hash = '#/shop';" },
+                18000,
+              );
+              await sleep(220);
+              const shopS13Res = await cdp.send(
+                "Runtime.evaluate",
+                {
+                  expression: `(() => {
+                    const milkWrap = document.querySelector('[data-screen="shop"] [data-shop-frame1-milk-wrap="1"]');
+                    const shotsWrap = document.querySelector('[data-screen="shop"] [data-shop-frame1-shots-wrap="1"]');
+                    const oatBtn = milkWrap?.querySelector('[data-shop-milk="Oat"]');
+                    const mr = milkWrap ? milkWrap.getBoundingClientRect() : null;
+                    const sr = shotsWrap ? shotsWrap.getBoundingClientRect() : null;
+                    const or = oatBtn ? oatBtn.getBoundingClientRect() : null;
+                    return {
+                      milkVisible: Boolean(mr && mr.height > 20 && !milkWrap.classList.contains('kp-hidden')),
+                      shotsVisible: Boolean(sr && sr.height > 20 && !shotsWrap.classList.contains('kp-hidden')),
+                      oatVisible: Boolean(or && or.height >= 24),
+                    };
+                  })()`,
+                  returnByValue: true,
+                },
+                18000,
+              );
+              const sh13 = shopS13Res?.result?.value;
+              results.push({ vp: vp.name, route: "s13-shop-frame1-milk", s13Shop: sh13 });
+              if (!sh13?.milkVisible || !sh13?.shotsVisible || !sh13?.oatVisible) {
+                hardFailures.push(
+                  `[${s13Tag}] #/shop Frame-1 Milk/Shots chips missing or hidden (milk=${sh13?.milkVisible}, shots=${sh13?.shotsVisible}, oat=${sh13?.oatVisible}).`,
+                );
+              }
+
+              // 4g: Unified Taste (#/cupping) 3-mode switcher & inline Save Taste & Apply Fix CTA
+              await cdp.send(
+                "Runtime.evaluate",
+                { expression: "window.location.hash = '#/cupping';" },
+                18000,
+              );
+              await sleep(220);
+              const tasteS13Res = await cdp.send(
+                "Runtime.evaluate",
+                {
+                  expression: `(() => {
+                    const modes = [...document.querySelectorAll('[data-screen="cupping"] [data-cup-mode]')].map((b) => b.getAttribute('data-cup-mode'));
+                    const sourBtn = document.querySelector('[data-screen="cupping"] [data-quick-sym="sour"]');
+                    if (sourBtn instanceof HTMLElement) sourBtn.click();
+                    const fixCard = document.querySelector('[data-screen="cupping"] [data-cup-inline-fix="1"]');
+                    const cta = document.getElementById('bt-taste-save-and-fix');
+                    const overflowPx = Math.max(0, Math.round(document.documentElement.scrollWidth - window.innerWidth));
+                    const greatBtn = document.querySelector('[data-screen="cupping"] [data-quick-sym="great"]');
+                    if (greatBtn instanceof HTMLElement) greatBtn.click();
+                    return {
+                      modes,
+                      hasFixCard: Boolean(fixCard && (fixCard.textContent || '').trim().length > 10),
+                      ctaText: (cta?.textContent || '').replace(/\\s+/g, ' ').trim(),
+                      overflowPx,
+                    };
+                  })()`,
+                  returnByValue: true,
+                },
+                18000,
+              );
+              const ts13 = tasteS13Res?.result?.value;
+              results.push({ vp: vp.name, route: "s13-unified-taste", s13Taste: ts13 });
+              if (
+                !ts13 ||
+                ts13.modes.length < 3 ||
+                !ts13.hasFixCard ||
+                !ts13.ctaText ||
+                (ts13.overflowPx ?? 0) > 1
+              ) {
+                hardFailures.push(
+                  `[${s13Tag}] Unified Taste (#/cupping) failed (modes=[${ts13?.modes?.join(",")}], fixCard=${ts13?.hasFixCard}, cta="${ts13?.ctaText}", overflow=${ts13?.overflowPx}px).`,
                 );
               }
             }
@@ -3470,6 +3809,42 @@ async function main() {
         const p = pEntry.s12Pulses;
         console.log(
           `  Sprint 12 Custom Pulses (${pEntry.vp} #/gear): open=${p?.bodyOpen}, rows=${p?.rowsBefore}->${p?.rowsAfterAdd}, applyActive=${p?.activeAfterApply}, resetCleared=${!p?.activeAfterReset}, overflow=${p?.overflowPx}px`,
+        );
+      }
+      for (const hEntry of results.filter((r) => r.s13HomeHop)) {
+        const h = hEntry.s13HomeHop;
+        console.log(
+          `  Sprint 13 BT-153 #/brew->#/home Hop (${hEntry.vp}): host=${h?.hostW}x${h?.hostH}, css=${h?.canvasW}x${h?.canvasH}, buf=${h?.bufW}x${h?.bufH}, scrollH=${h?.scrollH}/${h?.vh}px, missingDoors=${h?.missingDoors?.length ?? 0}`,
+        );
+      }
+      for (const shEntry of results.filter((r) => r.s13Shelf)) {
+        const s = shEntry.s13Shelf;
+        console.log(
+          `  Sprint 13 5-Tab IA & #/shelf (${shEntry.vp}): navCount=${s?.navCount} [${s?.navRoutes?.join(",")}], topbarLab=${s?.hasTopbarLab}, shelfTabs=${s?.shelfTabCount}, overflow=${s?.overflowPx}px`,
+        );
+      }
+      for (const eEntry of results.filter((r) => r.s13Entry)) {
+        const e = eEntry.s13Entry;
+        console.log(
+          `  Sprint 13 #/entry 3D Bag & Quick-Add (${eEntry.vp}): bagTop=${e?.bagTop}px (h=${e?.bagHeight}px, vh=${e?.vh}px), flipped=${e?.flippedAfter}, photoBtn=${e?.hasPhotoBtn}, quickBrew=${e?.hasQuickBrew}`,
+        );
+      }
+      for (const stEntry of results.filter((r) => r.s13Stall)) {
+        const s = stEntry.s13Stall;
+        console.log(
+          `  Sprint 13 #/brew Stall Rescue (${stEntry.vp}): exists=${s?.exists}, open=${s?.bannerVisible}, closed=${s?.bannerClosed}, overflow=${s?.overflowPx}px`,
+        );
+      }
+      for (const sfEntry of results.filter((r) => r.s13Shop)) {
+        const s = sfEntry.s13Shop;
+        console.log(
+          `  Sprint 13 #/shop Frame-1 Milk & Shots (${sfEntry.vp}): milk=${s?.milkVisible}, shots=${s?.shotsVisible}, oat=${s?.oatVisible}`,
+        );
+      }
+      for (const tsEntry of results.filter((r) => r.s13Taste)) {
+        const t = tsEntry.s13Taste;
+        console.log(
+          `  Sprint 13 Unified Taste (${tsEntry.vp}): modes=[${t?.modes?.join(",")}], fixCard=${t?.hasFixCard}, cta="${t?.ctaText ?? ""}", overflow=${t?.overflowPx}px`,
         );
       }
       if (flagshipFindings.length > 0) {

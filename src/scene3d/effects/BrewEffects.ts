@@ -42,7 +42,7 @@ import {
   sampleCatmullRom3D,
 } from '../geometry/lathe.ts';
 import { SUNLIT_PALETTE } from '../sceneTypes.ts';
-import type { BarIntentFocus, Scene3DPhase } from '../sceneTypes.ts';
+import type { BarIntentFocus, BrewTechniqueId, Scene3DPhase } from '../sceneTypes.ts';
 
 export interface BrewEffectsUpdateParams {
   readonly ticker: Ticker;
@@ -65,6 +65,8 @@ export interface BrewEffectsUpdateParams {
   };
   /** Safe concentric pour spiral radius inside the vessel mouth. */
   readonly pourSpiralRadius: number;
+  /** Active brew technique ID (e.g. `osmotic_flow` switches open cones to a CENTER dime bullseye). */
+  readonly techniqueId?: BrewTechniqueId;
   /** World-space origin where warm steam rises from (welcome cup or hot brewer). */
   readonly steamOriginWorld: { readonly x: number; readonly y: number; readonly z: number };
   /** False for Espresso/Siphon/Moka/Cold Brew where gooseneck kettle stays resting on counter. */
@@ -258,12 +260,16 @@ export class BrewEffects {
   private readonly _rippleMeshOuter: Mesh3D;
   private readonly _rippleMatOuter: Material3D;
 
-  /** Live 3D Barista Pour-Target Coaching Ring & orbiting lead target bead (`BT-093`). */
+  /** Live 3D Barista Pour-Target Coaching Ring (`CENTER` dime bullseye vs `SPIRAL` concentric waves — `BT-093` / `BT-157`). */
   private readonly _guideGroup: Container3D;
   private readonly _guideOuterRingMesh: Mesh3D;
   private readonly _guideOuterRingMat: Material3D;
+  private readonly _guideMidWaveMesh: Mesh3D;
+  private readonly _guideMidWaveMat: Material3D;
   private readonly _guideInnerRingMesh: Mesh3D;
   private readonly _guideInnerRingMat: Material3D;
+  private readonly _guideCenterDimeMesh: Mesh3D;
+  private readonly _guideCenterDimeMat: Material3D;
   private readonly _guideBeadMesh: Mesh3D;
   private readonly _guideBeadMat: Material3D;
 
@@ -479,17 +485,17 @@ export class BrewEffects {
 
     const guideOuterGeo = new TorusGeometry({
       radius: 0.26,
-      tube: 0.014,
+      tube: 0.017,
       radialSegments: 14,
       tubularSegments: 56,
     });
     this._guideOuterRingMat = new Material3D({
-      baseColor: 0xc84b28,
-      roughness: 0.22,
-      metallic: 0.05,
+      baseColor: 0xe69830,
+      roughness: 0.20,
+      metallic: 0.08,
       alphaMode: 'blend',
-      alpha: 0.88,
-      emissive: { color: 0xff6230, strength: 0.95 },
+      alpha: 0.90,
+      emissive: { color: 0xffb342, strength: 1.05 },
     });
     this._guideOuterRingMesh = new Mesh3D({
       label: 'pourCoachOuterRing',
@@ -501,19 +507,45 @@ export class BrewEffects {
     });
     this._guideOuterRingMesh.renderOrder = 10;
 
+    // Expanding concentric spiral wave ring (sweeps center -> rim on SPIRAL pours — `BT-157`)
+    const guideMidWaveGeo = new TorusGeometry({
+      radius: 0.26,
+      tube: 0.013,
+      radialSegments: 12,
+      tubularSegments: 48,
+    });
+    this._guideMidWaveMat = new Material3D({
+      baseColor: 0xf27d38,
+      roughness: 0.20,
+      metallic: 0.05,
+      alphaMode: 'blend',
+      alpha: 0.72,
+      emissive: { color: 0xff8d3f, strength: 1.0 },
+    });
+    this._guideMidWaveMesh = new Mesh3D({
+      label: 'pourCoachMidWaveRing',
+      geometry: guideMidWaveGeo,
+      material: this._guideMidWaveMat,
+      visible: false,
+      castShadow: false,
+      receiveShadow: false,
+      parent: this._guideGroup,
+    });
+    this._guideMidWaveMesh.renderOrder = 10;
+
     const guideInnerGeo = new TorusGeometry({
       radius: 0.105,
-      tube: 0.010,
+      tube: 0.013,
       radialSegments: 12,
       tubularSegments: 40,
     });
     this._guideInnerRingMat = new Material3D({
-      baseColor: 0xdf6a3f,
-      roughness: 0.24,
-      metallic: 0.04,
+      baseColor: 0xf5be58,
+      roughness: 0.22,
+      metallic: 0.06,
       alphaMode: 'blend',
-      alpha: 0.56,
-      emissive: { color: 0xff824c, strength: 0.78 },
+      alpha: 0.72,
+      emissive: { color: 0xffcc62, strength: 0.92 },
     });
     this._guideInnerRingMesh = new Mesh3D({
       label: 'pourCoachInnerRing',
@@ -525,18 +557,47 @@ export class BrewEffects {
     });
     this._guideInnerRingMesh.renderOrder = 10;
 
+    // Pulsing central warm-brass dime target disc (distinct CENTER pour bullseye — `BT-157`)
+    const centerDimeGeo = createLatheGeometry({
+      points: [
+        { r: 0, y: 0 },
+        { r: 0.072, y: 0 },
+        { r: 0.072, y: 0.012 },
+        { r: 0, y: 0.012 },
+      ],
+      radialSegments: 28,
+    });
+    this._guideCenterDimeMat = new Material3D({
+      baseColor: 0xd96b24,
+      roughness: 0.18,
+      metallic: 0.10,
+      alphaMode: 'blend',
+      alpha: 0.80,
+      emissive: { color: 0xf27d2e, strength: 1.05 },
+    });
+    this._guideCenterDimeMesh = new Mesh3D({
+      label: 'pourCoachCenterDime',
+      geometry: centerDimeGeo,
+      material: this._guideCenterDimeMat,
+      visible: false,
+      castShadow: false,
+      receiveShadow: false,
+      parent: this._guideGroup,
+    });
+    this._guideCenterDimeMesh.renderOrder = 10;
+
     const guideBeadGeo = new SphereGeometry({
-      radius: 0.040,
+      radius: 0.044,
       widthSegments: 18,
       heightSegments: 14,
     });
     this._guideBeadMat = new Material3D({
-      baseColor: 0xfff6e5,
+      baseColor: 0xfff8e8,
       roughness: 0.12,
       metallic: 0.05,
       alphaMode: 'blend',
-      alpha: 0.96,
-      emissive: { color: 0xff8a42, strength: 1.55 },
+      alpha: 0.98,
+      emissive: { color: 0xff9b3e, strength: 1.65 },
     });
     this._guideBeadMesh = new Mesh3D({
       label: 'pourCoachLeadBead',
@@ -548,10 +609,18 @@ export class BrewEffects {
     });
     this._guideBeadMesh.renderOrder = 11;
 
-    this._disposableGeos.push(guideOuterGeo, guideInnerGeo, guideBeadGeo);
+    this._disposableGeos.push(
+      guideOuterGeo,
+      guideMidWaveGeo,
+      guideInnerGeo,
+      centerDimeGeo,
+      guideBeadGeo,
+    );
     this._disposableMats.push(
       this._guideOuterRingMat,
+      this._guideMidWaveMat,
       this._guideInnerRingMat,
+      this._guideCenterDimeMat,
       this._guideBeadMat,
     );
 
@@ -875,15 +944,21 @@ export class BrewEffects {
         (params.phase === 'bloom' || params.phase === 'pour') &&
         params.pourFlow01 > 0.04;
 
-      // Living barista concentric pour spiral: tight calm nickel-sized circles on flat-bottom
-      // brewers (Kalita <= 0.16), graceful wider center-out-in spirals on V60 / Chemex / Switch!
+      // Living barista concentric pour spiral: tight calm nickel/dime circles on center-pour
+      // brewers & techniques (Kalita, Deep 27, Stagg X, B75, Orea V4, Osmotic Flow), graceful
+      // wider concentric spirals on V60 / Origami / Chemex / Switch / Clever / April (`BT-157`)!
       const spiralT = params.reducedMotion ? 0 : params.timeSec;
-      const isTightCenterPour = params.pourSpiralRadius <= 0.16;
+      const isCenterTechnique =
+        params.techniqueId === 'osmotic_flow' || params.techniqueId === 'gagne_zero_bypass';
+      const isTightCenterPour = isCenterTechnique || params.pourSpiralRadius <= 0.16;
+      const effectiveSpiralRadius = isCenterTechnique
+        ? Math.min(0.085, params.pourSpiralRadius)
+        : params.pourSpiralRadius;
       const angularRate = isTightCenterPour ? 1.45 : 1.95;
       const radialCycle = params.reducedMotion
         ? 0.62
         : 0.22 + 0.78 * (0.5 - 0.5 * Math.cos(spiralT * (isTightCenterPour ? 0.58 : 0.72)));
-      const spiralR = params.pourSpiralRadius * radialCycle;
+      const spiralR = effectiveSpiralRadius * radialCycle;
       localX = isPouring ? Math.cos(spiralT * angularRate) * spiralR : 0;
       localZ = isPouring ? Math.sin(spiralT * angularRate) * spiralR : 0;
 
@@ -1048,51 +1123,79 @@ export class BrewEffects {
           : 0.5 + 0.5 * Math.sin(params.timeSec * 3.1);
 
         if (isPouring && !isTightCenterPour) {
-          // 1. Active Spiral Pour (V60 / Chemex / Switch / Clever): Vivid Persimmon-Terracotta ring + orbiting lead target bead!
-          const outerScale = Math.max(0.82, (params.pourSpiralRadius * 1.15) / 0.26);
-          const pulseScale = outerScale * (0.98 + breath * 0.05);
+          // 1. Active SPIRAL / CIRCULAR Pour (V60 / Origami / Chemex / Switch / Clever / April):
+          // Vivid warm-amber/brass outer ring + expanding concentric wave ring + inner ring + orbiting lead bead!
+          const outerScale = Math.max(0.88, (effectiveSpiralRadius * 1.18) / 0.26);
+          const pulseScale = outerScale * (0.98 + breath * 0.04);
           this._guideOuterRingMesh.scale.set(pulseScale, 1.0, pulseScale);
-          this._guideOuterRingMat.baseColor = 0xc84b28;
-          this._guideOuterRingMat.alpha = 0.84 + breath * 0.12;
+          this._guideOuterRingMat.baseColor = 0xe89a32;
+          this._guideOuterRingMat.alpha = 0.88 + breath * 0.10;
           if (this._guideOuterRingMat.emissive) {
-            this._guideOuterRingMat.emissive.color = 0xff6230;
-            this._guideOuterRingMat.emissive.strength = 0.88 + breath * 0.24;
+            this._guideOuterRingMat.emissive.color = 0xffb444;
+            this._guideOuterRingMat.emissive.strength = 1.02 + breath * 0.24;
+          }
+
+          // Continuous expanding concentric wave sweeping center -> outer spiral perimeter!
+          const waveT = params.reducedMotion ? 0.56 : (params.timeSec * 0.88) % 1;
+          const waveScale = outerScale * (0.30 + waveT * 0.70);
+          this._guideMidWaveMesh.visible = true;
+          this._guideMidWaveMesh.scale.set(waveScale, 1.0, waveScale);
+          this._guideMidWaveMat.baseColor = 0xf27d38;
+          this._guideMidWaveMat.alpha = params.reducedMotion
+            ? 0.72
+            : Math.sin(waveT * Math.PI) * 0.88;
+          if (this._guideMidWaveMat.emissive) {
+            this._guideMidWaveMat.emissive.color = 0xff9244;
+            this._guideMidWaveMat.emissive.strength = 1.05;
           }
 
           this._guideInnerRingMesh.visible = true;
-          const innerScale = Math.max(0.75, (params.pourSpiralRadius * 0.48) / 0.105) * (0.96 + (1 - breath) * 0.08);
+          const innerScale = Math.max(0.84, (effectiveSpiralRadius * 0.52) / 0.105) * (0.96 + (1 - breath) * 0.08);
           this._guideInnerRingMesh.scale.set(innerScale, 1.0, innerScale);
-          this._guideInnerRingMat.baseColor = 0xdf6a3f;
-          this._guideInnerRingMat.alpha = 0.44 + (1 - breath) * 0.18;
+          this._guideInnerRingMat.baseColor = 0xf7c566;
+          this._guideInnerRingMat.alpha = 0.62 + (1 - breath) * 0.22;
+
+          this._guideCenterDimeMesh.visible = false;
 
           // Lead target bead smoothly glides `+0.46 rad` ahead along the exact spiral path!
           const leadAngle = spiralT * angularRate + 0.46;
-          const leadX = Math.cos(leadAngle) * Math.max(0.09, spiralR);
-          const leadZ = Math.sin(leadAngle) * Math.max(0.09, spiralR);
+          const leadX = Math.cos(leadAngle) * Math.max(0.10, spiralR);
+          const leadZ = Math.sin(leadAngle) * Math.max(0.10, spiralR);
           this._guideBeadMesh.visible = true;
-          this._guideBeadMesh.position.set(leadX, 0.014, leadZ);
-          const beadScale = 0.94 + breath * 0.18;
+          this._guideBeadMesh.position.set(leadX, 0.016, leadZ);
+          const beadScale = 0.98 + breath * 0.18;
           this._guideBeadMesh.scale.set(beadScale, beadScale, beadScale);
           this._swirlArcGroup.visible = false;
         } else if (isPouring) {
-          // 2. Active Center / Pulse Pour (Kalita Wave / AeroPress / Phin): Pulsing Persimmon-Terracotta center bullseye!
-          const bullScale = Math.max(0.56, (params.pourSpiralRadius * 1.24) / 0.26) * (0.94 + breath * 0.12);
+          // 2. Active CENTER Dime Pour (Deep 27 / Kalita / Stagg X / B75 / Orea V4 / Ceado Hoop Moat / Osmotic Flow):
+          // Pulsing solid warm-brass central dime target + tight concentric bullseye rings!
+          const bullScale = Math.max(0.52, (effectiveSpiralRadius * 1.18) / 0.26) * (0.95 + breath * 0.08);
           this._guideOuterRingMesh.scale.set(bullScale, 1.0, bullScale);
-          this._guideOuterRingMat.baseColor = 0xc84b28;
-          this._guideOuterRingMat.alpha = 0.82 + breath * 0.14;
+          this._guideOuterRingMat.baseColor = 0xd97028;
+          this._guideOuterRingMat.alpha = 0.84 + breath * 0.12;
           if (this._guideOuterRingMat.emissive) {
-            this._guideOuterRingMat.emissive.color = 0xff6230;
-            this._guideOuterRingMat.emissive.strength = 0.92 + breath * 0.24;
+            this._guideOuterRingMat.emissive.color = 0xff8c38;
+            this._guideOuterRingMat.emissive.strength = 0.96 + breath * 0.24;
           }
 
+          this._guideMidWaveMesh.visible = false;
+
           this._guideInnerRingMesh.visible = true;
-          const innerBull = 0.68 + breath * 0.14;
+          const innerBull = Math.max(0.62, bullScale * 1.38) * (0.90 + breath * 0.18);
           this._guideInnerRingMesh.scale.set(innerBull, 1.0, innerBull);
-          this._guideInnerRingMat.alpha = 0.54 + breath * 0.18;
+          this._guideInnerRingMat.baseColor = 0xf7c566;
+          this._guideInnerRingMat.alpha = 0.68 + breath * 0.22;
+
+          // Distinct pulsing warm-amber dime bullseye disc right at center!
+          this._guideCenterDimeMesh.visible = true;
+          const dimeScale = 0.92 + breath * 0.22;
+          this._guideCenterDimeMesh.scale.set(dimeScale, 1.0, dimeScale);
+          this._guideCenterDimeMesh.position.set(0, 0.004, 0);
+          this._guideCenterDimeMat.alpha = 0.62 + breath * 0.26;
 
           this._guideBeadMesh.visible = true;
-          this._guideBeadMesh.position.set(localX * 0.6, 0.014, localZ * 0.6);
-          const beadScale = 0.92 + breath * 0.20;
+          this._guideBeadMesh.position.set(localX * 0.45, 0.018, localZ * 0.45);
+          const beadScale = 0.94 + breath * 0.20;
           this._guideBeadMesh.scale.set(beadScale, beadScale, beadScale);
           this._swirlArcGroup.visible = false;
         } else if (isBloomDegasWait) {
@@ -1106,6 +1209,8 @@ export class BrewEffects {
             this._guideOuterRingMat.emissive.strength = 0.72 + breath * 0.26;
           }
 
+          this._guideMidWaveMesh.visible = false;
+          this._guideCenterDimeMesh.visible = false;
           this._guideInnerRingMesh.visible = false;
           this._guideBeadMesh.visible = false;
           this._swirlArcGroup.visible = false;
@@ -1120,6 +1225,8 @@ export class BrewEffects {
             this._guideOuterRingMat.emissive.strength = 0.56 + breath * 0.22;
           }
 
+          this._guideMidWaveMesh.visible = false;
+          this._guideCenterDimeMesh.visible = false;
           this._guideInnerRingMesh.visible = false;
           this._guideBeadMesh.visible = false;
 

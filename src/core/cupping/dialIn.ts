@@ -185,7 +185,7 @@ export function diagnoseBrew(
       return {
         symptom,
         symptomLabel: meta.label,
-        plainSummary: 'You nailed this cup! Lock this recipe as your Gold Cup so BeanTelligence replays it automatically.',
+        plainSummary: 'Right in the sweet spot! Lock this recipe as your Gold Cup so it is always ready in one tap.',
         likelyCause: 'Balanced extraction yield (~19–21.5% EY) paired with your preferred cup strength.',
         adjustments: [],
         nextBrewDeltas: { grindDeltaUm: 0, tempDeltaF: 0, ratioDelta: 0, timeDeltaS: 0 },
@@ -247,11 +247,11 @@ export function diagnoseBrew(
         symptom,
         symptomLabel: meta.label,
         plainSummary: isCold
-          ? 'Under-extracted cold brew. Extend steep +2 hours (or steep on a cool counter instead of the fridge) and grind slightly finer.'
+          ? 'Every new cold-brew batch teaches us something: extend steep +2 hours (or steep on a cool counter instead of the fridge) and grind slightly finer to invite the sweetness out.'
           : isPulse
-            ? 'Under-extracted cup. Shift your 4:6 first 40% toward the Sweet split and grind slightly finer.'
-            : 'Under-extracted cup. Grind finer and bump water temperature slightly to unlock sweetness.',
-        likelyCause: 'Fast-dissolving bright organic acids extracted, but slower sweet compounds were left behind in the grounds.',
+            ? 'Every new bag takes a cup to meet: shift your 4:6 first 40% toward the Sweet split and grind slightly finer so sweetness catches up.'
+            : 'Every new bag takes a cup to meet: grind a notch finer and bump water temperature slightly so natural sweetness catches up to the brightness.',
+        likelyCause: 'Fast-dissolving bright organic acids extracted early, while slower caramel and fruit sugars stayed behind in the grounds.',
         adjustments,
         nextBrewDeltas: {
           grindDeltaUm: grindDelta,
@@ -334,10 +334,10 @@ export function diagnoseBrew(
         symptom,
         symptomLabel: meta.label,
         plainSummary: isCold
-          ? 'Over-extracted cold brew. Shorten your steep by 2 hours and coarsen the grind to leave woody bitterness behind.'
+          ? 'Easy fix for your next batch: shorten your steep by 2 hours and coarsen the grind so smooth cocoa shines without woody bitterness.'
           : isMoka
-            ? 'Over-extracted Moka pot. Pull off heat BEFORE steam sputtering, chill the base under cold water, and grind coarser.'
-            : 'Over-extracted or overly intense bitterness. Coarsen grind and drop water temperature a few degrees.',
+            ? 'Classic stovetop fix: pull your Moka pot off heat BEFORE steam sputtering, chill the base under cold water, and grind a step coarser.'
+            : 'Easy fix for your next cup: open the grind a step coarser and drop water temperature a few degrees so sweetness leads the finish.',
         likelyCause: isMoka
           ? 'Stove-baking dry grounds or letting superheated steam sputter through the depleted puck (Navarini et al. 2009).'
           : 'Excessive extraction of late bitter compounds (or high-temp scouring of dark/porous beans).',
@@ -431,7 +431,7 @@ export function diagnoseBrew(
       return {
         symptom,
         symptomLabel: meta.label,
-        plainSummary: 'Low beverage strength (TDS). Use a tighter coffee-to-water ratio (more coffee per cup) and a touch finer grind.',
+        plainSummary: 'Clean flavor, just feeling a bit light on body: use a slightly tighter coffee-to-water ratio (a little more coffee per cup) and a touch finer grind.',
         likelyCause: 'Per UC Davis Batali et al. (2020), thin/watery perception tracks TDS concentration far more strongly than EY%.',
         adjustments: [
           {
@@ -470,7 +470,7 @@ export function diagnoseBrew(
       return {
         symptom,
         symptomLabel: meta.label,
-        plainSummary: 'Beverage strength (TDS) is too concentrated. Lengthen your brew ratio with more water while keeping extraction balanced.',
+        plainSummary: 'Plenty of rich flavor here, just packed a little too tight: add a bit more brew water to lengthen your ratio so the fruit and sweetness open up.',
         likelyCause: 'High dissolved-solids concentration (TDS) compresses flavor separation and amplifies intensity.',
         adjustments: [
           {
@@ -820,14 +820,14 @@ export function diagnoseBrew(
         symptom,
         symptomLabel: meta.label,
         plainSummary: isKalita
-          ? 'Kalita 3-hole stall! Wet paper sagged and fines sealed the 3 drain holes: coarsen decisively, pour shallower pulses (~1.5 cm head), and skip swirling.'
+          ? 'Happens to every Kalita fan when a bag sheds extra fines (3-hole stall): coarsen decisively, pour shallower pulses (~1.5 cm head), and skip swirling.'
           : isChemex
-            ? 'Chemex air-channel stall! Verify the thick 3-ply fold is aligned directly over the front glass spout (air vent) and coarsen decisively.'
+            ? 'Classic Chemex air-channel stall: make sure the thick 3-ply fold sits directly over the front glass spout (air vent) and coarsen decisively.'
             : isClever
-              ? 'Clever paper clogged by fines! Pour HOT WATER FIRST then add coffee on top (Hoffmann water-first method) and coarsen grind.'
+              ? 'Easy Clever trick when paper slows down: pour HOT WATER FIRST then stir coffee on top (Hoffmann water first method) and coarsen your grind.'
               : isEspresso
-                ? 'Espresso puck locked up at 9 bar! Coarsen decisively and verify basket is not overdosed.'
-                : 'Flow stalled from fine-particle clogging. Make a decisive coarser grind jump and reduce swirling.',
+                ? 'That fine puck locked up at 9 bar: open the grind decisively and double-check that the basket has clean headspace.'
+                : 'Some beans shed extra micro-fines and slow down the filter: make a decisive coarser grind jump and skip swirling next cup.',
         likelyCause: isKalita
           ? 'High water column (P = ρgh) compressed wet wave paper and migrated fines flat across the 3 restricted bottom drain holes.'
           : isChemex
@@ -1096,9 +1096,28 @@ export type DialInTrailTarget =
 export function buildDialInTrail(
   history: readonly TastingRecord[],
   coffeeTarget: DialInTrailTarget,
+  order?: 'chronological' | 'newest_first',
+): DialInTrailEntry[];
+export function buildDialInTrail(
+  history: readonly TastingRecord[],
+  coffeeTarget: DialInTrailTarget,
   methodId?: LegacyRecordMethodId,
-  order: 'chronological' | 'newest_first' = 'chronological',
+  order?: 'chronological' | 'newest_first',
+): DialInTrailEntry[];
+export function buildDialInTrail(
+  history: readonly TastingRecord[],
+  coffeeTarget: DialInTrailTarget,
+  methodIdOrOrder?: LegacyRecordMethodId | 'chronological' | 'newest_first',
+  explicitOrder?: 'chronological' | 'newest_first',
 ): DialInTrailEntry[] {
+  const isOrderArg =
+    methodIdOrOrder === 'chronological' || methodIdOrOrder === 'newest_first';
+  const methodId: LegacyRecordMethodId | undefined = isOrderArg
+    ? undefined
+    : methodIdOrOrder;
+  const order: 'chronological' | 'newest_first' = isOrderArg
+    ? methodIdOrOrder
+    : (explicitOrder ?? 'chronological');
   const idSet = new Set<string>();
   let identityKey: string | null = null;
 

@@ -96,7 +96,7 @@ export function learnPreferences(
       likedFlavorTags: [],
       dislikedFlavorTags: [],
       confidence01: 0,
-      summary: 'Log a few tastings so BeanTelligence can learn your personal taste.',
+      summary: 'Taste a few cups together and we will start tailoring recipes around the flavors you love.',
     };
   }
 
@@ -317,11 +317,11 @@ export function learnPreferences(
 
   const summaryParts: string[] = [];
   if (preferredRoastLevels.length > 0) {
-    summaryParts.push(`favors ${preferredRoastLevels[0]!.replace('_', '-')} roasts`);
+    summaryParts.push(`you shine on ${preferredRoastLevels[0]!.replace('_', '-')} roasts`);
   }
   if (likedFlavorTags.length > 0) {
     summaryParts.push(
-      `loves ${likedFlavorTags
+      `love ${likedFlavorTags
         .slice(0, 3)
         .map((x) => x.tag)
         .join(', ')}`,
@@ -330,15 +330,16 @@ export function learnPreferences(
   if (Math.abs(preferredRatioOffset) >= 0.15) {
     summaryParts.push(
       preferredRatioOffset < 0
-        ? `prefers slightly richer cups (${preferredRatioOffset.toFixed(1)} ratio)`
-        : `prefers slightly cleaner/lighter cups (+${preferredRatioOffset.toFixed(1)} ratio)`,
+        ? `enjoy slightly richer cups (${preferredRatioOffset.toFixed(1)} ratio)`
+        : `enjoy clean, tea-like clarity (+${preferredRatioOffset.toFixed(1)} ratio)`,
     );
   }
 
+  const cupWord = history.length === 1 ? 'cup' : 'cups';
   const summary =
     summaryParts.length > 0
-      ? `Learned from ${history.length} brews: ${summaryParts.join('; ')}.`
-      : `Analyzed ${history.length} brews; staying close to balanced science baselines.`;
+      ? `Tuned to your palate across ${history.length} ${cupWord}: ${summaryParts.join(', ')}.`
+      : `Tuned from ${history.length} ${cupWord} on your bar, keeping close to balanced sweet-spot physics.`;
 
   return {
     sampleCount: history.length,

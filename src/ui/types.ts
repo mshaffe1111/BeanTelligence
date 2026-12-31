@@ -79,9 +79,86 @@ export interface UiHardwareSnapshot {
   readonly lastRefractometerTempC: number | null;
 }
 
-export type UiRoute = 'home' | 'entry' | 'gear' | 'brew' | 'cupping' | 'dial-in' | 'shop' | 'lab';
+export type UiRoute =
+  | 'home'
+  | 'shelf'
+  | 'entry'
+  | 'gear'
+  | 'brew'
+  | 'cupping'
+  | 'dial-in'
+  | 'shop'
+  | 'lab';
 export type CameraPreset = 'bar' | 'pour' | 'scale' | 'beanjamin';
 export type BarIntentFocus = 'neutral' | 'make' | 'shop';
+
+export type ShelfStorageStatus = 'active' | 'freezer' | 'finished';
+
+export interface ShelfBagTryDiffEntry {
+  readonly tryNumber: number;
+  readonly tastingId: string;
+  readonly dateLabel: string;
+  readonly methodName: string;
+  readonly grindLabel: string;
+  readonly tempLabel: string;
+  readonly ratioLabel: string;
+  readonly ratingStars: number;
+  readonly symptom: DialInSymptomId | '';
+  readonly summaryNotes: string;
+  readonly deltaFromPrevLabel?: string;
+}
+
+export interface ShelfBagCardViewModel {
+  readonly bag: CoffeeBag;
+  readonly isActive: boolean;
+  readonly palette: BagFlavorPalette;
+  readonly storageStatus: ShelfStorageStatus;
+  readonly initialWeightG: number;
+  readonly remainingWeightG: number;
+  readonly remainingPct: number;
+  readonly estimatedCupsLeft: number;
+  readonly roastAgeDays: number | null;
+  readonly freshnessBadge: string;
+  readonly brewCount: number;
+  readonly bestStars: number | null;
+  readonly hasGoldLock: boolean;
+  readonly tryHistory: readonly ShelfBagTryDiffEntry[];
+}
+
+export interface BagPhotoScanResult {
+  readonly previewDataUrl: string;
+  readonly extractedText: string;
+  readonly parsedBag: Partial<CoffeeBag> | null;
+  readonly detectedXbloomUrl?: string | null;
+  readonly methodUsed: string;
+  readonly guidance: string;
+}
+
+export interface MidBrewStallRescuePlan {
+  readonly headline: string;
+  readonly immediateAction: string;
+  readonly cutoffTimeS: number;
+  readonly hotBypassTopUpG: number;
+  readonly nextBrewGrindDeltaUm: number;
+  readonly queuedSymptom: DialInSymptomId;
+}
+
+export interface UsualCafeOrderPreset {
+  readonly id: string;
+  readonly label: string;
+  readonly sublabel: string;
+  readonly shop: string;
+  readonly drink: string;
+  readonly hotOrIced: string;
+  readonly milk: string;
+  readonly price?: number;
+  readonly currency?: string;
+  readonly count: number;
+  readonly favorite: boolean;
+  readonly template: Partial<ShopDrinkRecord>;
+}
+
+export type SaveTastingApplyMode = 'save_only' | 'save_and_dial' | 'save_and_lock_gold';
 
 export interface ShopHomePlace {
   readonly city: string;
@@ -235,6 +312,11 @@ export interface UiViewModel {
   customPourPulses?: readonly CustomPourPulseInput[] | null;
   learningCards?: readonly CoffeeLearningCard[];
   activeBagPalette?: BagFlavorPalette;
+  shelfBags?: readonly ShelfBagCardViewModel[];
+  usualCafeOrders?: readonly UsualCafeOrderPreset[];
+  stallRescueActive?: boolean;
+  stallRescuePlan?: MidBrewStallRescuePlan | null;
+  lastBagPhotoScan?: BagPhotoScanResult | null;
   buildId?: string;
   updateStatusText?: string;
 }
@@ -321,6 +403,19 @@ export interface UiActions {
 
   // Sprint 12 (v1.6.0) — 20-Year Experimenter Custom Per-Pulse Recipe Override
   onSetCustomPourPulses?(pulses: readonly CustomPourPulseInput[] | null): void;
+
+  // Sprint 13 (v2.0.0) — Horribly Lazy Human Fast-Lanes, Visual Shelf, Photo Scan, 1-Card Taste+Fix & Stall Rescue
+  onQuickRepeatBrewFromHome?(coffeeId?: string): void;
+  onSetBagStorageStatus?(coffeeId: string, status: ShelfStorageStatus): void;
+  onSetBagRemainingGrams?(coffeeId: string, remainingG: number | null): void;
+  onQuickAddCoffee?(rawLine: string, brewImmediately: boolean): CoffeeBag | null;
+  onScanBagPhoto?(file: File): Promise<BagPhotoScanResult>;
+  onToggleMidBrewStallRescue?(active?: boolean): void;
+  onSaveTastingAndApplyDialIn?(
+    submission: UiCuppingSubmission,
+    mode: SaveTastingApplyMode,
+  ): void;
+  onLogUsualCafeOrder?(presetId: string): void;
 }
 
 export interface UiShellController {

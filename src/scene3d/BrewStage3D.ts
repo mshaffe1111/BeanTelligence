@@ -165,12 +165,14 @@ const DYNAMIC_DISPLAY_VESSELS: ReadonlySet<BrewMethodId> = new Set([
 /** Maximum concurrently cached static vessels (LRU eviction caps VRAM across all 25 brewers!). */
 const MAX_CACHED_VESSELS = 4;
 
-/** Optional QA-only preview overrides (`?qa=1&previewVessel=...&previewPhase=...&previewPaused=1`). */
+/** Optional QA-only preview overrides (`?qa=1&previewVessel=...&previewPhase=...&previewPaused=1&previewAccentHex=...&previewStallRescue=1`). */
 function resolveQaPreviewOverrides(): {
   readonly vessel?: BrewMethodId;
   readonly phase?: Scene3DPhase;
   readonly progress01?: number;
   readonly isPaused?: boolean;
+  readonly accentHex?: string;
+  readonly stallRescueActive?: boolean;
   readonly readout?: XBloomReadoutTelemetry;
 } | null {
   if (typeof window === 'undefined') return null;
@@ -182,6 +184,8 @@ function resolveQaPreviewOverrides(): {
   const patternRaw = params.get('previewPattern');
   const progressRaw = params.get('previewProgress');
   const pausedRaw = params.get('previewPaused');
+  const accentRaw = params.get('previewAccentHex');
+  const stallRaw = params.get('previewStallRescue');
   const tempRaw = params.get('previewTemp');
   const grindRaw = params.get('previewGrind');
   const rpmRaw = params.get('previewRpm');
@@ -192,7 +196,18 @@ function resolveQaPreviewOverrides(): {
   const totalStepsRaw = params.get('previewTotalSteps');
   const weightRaw = params.get('previewWeight');
   const waterMlRaw = params.get('previewWaterMl');
-  if (!vesselRaw && !phaseRaw && !stateRaw && !patternRaw && !progressRaw && !pausedRaw) return null;
+  if (
+    !vesselRaw &&
+    !phaseRaw &&
+    !stateRaw &&
+    !patternRaw &&
+    !progressRaw &&
+    !pausedRaw &&
+    !accentRaw &&
+    !stallRaw
+  ) {
+    return null;
+  }
 
   const validPhases: ReadonlySet<string> = new Set([
     'idle',
@@ -252,6 +267,8 @@ function resolveQaPreviewOverrides(): {
     phase: phaseRaw && validPhases.has(phaseRaw) ? (phaseRaw as Scene3DPhase) : undefined,
     progress01: Number.isFinite(parsedProg) ? Math.max(0, Math.min(1, parsedProg)) : undefined,
     isPaused: pausedRaw === '1' || pausedRaw === 'true' ? true : undefined,
+    accentHex: accentRaw && /^#[0-9a-fA-F]{6}$/.test(accentRaw.trim()) ? accentRaw.trim() : undefined,
+    stallRescueActive: stallRaw === '1' || stallRaw === 'true' ? true : undefined,
     readout: hasReadout
       ? {
           machineState:
@@ -335,13 +352,14 @@ const BREW_SOLO_BOUNDS: HeroAabb = {
   maxZ: 1.22,
 };
 
+/** Tight perpendicular macro AABB framing the arm's-length 3D scale OLED + lower glass coffee meniscus (`BT-157`). */
 const BREW_SCALE_BOUNDS: HeroAabb = {
-  minX: -0.74,
-  maxX: 0.74,
-  minY: -0.14,
-  maxY: 0.72,
-  minZ: -0.22,
-  maxZ: 1.30,
+  minX: -0.68,
+  maxX: 0.68,
+  minY: -0.04,
+  maxY: 0.70,
+  minZ: 0.14,
+  maxZ: 1.24,
 };
 
 const BREW_EXTRACTION_MACRO_BOUNDS: HeroAabb = {
@@ -670,8 +688,10 @@ export class BrewStage3D {
         this._app?.render();
       }
     });
+    // BT-153: Prevent async `beanjaminReady` during pre-init wait from running before `_initialized`
+    // with fallback 640x480 dimensions and locking a close desktop distance on 390x844 mobile!
     const beanjaminReady = this._beanjaminV2.loadModel().then((loaded) => {
-      if (loaded && !this._disposed) {
+      if (loaded && !this._disposed && this._initialized) {
         this._recomputeCameraTransition();
         this._app?.render();
       }
@@ -811,7 +831,7 @@ export class BrewStage3D {
     // Measure exact live container, solve mathematical frustum-fit camera, & paint Frame 0
     // IMMEDIATELY with lightweight Hemisphere fill (< 40ms, zero blank cold-load flash — BT-086!),
     // then upgrade to our linear HDR `rg11b10ufloat` Studio Softbox IBL on the very next frame!
-    this.resizeToHost();
+    this.resizeToHost(true);
     this._applyModeAndPose(true);
     orbit.saveState();
     if (!this._paused) {
@@ -896,7 +916,10 @@ export class BrewStage3D {
       this._bindHostResizeObserver(newHost);
     }
     this.setPaused(false);
-    this.resizeToHost();
+    // BT-153: Force immediate camera & renderer resync on every route reparent (even when
+    // clientWidth/clientHeight match the previous route!) so close-up Brew distances never carry onto `#/`.
+    this.resizeToHost(true);
+    this._applyModeAndPose(true);
     this._schedulePostLayoutSync();
   }
 
@@ -918,12 +941,30 @@ export class BrewStage3D {
     }
   }
 
+  /** Measures live connected host bounds clamped to viewport width (`BT-153`). */
+  private _measureHostSize(): { readonly width: number; readonly height: number } | null {
+    if (!this._host || !this._host.isConnected) return null;
+    const rect = this._host.getBoundingClientRect();
+    const maxViewportW =
+      typeof window !== 'undefined' && window.innerWidth > 0
+        ? window.innerWidth
+        : 4096;
+    const rawW = this._host.clientWidth || rect.width;
+    const rawH = this._host.clientHeight || rect.height;
+    const width = Math.min(maxViewportW, Math.round(rawW));
+    const height = Math.round(rawH);
+    if (width < 24 || height < 24) {
+      return null;
+    }
+    return { width, height };
+  }
+
   /**
    * Deterministically measures `host`, clamps width `<= window.innerWidth`, resizes
    * Pixi's renderer buffer, re-pins 100% CSS containment (preventing Pixi `autoDensity`
    * pixel-width overflow!), re-solves frustum-fit camera distance, and renders immediately.
    */
-  resizeToHost(): void {
+  resizeToHost(forceSnap = false): void {
     if (
       this._disposed ||
       this._paused ||
@@ -935,21 +976,19 @@ export class BrewStage3D {
       return;
     }
 
-    const rect = this._host.getBoundingClientRect();
-    const maxViewportW =
-      typeof window !== 'undefined' && window.innerWidth > 0
-        ? window.innerWidth
-        : 4096;
-    const rawW = this._host.clientWidth || rect.width;
-    const rawH = this._host.clientHeight || rect.height;
-    const width = Math.min(maxViewportW, Math.round(rawW));
-    const height = Math.round(rawH);
-    if (width < 24 || height < 24) {
+    const measured = this._measureHostSize();
+    if (!measured) {
       return;
     }
+    const { width, height } = measured;
 
+    const screenMismatch =
+      Math.round(this._app.screen.width) !== width ||
+      Math.round(this._app.screen.height) !== height;
     const sizeChanged =
-      width !== this._lastObservedWidth || height !== this._lastObservedHeight;
+      width !== this._lastObservedWidth ||
+      height !== this._lastObservedHeight ||
+      screenMismatch;
 
     if (sizeChanged) {
       this._lastObservedWidth = width;
@@ -967,15 +1006,23 @@ export class BrewStage3D {
 
     this._applySafeAreaTarget(width, height);
 
-    if (sizeChanged && !this._userInteracting) {
+    if ((sizeChanged || forceSnap) && !this._userInteracting) {
+      this._currentViewOffset.x = this._targetViewOffset.x;
+      this._currentViewOffset.y = this._targetViewOffset.y;
+      this._view.camera.viewOffset.set(
+        this._currentViewOffset.x,
+        this._currentViewOffset.y,
+      );
       this._computeFittedCameraGoal(width, height, this._cameraGoalPos, this._cameraGoalTarget);
       this._syncWelcomeDistanceLock();
+      this._syncOrbitConstraintsForMode();
       this._view.camera.position.copyFrom(this._cameraGoalPos);
       this._view.camera.lookAt(this._cameraGoalTarget);
       if (this._orbit) {
         this._orbit.target.copyFrom(this._cameraGoalTarget);
         this._resetOrbitDeltas();
         this._orbit.update();
+        this._orbit.saveState();
       }
       this._diorama?.orientBackdropToCamera(
         this._view.camera.position.x,
@@ -1042,6 +1089,9 @@ export class BrewStage3D {
     }
     this._state = { ...this._state, ...scenePartial };
     this._governor.setReducedMotion(this._state.reducedMotion);
+    if ('activeBagAccentHex' in scenePartial) {
+      this._diorama?.setWelcomeCupAccentHex(this._state.activeBagAccentHex);
+    }
 
     // BT-005: Force empty 0.0g idle carafe immediately regardless of upstream idle placeholder waterLevel01!
     if (this._state.phase === 'idle' || this._state.phase === 'prep') {
@@ -1104,6 +1154,7 @@ export class BrewStage3D {
       // Instant snap across route/mode switches so `#/brew` Scale macro distance can NEVER carry onto `#/`.
       this._cameraPreset = 'bar';
       this._applyModeAndPose(true);
+      this._schedulePostLayoutSync();
     } else if (this._cameraPreset !== 'bar') {
       this._cameraPreset = 'bar';
       this._applyModeAndPose(false);
@@ -1294,17 +1345,36 @@ export class BrewStage3D {
 
   private _schedulePostLayoutSync(): void {
     if (this._disposed || typeof requestAnimationFrame !== 'function') return;
+    if (this._postLayoutRafId !== null && typeof cancelAnimationFrame !== 'function') {
+      this._postLayoutRafId = null;
+    }
     if (this._postLayoutRafId !== null && typeof cancelAnimationFrame === 'function') {
       cancelAnimationFrame(this._postLayoutRafId);
       this._postLayoutRafId = null;
     }
+    const syncIfChanged = (): void => {
+      if (this._disposed || this._paused) return;
+      const measured = this._measureHostSize();
+      if (!measured) return;
+      const changed =
+        measured.width !== this._lastObservedWidth ||
+        measured.height !== this._lastObservedHeight ||
+        (this._app
+          ? Math.round(this._app.screen.width) !== measured.width ||
+            Math.round(this._app.screen.height) !== measured.height
+          : false);
+      if (changed) {
+        this.resizeToHost(true);
+        this._applyModeAndPose(true);
+      } else {
+        this.resizeToHost(false);
+      }
+    };
     this._postLayoutRafId = requestAnimationFrame(() => {
-      if (this._disposed) return;
-      this.resizeToHost();
+      syncIfChanged();
       this._postLayoutRafId = requestAnimationFrame(() => {
         this._postLayoutRafId = null;
-        if (this._disposed) return;
-        this.resizeToHost();
+        syncIfChanged();
       });
     });
   }
@@ -1321,10 +1391,14 @@ export class BrewStage3D {
   }
 
   private _recomputeCameraTransition(): void {
-    const w = this._lastObservedWidth || this._host?.clientWidth || 640;
-    const h = this._lastObservedHeight || this._host?.clientHeight || 480;
+    if (!this._initialized) return;
+    const measured = this._measureHostSize();
+    const w = measured?.width || this._lastObservedWidth || 640;
+    const h = measured?.height || this._lastObservedHeight || 480;
+    this._applySafeAreaTarget(w, h);
     this._computeFittedCameraGoal(w, h, this._cameraGoalPos, this._cameraGoalTarget);
     this._syncWelcomeDistanceLock();
+    this._syncOrbitConstraintsForMode();
     this._cameraTransitioning = true;
     this._userInteracting = false;
   }
@@ -1394,9 +1468,9 @@ export class BrewStage3D {
           targetBiasX: intentShiftX,
           // Center cleanly inside snug `BT-108` (`248..325px`) mobile portrait stages with zero top/bottom clip!
           targetBiasY: isSnugMobilePortrait
-            ? -0.03
+            ? 0.04
             : isMobilePortrait
-              ? -0.10
+              ? -0.06
               : isMobileLandscape
                 ? -0.02
                 : isWideEditorial
@@ -1673,31 +1747,23 @@ export class BrewStage3D {
         macroBounds,
         {
           dirX: macroDirX,
-          dirY: isXBloomScale
-            ? 0.42
-            : isOledScaleMacro && compactScaleViewport
-              ? 0.34
-              : macroDirY,
+          dirY: isOledScaleMacro ? 0.42 : macroDirY,
           dirZ: 1.0,
-          margin: isXBloomScale
+          margin: isOledScaleMacro
             ? compactScaleViewport
               ? 0.05
               : 0.06
-            : isOledScaleMacro && compactScaleViewport
-              ? 0.14
-              : 0.08,
-          // Keep the 3D OLED LCD / xBloom front console dead-center & crisp with generous clearance below top-left pill (`BT-102` / `BT-142`)!
+            : 0.08,
+          // Keep the arm's-length 3D OLED LCD / xBloom front console dead-center & >= 24px tall (`BT-142` / `BT-157`)!
           targetBiasX: isXBloomScale ? 0.02 : 0,
           targetBiasY: isXBloomScale
-            ? compactScaleViewport
-              ? 0.02
-              : 0.02
-            : isOledScaleMacro
+            ? 0.02
+            : isScalePlatform
               ? compactScaleViewport
-                ? -0.06
-                : -0.03
+                ? 0.05
+                : 0.01
               : -0.03,
-          minDist: isXBloomScale ? 1.05 : undefined,
+          minDist: isOledScaleMacro ? 1.05 : undefined,
         },
         width,
         height,
@@ -1910,7 +1976,6 @@ export class BrewStage3D {
 
     this._welcomeReturnTimer = 0;
     this._forceReleaseOrbitDrag();
-    this._syncOrbitConstraintsForMode();
 
     this._diorama?.setMode(isWelcome ? 'bar-welcome' : 'brew');
     this._diorama?.setHideBackdropProps(
@@ -1925,12 +1990,41 @@ export class BrewStage3D {
       this._syncKettleRestPose();
     }
 
-    const w = this._lastObservedWidth || this._host?.clientWidth || 640;
-    const h = this._lastObservedHeight || this._host?.clientHeight || 480;
+    // BT-153: Always measure live connected host bounds & sync renderer/FOV/viewOffset BEFORE
+    // solving fitted camera distance so cold-open & `#/brew -> #/` never inherit stale bounds!
+    const measured = this._measureHostSize();
+    if (measured && this._app) {
+      const needsResize =
+        measured.width !== this._lastObservedWidth ||
+        measured.height !== this._lastObservedHeight ||
+        Math.round(this._app.screen.width) !== measured.width ||
+        Math.round(this._app.screen.height) !== measured.height;
+      if (needsResize) {
+        this._lastObservedWidth = measured.width;
+        this._lastObservedHeight = measured.height;
+        this._app.renderer.resize(measured.width, measured.height);
+        this._pinCanvasCss();
+      }
+    }
+
+    const w = measured?.width || this._lastObservedWidth || 640;
+    const h = measured?.height || this._lastObservedHeight || 480;
+    if (!this._pinnedViewportMode) {
+      this._viewportMode = inferViewportMode(w, h);
+      this._safeArea = { ...SUNLIT_SAFE_ZONES[this._viewportMode] };
+    }
+    this._applySafeAreaTarget(w, h);
     this._computeFittedCameraGoal(w, h, this._cameraGoalPos, this._cameraGoalTarget);
     this._syncWelcomeDistanceLock();
+    this._syncOrbitConstraintsForMode();
 
     if (snapCamera && this._view) {
+      this._currentViewOffset.x = this._targetViewOffset.x;
+      this._currentViewOffset.y = this._targetViewOffset.y;
+      this._view.camera.viewOffset.set(
+        this._currentViewOffset.x,
+        this._currentViewOffset.y,
+      );
       this._view.camera.position.copyFrom(this._cameraGoalPos);
       this._view.camera.lookAt(this._cameraGoalTarget);
       if (this._orbit) {
@@ -2233,6 +2327,25 @@ export class BrewStage3D {
   private _onTick(ticker: Ticker): void {
     if (this._disposed || !this._view) return;
 
+    // BT-153: Per-frame zero-allocation container-dimension self-check catches cold CSS layout
+    // settling or synchronous route swaps even when zero `window.resize` event ever fires!
+    if (!this._userInteracting && this._host && this._host.isConnected && this._app) {
+      const maxVw =
+        typeof window !== 'undefined' && window.innerWidth > 0 ? window.innerWidth : 4096;
+      const cw = Math.min(maxVw, Math.round(this._host.clientWidth));
+      const ch = Math.round(this._host.clientHeight);
+      if (
+        cw >= 24 &&
+        ch >= 24 &&
+        (cw !== this._lastObservedWidth ||
+          ch !== this._lastObservedHeight ||
+          Math.round(this._app.screen.width) !== cw ||
+          Math.round(this._app.screen.height) !== ch)
+      ) {
+        this.resizeToHost(true);
+      }
+    }
+
     const dtSec = Math.min(0.05, Math.max(0.001, ticker.deltaMS / 1000));
     this._timeSec += dtSec;
 
@@ -2323,6 +2436,11 @@ export class BrewStage3D {
       this._view.camera.position.x,
       this._view.camera.position.z,
     );
+    const frameQaPreview = resolveQaPreviewOverrides();
+    this._diorama?.setWelcomeCupAccentHex(
+      frameQaPreview?.accentHex ?? this._state.activeBagAccentHex,
+    );
+    this._diorama?.updateCupGlazeHarmony(dtSec, reduced);
 
     // 5. Smoothly interpolate coffee physics variables (BT-005: strict 0.0 empty carafe during idle/prep!).
     const physicsK = reduced ? 1 : 1 - Math.exp(-5 * dtSec);
@@ -2396,6 +2514,7 @@ export class BrewStage3D {
             pourTargetWorld: this._pourWorldScratch,
             pourClearanceWorld: this._pourClearanceScratch,
             pourSpiralRadius: vessel.pourSpiralRadius,
+            techniqueId: this._state.techniqueId,
             steamOriginWorld: this._steamWorldScratch,
             usesGooseneckPour: vessel.usesGooseneckPour,
           })
@@ -2467,9 +2586,10 @@ export class BrewStage3D {
         (this._cameraPreset === 'scale' ||
           (this._cameraPreset === 'pour' && !(this._activeVessel?.usesGooseneckPour ?? true)));
 
-      const qaOverride = resolveQaPreviewOverrides();
+      const qaOverride = frameQaPreview;
       const beanjaminPhase = qaOverride?.phase ?? this._state.phase;
       const beanjaminPaused = qaOverride?.isPaused ?? this._state.isPaused;
+      const beanjaminStallCoach = qaOverride?.stallRescueActive ?? this._state.stallRescueActive;
 
       this._beanjaminV2.update({
         dtSec,
@@ -2483,6 +2603,7 @@ export class BrewStage3D {
         anchorZ: anchor.z,
         baseRotY: anchor.rotY,
         isPaused: beanjaminPaused,
+        stallRescueActive: beanjaminStallCoach,
         stepTriggerNonce: this._state.stepTriggerNonce,
         pointerNormX: this._pointerNormX,
         pointerNormY: this._pointerNormY,

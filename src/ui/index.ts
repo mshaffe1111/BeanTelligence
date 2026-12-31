@@ -22,6 +22,7 @@ import type { UiIconId } from './icons/customIcons.ts';
 import { createBrewStudioScreen } from './screens/BrewStudio.ts';
 import { createCoffeeEntryScreen } from './screens/CoffeeEntry.ts';
 import { createCoffeeLabScreen } from './screens/CoffeeLab.ts';
+import { createCoffeeShelfScreen } from './screens/CoffeeShelf.ts';
 import { createCoffeeShopScreen } from './screens/CoffeeShop.ts';
 import { createCuppingReviewScreen } from './screens/CuppingReview.ts';
 import { createHomeShelfScreen } from './screens/HomeShelf.ts';
@@ -48,11 +49,10 @@ interface NavTabDef {
 
 const SUBSCREEN_TABS: readonly NavTabDef[] = [
   { route: 'home', label: 'Home', icon: 'homeBar' },
+  { route: 'shelf', label: 'Shelf', icon: 'shelf' },
   { route: 'gear', label: 'Brew', icon: 'brewer' },
   { route: 'shop', label: 'Shop', icon: 'cafeShop' },
-  { route: 'cupping', label: 'Cup', icon: 'cuppingSpoon' },
-  { route: 'dial-in', label: 'Perfect', icon: 'dialIn' },
-  { route: 'lab', label: 'Lab', icon: 'labCompass' },
+  { route: 'cupping', label: 'Taste', icon: 'cuppingSpoon' },
 ];
 
 export function mountBeanTelligenceUI(
@@ -125,6 +125,7 @@ export function mountBeanTelligenceUI(
     }
     entryScreen.startEditing(bag);
   };
+  const shelfScreen = createCoffeeShelfScreen(actions, startEditCoffee);
   const gearScreen = createMethodGearScreen(actions, startEditCoffee);
   const brewScreen = createBrewStudioScreen(actions, startEditCoffee);
   const shopScreen = createCoffeeShopScreen(actions);
@@ -134,6 +135,7 @@ export function mountBeanTelligenceUI(
 
   const screens: Record<UiRoute, ScreenController> = {
     home: homeScreen,
+    shelf: shelfScreen,
     entry: entryScreen,
     gear: gearScreen,
     brew: brewScreen,
@@ -290,10 +292,18 @@ export function mountBeanTelligenceUI(
       shell.classList.toggle('bt-app--gear', vm.route === 'gear');
       mainCol.classList.toggle('bt-main--studio', vm.route === 'brew');
 
-      const highlightedNav: UiRoute =
-        vm.route === 'entry' || vm.route === 'brew' ? 'gear' : vm.route;
+      const highlightedNav: UiRoute | null =
+        vm.route === 'entry'
+          ? 'shelf'
+          : vm.route === 'brew'
+            ? 'gear'
+            : vm.route === 'dial-in'
+              ? 'cupping'
+              : vm.route === 'lab'
+                ? null
+                : vm.route;
       nav.querySelectorAll<HTMLElement>('[data-nav-route]').forEach((btn) => {
-        const active = btn.dataset.navRoute === highlightedNav;
+        const active = highlightedNav !== null && btn.dataset.navRoute === highlightedNav;
         btn.setAttribute('aria-current', active ? 'page' : 'false');
         btn.classList.toggle('is-active', active);
       });

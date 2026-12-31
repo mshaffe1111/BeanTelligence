@@ -132,11 +132,11 @@
   bottom: 0;
   z-index: var(--z-nav);
   display: grid;
-  grid-template-columns: repeat(6, minmax(0, 1fr));
+  grid-template-columns: repeat(5, minmax(0, 1fr));
   align-items: stretch;
   min-height: var(--nav-mobile-h);
-  padding: 5px 5px calc(5px + env(safe-area-inset-bottom, 0px));
-  gap: 3px;
+  padding: 5px 6px calc(5px + env(safe-area-inset-bottom, 0px));
+  gap: 4px;
   background-color: var(--surface-forest-nav);
   border-top: 0;
   box-shadow: 0 -4px 18px rgba(22, 40, 31, 0.22);
@@ -248,23 +248,30 @@
 
 @media (max-width: 680px) and (orientation: portrait) {
   .bt-home-welcome {
-    justify-content: center;
-    gap: 8px;
+    justify-content: flex-start;
+    gap: 6px;
     padding-top: 0;
+    overflow-y: auto;
   }
 
   .bt-home-stage {
     flex: 0 0 auto;
-    height: clamp(248px, 34dvh, 304px);
-    min-height: 248px;
-    max-height: 304px;
+    height: clamp(244px, 31dvh, 286px);
+    min-height: 244px;
+    max-height: 286px;
   }
 }
 
 @media (max-width: 680px) and (max-height: 810px) and (orientation: portrait) {
+  .bt-home-stage {
+    height: 244px;
+    min-height: 244px;
+    max-height: 264px;
+  }
+
   .bt-home-choices {
-    gap: 10px;
-    padding: 2px 18px calc(14px + env(safe-area-inset-bottom, 0px));
+    gap: 8px;
+    padding: 0 16px calc(10px + env(safe-area-inset-bottom, 0px));
   }
 
   .bt-intent-stack {
@@ -499,15 +506,15 @@
   gap: var(--space-4);
 }
 
-/* ---- Non-Overlapping Quiet Obsidian Toast ---- */
+/* ---- BT-154: Non-Overlapping Top-Docked Quiet Obsidian Toast (Zero Bottom Bar Stack!) ---- */
 .bt-toast {
   position: fixed;
   left: 50%;
-  top: auto;
-  bottom: calc(var(--nav-mobile-h) + env(safe-area-inset-bottom, 0px) + 12px);
+  top: calc(var(--topbar-h) + 10px);
+  bottom: auto;
   transform: translateX(-50%);
   z-index: var(--z-toast);
-  max-width: min(92vw, 400px);
+  max-width: min(92vw, 420px);
   padding: 10px 16px;
   border-radius: var(--radius-md);
   background-color: var(--ink-primary);
@@ -519,13 +526,13 @@
 }
 
 .bt-app--home .bt-toast {
-  top: auto;
-  bottom: 16px;
+  top: calc(var(--topbar-h) + 10px);
+  bottom: auto;
 }
 
-/* Lift toast cleanly above floating #/gear Sticky Live Recipe Dock */
 .bt-app--gear .bt-toast {
-  bottom: calc(var(--nav-mobile-h) + env(safe-area-inset-bottom, 0px) + 84px);
+  top: calc(var(--topbar-h) + 10px);
+  bottom: auto;
 }
 
 /* Never let a toast overlap the mobile Settings drawer footer (inline status is shown inside drawer) */
@@ -602,7 +609,7 @@
     width: var(--nav-landscape-w);
     min-height: 100dvh;
     grid-template-columns: 1fr;
-    grid-template-rows: repeat(6, minmax(0, 1fr));
+    grid-template-rows: repeat(5, minmax(0, 1fr));
     padding: 5px 4px;
     gap: 3px;
     border-top: 0;
@@ -705,7 +712,8 @@
   .bt-toast {
     left: auto;
     right: 16px;
-    bottom: 12px;
+    top: calc(var(--topbar-h) + 8px);
+    bottom: auto;
     transform: none;
   }
 }

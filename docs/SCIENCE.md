@@ -482,6 +482,23 @@ Every gravity dripper forms a parallel hydraulic network between the coffee bed 
 4. **6:45 AM Beginner Hospitality & DAK/Onyx Packaging Palettes (`describeGrindKitchenTexture`, `COFFEE_LEARNING_CARDS`, `classifyBagFlavorPalette`):**
    - Pairs every numeric dial setting with tactile kitchen analogies (*"Medium-fine, like table salt"*), 12 warm Beanjamin `"What's this?"` micro-cards (`warmExplanation` + peer-reviewed `masterNote`), and 6 WCAG-harmonious 60-30-10 specialty roaster bag palettes (`berry_rose`, `citrus_apricot`, `floral_sage`, `cacao_hazelnut`, `spiced_terracotta`, `tropical_coral`).
 
+---
+
+## 13. Commercial Gold Master (`v2.0.0`) — `<= 5s` Express Bag Inference, Darcy Mid-Brew Stall Rescue, `<= 4-Tap` Café Usuals & Barista Heart (`Sprint 13`)
+
+1. **`<= 5-Second` 1-Field Express Coffee Parser (`parseQuickAddCoffeeLine`, `BT-135`):**
+   - Parses any natural single-line phrase (`"Onyx Geometry Ethiopia Washed"`, `"Counter Culture Hologram"`, `"Sey Worka Sakaro Gedeb Light"`, `"DAK Milky Cake Colombia Thermal Shock Cardamom Pistachio"`, `"Morning Blend"`, or empty input) in `< 1 ms` with zero mandatory form fields.
+   - Matches `40+` specialty & everyday roasters, `35+` producing countries & nationality adjectives, `200+` regions (auto-inferring parent country & `COFFEE_ORIGIN_CATALOG` typical `ElevationClass` midpoint without fabricating exact `elevationM`), `8` processing methods, standalone 1-line roast tokens (guarding `"Dark Chocolate"` against false `'dark'` roast triggers), `38+` cultivars, decaf chemistry, bag weight/price, and `60+` tasting descriptors while setting honest `unknownFlags` and warm beginner-safe defaults (`340 g` bag, balanced `'medium'` or Nordic-roaster `'medium_light'` baseline).
+2. **Kettle-In-Hand Darcy Mid-Brew Stall Rescue (`buildMidBrewStallRescuePlan`, `BT-131`):**
+   - Models mid-brew filter blinding ($k \to 0$ in Darcy's Law $Q = k A \Delta P / (\mu L)$ from migrating `<100 µm` micro-fines or hydrostatic wave-paper sag) across all `25` calibrated brewers:
+     - Cancels remaining swirls/spins immediately on unfinished `rescuedSteps` and switches hand-poured percolation to low-height (`~2 cm`) dead-center streams (`~2.5–3 g/s`) off the paper walls.
+     - Emits brewer-specific mechanical relief (`chemex` 3-ply front-spout air-lock vent check, `kalita`/`orea_v4`/`april`/`fellow_stagg_x`/`timemore_b75` shallow `~1.5 cm` head, `switch`/`clever`/`nextlevel_pulsar` immediate `100%` valve release, `aeropress` plunger force relief, `flair_58` walnut-lever drop to `4–5 bar`).
+     - Enforces a hard contact-time cutoff (`target + 25–30s`) to prevent late-eluting bitter phenylindane and astringent polyphenol tail extraction, calculates clean hot-water carafe bypass top-up (`10–28 g`, ~`6.5%` of expected yield at target brew temperature) to restore target beverage `TDS%` via pure-water mass balance, and queues `queuedSymptom: 'choked'` + `+nextBrewGrindDeltaUm` for 1-tap `Taste + Fix Next Brew`.
+3. **`<= 4-Tap` Café Walk-Out Menu Presets & Frame-1 Milk Visibility (`buildUsualCafeOrders`, `drinkSupportsMilkAndShots`, `BT-133`):**
+   - Deduplicates and ranks top recurring/favorite café visits (excluding the `row === 'home'` location seed) into 1-tap `UsualCafeOrderPreset` chips preserving all `26` canonical shop columns and `rawExtra` modifiers, while `drinkSupportsMilkAndShots` guarantees Frame-1 milk/shot chip visibility across all milk-customizable espresso, cold brew, matcha, and chai drinks.
+4. **Heartfelt Neighborhood Head-Barista Voice (`synthesizePalateInsights`, `learnPreferences`, `diagnoseBrew`, `BT-138`):**
+   - Replaces cold database telemetry with encouraging, quantitative barista observations (`0` em-dashes, `100%` preservation of peer-reviewed physics diagnostics and 6-format lossless save compatibility).
+
 
 
 

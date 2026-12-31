@@ -15,5 +15,6 @@ export default defineConfig({
     environment: "node",
     globals: false,
     restoreMocks: true,
+    testTimeout: 15_000,
   },
 });

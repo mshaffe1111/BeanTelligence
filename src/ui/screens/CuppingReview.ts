@@ -18,8 +18,20 @@ import { solveRefractometerExtraction } from '../../core/index.ts';
 import { createCoffeePickerDropdown } from '../components/CoffeePickerDropdown.ts';
 import { createFlavorWheel } from '../components/FlavorWheel.ts';
 import { renderUiIcon } from '../icons/customIcons.ts';
-import type { ScreenController, UiActions, UiCuppingSubmission, UiViewModel } from '../types.ts';
-import { computeCvaTotalScore, escapeHtml, normalizeBagNotes } from '../utils/formatters.ts';
+import type {
+  SaveTastingApplyMode,
+  ScreenController,
+  UiActions,
+  UiCuppingSubmission,
+  UiViewModel,
+} from '../types.ts';
+import {
+  computeCvaTotalScore,
+  escapeHtml,
+  formatRatio,
+  formatTemp,
+  normalizeBagNotes,
+} from '../utils/formatters.ts';
 import {
   renderScaScoreArcGaugeSvg,
   renderSensoryTargetReticleSvg,
@@ -51,6 +63,57 @@ const FALLBACK_QUICK_FLAVORS = [
   'Stone Fruit',
   'Toasted Nut',
   'Black Tea',
+];
+
+const QUICK_SYMPTOM_CHIPS: ReadonlyArray<{
+  readonly id: DialInSymptomId;
+  readonly label: string;
+  readonly padX: number;
+  readonly padY: number;
+  readonly fallbackFix: string;
+}> = [
+  {
+    id: 'great',
+    label: 'Nailed It! (Lock Gold)',
+    padX: 0,
+    padY: 0,
+    fallbackFix: 'Right in the sweet spot. Lock this recipe as your Gold Cup for this bag.',
+  },
+  {
+    id: 'sour',
+    label: 'Too Sour',
+    padX: -0.75,
+    padY: 0,
+    fallbackFix: 'Grind 1 to 2 clicks finer and add +2°F water heat to boost sweetness.',
+  },
+  {
+    id: 'bitter',
+    label: 'Too Bitter',
+    padX: 0.75,
+    padY: 0,
+    fallbackFix: 'Grind 1 to 2 clicks coarser and drop water temp -2°F for a smoother finish.',
+  },
+  {
+    id: 'thin',
+    label: 'Weak & Watery',
+    padX: 0,
+    padY: -0.75,
+    fallbackFix: 'Tighten ratio slightly (more coffee or less water) and grind a touch finer.',
+  },
+  {
+    id: 'strong',
+    label: 'Heavy & Muddy',
+    padX: 0,
+    padY: 0.75,
+    fallbackFix: 'Open up ratio slightly (more water) and grind coarser for cleaner clarity.',
+  },
+  {
+    id: 'astringent',
+    label: 'Dry / Astringent',
+    padX: 0.55,
+    padY: -0.35,
+    fallbackFix: 'Grind coarser and pour more gently dead-center to prevent channeling.',
+  },
 ];
 
 export function createCuppingReviewScreen(
@@ -89,6 +152,8 @@ export function createCuppingReviewScreen(
   let activeCoffeeId = '';
   let lastActiveCoffeeId = '';
   let lastCoffeeNoteKey = '';
+  let latestCupVm: UiViewModel | null = null;
+  let lastSyncedHwTds: number | null = null;
 
   const coffeePicker = createCoffeePickerDropdown({
     label: 'Which coffee are you tasting?',
@@ -115,11 +180,12 @@ export function createCuppingReviewScreen(
   root.innerHTML = `
     <div class="bt-screen-head">
       <div class="bt-screen-head__copy">
-        <h1>Cup &amp; Rate</h1>
+        <h1>Taste &amp; Fix Next Brew</h1>
       </div>
-      <div class="bt-sliding-track" role="group" aria-label="Cupping mode">
-        <button type="button" class="bt-sliding-track__opt" data-cup-mode="quick" aria-pressed="true">Quick Taste (15s)</button>
-        <button type="button" class="bt-sliding-track__opt" data-cup-mode="cva" aria-pressed="false">Full SCA / CVA</button>
+      <div class="bt-sliding-track" role="group" aria-label="Taste mode">
+        <button type="button" class="bt-sliding-track__opt" data-cup-mode="quick" aria-pressed="true">Quick Taste &amp; Fix</button>
+        <button type="button" class="bt-sliding-track__opt" data-cup-mode="cva" aria-pressed="false">Full SCA Cupping</button>
+        <button type="button" class="bt-sliding-track__opt" data-cup-mode="dial" aria-pressed="false">Dial-In &amp; Trail</button>
       </div>
     </div>
 
@@ -129,10 +195,40 @@ export function createCuppingReviewScreen(
       <div class="kp-panel bt-stack bt-cq-rating">
         <div class="kp-field">
           <div class="bt-row bt-row--between">
-            <span class="kp-label">Overall Cup Rating</span>
+            <span class="kp-label">1. Overall Cup Rating</span>
             <span class="kp-ticket kp-tnum" data-star-readout="1">4.0 / 5.0 &middot; tap again for &half;</span>
           </div>
           <div class="bt-star-track" role="group" aria-label="5-star rating. Tap the same star twice for a half star." data-star-track="1"></div>
+        </div>
+
+        <div class="kp-field">
+          <span class="kp-label">2. How Did It Taste? (1-Tap Diagnosis)</span>
+          <div class="bt-quick-symptom-grid" role="group" aria-label="Quick taste diagnosis">
+            ${QUICK_SYMPTOM_CHIPS.map(
+              (chip) =>
+                `<button type="button" class="bt-quick-sym-btn ${chip.id === 'great' ? 'bt-quick-sym-btn--gold' : ''}" data-quick-sym="${chip.id}" aria-pressed="${chip.id === 'great' ? 'true' : 'false'}">${escapeHtml(chip.label)}</button>`,
+            ).join('')}
+          </div>
+        </div>
+
+        <div class="bt-inline-fix-card" data-cup-inline-fix="1" aria-live="polite">
+          <div class="bt-inline-fix-card__head">
+            <img src="./art/beanjamin/celebrate.png" class="bt-bean-companion bt-bean-companion--sm" data-inline-fix-bean="1" alt="Beanjamin" width="48" height="48" decoding="async" />
+            <div class="bt-inline-fix-card__copy">
+              <strong data-inline-fix-title="1">Balanced &amp; Sweet</strong>
+              <p class="kp-hint" data-inline-fix-desc="1">Right in the sweet spot. Lock this recipe as your Gold Cup for this bag.</p>
+            </div>
+          </div>
+          <div class="bt-inline-fix-card__deltas bt-tnum kp-hidden" data-inline-fix-deltas="1"></div>
+          <div class="bt-row" style="gap:8px;padding-top:4px;">
+            <button type="button" id="bt-taste-save-and-fix" class="bt-btn bt-btn--sprout kp-btn--lg" data-cup-save-mode="auto">
+              ${renderUiIcon('starFilled', { size: 18 })}
+              <span data-inline-fix-cta="1">Save &amp; Lock Gold Recipe</span>
+            </button>
+            <button type="button" class="bt-btn bt-btn--clay bt-btn--compact" data-cup-save-mode="save_only">
+              <span>Save Only</span>
+            </button>
+          </div>
         </div>
       </div>
 
@@ -306,6 +402,12 @@ export function createCuppingReviewScreen(
   const cupGoldStampEl = root.querySelector('[data-cup-gold-stamp]') as HTMLElement;
   const padLabelEl = root.querySelector('[data-pad-label]') as HTMLElement;
   const padHintEl = root.querySelector('[data-pad-hint]') as HTMLElement;
+  const inlineFixBeanEl = root.querySelector('[data-inline-fix-bean]') as HTMLImageElement;
+  const inlineFixTitleEl = root.querySelector('[data-inline-fix-title]') as HTMLElement;
+  const inlineFixDescEl = root.querySelector('[data-inline-fix-desc]') as HTMLElement;
+  const inlineFixDeltasEl = root.querySelector('[data-inline-fix-deltas]') as HTMLElement;
+  const inlineFixBtnEl = root.querySelector('#bt-taste-save-and-fix') as HTMLButtonElement;
+  const inlineFixCtaEl = root.querySelector('[data-inline-fix-cta]') as HTMLElement;
   const quickFlavorsEl = root.querySelector('[data-quick-flavors]') as HTMLElement;
   const cvaTotalEl = root.querySelector('[data-cva-total]') as HTMLElement;
   const cvaArcGaugeEl = root.querySelector('[data-cva-arc-gauge]') as HTMLElement;
@@ -341,26 +443,86 @@ export function createCuppingReviewScreen(
       .join('');
   };
 
-  const syncPadUi = (notifySymptom: boolean): void => {
+  const syncInlineFixPreview = (): void => {
+    const sym = (quickSymptom || 'great') as DialInSymptomId;
+    const chipMeta = QUICK_SYMPTOM_CHIPS.find((c) => c.id === sym) ?? QUICK_SYMPTOM_CHIPS[0];
+    const isGold = sym === 'great';
+    root.querySelectorAll<HTMLElement>('[data-quick-sym]').forEach((btn) => {
+      btn.setAttribute('aria-pressed', btn.dataset.quickSym === sym ? 'true' : 'false');
+    });
+
+    const vm = latestCupVm;
+    const advice = vm?.dialInAdvice && vm.dialInAdvice.symptom === sym ? vm.dialInAdvice : null;
+    const cur = vm?.activeRecipe;
+    const next = vm?.nextRecipePreview;
+
+    inlineFixBeanEl.src = isGold ? './art/beanjamin/celebrate.png' : './art/beanjamin/think.png';
+    inlineFixTitleEl.textContent = advice
+      ? advice.symptomLabel
+      : isGold
+        ? 'Balanced & Sweet · Ready to Lock Gold'
+        : `Next-Brew Fix for ${chipMeta.label}`;
+    inlineFixDescEl.textContent = advice ? advice.plainSummary : chipMeta.fallbackFix;
+
+    const deltaParts: string[] = [];
+    if (!isGold && advice && cur) {
+      const d = advice.nextBrewDeltas;
+      if (d.grindDeltaUm !== 0) {
+        const afterGrind = next
+          ? next.grinderSettingLabel
+          : `${d.grindDeltaUm < 0 ? 'Finer' : 'Coarser'} (${d.grindDeltaUm > 0 ? '+' : ''}${d.grindDeltaUm} µm)`;
+        deltaParts.push(`Grind: ${cur.grinderSettingLabel} → ${afterGrind}`);
+      }
+      if (d.tempDeltaF !== 0) {
+        const beforeT = formatTemp(cur.tempF, cur.tempC, vm.tempUnit);
+        const afterT = next
+          ? formatTemp(next.tempF, next.tempC, vm.tempUnit)
+          : `${d.tempDeltaF > 0 ? '+' : ''}${d.tempDeltaF}°F`;
+        deltaParts.push(`Temp: ${beforeT} → ${afterT}`);
+      }
+      if (Math.abs(d.ratioDelta) > 0.01) {
+        const afterR = next
+          ? formatRatio(next.ratio)
+          : `${d.ratioDelta > 0 ? '+' : ''}${d.ratioDelta.toFixed(1)}`;
+        deltaParts.push(`Ratio: ${formatRatio(cur.ratio)} → ${afterR}`);
+      }
+    }
+    if (deltaParts.length > 0) {
+      inlineFixDeltasEl.textContent = deltaParts.join(' · ');
+      inlineFixDeltasEl.classList.remove('kp-hidden');
+    } else {
+      inlineFixDeltasEl.textContent = '';
+      inlineFixDeltasEl.classList.add('kp-hidden');
+    }
+
+    inlineFixBtnEl.classList.toggle('bt-btn--sprout', isGold);
+    inlineFixBtnEl.classList.toggle('bt-btn--terracotta', !isGold);
+    inlineFixCtaEl.textContent = isGold
+      ? 'Save & Lock Gold Recipe'
+      : 'Save Taste & Apply Fix';
+  };
+
+  const syncPadUi = (notifySymptom: boolean, explicitSymptom?: DialInSymptomId): void => {
     const leftPct = ((padX + 1) / 2) * 100;
     const topPct = ((1 - padY) / 2) * 100;
     puckEl.style.left = `${leftPct.toFixed(1)}%`;
     puckEl.style.top = `${topPct.toFixed(1)}%`;
 
     const mapped = mapTastePadToDialIn(padX, padY);
-    quickSymptom = mapped.symptom;
+    quickSymptom = explicitSymptom ?? mapped.symptom;
     padLabelEl.textContent = mapped.label;
     padLabelEl.style.color =
-      mapped.symptom === 'great' ? 'var(--accent-sprout-ink)' : 'var(--accent-terracotta-ink)';
+      quickSymptom === 'great' ? 'var(--accent-sprout-ink)' : 'var(--accent-terracotta-ink)';
     cupBeanjaminEl.src =
-      mapped.symptom === 'great' ? './art/beanjamin/celebrate.png' : './art/beanjamin/think.png';
-    cupGoldStampEl.classList.toggle('kp-hidden', mapped.symptom !== 'great');
+      quickSymptom === 'great' ? './art/beanjamin/celebrate.png' : './art/beanjamin/think.png';
+    cupGoldStampEl.classList.toggle('kp-hidden', quickSymptom !== 'great');
     padHintEl.textContent = mapped.hint;
     padEl.setAttribute('aria-valuenow', String(Math.round(padX * 100)));
     padEl.setAttribute('aria-valuetext', mapped.label);
     if (notifySymptom) {
-      actions.onSelectDialInSymptom(mapped.symptom);
+      actions.onSelectDialInSymptom(quickSymptom);
     }
+    syncInlineFixPreview();
   };
 
   const updatePadFromPointer = (ev: PointerEvent): void => {
@@ -413,7 +575,7 @@ export function createCuppingReviewScreen(
     paneCva.classList.toggle('kp-hidden', mode !== 'cva');
   };
 
-  const submit = (goToDialInAfter: boolean): void => {
+  const buildSubmission = (goToDialInAfter: boolean): UiCuppingSubmission => {
     const totalScore = computeCvaTotalScore({ ...cvaScores, defectDeduction });
     const tdsNum = tdsInput.value.trim() ? Number(tdsInput.value) : undefined;
     const eyNum = eyInput.value.trim() ? Number(eyInput.value) : undefined;
@@ -425,7 +587,7 @@ export function createCuppingReviewScreen(
       body: Math.abs(padY) > 0.45 ? 'notgood' : 'good',
     };
 
-    actions.onSaveTasting({
+    return {
       scoreKind: mode === 'cva' ? 'cva_affective' : 'quick',
       coffeeId: activeCoffeeId,
       ratingStars,
@@ -457,8 +619,27 @@ export function createCuppingReviewScreen(
       measuredEyPct: Number.isFinite(eyNum) ? eyNum : undefined,
       generalNotes: notesInput.value.trim(),
       goToDialInAfter,
-    });
+    };
+  };
+
+  const submit = (goToDialInAfter: boolean): void => {
+    actions.onSaveTasting(buildSubmission(goToDialInAfter));
     // BT-050: Clear written notes right after saving so they never carry over into the next tasting
+    notesInput.value = '';
+  };
+
+  const submitWithFixMode = (applyMode: SaveTastingApplyMode): void => {
+    const sub = buildSubmission(applyMode === 'save_and_dial');
+    if (actions.onSaveTastingAndApplyDialIn) {
+      actions.onSaveTastingAndApplyDialIn(sub, applyMode);
+    } else {
+      actions.onSaveTasting(sub);
+      if (applyMode === 'save_and_lock_gold') {
+        actions.onLockGoldRecipe();
+      } else if (applyMode === 'save_and_dial' && quickSymptom) {
+        actions.onApplyDialIn(quickSymptom);
+      }
+    }
     notesInput.value = '';
   };
 
@@ -549,9 +730,40 @@ export function createCuppingReviewScreen(
     if (!target) return;
 
     const modeBtn = target.closest<HTMLElement>('[data-cup-mode]');
-    if (modeBtn && (modeBtn.dataset.cupMode === 'quick' || modeBtn.dataset.cupMode === 'cva')) {
-      mode = modeBtn.dataset.cupMode;
-      syncModeUi();
+    if (modeBtn?.dataset.cupMode) {
+      if (modeBtn.dataset.cupMode === 'dial') {
+        actions.onNavigate('dial-in');
+        return;
+      }
+      if (modeBtn.dataset.cupMode === 'quick' || modeBtn.dataset.cupMode === 'cva') {
+        mode = modeBtn.dataset.cupMode;
+        syncModeUi();
+        return;
+      }
+    }
+
+    const symChip = target.closest<HTMLElement>('[data-quick-sym]');
+    if (symChip?.dataset.quickSym) {
+      const symId = symChip.dataset.quickSym as DialInSymptomId;
+      const chipDef = QUICK_SYMPTOM_CHIPS.find((c) => c.id === symId);
+      if (chipDef) {
+        padX = chipDef.padX;
+        padY = chipDef.padY;
+        syncPadUi(true, symId);
+      }
+      return;
+    }
+
+    const fixSaveBtn = target.closest<HTMLElement>('[data-cup-save-mode]');
+    if (fixSaveBtn?.dataset.cupSaveMode) {
+      const rawMode = fixSaveBtn.dataset.cupSaveMode;
+      const resolvedMode: SaveTastingApplyMode =
+        rawMode === 'save_only'
+          ? 'save_only'
+          : quickSymptom === 'great' || !quickSymptom
+            ? 'save_and_lock_gold'
+            : 'save_and_dial';
+      submitWithFixMode(resolvedMode);
       return;
     }
 
@@ -728,9 +940,6 @@ export function createCuppingReviewScreen(
       .join('');
   };
 
-  let latestCupVm: UiViewModel | null = null;
-  let lastSyncedHwTds: number | null = null;
-
   const update = (vm: UiViewModel): void => {
     latestCupVm = vm;
     const coffee = vm.coffees.find((c) => c.id === vm.activeCoffeeId);
@@ -745,6 +954,7 @@ export function createCuppingReviewScreen(
     }
     coffeePicker.update(vm.coffees, vm.tastings, vm.activeCoffeeId);
     renderPastTastings(vm);
+    syncInlineFixPreview();
 
     const noteKey = `${activeCoffeeId}|${coffee?.bagNotesRaw ?? ''}`;
     if (noteKey !== lastCoffeeNoteKey) {

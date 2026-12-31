@@ -1,4 +1,13 @@
-export type AppRoute = "home" | "entry" | "gear" | "brew" | "cupping" | "dial-in" | "shop" | "lab";
+export type AppRoute =
+  | "home"
+  | "shelf"
+  | "entry"
+  | "gear"
+  | "brew"
+  | "cupping"
+  | "dial-in"
+  | "shop"
+  | "lab";
 
 export interface RouteMeta {
   readonly id: AppRoute;
@@ -8,6 +17,7 @@ export interface RouteMeta {
 
 export const APP_ROUTES: readonly RouteMeta[] = [
   { id: "home", label: "Front Door", hash: "#/home" },
+  { id: "shelf", label: "Coffee Shelf", hash: "#/shelf" },
   { id: "gear", label: "Make Coffee", hash: "#/gear" },
   { id: "shop", label: "At a Coffee Shop", hash: "#/shop" },
   { id: "entry", label: "Add a Coffee", hash: "#/entry" },

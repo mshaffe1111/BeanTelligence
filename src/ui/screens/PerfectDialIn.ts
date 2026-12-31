@@ -195,10 +195,13 @@ export function createPerfectDialInScreen(
   root.innerHTML = `
     <div class="bt-screen-head">
       <div class="bt-screen-head__copy">
-        <h1>Perfect Your Next Cup</h1>
+        <h1>Taste &amp; Dial-In Trail</h1>
         <p class="kp-hint kp-hidden" data-dial-coffee-label="1"></p>
       </div>
-      <button type="button" class="bt-quiet-link" data-dial-go-brew="1">&larr; Back to Brew</button>
+      <div class="bt-sliding-track" role="group" aria-label="Taste mode">
+        <button type="button" class="bt-sliding-track__opt" data-dial-go-taste="1" aria-pressed="false">Quick Taste &amp; Fix</button>
+        <button type="button" class="bt-sliding-track__opt" data-dial-go-dial="1" aria-pressed="true">Dial-In &amp; Trail</button>
+      </div>
     </div>
 
     <div data-dial-picker-slot="1"></div>
@@ -565,6 +568,11 @@ export function createPerfectDialInScreen(
   const onClick = (ev: Event): void => {
     const target = ev.target as HTMLElement | null;
     if (!target) return;
+
+    if (target.closest('[data-dial-go-taste]')) {
+      actions.onNavigate('cupping');
+      return;
+    }
 
     if (target.closest('[data-dial-go-brew]')) {
       actions.onNavigate('brew');

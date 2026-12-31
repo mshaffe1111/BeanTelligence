@@ -7,6 +7,8 @@ import {
   BREW_METHODS,
   buildBrewRecipeFromXBloomCard,
   buildDialInTrail,
+  buildMidBrewStallRescuePlan,
+  buildUsualCafeOrders,
   BUILTIN_XBLOOM_REFERENCE_CARDS,
   clampXBloomCardToAltitude,
   classifyBagFlavorPalette,
@@ -18,7 +20,9 @@ import {
   getMethodWaterBounds,
   getWaterProfile,
   GRINDER_PROFILES,
+  isShopDrinkFavorite,
   isTechniqueCompatible,
+  parseQuickAddCoffeeLine,
   snapXBloomRpm,
   splitVolumeIntoFirmwareSubPackets,
   synthesizeBrewRecipe,
@@ -41,23 +45,30 @@ import type {
   DialInSymptomId,
   DialInTrailEntry,
   ExperienceLevel,
+  MidBrewStallRescuePlan,
   OmniParticleCalibration,
   ParsedXBloomImport,
   PriceBagRecord,
   Pulse46Options,
+  Scene3DState,
   ShopDrinkRecord,
   SoundMode,
   TasteAnalyticsFilter,
   TastingRecord,
   TempUnit,
+  UsualCafeOrderPreset,
   WaterProfileKey,
   WorkspaceTasteAnalytics,
   XBloomModelId,
   XBloomRecipeCard,
 } from "../core/index.ts";
 import type {
+  BagPhotoScanResult,
   BarIntentFocus,
   CameraPreset,
+  SaveTastingApplyMode,
+  ShelfBagCardViewModel,
+  ShelfStorageStatus,
   ShopHomePlace,
   UiActions,
   UiCuppingSubmission,
@@ -77,11 +88,13 @@ import type {
 import type { PersistenceAdapter } from "./persistence.ts";
 import { formatEntryHash } from "./router.ts";
 import type { AppRoute, AppRouter } from "./router.ts";
+import { buildShelfBagCards } from "./shelfSelectors.ts";
 import type { Stage3DBridge } from "./stageBridge.ts";
 import { clampMethodWaterG, setTasteAnalyticsFilter } from "./store.ts";
 import type { AppState, AppStore, HardwareUiRuntimeState } from "./store.ts";
 import { checkForAppUpdate, getCurrentBuildId } from "./updateCheck.ts";
 import type { UpdateCheckResult } from "./updateCheck.ts";
+import { scanCoffeeBagPhoto } from "./vision/bagPhotoScanner.ts";
 import type {
   ActiveFilterMedium,
   PersistedDialInOverride,
@@ -108,6 +121,11 @@ export interface ExtendedUiViewModel extends UiViewModel {
   readonly customPourPulses: readonly CustomPourPulseInput[] | null;
   readonly learningCards: readonly CoffeeLearningCard[];
   readonly activeBagPalette: BagFlavorPalette;
+  readonly shelfBags: readonly ShelfBagCardViewModel[];
+  readonly usualCafeOrders: readonly UsualCafeOrderPreset[];
+  readonly stallRescueActive: boolean;
+  readonly stallRescuePlan: MidBrewStallRescuePlan | null;
+  readonly lastBagPhotoScan: BagPhotoScanResult | null;
   readonly omniCalibration: OmniParticleCalibration | null;
   readonly hardware: UiHardwareSnapshot;
   readonly buildId: string;
@@ -119,6 +137,17 @@ export interface ExtendedUiActions extends UiActions {
   onStartEditCoffee(coffeeId: string | null): void;
   onUpdateCoffee(bag: CoffeeBag): void;
   onToggleBagFinished(coffeeId: string): void;
+  onQuickRepeatBrewFromHome(coffeeId?: string): void;
+  onSetBagStorageStatus(coffeeId: string, status: ShelfStorageStatus): void;
+  onSetBagRemainingGrams(coffeeId: string, remainingG: number | null): void;
+  onQuickAddCoffee(rawLine: string, brewImmediately: boolean): CoffeeBag | null;
+  onScanBagPhoto(file: File): Promise<BagPhotoScanResult>;
+  onToggleMidBrewStallRescue(active?: boolean): void;
+  onSaveTastingAndApplyDialIn(
+    submission: UiCuppingSubmission,
+    mode: SaveTastingApplyMode,
+  ): void;
+  onLogUsualCafeOrder(presetId: string): void;
   onSelectFilterMedium(filterMedium: ActiveFilterMedium | null): void;
   onSetAltitudeFt(altitudeFt: number): void;
   onSetWaterProfile(profileKey: WaterProfileKey): void;
@@ -650,6 +679,25 @@ export function buildUiViewModel(
     lastRefractometerTempC: hw.lastRefractometerTempC,
   };
 
+  const activeBagPalette = classifyBagFlavorPalette(activeCoffee);
+  const shelfBags = buildShelfBagCards({
+    coffees: state.workspace.coffees,
+    tastings: state.workspace.tastings,
+    activeCoffeeId: state.activeCoffeeId,
+    tempUnit: state.tempUnit,
+    overrides: workspace.getBagShelfOverrides(),
+  });
+  const usualCafeOrders = buildUsualCafeOrders(state.workspace.shopDrinks, 4);
+  const stallRescuePlan =
+    state.stallRescueActive && state.activeRecipe
+      ? buildMidBrewStallRescuePlan(state.activeRecipe, state.timer.elapsedS, state.tempUnit)
+      : null;
+  const enrichedScene3d: Scene3DState = {
+    ...state.scene3d,
+    activeBagAccentHex: activeBagPalette.spineAccentHex ?? null,
+    stallRescueActive: state.stallRescueActive,
+  };
+
   return {
     route: state.route,
     experienceLevel: state.experienceLevel,
@@ -690,14 +738,19 @@ export function buildUiViewModel(
     ratioLocked: state.ratioLocked,
     customPourPulses: state.customPourPulses,
     learningCards: getContextualLearningCards(activeCoffee, state.activeRecipe),
-    activeBagPalette: classifyBagFlavorPalette(activeCoffee),
+    activeBagPalette,
+    shelfBags,
+    usualCafeOrders,
+    stallRescueActive: state.stallRescueActive,
+    stallRescuePlan,
+    lastBagPhotoScan: state.lastBagPhotoScan,
     omniCalibration: state.workspace.prefs.gear.omniCalibration ?? null,
     buildId: getCurrentBuildId(),
     pulse46: state.pulse46,
     iceSharePct: state.iceSharePct,
 
     activeRecipe: state.activeRecipe,
-    scene3d: state.scene3d,
+    scene3d: enrichedScene3d,
     timer: {
       running: state.timer.status === "running",
       elapsedS: state.timer.elapsedS,
@@ -942,6 +995,12 @@ export function createUiActions(params: {
       );
       timer.setPlan(createPlanFromRecipe(recipe, activeCoffee.roastLevel), prev.scene3d.reducedMotion);
       const latestTimer = timer.getSnapshot();
+      const bagAccentHex = classifyBagFlavorPalette(activeCoffee).spineAccentHex ?? null;
+      const enrichedScene: Scene3DState = {
+        ...latestTimer.scene3d,
+        activeBagAccentHex: bagAccentHex,
+        stallRescueActive: false,
+      };
       xbloom.setActiveCard(card, false);
       syncXBloomStageReadout(card, "idle");
 
@@ -958,9 +1017,10 @@ export function createUiActions(params: {
         manualDoseG: card.doseG,
         manualRatio: card.ratio,
         customPourPulses: null,
+        stallRescueActive: false,
         activeRecipe: recipe,
         timer: latestTimer,
-        scene3d: latestTimer.scene3d,
+        scene3d: enrichedScene,
         hardwareUi: {
           ...s.hardwareUi,
           xbloomModel: card.model,
@@ -971,7 +1031,7 @@ export function createUiActions(params: {
         statusMessage: notice,
         toast: pushToast("matcha", notice),
       }));
-      stage3d.updateState(latestTimer.scene3d);
+      stage3d.updateState(enrichedScene);
       stage3d.setScaleReadout(latestTimer.liveTargetWaterG, latestTimer.elapsedS);
       return;
     }
@@ -1098,6 +1158,14 @@ export function createUiActions(params: {
 
     timer.setPlan(createPlanFromRecipe(recipe, coffee.roastLevel), prev.scene3d.reducedMotion);
     const latestTimer = timer.getSnapshot();
+    const nextStallRescueActive =
+      coffeeChanged || methodChanged ? false : prev.stallRescueActive;
+    const bagAccentHex = classifyBagFlavorPalette(coffee).spineAccentHex ?? null;
+    const enrichedScene: Scene3DState = {
+      ...latestTimer.scene3d,
+      activeBagAccentHex: bagAccentHex,
+      stallRescueActive: nextStallRescueActive,
+    };
 
     const restoredSymptom = persistedDialOverride?.symptom ?? prev.selectedSymptom;
     const restoredAdvice = persistedDialOverride
@@ -1128,11 +1196,12 @@ export function createUiActions(params: {
       pulse46: overrides?.pulse46 ?? prev.pulse46,
       iceSharePct: overrides?.iceSharePct ?? prev.iceSharePct,
       customPourPulses: nextCustomPulses,
+      stallRescueActive: nextStallRescueActive,
       selectedSymptom: persistedDialOverride ? restoredSymptom : prev.selectedSymptom,
       dialInAdvice: persistedDialOverride ? restoredAdvice : prev.dialInAdvice,
       activeRecipe: recipe,
       timer: latestTimer,
-      scene3d: latestTimer.scene3d,
+      scene3d: enrichedScene,
       hardwareUi: {
         ...prev.hardwareUi,
         activeXBloomCard: nextActiveCard,
@@ -1140,7 +1209,7 @@ export function createUiActions(params: {
       },
       ...(overrides?.statusMessage !== undefined ? { statusMessage: overrides.statusMessage } : {}),
     });
-    stage3d.updateState(latestTimer.scene3d);
+    stage3d.updateState(enrichedScene);
     stage3d.setScaleReadout(latestTimer.liveTargetWaterG, latestTimer.elapsedS);
   };
 
@@ -1378,6 +1447,167 @@ export function createUiActions(params: {
         statusMessage: label,
         toast: pushToast("cobalt", updated ? `${updated.name}: ${updated.finished ? "Finished" : "Active"}` : label),
       });
+    },
+    onQuickRepeatBrewFromHome(coffeeId?: string): void {
+      clearToast();
+      const state = store.getState();
+      const coffees = state.workspace.coffees;
+      if (coffees.length === 0) {
+        router.navigate("entry");
+        store.setState({
+          statusMessage: "Add a coffee bag to start your first brew.",
+          toast: pushToast("cobalt", "Add your first coffee bag to start brewing"),
+        });
+        return;
+      }
+
+      const targetBag =
+        (coffeeId
+          ? coffees.find((c) => c.id === coffeeId || c.coffeeId === coffeeId)
+          : undefined) ??
+        (state.activeCoffeeId
+          ? coffees.find((c) => c.id === state.activeCoffeeId || c.coffeeId === state.activeCoffeeId)
+          : undefined) ??
+        coffees.find((c) => !c.finished) ??
+        coffees[0]!;
+
+      if (targetBag.id !== state.activeCoffeeId) {
+        workspace.updateSessionMeta({ activeCoffeeId: targetBag.id });
+        const override = workspace.getDialInOverride(targetBag.id);
+        if (!override) {
+          store.setState({
+            selectedSymptom: "",
+            dialInAdvice: null,
+            nextRecipePreview: null,
+          });
+        }
+        recomputeActiveRecipe({ coffeeId: targetBag.id });
+      }
+      if (timer.getSnapshot().status === "complete") {
+        timer.reset();
+      }
+      audio.playCue("step");
+      router.navigate("brew");
+    },
+    onSetBagStorageStatus(coffeeId: string, status: ShelfStorageStatus): void {
+      const nextWorkspace = workspace.setBagStorageStatus(coffeeId, status);
+      const updated = nextWorkspace.coffees.find((c) => c.id === coffeeId || c.coffeeId === coffeeId);
+      const name = updated?.name ?? "Coffee bag";
+      const label =
+        status === "freezer"
+          ? `Moved ${name} to Freezer Vault`
+          : status === "finished"
+            ? `Marked ${name} Finished`
+            : `Moved ${name} back to Active Shelf`;
+      store.setState({
+        workspace: nextWorkspace,
+        statusMessage: label,
+        toast: pushToast(status === "finished" ? "yuzu" : "cobalt", label),
+      });
+    },
+    onSetBagRemainingGrams(coffeeId: string, remainingG: number | null): void {
+      const nextWorkspace = workspace.setBagRemainingGrams(coffeeId, remainingG);
+      const updated = nextWorkspace.coffees.find((c) => c.id === coffeeId || c.coffeeId === coffeeId);
+      const name = updated?.name ?? "Coffee bag";
+      const label =
+        remainingG === null
+          ? `Reset ${name} remaining grams to automatic estimate`
+          : `Updated ${name}: ${Math.max(0, Math.round(remainingG))}g remaining`;
+      store.setState({
+        workspace: nextWorkspace,
+        statusMessage: label,
+        toast: pushToast("matcha", label),
+      });
+    },
+    onQuickAddCoffee(rawLine: string, brewImmediately: boolean): CoffeeBag | null {
+      const trimmed = rawLine.trim();
+      if (!trimmed) {
+        const msg = "Type a coffee or roaster name first.";
+        store.setState({
+          statusMessage: msg,
+          toast: pushToast("yuzu", msg),
+        });
+        return null;
+      }
+      const parsedRaw = parseQuickAddCoffeeLine(trimmed);
+      const parsedBag: CoffeeBag = {
+        ...parsedRaw,
+        id: parsedRaw.coffeeId,
+      };
+      const check = validateCoffeeBag(parsedBag);
+      if (!check.valid) {
+        const msg = check.issues.map((i) => i.message).join(" ");
+        store.setState({
+          statusMessage: `Cannot save coffee: ${msg}`,
+          toast: pushToast("berry", msg),
+        });
+        return null;
+      }
+      const nextWorkspace = workspace.addCoffeeBag(parsedBag);
+      const savedBag =
+        nextWorkspace.coffees.find(
+          (c) => c.id === parsedBag.id || c.coffeeId === parsedBag.coffeeId,
+        ) ??
+        nextWorkspace.coffees[0] ??
+        parsedBag;
+      workspace.updateSessionMeta({ activeCoffeeId: savedBag.id });
+      if (brewImmediately && timer.getSnapshot().status === "complete") {
+        timer.reset();
+      }
+      audio.playCue("step");
+      store.setState({
+        workspace: nextWorkspace,
+        activeCoffeeId: savedBag.id,
+        editingCoffeeId: null,
+        selectedSymptom: "",
+        dialInAdvice: null,
+        nextRecipePreview: null,
+        stallRescueActive: false,
+        statusMessage: brewImmediately
+          ? `Saved "${savedBag.name}" and loaded your brew studio.`
+          : `Saved "${savedBag.name}" to your Coffee Shelf.`,
+        toast: pushToast(
+          "matcha",
+          brewImmediately
+            ? `Saved ${savedBag.name} · ready to brew!`
+            : `Saved ${savedBag.name} to Shelf`,
+        ),
+      });
+      recomputeActiveRecipe({ coffeeId: savedBag.id });
+      router.navigate(brewImmediately ? "brew" : "shelf");
+      return savedBag;
+    },
+    async onScanBagPhoto(file: File): Promise<BagPhotoScanResult> {
+      const result = await scanCoffeeBagPhoto(file, {
+        quickLineParser: (line) => parseQuickAddCoffeeLine(line),
+      });
+      store.setState({
+        lastBagPhotoScan: result,
+        statusMessage: result.guidance,
+      });
+
+      if (result.detectedXbloomUrl) {
+        try {
+          actions.onImportXBloomPayload(result.detectedXbloomUrl, true);
+        } catch {
+          store.setState({
+            toast: pushToast("yuzu", "Detected xBloom QR code on bag photo."),
+          });
+        }
+        return result;
+      }
+
+      if (result.parsedBag) {
+        audio.playVoiceClip("ai_filled", "Coffee details read from photo.");
+        store.setState({
+          toast: pushToast("matcha", "Read coffee bag photo and filled details"),
+        });
+      } else {
+        store.setState({
+          toast: pushToast("cobalt", "Photo attached to your coffee bag card"),
+        });
+      }
+      return result;
     },
     onDeleteCoffee(coffeeId: string): void {
       const nextWorkspace = workspace.deleteCoffeeBag(coffeeId);
@@ -2420,9 +2650,59 @@ export function createUiActions(params: {
     },
     onTimerReset(): void {
       timer.reset();
+      if (store.getState().stallRescueActive) {
+        const nextScene: Scene3DState = {
+          ...store.getState().scene3d,
+          stallRescueActive: false,
+        };
+        store.setState({
+          stallRescueActive: false,
+          scene3d: nextScene,
+        });
+        stage3d.updateState(nextScene);
+      }
+    },
+    onToggleMidBrewStallRescue(active?: boolean): void {
+      const prev = store.getState();
+      const nextActive = active !== undefined ? Boolean(active) : !prev.stallRescueActive;
+      const nextScene: Scene3DState = {
+        ...prev.scene3d,
+        stallRescueActive: nextActive,
+      };
+      store.setState({
+        stallRescueActive: nextActive,
+        scene3d: nextScene,
+        statusMessage: nextActive
+          ? "Mid-brew stall rescue active: skip remaining swirls and pour gently dead-center."
+          : "Cleared mid-brew stall rescue.",
+        toast: nextActive
+          ? pushToast("cobalt", "Stall rescue on: pour gently center, skip swirls")
+          : null,
+      });
+      stage3d.updateState(nextScene);
     },
     onFinishBrewToCup(): void {
       timer.pause();
+      const state = store.getState();
+      if (state.stallRescueActive) {
+        const advice = diagnoseBrew("choked", state.activeRecipe ?? undefined, {
+          methodId: state.activeMethodId,
+          techniqueId: state.activeTechniqueId,
+        });
+        const nextScene: Scene3DState = {
+          ...state.scene3d,
+          stallRescueActive: false,
+        };
+        store.setState({
+          stallRescueActive: false,
+          scene3d: nextScene,
+          selectedSymptom: "choked",
+          dialInAdvice: advice,
+          nextRecipePreview: previewNextRecipe(advice),
+          statusMessage: "Pre-selected Slow / Choked Brew diagnosis from mid-brew stall rescue.",
+        });
+        stage3d.updateState(nextScene);
+      }
       router.navigate("cupping");
     },
     onResetCamera(): void {
@@ -2465,6 +2745,175 @@ export function createUiActions(params: {
         workspace: nextWorkspace,
         statusMessage: "Removed café drink entry.",
         toast: pushToast("yuzu", "Café drink removed."),
+      });
+    },
+    onLogUsualCafeOrder(presetId: string): void {
+      const presets = buildUsualCafeOrders(store.getState().workspace.shopDrinks, 12);
+      const preset = presets.find((p) => p.id === presetId);
+      if (!preset) return;
+      const tpl = preset.template;
+      const fav =
+        typeof tpl.favorite === "string"
+          ? isShopDrinkFavorite({
+              row: "",
+              date: "",
+              shop: "",
+              city: "",
+              region: "",
+              country: "",
+              drink: "",
+              menuName: "",
+              hotOrIced: "",
+              size: "",
+              amount: "",
+              unit: "",
+              currency: "",
+              overall: "",
+              beans: "",
+              orderAgain: "",
+              worthThePrice: "",
+              favorite: tpl.favorite,
+              notes: "",
+              milk: "",
+              extraShots: "",
+              flavor: "",
+              howOrdered: "",
+              strength: "",
+              sweetness: "",
+              rawExtra: {},
+            })
+          : Boolean(preset.favorite);
+
+      const nextWorkspace = workspace.addShopDrink({
+        date: new Date().toISOString().slice(0, 10),
+        shop: tpl.shop?.trim() || preset.shop,
+        city: tpl.city,
+        region: tpl.region,
+        country: tpl.country,
+        drink: tpl.drink?.trim() || preset.drink,
+        menuName: tpl.menuName,
+        hotOrIced: tpl.hotOrIced || preset.hotOrIced || "Hot",
+        size: tpl.size,
+        amount: tpl.amount,
+        unit: tpl.unit,
+        currency: tpl.currency || preset.currency || "$",
+        price: tpl.price !== undefined ? tpl.price : preset.price,
+        overall: tpl.overall,
+        beans: tpl.beans,
+        orderAgain: tpl.orderAgain,
+        worthThePrice: tpl.worthThePrice,
+        favorite: fav,
+        notes: tpl.notes,
+        milk: tpl.milk !== undefined ? tpl.milk : preset.milk,
+        extraShots: tpl.extraShots,
+        flavor: tpl.flavor,
+        howOrdered: tpl.howOrdered,
+        strength: tpl.strength,
+        sweetness: tpl.sweetness,
+        rawExtra: tpl.rawExtra ? { ...tpl.rawExtra } : undefined,
+      });
+      audio.playCue("finish");
+      const shopPart = preset.shop ? ` at ${preset.shop}` : "";
+      store.setState({
+        workspace: nextWorkspace,
+        statusMessage: `Logged usual order: ${preset.label}${shopPart}.`,
+        toast: pushToast("matcha", `Logged ${preset.label}${shopPart}`),
+      });
+    },
+    onSaveTastingAndApplyDialIn(
+      submission: UiCuppingSubmission,
+      mode: SaveTastingApplyMode,
+    ): void {
+      const state = store.getState();
+      const coffee =
+        state.workspace.coffees.find(
+          (c) => c.id === submission.coffeeId || c.coffeeId === submission.coffeeId,
+        ) ??
+        state.workspace.coffees[0] ??
+        FALLBACK_COFFEE_BAG;
+      const priorCount = state.workspace.tastings.filter(
+        (t) => t.coffeeId === coffee.coffeeId,
+      ).length;
+      const baseRecord = buildTastingFromSubmission(
+        submission,
+        coffee,
+        state.activeRecipe,
+        state.timer.elapsedS,
+        priorCount,
+      );
+      const record: TastingRecord =
+        mode === "save_and_lock_gold"
+          ? { ...baseRecord, dialIn: { ...baseRecord.dialIn, symptom: "great", locked: true } }
+          : baseRecord;
+
+      let nextWorkspace = workspace.addTastingRecord(record);
+      if (state.stallRescueActive) {
+        const clearedScene: Scene3DState = { ...state.scene3d, stallRescueActive: false };
+        store.setState({ stallRescueActive: false, scene3d: clearedScene });
+        stage3d.updateState(clearedScene);
+      }
+
+      if (mode === "save_and_lock_gold") {
+        workspace.setDialInOverride(coffee.coffeeId, null);
+        nextWorkspace = workspace.lockGoldForCoffee(coffee.id, record);
+        const advice = diagnoseBrew("great", state.activeRecipe ?? undefined, {
+          methodId: state.activeMethodId,
+          techniqueId: state.activeTechniqueId,
+        });
+        audio.playCue("finish");
+        audio.playVoiceClip("dialed_in", "Gold recipe locked.");
+        store.setState({
+          workspace: nextWorkspace,
+          activeCoffeeId: coffee.id,
+          selectedSymptom: "great",
+          dialInAdvice: advice,
+          nextRecipePreview: null,
+          statusMessage: `Saved tasting & locked Gold Cup recipe for "${coffee.name}".`,
+          toast: pushToast("yuzu", `Gold Cup locked for ${coffee.name}!`),
+        });
+        return;
+      }
+
+      if (mode === "save_and_dial" && submission.symptom && submission.symptom !== "great") {
+        store.setState({
+          workspace: nextWorkspace,
+          activeCoffeeId: coffee.id,
+        });
+        actions.onApplyDialIn(submission.symptom);
+        const advice = diagnoseBrew(submission.symptom, store.getState().activeRecipe ?? undefined, {
+          methodId: store.getState().activeMethodId,
+          techniqueId: store.getState().activeTechniqueId,
+        });
+        store.setState({
+          statusMessage: `Saved tasting (${submission.ratingStars}★) & tuned next brew for "${advice.symptomLabel}".`,
+          toast: pushToast("matcha", `Saved taste & tuned next brew: ${advice.symptomLabel}`),
+        });
+        return;
+      }
+
+      // save_only (or save_and_dial when symptom is 'great' / unset)
+      audio.playCue("finish");
+      audio.playVoiceClip("cup_saved", "Tasting logged.");
+      const symptom = submission.symptom;
+      if (symptom === "great") {
+        workspace.setDialInOverride(coffee.coffeeId, null);
+      }
+      const advice = symptom
+        ? diagnoseBrew(symptom, state.activeRecipe ?? undefined, {
+            methodId: state.activeMethodId,
+            techniqueId: state.activeTechniqueId,
+          })
+        : null;
+      if (submission.goToDialInAfter) {
+        router.navigate("dial-in");
+      }
+      store.setState({
+        workspace: nextWorkspace,
+        selectedSymptom: symptom,
+        dialInAdvice: advice,
+        nextRecipePreview: advice ? previewNextRecipe(advice) : null,
+        statusMessage: `Logged tasting (${submission.ratingStars}★) — ${nextWorkspace.counts.brewCount} total brews.`,
+        toast: pushToast("matcha", `Tasting saved (${submission.ratingStars}★)`),
       });
     },
     onSaveTasting(submission: UiCuppingSubmission): void {
@@ -2686,6 +3135,7 @@ export function createUiActions(params: {
 export function isValidUiRoute(route: string): route is AppRoute {
   return (
     route === "home" ||
+    route === "shelf" ||
     route === "entry" ||
     route === "gear" ||
     route === "brew" ||

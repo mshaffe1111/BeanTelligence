@@ -33,6 +33,7 @@ import type {
   ImmersionEyBasis,
   KettleFillPrediction,
   LegacyRecordMethodId,
+  MidBrewStallRescuePlan,
   OmniParticleCalibration,
   PourPhaseKind,
   PourStep,
@@ -7212,4 +7213,290 @@ export function buildRecipeCoaching(
   }
 
   return { level, headline, quickTip, whyBullets };
+}
+
+// ---------------------------------------------------------------------------
+// 8. Kettle-In-Hand Mid-Brew Stall Rescue (`BT-131` — All 25 Brewers)
+// ---------------------------------------------------------------------------
+
+function formatClockMmSs(totalSeconds: number): string {
+  const safe = Math.max(0, Math.round(totalSeconds));
+  if (safe >= 3600) {
+    return formatBrewDuration(safe);
+  }
+  const mins = Math.floor(safe / 60);
+  const secs = safe % 60;
+  return `${mins}:${secs < 10 ? `0${secs}` : String(secs)}`;
+}
+
+/**
+ * Compute live kettle-in-hand stall rescue guidance (`BT-131`) across all 25 brewers
+ * grounded in Darcy's Law (`Q = k * A * ΔP / (μ * L)`) and pure-water bypass mass balance:
+ *   - Stops remaining swirls/spins immediately so migrating `<100 µm` micro-fines stop blinding filter pores.
+ *   - Gives brewer-specific mechanical relief (Chemex 3-ply spout air-lock check, flat-bed shallow ~1.5 cm head,
+ *     Switch/Clever/Pulsar immediate 100% valve release, AeroPress/Flair 58 gentle pressure relief).
+ *   - Sets a clean pull-off cutoff timestamp (`target + 25-30s`) before bitter phenylindane/polyphenol tail extraction,
+ *     paired with exact pure hot-water bypass top-up grams and pre-queued `'choked'` next-brew dial-in delta.
+ */
+export function buildMidBrewStallRescuePlan(
+  recipe: BrewRecipe,
+  elapsedS: number,
+  tempUnit: TempUnit = 'F',
+): MidBrewStallRescuePlan {
+  const safeElapsedS =
+    Number.isFinite(elapsedS) && elapsedS >= 0 ? Math.round(elapsedS) : 0;
+  const method = getBrewMethod(recipe.methodId);
+  const chokedAdvice = diagnoseBrew('choked', undefined, {
+    methodId: recipe.methodId,
+    techniqueId: recipe.techniqueId,
+  });
+  const nextBrewGrindDeltaUm = Math.max(
+    15,
+    Math.round(chokedAdvice.nextBrewDeltas.grindDeltaUm),
+  );
+
+  const isCold = recipe.methodId === 'cold';
+  const isEspresso =
+    recipe.methodId === 'espresso' || recipe.methodId === 'flair_58';
+  const isValved =
+    recipe.methodId === 'switch' ||
+    recipe.methodId === 'clever' ||
+    recipe.methodId === 'nextlevel_pulsar';
+  const isFlatWave =
+    recipe.methodId === 'kalita' ||
+    recipe.methodId === 'orea_v4' ||
+    recipe.methodId === 'april' ||
+    recipe.methodId === 'fellow_stagg_x' ||
+    recipe.methodId === 'timemore_b75';
+  const isAutoMachine =
+    recipe.methodId === 'xbloom' ||
+    recipe.methodId === 'fellow_aiden' ||
+    recipe.methodId === 'drip';
+
+  const extraCutoffMarginS = isCold
+    ? 0
+    : isEspresso
+      ? 12
+      : recipe.methodId === 'chemex' || recipe.methodId === 'phin'
+        ? 30
+        : 25;
+  const cutoffTimeS = isCold
+    ? recipe.totalTimeS
+    : Math.max(
+        safeElapsedS + (isEspresso ? 6 : 12),
+        recipe.totalTimeS + extraCutoffMarginS,
+      );
+  const cutoffClockLabel = formatClockMmSs(cutoffTimeS);
+
+  const supportsHotBypass =
+    !isCold &&
+    !isEspresso &&
+    recipe.methodId !== 'moka' &&
+    recipe.methodId !== 'turkish' &&
+    recipe.methodId !== 'press' &&
+    recipe.methodId !== 'siphon' &&
+    recipe.methodId !== 'phin';
+
+  const hotBypassTopUpG = supportsHotBypass
+    ? Math.round(clamp(recipe.expectedYieldG * 0.065, 10, 28))
+    : 0;
+  const bypassTempLabel =
+    tempUnit === 'C'
+      ? `${Math.round(recipe.tempC)}°C`
+      : `${Math.round(recipe.tempF)}°F`;
+
+  let headline: string;
+  let immediateAction: string;
+  let immediateActions: string[];
+
+  if (recipe.methodId === 'chemex') {
+    headline = 'Chemex Stall Rescue: Vent the Spout & Skip Swirls';
+    immediateAction = `Lift the 3-ply paper edge slightly off the front spout to break any air-lock, skip swirls, pour gently dead-center, and pull filter at ${cutoffClockLabel} (add ~${hotBypassTopUpG}g ${bypassTempLabel} bypass water if short).`;
+    immediateActions = [
+      'Check the front glass pouring spout and lift the 3-ply paper edge slightly if an air-lock sealed the carafe.',
+      'Skip all remaining swirls and pour any remaining water slowly dead-center (~3 g/s) off the glass walls.',
+      `Pull the filter at ${cutoffClockLabel} before bitter tail drips finish, and top the carafe with ~${hotBypassTopUpG}g ${bypassTempLabel} kettle water if liquid stayed trapped.`,
+    ];
+  } else if (isFlatWave) {
+    headline = `${method.shortName} Stall Rescue: Shallow Center Pour & Zero Swirls`;
+    immediateAction = `Skip remaining swirls, pour gently dead-center with a shallow ~1.5 cm head so wet paper lifts off the drain floor, and pull dripper at ${cutoffClockLabel} with ~${hotBypassTopUpG}g ${bypassTempLabel} bypass water if needed.`;
+    immediateActions = [
+      'Stop all swirling immediately so migrating micro-fines stop packing into the flat wave filter pores.',
+      'Feed any remaining water gently dead-center (~2.5-3 g/s), keeping slurry shallow (~1.5 cm) so water weight stops pressing wet paper over the drain holes.',
+      `Lift ${method.shortName} off your server at ${cutoffClockLabel} and top up with ~${hotBypassTopUpG}g clean ${bypassTempLabel} kettle water if liquid remained above the bed.`,
+    ];
+  } else if (isValved) {
+    headline = `${method.shortName} Stall Rescue: Open Valve 100% & Pull Clean`;
+    immediateAction = `Open the ${method.shortName} release valve 100% wide right now, skip stirring or swirling, and lift brewer off your server at ${cutoffClockLabel} (add ~${hotBypassTopUpG}g ${bypassTempLabel} bypass water if needed).`;
+    immediateActions = [
+      `Open the ${method.shortName} release valve 100% wide immediately and skip any remaining closed-valve hold.`,
+      'Keep hands off with zero swirling or stirring so fines stay settled in the upper bed.',
+      `Pull the brewer off your cup at ${cutoffClockLabel} and add ~${hotBypassTopUpG}g ${bypassTempLabel} kettle water directly to the cup if slow liquid stays behind.`,
+    ];
+  } else if (recipe.methodId === 'aeropress') {
+    headline = 'AeroPress Stall Rescue: Ease Off Plunger Force';
+    immediateAction = `Ease off plunger force immediately (pressing harder compacts the puck), rest gentle forearm weight, and stop at ${cutoffClockLabel} with ~${hotBypassTopUpG}g ${bypassTempLabel} bypass water if short.`;
+    immediateActions = [
+      'Ease off heavy downward force right away, since pushing harder compacts fine grounds tighter against the filter.',
+      'Pause 3 seconds, then rest steady, gentle forearm weight on the plunger without forcing the hiss.',
+      `Stop pressing by ${cutoffClockLabel} and top your mug with ~${hotBypassTopUpG}g ${bypassTempLabel} water if concentrate stayed trapped.`,
+    ];
+  } else if (recipe.methodId === 'flair_58') {
+    headline = 'Flair 58 Choked Puck Rescue: Ease Lever to 4-5 Bar';
+    immediateAction = `Ease the walnut lever back to ~4-5 bar so the fine puck stays permeable instead of locking solid, and pull your cup cleanly by ${cutoffClockLabel}.`;
+    immediateActions = [
+      'Ease the walnut lever down to ~4-5 bar immediately instead of forcing 9 bar into a tight puck.',
+      'Hold steady gentle lever pressure as drops coalesce into a slow syrupy stream.',
+      `Pull your cup out cleanly by ${cutoffClockLabel} (even if a few grams short) before dry astringency extracts.`,
+    ];
+  } else if (recipe.methodId === 'espresso') {
+    headline = 'Choked Shot Rescue: Hold Gentle Flow & Cut Clean';
+    immediateAction = `Let low-pressure pre-infusion saturate the tight puck if available, avoid over-running past ${cutoffClockLabel}, and pull your cup early before harsh bitters build.`;
+    immediateActions = [
+      'If your machine has pre-infusion or flow control, hold gentle ~4-6 bar pressure so channels do not blow open.',
+      `Cut the shot cleanly by ${cutoffClockLabel} rather than letting a choked trickle run past 45-50 seconds.`,
+      'If the shot yielded short and ultra-syrupy, a tiny splash of hot water opens up the sweetness right away.',
+    ];
+  } else if (recipe.methodId === 'moka') {
+    headline = 'Moka Pot Stall Rescue: Lower Flame & Quench Before Sputter';
+    immediateAction = `Drop stove heat to low right away and chill the boiler base under cool tap water by ${cutoffClockLabel} before steam sputters through the puck.`;
+    immediateActions = [
+      'Lower your stove flame immediately so rising boiler pressure stays calm instead of blowing steam jets.',
+      `The moment flow slows or blonds (or by ${cutoffClockLabel}), pull off heat and run cool tap water over the metal base.`,
+      'Next pot, fill the basket level without tamping and grind a step coarser.',
+    ];
+  } else if (recipe.methodId === 'ceado_hoop') {
+    headline = 'Ceado Hoop Stall Rescue: Hands Off & Early Tower Lift';
+    immediateAction = `Do not swirl or tap the Hoop tower; let radial flow feed calmly, lift the brewer off your mug at ${cutoffClockLabel}, and add ~${hotBypassTopUpG}g ${bypassTempLabel} water if moat water remains.`;
+    immediateActions = [
+      'Keep the Hoop completely still on your mug, since tapping shakes fine particles down onto the bottom paper.',
+      `Lift the Hoop off your mug onto a saucer at ${cutoffClockLabel} so slow tail water never turns dry.`,
+      `Add ~${hotBypassTopUpG}g clean ${bypassTempLabel} water straight into your mug if moat water remained unbrewed.`,
+    ];
+  } else if (isAutoMachine) {
+    headline = `${method.shortName} Stall Rescue: Pull Dripper/Basket at ${cutoffClockLabel}`;
+    immediateAction = `Keep hands off the bed with zero swirling; once pulses finish, remove the basket or carafe at ${cutoffClockLabel} and top up with ~${hotBypassTopUpG}g ${bypassTempLabel} water if slow liquid remains.`;
+    immediateActions = [
+      `Let ${method.shortName} finish dispensing water without swirling or shaking the filter bed.`,
+      `At ${cutoffClockLabel}, lift the dripper/basket (or slide out the carafe onto a coaster) to cut off bitter tail drips.`,
+      `Top your carafe with ~${hotBypassTopUpG}g ${bypassTempLabel} hot water if trapped slurry left your cup slightly concentrated.`,
+    ];
+  } else if (recipe.methodId === 'siphon') {
+    headline = 'Siphon Stall Rescue: Gentle Center Stir & Warm Cloth Release';
+    immediateAction = `Remove the heat source completely, make one gentle paddle pass across the center to clear the cloth filter, and break vacuum at ${cutoffClockLabel} if stalled.`;
+    immediateActions = [
+      'Pull the burner completely away from the lower glass bulb so cooling vapor builds steady vacuum.',
+      'Sweep the bamboo paddle gently across the center once without scraping fine grounds into the cloth.',
+      `If a dome stalls past ${cutoffClockLabel}, ease the upper funnel slightly to break vacuum cleanly.`,
+    ];
+  } else if (recipe.methodId === 'phin') {
+    headline = 'Phin Stall Rescue: Loosen the Gravity Press Insert';
+    immediateAction = `Lift the lid and nudge the inner perforated press plate slightly loose with a spoon tip so trapped grounds unseal, finishing by ${cutoffClockLabel}.`;
+    immediateActions = [
+      'Uncap the phin lid and lightly nudge or twist the inner gravity press plate with a clean spoon tip to relieve over-compaction.',
+      'Re-cap the lid to hold heat without pressing the insert back down tightly.',
+      `Remove the phin chamber from your glass at ${cutoffClockLabel} so late bitter drops stay out of your cup.`,
+    ];
+  } else if (recipe.methodId === 'press') {
+    headline = 'French Press Mesh Rescue: Lift Plunger & Surface-Pour';
+    immediateAction = `Pull the plunger back up 2 cm to clear clogged mesh fines, wait 30s for silt to settle, and pour gently through the screen resting right at the surface.`;
+    immediateActions = [
+      'Never force a stiff French press plunger down, which sprays hot slurry and drives bitter silt through the screen.',
+      'Pull the mesh screen up ~2 cm, wait 30 seconds for fines to drop, and rest the screen just under the liquid surface.',
+      `Pour smoothly into your mug by ${cutoffClockLabel} and leave the bottom sludge layer in the carafe.`,
+    ];
+  } else if (recipe.methodId === 'turkish') {
+    headline = 'Turkish Cezve Rescue: Lift Before Boil & Settle 2 Minutes';
+    immediateAction = `Lift the cezve off heat immediately before foam boils over, pour slowly into your demitasse, and let powder grounds settle a full 2 minutes.`;
+    immediateActions = [
+      'Pull the cezve off the flame right away before a rolling boil churns bitter sediment into the foam.',
+      'Pour in one calm low motion into your demitasse cup.',
+      'Give the cup 2 full minutes to settle undisturbed so every sip stays velvety smooth.',
+    ];
+  } else if (isCold) {
+    headline = 'Cold Brew Filter Rescue: Decant Clear Liquid First';
+    immediateAction = `Pour the clear upper cold brew through your wet paper filter first before dumping heavy bottom sludge, so micro-fines only hit the paper at the very end.`;
+    immediateActions = [
+      'Let the steeping jar sit still for 3 minutes so coarse grounds and silt settle to the bottom.',
+      'Pour the clear top two-thirds through your pre-wetted paper filter first while pores are wide open.',
+      'Pour the settled bottom grounds in last (or swap in a fresh paper filter if straining a large pitcher).',
+    ];
+  } else {
+    // Conical pour-overs: v60, origami, cafec_deep_27
+    headline = `${method.shortName} Stall Rescue: Center-Only Pour & Early Lift`;
+    immediateAction = `Skip all remaining swirls, pour gently dead-center (~3 g/s) off the paper walls, and pull ${method.shortName} at ${cutoffClockLabel} with ~${hotBypassTopUpG}g ${bypassTempLabel} bypass water if needed.`;
+    immediateActions = [
+      'Skip every remaining swirl or spin right now so fines stop washing down into the cone tip.',
+      'Pour any remaining water slowly dead-center (~2.5-3 g/s) from low height (~2 cm), staying completely off the paper walls.',
+      `Lift ${method.shortName} off your carafe at ${cutoffClockLabel} and add ~${hotBypassTopUpG}g clean ${bypassTempLabel} kettle water if slow liquid stayed trapped.`,
+    ];
+  }
+
+  const bypassCoaching =
+    hotBypassTopUpG > 0
+      ? `Pulling at ${cutoffClockLabel} leaves bitter late phenolics behind; topping your server with ~${hotBypassTopUpG}g clean ${bypassTempLabel} water restores sweet balanced strength without astringency.`
+      : `Cutting contact cleanly at ${cutoffClockLabel} protects your cup's natural sweetness from harsh late-stage over-extraction.`;
+
+  const rescuedSteps: PourStep[] = recipe.steps.map((step) => {
+    if (step.endTimeS <= safeElapsedS) {
+      return step;
+    }
+    if (step.isIceStep) {
+      return step;
+    }
+    if (step.pourWaterG <= 0 && step.kind === 'drawdown') {
+      const ddInstruction =
+        hotBypassTopUpG > 0
+          ? `Zero swirling; pull brewer at ${cutoffClockLabel} and top carafe with ~${hotBypassTopUpG}g ${bypassTempLabel} water if liquid remains.`
+          : `Zero swirling or forcing; finish cleanly by ${cutoffClockLabel} so late bitterness stays out of your cup.`;
+      return {
+        ...step,
+        instruction: ddInstruction,
+        agitationCue: 'Hands off, zero swirling (stall rescue active)',
+        ...(isValved ? { valveState: 'open' as const } : {}),
+      };
+    }
+    if (
+      step.pourWaterG > 0 &&
+      !isEspresso &&
+      !isCold &&
+      !isAutoMachine &&
+      recipe.methodId !== 'moka' &&
+      recipe.methodId !== 'turkish' &&
+      recipe.methodId !== 'siphon' &&
+      recipe.methodId !== 'ceado_hoop'
+    ) {
+      return {
+        ...step,
+        instruction: `Pour ${step.pourWaterG}g slowly dead-center to ${step.cumulativeWaterG}g total, staying off the walls with zero swirling.`,
+        agitationCue: 'Calm low-height center stream (~3 g/s), zero swirl',
+        ...(isValved ? { valveState: 'open' as const } : {}),
+      };
+    }
+    return {
+      ...step,
+      ...(step.agitationCue
+        ? { agitationCue: 'Calm low-turbulence handling, zero swirl' }
+        : {}),
+    };
+  });
+
+  const nextBrewCoaching = `No sweat, we queued +${nextBrewGrindDeltaUm} µm coarser on Taste + Fix Next Brew so your next ${method.shortName} cup flows effortlessly.`;
+
+  return {
+    methodId: recipe.methodId,
+    techniqueId: recipe.techniqueId,
+    headline,
+    immediateAction,
+    immediateActions,
+    cutoffTimeS,
+    cutoffClockLabel,
+    hotBypassTopUpG,
+    bypassTempLabel,
+    bypassCoaching,
+    rescuedSteps,
+    nextBrewGrindDeltaUm,
+    queuedSymptom: 'choked',
+    nextBrewCoaching,
+  };
 }

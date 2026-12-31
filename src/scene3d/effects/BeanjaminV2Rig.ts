@@ -38,8 +38,10 @@ export interface BeanjaminV2UpdateParams {
   readonly anchorY: number;
   readonly anchorZ: number;
   readonly baseRotY: number;
-  /** True when brew timer is paused or drawdown stalled (triggers compassionate head-tilt). */
+  /** True when brew timer is paused mid-brew (triggers compassionate head-tilt). */
   readonly isPaused?: boolean;
+  /** True when `#/brew`'s 1-tap `Drawdown Slow / Stalling?` rescue is active (triggers calm steady coach nod). */
+  readonly stallRescueActive?: boolean;
   /** Increments on Start Pour or step advance (triggers Pixar anticipation-crouch celebration hop). */
   readonly stepTriggerNonce?: number;
   /** Normalized canvas pointer horizontal offset `[-1..+1]` for subtle curious gaze tracking. */
@@ -128,6 +130,9 @@ export class BeanjaminV2Rig {
   private _gazeYaw = 0;
   private _gazePitch = 0;
   private _pauseTilt = 0;
+  private _stallCoach01 = 0;
+  private _wasStallRescue = false;
+  private _coachLeanPulse = 0;
   private _baseModelScale = 1;
   private _lastIsBrewMode = false;
 
@@ -256,49 +261,80 @@ export class BeanjaminV2Rig {
     const springK = p.reducedMotion ? 1 : 1 - Math.exp(-5.8 * p.dtSec);
     this._focusLean += (targetLean - this._focusLean) * springK;
 
-    // 2. Empathetic head-tilt on pause / drawdown stall (`isPaused`)
+    // 2. Empathetic head-tilt on pause (`isPaused`) + calm reassuring coaching nod on `stallRescueActive` (`S13`)
     const isPausedState = Boolean(p.isBrewMode && p.isPaused);
+    const isStallCoach = Boolean(p.isBrewMode && p.stallRescueActive && !isPausedState);
+    if (isStallCoach && !this._wasStallRescue && !p.reducedMotion) {
+      this._coachLeanPulse = 1;
+    }
+    this._wasStallRescue = isStallCoach;
+    if (this._coachLeanPulse > 0) {
+      this._coachLeanPulse = p.reducedMotion
+        ? 0
+        : Math.max(0, this._coachLeanPulse - p.dtSec * 1.8);
+    }
+
     const targetPauseTilt = isPausedState ? 1 : 0;
     this._pauseTilt += (targetPauseTilt - this._pauseTilt) * springK;
+    const targetStallCoach = isStallCoach ? 1 : 0;
+    this._stallCoach01 += (targetStallCoach - this._stallCoach01) * springK;
 
     // 3. Critically damped spring gaze tracking (active brewer in Brew Studio, pointer on Front Door)
     const isActiveBrew = p.isBrewMode && !isPausedState && (p.phase === 'bloom' || p.phase === 'pour');
-    const isCelebrating = p.isBrewMode && !isPausedState && (p.phase === 'complete' || p.phase === 'cupping');
+    const isCelebrating = p.isBrewMode && !isPausedState && !isStallCoach && (p.phase === 'complete' || p.phase === 'cupping');
     const ptrX = Math.max(-1, Math.min(1, p.pointerNormX ?? 0));
     const ptrY = Math.max(-1, Math.min(1, p.pointerNormY ?? 0));
     const brewerDirYaw = p.isBrewMode
       ? Math.max(-0.26, Math.min(0.28, Math.atan2((p.activeBrewerX ?? 0) - p.anchorX, 0.55 - p.anchorZ) * 0.28))
       : 0;
     const targetGazeYaw = p.reducedMotion
-      ? 0
-      : isActiveBrew
-        ? brewerDirYaw + ptrX * 0.05
-        : this._focusLean * 0.18 + ptrX * 0.16;
+      ? isStallCoach
+        ? brewerDirYaw * 0.8
+        : 0
+      : isStallCoach
+        ? brewerDirYaw + ptrX * 0.03
+        : isActiveBrew
+          ? brewerDirYaw + ptrX * 0.05
+          : this._focusLean * 0.18 + ptrX * 0.16;
     const targetGazePitch = p.reducedMotion
-      ? 0
+      ? isStallCoach
+        ? 0.08
+        : 0
       : isPausedState
         ? 0.055
-        : isActiveBrew
-          ? 0.045
-          : ptrY * 0.07;
+        : isStallCoach
+          ? 0.075
+          : isActiveBrew
+            ? 0.045
+            : ptrY * 0.07;
     this._gazeYaw += (targetGazeYaw - this._gazeYaw) * springK;
     this._gazePitch += (targetGazePitch - this._gazePitch) * springK;
 
-    // 4. Dual-harmonic organic breathing + aperiodic curious head-tilt impulse (every ~6.2s!)
-    const breathSpeed = isPausedState ? 1.25 : isActiveBrew ? 3.2 : 1.85;
+    // 4. Dual-harmonic organic breathing + aperiodic curious head-tilt impulse (every ~6.4s!)
+    const breathSpeed = isPausedState ? 1.25 : isStallCoach ? 1.45 : isActiveBrew ? 3.2 : 1.85;
     const breathWave = p.reducedMotion
       ? 0
       : Math.sin(p.timeSec * breathSpeed) * 0.78 +
         Math.sin(p.timeSec * breathSpeed * 2.0 + 0.6) * 0.22;
     const swayWave = p.reducedMotion ? 0 : Math.sin(p.timeSec * 1.38);
 
-    // Deterministic aperiodic curious head-tilt pulse (`~0.9s` duration every `6.4s`, silent during pause/celebrate)
+    // Deterministic aperiodic curious head-tilt pulse (`~0.95s` duration every `6.4s`, silent during pause/coach/celebrate)
     const tiltCycle = p.timeSec % 6.4;
     const curiousPulse =
-      !p.reducedMotion && !isPausedState && !isCelebrating && tiltCycle < 0.95
+      !p.reducedMotion && !isPausedState && !isStallCoach && !isCelebrating && tiltCycle < 0.95
         ? Math.sin((tiltCycle / 0.95) * Math.PI)
         : 0;
     const curiousDir = Math.floor(p.timeSec / 6.4) % 2 === 0 ? 1 : -1;
+
+    // Calm reassuring barista coach nod (`0.95 Hz`) during `stallRescueActive` (`S13`)
+    const coachNodPitch =
+      this._stallCoach01 *
+      (p.reducedMotion
+        ? 0
+        : Math.sin(p.timeSec * 0.95 * Math.PI * 2) * 0.052 + this._coachLeanPulse * 0.06);
+    const coachSupportTiltZ =
+      this._stallCoach01 *
+      (0.055 + (p.reducedMotion ? 0 : Math.sin(p.timeSec * 0.95 * Math.PI) * 0.022));
 
     // 5. Pixar 2-stage anticipation crouch -> parabolic hop -> landing squash (Start Pour / step / tap)
     let impulseHopY = 0;
@@ -331,7 +367,7 @@ export class BeanjaminV2Rig {
 
     const activeCheerBob =
       !p.reducedMotion && isActiveBrew
-        ? Math.abs(Math.sin(p.timeSec * 2.8)) * 0.026
+        ? Math.abs(Math.sin(p.timeSec * 2.8)) * 0.026 * (1 - this._stallCoach01)
         : 0;
     // Celebratory double-hop cadence on brew completion (`complete` / `cupping`)
     let celebrateHop = 0;
@@ -363,15 +399,16 @@ export class BeanjaminV2Rig {
       this._shadowMat.alpha = Math.max(0.32, 0.85 - hopY * 2.2) * appearEase;
     }
 
-    const rotY = p.baseRotY + this._gazeYaw + swayWave * 0.04 + curiousPulse * 0.06 * curiousDir;
+    const rotY = p.baseRotY + this._gazeYaw + swayWave * (0.04 * (1 - this._stallCoach01 * 0.5)) + curiousPulse * 0.06 * curiousDir;
     const tiltZ =
-      swayWave * (isActiveBrew ? 0.055 : 0.022) -
+      swayWave * (isActiveBrew ? 0.055 * (1 - this._stallCoach01 * 0.7) : 0.022) -
       this._focusLean * 0.042 -
-      (isActiveBrew ? 0.036 : 0) +
+      (isActiveBrew ? 0.036 * (1 - this._stallCoach01) : 0) +
       this._pauseTilt * 0.135 +
+      coachSupportTiltZ +
       curiousPulse * 0.11 * curiousDir +
       impulseWiggleZ;
-    this._bodyPivot.rotation.set(this._gazePitch, rotY, tiltZ);
+    this._bodyPivot.rotation.set(this._gazePitch + coachNodPitch, rotY, tiltZ);
   }
 
   dispose(): void {

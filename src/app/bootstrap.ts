@@ -3,6 +3,7 @@ import {
   ALL_BREW_TECHNIQUE_IDS,
   ALL_DIAL_IN_SYMPTOM_IDS,
 } from "../core/index.ts";
+import type { Scene3DState } from "../core/index.ts";
 import { mountBeanTelligenceUI } from "../ui/index.ts";
 import type { UiShellController } from "../ui/types.ts";
 import { BEANJAMIN_VOICE_CLIPS, createAudioCueController } from "./audio.ts";
@@ -343,6 +344,12 @@ export function bootstrapApp(rootEl: HTMLElement): AppRuntime {
     stage3d,
   });
 
+  const enrichScene3d = (base: Scene3DState, st: Readonly<AppState>): Scene3DState => ({
+    ...base,
+    activeBagAccentHex: st.scene3d.activeBagAccentHex ?? null,
+    stallRescueActive: st.stallRescueActive,
+  });
+
   const syncSharedStageToRoute = (route = store.getState().route): void => {
     if (!uiShell || disposed) return;
     const state = store.getState();
@@ -350,7 +357,17 @@ export function bootstrapApp(rootEl: HTMLElement): AppRuntime {
     if (route === "home") {
       const homeMount = uiShell.getHomeStageMount();
       if (homeMount) {
-        void stage3d.attach(homeMount, { ...state.scene3d, beanjaminMood: "greet" }, "bar-welcome");
+        // BT-153: Ensure [data-screen] is unhidden and laid out BEFORE mounting/measuring 3D stage
+        const homeScreen = homeMount.closest<HTMLElement>("[data-screen]");
+        if (homeScreen?.hidden) {
+          homeScreen.hidden = false;
+        }
+        void homeMount.getBoundingClientRect();
+        void stage3d.attach(
+          homeMount,
+          enrichScene3d({ ...state.scene3d, beanjaminMood: "greet" }, state),
+          "bar-welcome",
+        );
       }
       return;
     }
@@ -358,13 +375,18 @@ export function bootstrapApp(rootEl: HTMLElement): AppRuntime {
     if (route === "brew") {
       const brewMount = uiShell.getBrewStageMount();
       if (brewMount) {
-        void stage3d.attach(brewMount, state.scene3d, "brew");
+        const brewScreen = brewMount.closest<HTMLElement>("[data-screen]");
+        if (brewScreen?.hidden) {
+          brewScreen.hidden = false;
+        }
+        void brewMount.getBoundingClientRect();
+        void stage3d.attach(brewMount, enrichScene3d(state.scene3d, state), "brew");
         stage3d.setScaleReadout(state.timer.liveTargetWaterG, state.timer.elapsedS);
       }
       return;
     }
 
-    // BT-066: On non-3D routes (gear, shop, cupping, dial-in, entry, lab), pause the single
+    // BT-066: On non-3D routes (shelf, gear, shop, cupping, dial-in, entry, lab), pause the single
     // persistent WebGL2 context without destroying it so unlimited SPA switches never churn GPU slots!
     stage3d.detachToSleep();
   };
@@ -395,6 +417,17 @@ export function bootstrapApp(rootEl: HTMLElement): AppRuntime {
 
   // Attach shared 3D craft studio into the active route's mount
   syncSharedStageToRoute(store.getState().route);
+
+  // BT-153: Re-fit 3D stage once web fonts finish painting on cold open
+  if (globalThis.document?.fonts?.ready && typeof globalThis.document.fonts.ready.then === "function") {
+    void globalThis.document.fonts.ready.then(() => {
+      if (disposed) return;
+      const curRoute = store.getState().route;
+      if (curRoute === "home" || curRoute === "brew") {
+        stage3d.resizeToHost();
+      }
+    });
+  }
 
   // BT-087: Track real-phone virtual keyboard via visualViewport so inputs are never hidden
   const detachKeyboardGuard = attachMobileKeyboardViewportGuard(rootEl, reducedMotion);
@@ -450,16 +483,21 @@ export function bootstrapApp(rootEl: HTMLElement): AppRuntime {
     });
 
     if (route === "cupping" && timer.getSnapshot().status === "idle") {
-      const nextScene = {
-        ...store.getState().scene3d,
-        phase: "cupping" as const,
-        beanjaminMood: "sip" as const,
-        beanjaminLine: "Take a slow sip — note aroma, sweetness, acidity, and finish.",
-      };
+      const curState = store.getState();
+      const nextScene = enrichScene3d(
+        {
+          ...curState.scene3d,
+          phase: "cupping" as const,
+          beanjaminMood: "sip" as const,
+          beanjaminLine: "Take a slow sip — note aroma, sweetness, acidity, and finish.",
+        },
+        curState,
+      );
       store.setState({ scene3d: nextScene });
       stage3d.updateState(nextScene);
     } else if (route !== "cupping" && store.getState().scene3d.phase === "cupping") {
-      const nextScene = timer.getSnapshot().scene3d;
+      const curState = store.getState();
+      const nextScene = enrichScene3d(timer.getSnapshot().scene3d, curState);
       store.setState({ scene3d: nextScene });
       stage3d.updateState(nextScene);
     }
@@ -524,11 +562,13 @@ export function bootstrapApp(rootEl: HTMLElement): AppRuntime {
   });
 
   const unsubTimer = timer.subscribe((timerSnap) => {
+    const curState = store.getState();
+    const enrichedScene = enrichScene3d(timerSnap.scene3d, curState);
     store.setState({
       timer: timerSnap,
-      scene3d: timerSnap.scene3d,
+      scene3d: enrichedScene,
     });
-    stage3d.updateState(timerSnap.scene3d);
+    stage3d.updateState(enrichedScene);
     stage3d.setScaleReadout(timerSnap.liveTargetWaterG, timerSnap.elapsedS);
 
     // BT-143B: When local #/brew timer runs on xBloom (without live BLE or Dry-Run overriding),
@@ -573,7 +613,7 @@ export function bootstrapApp(rootEl: HTMLElement): AppRuntime {
 
   if (globalThis.window) {
     globalThis.window.__BEANTELLIGENCE_READY__ = {
-      version: "1.6.0",
+      version: "2.0.0",
       buildId: getCurrentBuildId(),
       mountedAt: new Date().toISOString(),
       qaSandbox: persistence.isSandboxed(),

@@ -91,7 +91,10 @@ export type UiIconId =
   | 'warning'
   | 'info'
   | 'arrowUp'
-  | 'arrowDown';
+  | 'arrowDown'
+  | 'cameraScan'
+  | 'freezerSnow'
+  | 'rescueDroplet';
 
 const P = 'var(--ico-porcelain, #F5EFE4)';
 const B = 'var(--ico-brass, #E5A93B)';
@@ -643,6 +646,27 @@ export const UI_ICONS: Record<UiIconId, string> = {
 
   arrowDown: [
     `<path d="M12 5v14M6.5 13.5L12 19l5.5-5.5" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>`,
+  ].join(''),
+
+  cameraScan: [
+    `<rect x="3" y="6.5" width="18" height="13" rx="2.8" fill="${P}" stroke="currentColor" stroke-width="1.75" stroke-linejoin="round"/>`,
+    `<path d="M8.5 6.5l1.4-2.2h4.2l1.4 2.2" fill="${B}" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/>`,
+    `<circle cx="12" cy="13" r="4" fill="${G}" stroke="currentColor" stroke-width="1.7"/>`,
+    `<circle cx="12" cy="13" r="1.7" fill="${T}"/>`,
+    `<circle cx="17.2" cy="9.6" r="1" fill="${B}"/>`,
+  ].join(''),
+
+  freezerSnow: [
+    `<rect x="6.5" y="4" width="11" height="16.5" rx="3" fill="${G}" stroke="currentColor" stroke-width="1.7"/>`,
+    `<rect x="8.5" y="2.8" width="7" height="2.6" rx="1" fill="${B}" stroke="currentColor" stroke-width="1.5"/>`,
+    `<path d="M12 8.2v8M8.8 10.2l6.4 4M15.2 10.2l-6.4 4" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"/>`,
+    `<circle cx="12" cy="12.2" r="1.5" fill="${W}" stroke="currentColor" stroke-width="1.2"/>`,
+  ].join(''),
+
+  rescueDroplet: [
+    `<path d="M12 3.2C12 3.2 5.8 10 5.8 14.5a6.2 6.2 0 1 0 12.4 0C18.2 10 12 3.2 12 3.2z" fill="${B}" stroke="currentColor" stroke-width="1.75" stroke-linejoin="round"/>`,
+    `<path d="M9.6 15.2l2.4-2.8 2.4 2.8" fill="none" stroke="${T}" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>`,
+    `<line x1="12" y1="12.6" x2="12" y2="17.6" stroke="${T}" stroke-width="2" stroke-linecap="round"/>`,
   ].join(''),
 };
 

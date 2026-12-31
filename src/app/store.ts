@@ -20,7 +20,7 @@ import type {
   XBloomModelId,
   XBloomRecipeCard,
 } from "../core/index.ts";
-import type { UiToastMessage } from "../ui/types.ts";
+import type { BagPhotoScanResult, UiToastMessage } from "../ui/types.ts";
 import type { BrewTimerSnapshot } from "./brewTimer.ts";
 import type {
   XBloomMachinePhase,
@@ -95,6 +95,8 @@ export interface AppState {
   readonly selectedSymptom: DialInSymptomId | "";
   readonly dialInAdvice: DialInAdvice | null;
   readonly nextRecipePreview: BrewRecipe | null;
+  readonly stallRescueActive: boolean;
+  readonly lastBagPhotoScan: BagPhotoScanResult | null;
   readonly tasteAnalyticsFilter: TasteAnalyticsFilter;
   readonly timer: BrewTimerSnapshot;
   readonly scene3d: Scene3DState;
@@ -281,6 +283,8 @@ export function createInitialAppState(params: {
     selectedSymptom: "",
     dialInAdvice: null,
     nextRecipePreview: null,
+    stallRescueActive: false,
+    lastBagPhotoScan: null,
     tasteAnalyticsFilter: {},
     timer: params.timer,
     scene3d: params.timer.scene3d,

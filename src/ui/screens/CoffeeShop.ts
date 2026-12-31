@@ -25,7 +25,13 @@ import {
   type ShopDrinkRecord,
 } from '../../core/index.ts';
 import { renderUiIcon } from '../icons/customIcons.ts';
-import type { ScreenController, ShopDrinkInput, UiActions, UiViewModel } from '../types.ts';
+import type {
+  ScreenController,
+  ShopDrinkInput,
+  UiActions,
+  UiViewModel,
+  UsualCafeOrderPreset,
+} from '../types.ts';
 import { escapeHtml } from '../utils/formatters.ts';
 import {
   renderCafeDrinkCutawaySvg,
@@ -138,6 +144,80 @@ const SPECIALTY_SIZES: readonly string[] = [
   '24 oz',
   'Custom',
 ];
+
+const FRAME1_QUICK_MILKS: readonly string[] = [
+  'Oat',
+  'Whole',
+  'Almond',
+  'Breve',
+  'Skim',
+  'Black / None',
+];
+
+const NON_ESPRESSO_SHOT_DRINKS = new Set<string>([
+  'Pour-Over',
+  'Iced Pour-Over',
+  'Drip',
+  'Batch Brew',
+  'Turkish / Cezve',
+  'Matcha',
+  'Hojicha',
+  'Chai',
+  'Hot Chocolate',
+]);
+
+function checkDrinkSupportsMilkAndShots(drinkName: string): {
+  showMilk: boolean;
+  showShots: boolean;
+} {
+  const showMilk = !BLACK_DRINKS.has(drinkName) || /Cold Brew|Nitro|Americano/i.test(drinkName);
+  const showShots = !NON_ESPRESSO_SHOT_DRINKS.has(drinkName);
+  return { showMilk, showShots };
+}
+
+function deriveFallbackUsualOrders(drinks: readonly ShopDrinkRecord[]): UsualCafeOrderPreset[] {
+  const real = drinks.filter((d) => !isShopHomeRow(d) && d.shop?.trim() && d.drink?.trim());
+  if (real.length === 0) return [];
+  const counts = new Map<string, { rec: ShopDrinkRecord; count: number; fav: boolean }>();
+  for (const d of real) {
+    const key = `${d.shop.trim().toLowerCase()}|${d.drink.trim().toLowerCase()}|${(d.milk || '').trim().toLowerCase()}|${(d.hotOrIced || '').trim().toLowerCase()}`;
+    const existing = counts.get(key);
+    const fav = isShopDrinkFavorite(d);
+    if (existing) {
+      existing.count += 1;
+      existing.fav = existing.fav || fav;
+    } else {
+      counts.set(key, { rec: d, count: 1, fav });
+    }
+  }
+  return [...counts.entries()]
+    .sort((a, b) => Number(b[1].fav) - Number(a[1].fav) || b[1].count - a[1].count)
+    .slice(0, 5)
+    .map(([key, item], idx) => {
+      const r = item.rec;
+      const milkShort =
+        r.milk && r.milk !== 'Black / None' && r.milk !== 'None / Black' ? `${r.milk} ` : '';
+      const tempPrefix = r.hotOrIced === 'Iced' ? 'Iced ' : '';
+      const priceBit =
+        typeof r.price === 'number' && Number.isFinite(r.price)
+          ? `${r.currency || '$'}${r.price.toFixed(2)}`
+          : '';
+      return {
+        id: `usual-${idx}-${key.slice(0, 18)}`,
+        label: `${tempPrefix}${milkShort}${r.drink}`.trim(),
+        sublabel: [r.shop, r.size, priceBit].filter(Boolean).join(' · '),
+        shop: r.shop,
+        drink: r.drink,
+        hotOrIced: r.hotOrIced || 'Hot',
+        milk: r.milk || '',
+        price: r.price,
+        currency: r.currency,
+        count: item.count,
+        favorite: item.fav,
+        template: r,
+      };
+    });
+}
 
 const SPECIALTY_MILKS: readonly string[] = [
   'Black / None',
@@ -371,6 +451,14 @@ export function createCoffeeShopScreen(actions: UiActions): ScreenController {
     </div>
 
     <form class="bt-stack" data-shop-form="1" novalidate>
+      <section class="bt-shop-usuals kp-hidden" data-shop-usuals-wrap="1" aria-label="1-Tap Repeat Usual Café Orders">
+        <div class="bt-row bt-row--between" style="flex-wrap:nowrap;">
+          <span class="kp-label">1-Tap Repeat Usual Orders</span>
+          <span class="kp-hint" style="font-size:0.78rem;">Tap once to log</span>
+        </div>
+        <div class="bt-shop-usuals__row" data-shop-usuals-list="1"></div>
+      </section>
+
       <div class="bt-cafe-ticket" data-cafe-ticket="1" data-ticket-temp="Hot" aria-live="polite">
         <div class="bt-cafe-ticket__band">
           <span data-ticket-band-label="1">CAFÉ ORDER SLIP &middot; HOT</span>
@@ -454,6 +542,29 @@ export function createCoffeeShopScreen(actions: UiActions): ScreenController {
             <div class="bt-shop-custom-size kp-hidden" data-shop-custom-size-wrap="1">
               <label class="kp-sr-only" for="bt-shop-custom-oz">Custom cup size in ounces</label>
               <input id="bt-shop-custom-oz" class="kp-input bt-tnum" type="number" min="1" max="64" step="0.5" placeholder="Enter custom size (oz), e.g. 14" />
+            </div>
+          </div>
+
+          <div class="kp-field" data-shop-frame1-milk-wrap="1">
+            <div class="bt-row bt-row--between">
+              <span class="kp-label">Milk</span>
+              <button type="button" class="bt-quiet-link" data-shop-more-milks="1">All 14 milks</button>
+            </div>
+            <div class="bt-shop-drink-grid" role="group" aria-label="Quick milk choice">
+              ${FRAME1_QUICK_MILKS.map(
+                (m) =>
+                  `<button type="button" class="bt-shop-drink-btn" data-shop-milk="${escapeHtml(m)}" aria-pressed="${m === selectedMilk ? 'true' : 'false'}">${escapeHtml(m === 'Black / None' ? 'Black' : m)}</button>`,
+              ).join('')}
+            </div>
+          </div>
+
+          <div class="kp-field" data-shop-frame1-shots-wrap="1">
+            <span class="kp-label">Espresso Shots</span>
+            <div class="bt-sliding-track bt-sliding-track--full" role="group" aria-label="Espresso shots">
+              <button type="button" class="bt-sliding-track__opt" data-shop-frame-shot="single" aria-pressed="false">Single</button>
+              <button type="button" class="bt-sliding-track__opt" data-shop-frame-shot="double" aria-pressed="true">Double</button>
+              <button type="button" class="bt-sliding-track__opt" data-shop-frame-shot="extra1" aria-pressed="false">+1 Extra</button>
+              <button type="button" class="bt-sliding-track__opt" data-shop-frame-shot="extra2" aria-pressed="false">+2 Extra</button>
             </div>
           </div>
 
@@ -740,6 +851,10 @@ export function createCoffeeShopScreen(actions: UiActions): ScreenController {
 
   const extrasToggleBtn = root.querySelector('[data-shop-extras-toggle]') as HTMLButtonElement;
   const extrasBodyEl = root.querySelector('[data-shop-extras-body]') as HTMLElement;
+  const usualsWrapEl = root.querySelector('[data-shop-usuals-wrap]') as HTMLElement;
+  const usualsListEl = root.querySelector('[data-shop-usuals-list]') as HTMLElement;
+  const frame1MilkWrapEl = root.querySelector('[data-shop-frame1-milk-wrap]') as HTMLElement;
+  const frame1ShotsWrapEl = root.querySelector('[data-shop-frame1-shots-wrap]') as HTMLElement;
   const iceWrapEl = root.querySelector('[data-shop-ice-wrap]') as HTMLElement;
   const serveTempWrapEl = root.querySelector('[data-shop-servetemp-wrap]') as HTMLElement;
   const blackCollapseEl = root.querySelector('[data-shop-black-collapse]') as HTMLElement;
@@ -799,6 +914,20 @@ export function createCoffeeShopScreen(actions: UiActions): ScreenController {
   const syncDynamicModifiersUi = (): void => {
     const isIced = hotOrIced === 'Iced';
     const blackCollapsed = isBlackCollapsed();
+    const support = checkDrinkSupportsMilkAndShots(selectedDrink);
+    frame1MilkWrapEl.classList.toggle('kp-hidden', !support.showMilk);
+    frame1ShotsWrapEl.classList.toggle('kp-hidden', !support.showShots);
+    const activeShotKey =
+      extraShots >= 2
+        ? 'extra2'
+        : extraShots === 1
+          ? 'extra1'
+          : selectedSize === 'Single'
+            ? 'single'
+            : 'double';
+    root.querySelectorAll<HTMLElement>('[data-shop-frame-shot]').forEach((b) => {
+      b.setAttribute('aria-pressed', b.dataset.shopFrameShot === activeShotKey ? 'true' : 'false');
+    });
     iceWrapEl.classList.toggle('kp-hidden', !isIced);
     serveTempWrapEl.classList.toggle('kp-hidden', isIced);
     blackCollapseEl.classList.toggle('kp-hidden', !blackCollapsed);
@@ -2012,6 +2141,80 @@ export function createCoffeeShopScreen(actions: UiActions): ScreenController {
       return;
     }
 
+    const moreMilksBtn = target.closest('[data-shop-more-milks]');
+    if (moreMilksBtn) {
+      extrasOpen = true;
+      blackExtrasExpanded = true;
+      extrasToggleBtn.setAttribute('aria-expanded', 'true');
+      extrasBodyEl.classList.remove('kp-hidden');
+      syncDynamicModifiersUi();
+      milkWrapEl.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' });
+      return;
+    }
+
+    const usualBtn = target.closest<HTMLElement>('[data-shop-usual-id]');
+    if (usualBtn?.dataset.shopUsualId) {
+      const uid = usualBtn.dataset.shopUsualId;
+      if (actions.onLogUsualCafeOrder) {
+        actions.onLogUsualCafeOrder(uid);
+      } else {
+        const list =
+          latestVm?.usualCafeOrders && latestVm.usualCafeOrders.length > 0
+            ? latestVm.usualCafeOrders
+            : deriveFallbackUsualOrders(getAllDrinks());
+        const hit = list.find((u) => u.id === uid);
+        if (hit && actions.onSaveShopDrink) {
+          actions.onSaveShopDrink({
+            date: todayIsoDate(),
+            shop: hit.shop,
+            drink: hit.drink,
+            hotOrIced: hit.hotOrIced,
+            milk: hit.milk,
+            price: hit.price,
+            currency: hit.currency,
+            size: hit.template.size,
+            city: hit.template.city,
+            region: hit.template.region,
+            country: hit.template.country,
+            overall: hit.template.overall || 'Good',
+            orderAgain: hit.template.orderAgain || 'Yes',
+            favorite: hit.favorite,
+          });
+        }
+      }
+      return;
+    }
+
+    const frameShotBtn = target.closest<HTMLElement>('[data-shop-frame-shot]');
+    if (frameShotBtn?.dataset.shopFrameShot) {
+      const shotVal = frameShotBtn.dataset.shopFrameShot;
+      if (shotVal === 'single') {
+        extraShots = 0;
+        if (/^(Espresso|Ristretto|Lungo)$/i.test(selectedDrink)) {
+          selectedSize = 'Single';
+          sizeDirty = true;
+          renderSizeChoices();
+        }
+      } else if (shotVal === 'double') {
+        extraShots = 0;
+        if (/^(Espresso|Ristretto|Lungo)$/i.test(selectedDrink)) {
+          selectedSize = 'Double';
+          sizeDirty = true;
+          renderSizeChoices();
+        }
+      } else if (shotVal === 'extra1') {
+        extraShots = 1;
+      } else if (shotVal === 'extra2') {
+        extraShots = 2;
+      }
+      root.querySelectorAll<HTMLElement>('[data-shop-shots]').forEach((b) => {
+        b.setAttribute('aria-pressed', Number(b.dataset.shopShots) === extraShots ? 'true' : 'false');
+      });
+      syncDynamicModifiersUi();
+      syncTicketPreview();
+      return;
+    }
+
     const editRowBtn = target.closest<HTMLElement>('[data-shop-row-edit]');
     if (editRowBtn && editRowBtn.dataset.shopRowEdit) {
       const targetRowId = editRowBtn.dataset.shopRowEdit;
@@ -2050,6 +2253,28 @@ export function createCoffeeShopScreen(actions: UiActions): ScreenController {
   syncAllOptionButtons();
 
   let lastBeansDatalistKey = '';
+  let lastUsualsKey = '';
+
+  const renderUsualsStrip = (vm: UiViewModel): void => {
+    const usuals =
+      vm.usualCafeOrders && vm.usualCafeOrders.length > 0
+        ? vm.usualCafeOrders
+        : deriveFallbackUsualOrders(getAllDrinks());
+    usualsWrapEl.classList.toggle('kp-hidden', usuals.length === 0 || editingRowId !== null);
+    const uKey = usuals.map((u) => `${u.id}:${u.label}:${u.sublabel}:${u.count}`).join('|');
+    if (uKey === lastUsualsKey) return;
+    lastUsualsKey = uKey;
+    usualsListEl.innerHTML = usuals
+      .map(
+        (u) => `
+          <button type="button" class="bt-shop-usual-btn" data-shop-usual-id="${escapeHtml(u.id)}">
+            <span class="bt-shop-usual-btn__title">${u.favorite ? `${renderUiIcon('starFilled', { size: 12 })} ` : ''}${escapeHtml(u.label)}</span>
+            <span class="bt-shop-usual-btn__sub bt-tnum">${escapeHtml(u.sublabel)}</span>
+          </button>
+        `,
+      )
+      .join('');
+  };
 
   const update = (vm: UiViewModel): void => {
     latestVm = vm;
@@ -2068,6 +2293,7 @@ export function createCoffeeShopScreen(actions: UiActions): ScreenController {
         .join('');
     }
     syncHomePlacePrefill(vm);
+    renderUsualsStrip(vm);
     renderLedger();
   };
 

@@ -12,8 +12,9 @@
  * Pure TypeScript — zero DOM, zero UI, zero PixiJS imports.
  */
 
-import type { ShopDrinkRecord } from '../contracts';
+import type { ShopDrinkRecord, UsualCafeOrderPreset } from '../contracts';
 import {
+  crc32Hex,
   expandCoffeeSearchField,
   normalizeCoffeeSearchText,
 } from '../storage/schema';
@@ -455,7 +456,7 @@ export interface CreateShopDrinkInput extends ShopDrinkModifierFields {
   beans?: number | string;
   orderAgain?: string;
   worthThePrice?: string;
-  favorite?: boolean;
+  favorite?: boolean | string;
   notes?: string;
   milk?: string;
   extraShots?: number | string;
@@ -599,6 +600,11 @@ export function createShopDrinkRecord(
     }
   }
 
+  const isFav =
+    input.favorite === true ||
+    (typeof input.favorite === 'string' &&
+      /^(?:yes|true|1|favorite)$/i.test(input.favorite.trim()));
+
   return {
     row: rowId,
     date,
@@ -618,7 +624,7 @@ export function createShopDrinkRecord(
     beans: beansStr,
     orderAgain: (input.orderAgain ?? '').trim(),
     worthThePrice: (input.worthThePrice ?? '').trim(),
-    favorite: input.favorite ? 'yes' : '',
+    favorite: isFav ? 'yes' : '',
     notes: (input.notes ?? '').trim(),
     milk: (input.milk ?? '').trim(),
     extraShots: extraShotsStr,
@@ -723,4 +729,230 @@ export function filterShopDrinks(
       if (da !== db) return db.localeCompare(da);
       return b.row.localeCompare(a.row);
     });
+}
+
+// ---------------------------------------------------------------------------
+// 5. <= 4-Tap Café Walk-Out Menu Helpers (`BT-133`)
+// ---------------------------------------------------------------------------
+
+const BLACK_ONLY_CAFE_DRINK_RE =
+  /^(?:espresso|doppio|ristretto|lungo|pour\s+over(?:\s+filter)?|filter\s+coffee|single\s+origin\s+pour\s+over|tea|green\s+tea|black\s+tea|herbal\s+tea|oolong(?:\s+tea)?)$/;
+
+const NON_SHOT_CAFE_DRINK_RE =
+  /\b(?:pour\s+over|batch\s+brew|drip\s+batch|drip\s+coffee|french\s+press|cold\s+brew|nitro\s+cold\s+brew|green\s+tea|black\s+tea|herbal\s+tea|oolong)\b/;
+
+/**
+ * Determine whether Frame 1 of the Café Ledger (`#/shop`) should expose 1-tap
+ * `Milk` (`Oat | Whole | Almond | Skim | Black`) and `Shots` (`Single | Double | +Extra`)
+ * chips directly inline without burying them in a collapsed accordion (`BT-133`).
+ */
+export function drinkSupportsMilkAndShots(
+  drinkName: string,
+): { showMilk: boolean; showShots: boolean } {
+  const norm = normalizeCoffeeSearchText(drinkName);
+  if (!norm) {
+    return { showMilk: true, showShots: true };
+  }
+
+  const explicitMilkDrink =
+    /\b(?:latte|cortado|gibraltar|cappuccino|flat\s+white|macchiato|mocha|cold\s+brew|nitro|iced\s+coffee|shaken\s+espresso|matcha|chai|dirty\s+chai|breve|au\s+lait|con\s+leche|affogato|seasonal|signature|drip|americano|frappe)\b/.test(
+      norm,
+    );
+  const showMilk = explicitMilkDrink || !BLACK_ONLY_CAFE_DRINK_RE.test(norm);
+
+  const isPlainTea =
+    /\btea\b/.test(norm) && !/\b(?:chai|matcha|latte|dirty)\b/.test(norm);
+  const showShots =
+    /\b(?:dirty\s+chai|espresso|cortado|gibraltar|macchiato|flat\s+white|cappuccino|latte|mocha|americano|affogato|breve|seasonal|signature|chai|matcha)\b/.test(
+      norm,
+    ) ||
+    (!NON_SHOT_CAFE_DRINK_RE.test(norm) && !isPlainTea);
+
+  return { showMilk, showShots };
+}
+
+function compactMilkLabel(rawMilk: string): string {
+  const trimmed = rawMilk.trim();
+  if (!trimmed) return '';
+  const lower = trimmed.toLowerCase();
+  if (lower === 'none' || lower === 'black' || lower.startsWith('black ')) {
+    return '';
+  }
+  if (lower.startsWith('breve')) return 'Breve';
+  return trimmed;
+}
+
+/**
+ * Synthesize deduplicated top-N 1-tap "Usual & Recent" café drink presets (`BT-133`),
+ * preserving all 26 shop columns and `rawExtra` modifiers on `preset.template` for
+ * instant 1-tap repeat logging with zero data loss.
+ */
+export function buildUsualCafeOrders(
+  drinks: readonly ShopDrinkRecord[],
+  limit = 4,
+): UsualCafeOrderPreset[] {
+  const maxItems = Number.isFinite(limit) && limit > 0 ? Math.floor(limit) : 4;
+  const groups = new Map<
+    string,
+    {
+      sigKey: string;
+      latest: ShopDrinkRecord;
+      latestDate: string;
+      latestIdx: number;
+      count: number;
+      favorite: boolean;
+      orderAgainBoost: boolean;
+      latestPrice?: number;
+      latestCurrency?: string;
+    }
+  >();
+
+  drinks.forEach((d, idx) => {
+    if (isShopHomeRow(d)) return;
+    const drinkBase = (d.drink.trim() || d.menuName.trim());
+    const shopBase = d.shop.trim();
+    if (!drinkBase && !shopBase) return;
+
+    const sigKey = [
+      normalizeCoffeeSearchText(shopBase),
+      normalizeCoffeeSearchText(d.city),
+      normalizeCoffeeSearchText(d.menuName.trim() || drinkBase),
+      normalizeCoffeeSearchText(d.hotOrIced || 'Hot'),
+      normalizeCoffeeSearchText(d.milk),
+      normalizeCoffeeSearchText(d.size),
+      normalizeCoffeeSearchText(d.flavor),
+      normalizeCoffeeSearchText(d.extraShots),
+    ].join('||');
+
+    const dateStr = d.date.trim();
+    const fav = isShopDrinkFavorite(d);
+    const oa = d.orderAgain.trim().toLowerCase() === 'yes';
+    const hasPrice =
+      d.price !== undefined && Number.isFinite(d.price) && d.price > 0;
+
+    const existing = groups.get(sigKey);
+    if (!existing) {
+      groups.set(sigKey, {
+        sigKey,
+        latest: d,
+        latestDate: dateStr,
+        latestIdx: idx,
+        count: 1,
+        favorite: fav,
+        orderAgainBoost: oa,
+        latestPrice: hasPrice ? d.price : undefined,
+        latestCurrency: d.currency.trim() || '$',
+      });
+      return;
+    }
+
+    existing.count += 1;
+    if (fav) existing.favorite = true;
+    if (oa) existing.orderAgainBoost = true;
+    const isNewer =
+      dateStr > existing.latestDate ||
+      (dateStr === existing.latestDate && idx > existing.latestIdx);
+    if (isNewer) {
+      existing.latest = d;
+      existing.latestDate = dateStr;
+      existing.latestIdx = idx;
+      if (hasPrice) {
+        existing.latestPrice = d.price;
+        existing.latestCurrency = d.currency.trim() || '$';
+      }
+    } else if (existing.latestPrice === undefined && hasPrice) {
+      existing.latestPrice = d.price;
+      existing.latestCurrency = d.currency.trim() || '$';
+    }
+  });
+
+  const ranked = Array.from(groups.values()).sort((a, b) => {
+    if (a.favorite !== b.favorite) return a.favorite ? -1 : 1;
+    if (a.count !== b.count) return b.count - a.count;
+    if (a.orderAgainBoost !== b.orderAgainBoost) {
+      return a.orderAgainBoost ? -1 : 1;
+    }
+    if (a.latestDate !== b.latestDate) {
+      return b.latestDate.localeCompare(a.latestDate);
+    }
+    return b.latestIdx - a.latestIdx;
+  });
+
+  return ranked.slice(0, maxItems).map((g) => {
+    const rec = g.latest;
+    const displayDrink = rec.menuName.trim() || rec.drink.trim() || 'Coffee';
+    const hotOrIced = rec.hotOrIced.trim() || 'Hot';
+    const milkClean = compactMilkLabel(rec.milk);
+    const lowerDisplay = displayDrink.toLowerCase();
+
+    const titleTokens: string[] = [];
+    if (
+      /iced|cold/i.test(hotOrIced) &&
+      !/\b(?:iced|cold|nitro)\b/i.test(lowerDisplay)
+    ) {
+      titleTokens.push('Iced');
+    }
+    if (milkClean && !lowerDisplay.includes(milkClean.toLowerCase())) {
+      titleTokens.push(milkClean);
+    }
+    titleTokens.push(displayDrink);
+    const label = titleTokens.join(' ');
+
+    const subParts: string[] = [];
+    if (rec.shop.trim()) subParts.push(rec.shop.trim());
+    if (rec.size.trim()) subParts.push(rec.size.trim());
+    const currency = g.latestCurrency || rec.currency.trim() || '$';
+    if (g.latestPrice !== undefined) {
+      subParts.push(`${currency}${g.latestPrice.toFixed(2)}`);
+    }
+    if (g.count >= 2) {
+      subParts.push(`${g.count}x`);
+    } else if (g.favorite) {
+      subParts.push('Favorite');
+    }
+    const sublabel = subParts.join(' · ') || hotOrIced;
+
+    const template: Partial<ShopDrinkRecord> = {
+      shop: rec.shop,
+      city: rec.city,
+      region: rec.region,
+      country: rec.country,
+      drink: rec.drink || displayDrink,
+      menuName: rec.menuName,
+      hotOrIced,
+      size: rec.size,
+      amount: rec.amount,
+      unit: rec.unit,
+      currency,
+      ...(g.latestPrice !== undefined ? { price: g.latestPrice } : {}),
+      overall: rec.overall,
+      beans: rec.beans,
+      orderAgain: rec.orderAgain,
+      worthThePrice: rec.worthThePrice,
+      favorite: g.favorite ? 'yes' : rec.favorite,
+      notes: rec.notes,
+      milk: rec.milk,
+      extraShots: rec.extraShots,
+      flavor: rec.flavor,
+      howOrdered: rec.howOrdered,
+      strength: rec.strength,
+      sweetness: rec.sweetness,
+      rawExtra: { ...rec.rawExtra },
+    };
+
+    return {
+      id: `usual-${crc32Hex(g.sigKey)}`,
+      label,
+      sublabel,
+      shop: rec.shop.trim(),
+      drink: rec.drink.trim() || displayDrink,
+      hotOrIced,
+      milk: rec.milk.trim(),
+      ...(g.latestPrice !== undefined ? { price: g.latestPrice } : {}),
+      currency,
+      count: g.count,
+      favorite: g.favorite,
+      template,
+    };
+  });
 }

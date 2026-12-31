@@ -36,10 +36,14 @@ export type BrewMethodId =
 /** Typed 3D stage state contract supporting all 25 canonical brew methods and expressive Beanjamin triggers. */
 export type Scene3DState = Omit<CoreScene3DState, 'methodId'> & {
   readonly methodId: BrewMethodId;
-  /** True when brew timer is paused or drawdown stalled (triggers Beanjamin empathetic head-tilt). */
+  /** True when brew timer is paused mid-brew (triggers Beanjamin empathetic head-tilt). */
   readonly isPaused?: boolean;
   /** Increments on Start Pour or brew step advance (triggers Beanjamin Pixar celebration hop). */
   readonly stepTriggerNonce?: number;
+  /** Optional active coffee bag flavor accent hex (e.g. `activeBagPalette.spineAccentHex`) softly tinting the `#/` matte stoneware cup & saucer rim (`S13`). */
+  readonly activeBagAccentHex?: string | null;
+  /** True when `#/brew`'s 1-tap `Drawdown Slow / Stalling?` rescue is active (shifts Beanjamin to calm steady coach nod). */
+  readonly stallRescueActive?: boolean;
 };
 
 export type {

@@ -51,8 +51,11 @@ import type {
 } from "../core/index.ts";
 import type { ShopDrinkInput as UiShopDrinkInput, ShopHomePlace } from "../ui/types.ts";
 import type { PersistenceAdapter } from "./persistence.ts";
+import type { ShelfBagMetaOverride, ShelfStorageStatus } from "./shelfSelectors.ts";
 
 export type { ShopHomePlace };
+
+type BagOverrideEntry = Partial<CoffeeBag> & ShelfBagMetaOverride;
 
 /** Supported filter paper / mesh media including fast-flow cone papers (`paper_fast`). */
 export type ActiveFilterMedium = FilterMedium | "paper_fast";
@@ -141,6 +144,9 @@ export interface WorkspaceController {
   addCoffeeBag(input: Omit<CoffeeBag, "id" | "coffeeId"> & { id?: string; coffeeId?: string }): SavedWorkspaceSnapshot;
   updateCoffeeBag(bag: CoffeeBag): SavedWorkspaceSnapshot;
   toggleBagFinished(coffeeId: string): SavedWorkspaceSnapshot;
+  setBagStorageStatus(coffeeId: string, status: ShelfStorageStatus): SavedWorkspaceSnapshot;
+  setBagRemainingGrams(coffeeId: string, remainingG: number | null): SavedWorkspaceSnapshot;
+  getBagShelfOverrides(): Readonly<Record<string, ShelfBagMetaOverride>>;
   deleteCoffeeBag(coffeeId: string): SavedWorkspaceSnapshot;
   addTastingRecord(record: TastingRecord): SavedWorkspaceSnapshot;
   lockGoldForCoffee(coffeeId: string, fallbackRecord?: TastingRecord): SavedWorkspaceSnapshot;
@@ -213,6 +219,14 @@ function createEmptyWorkspace(): SavedWorkspaceSnapshot {
   };
 }
 
+function matchesBagId(bag: CoffeeBag, targetId: string): boolean {
+  return (
+    bag.id === targetId ||
+    bag.coffeeId === targetId ||
+    Boolean(bag.legacyCoffeeIds?.includes(targetId))
+  );
+}
+
 function makeUuid(): string {
   if (typeof crypto !== "undefined" && typeof crypto.randomUUID === "function") {
     return crypto.randomUUID();
@@ -241,16 +255,25 @@ function parseUnbrewedBagsFromExtra(extraKeys: Record<string, string | null>): C
 
 function parseBagOverridesFromExtra(
   extraKeys: Record<string, string | null>,
-): Record<string, Partial<CoffeeBag>> {
+): Record<string, BagOverrideEntry> {
   const raw = extraKeys[BAG_OVERRIDES_EXTRA_KEY];
   if (!raw) return {};
   try {
     const parsed = JSON.parse(raw);
     if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return {};
-    return parsed as Record<string, Partial<CoffeeBag>>;
+    return parsed as Record<string, BagOverrideEntry>;
   } catch {
     return {};
   }
+}
+
+function stripShelfMetaFromOverride(override: BagOverrideEntry): Partial<CoffeeBag> {
+  const {
+    storageStatus: _storageStatus,
+    remainingGramsOverride: _remainingGramsOverride,
+    ...bagFields
+  } = override;
+  return bagFields;
 }
 
 function parseDeletedBagIdsFromExtra(extraKeys: Record<string, string | null>): Set<string> {
@@ -346,7 +369,7 @@ function syncJsonExtraKey(
 
 function applyBagOverridesAndDeletes(
   bags: readonly CoffeeBag[],
-  overrides: Record<string, Partial<CoffeeBag>>,
+  overrides: Record<string, BagOverrideEntry>,
   deletedIds: ReadonlySet<string>,
 ): CoffeeBag[] {
   const result: CoffeeBag[] = [];
@@ -356,7 +379,11 @@ function applyBagOverridesAndDeletes(
       continue;
     }
     const override = overrides[bag.coffeeId] ?? overrides[bag.id];
-    result.push(override ? { ...bag, ...override, id: bag.id, coffeeId: bag.coffeeId } : bag);
+    result.push(
+      override
+        ? { ...bag, ...stripShelfMetaFromOverride(override), id: bag.id, coffeeId: bag.coffeeId }
+        : bag,
+    );
   }
   return result;
 }
@@ -365,7 +392,7 @@ function mergeShelfWithUnbrewed(
   candidateUnbrewed: readonly CoffeeBag[],
   tastings: readonly TastingRecord[],
   priceBags: SavedWorkspaceSnapshot["priceBags"],
-  overrides: Record<string, Partial<CoffeeBag>> = {},
+  overrides: Record<string, BagOverrideEntry> = {},
   deletedIds: ReadonlySet<string> = new Set(),
 ): { coffees: CoffeeBag[]; unbrewed: CoffeeBag[] } {
   const rebuiltRaw = applyBagOverridesAndDeletes(
@@ -422,7 +449,11 @@ function mergeShelfWithUnbrewed(
     seenUnbrewed.add(bag.id);
     seenUnbrewed.add(bag.coffeeId);
     const override = overrides[bag.coffeeId] ?? overrides[bag.id];
-    unbrewed.push(override ? { ...bag, ...override, id: bag.id, coffeeId: bag.coffeeId } : bag);
+    unbrewed.push(
+      override
+        ? { ...bag, ...stripShelfMetaFromOverride(override), id: bag.id, coffeeId: bag.coffeeId }
+        : bag,
+    );
   }
   return { coffees: [...unbrewed, ...rebuilt], unbrewed };
 }
@@ -606,7 +637,7 @@ export function createWorkspaceController(persistence: PersistenceAdapter): Work
       const overrides = meta.dialInOverrides;
       if (!overrides) return null;
       if (overrides[coffeeId]) return overrides[coffeeId]!;
-      const bag = workspace.coffees.find((c) => c.id === coffeeId || c.coffeeId === coffeeId);
+      const bag = workspace.coffees.find((c) => matchesBagId(c, coffeeId));
       if (bag) {
         return overrides[bag.coffeeId] ?? overrides[bag.id] ?? null;
       }
@@ -620,7 +651,7 @@ export function createWorkspaceController(persistence: PersistenceAdapter): Work
       const nextOverrides: Record<string, PersistedDialInOverride> = {
         ...prev.dialInOverrides,
       };
-      const bag = workspace.coffees.find((c) => c.id === coffeeId || c.coffeeId === coffeeId);
+      const bag = workspace.coffees.find((c) => matchesBagId(c, coffeeId));
       const canonicalKey = bag?.coffeeId ?? coffeeId;
       if (override === null) {
         delete nextOverrides[canonicalKey];
@@ -707,10 +738,16 @@ export function createWorkspaceController(persistence: PersistenceAdapter): Work
       }
       const now = new Date().toISOString();
       const coffeeId = input.coffeeId || makeUuid();
+      const inputId = input.id?.trim();
+      const legacyIds =
+        inputId && inputId !== coffeeId
+          ? [...new Set([...(input.legacyCoffeeIds ?? []), inputId])]
+          : input.legacyCoffeeIds;
       const bag: CoffeeBag = {
         ...input,
-        id: input.id || coffeeId,
+        id: coffeeId,
         coffeeId,
+        ...(legacyIds && legacyIds.length > 0 ? { legacyCoffeeIds: legacyIds } : {}),
         createdAt: input.createdAt ?? now,
         updatedAt: now,
       };
@@ -765,7 +802,7 @@ export function createWorkspaceController(persistence: PersistenceAdapter): Work
       }
       const now = new Date().toISOString();
       const existing = workspace.coffees.find(
-        (c) => c.id === updatedBag.id || c.coffeeId === updatedBag.coffeeId,
+        (c) => matchesBagId(c, updatedBag.id) || matchesBagId(c, updatedBag.coffeeId),
       );
       const canonicalId = existing?.id ?? updatedBag.id;
       const canonicalCoffeeId = existing?.coffeeId ?? updatedBag.coffeeId;
@@ -780,6 +817,20 @@ export function createWorkspaceController(persistence: PersistenceAdapter): Work
       };
 
       const overrides = parseBagOverridesFromExtra(workspace.preservedExtraKeys);
+      const prevOverride = overrides[canonicalCoffeeId] ?? overrides[canonicalId];
+      const nextStorageStatus: ShelfStorageStatus | undefined =
+        mergedBag.finished !== existing?.finished || mergedBag.isFrozen !== existing?.isFrozen
+          ? mergedBag.finished
+            ? "finished"
+            : mergedBag.isFrozen
+              ? "freezer"
+              : "active"
+          : prevOverride?.storageStatus;
+      const nextRemainingOverride =
+        mergedBag.remainingG !== existing?.remainingG
+          ? mergedBag.remainingG ?? null
+          : prevOverride?.remainingGramsOverride;
+
       overrides[canonicalCoffeeId] = {
         roaster: mergedBag.roaster,
         name: mergedBag.name,
@@ -803,6 +854,11 @@ export function createWorkspaceController(persistence: PersistenceAdapter): Work
         currency: mergedBag.currency,
         finished: mergedBag.finished,
         isFrozen: mergedBag.isFrozen,
+        ...(mergedBag.frozenDate ? { frozenDate: mergedBag.frozenDate } : {}),
+        ...(nextStorageStatus ? { storageStatus: nextStorageStatus } : {}),
+        ...(nextRemainingOverride !== undefined
+          ? { remainingGramsOverride: nextRemainingOverride }
+          : {}),
         ...(canonicalCreatedAt ? { createdAt: canonicalCreatedAt } : {}),
         updatedAt: now,
       };
@@ -862,16 +918,190 @@ export function createWorkspaceController(persistence: PersistenceAdapter): Work
       return workspace;
     },
     toggleBagFinished(coffeeId: string): SavedWorkspaceSnapshot {
-      const target = workspace.coffees.find((c) => c.id === coffeeId || c.coffeeId === coffeeId);
+      const target = workspace.coffees.find((c) => matchesBagId(c, coffeeId));
       if (!target) return workspace;
-      return this.updateCoffeeBag({
-        ...target,
-        finished: !target.finished,
+      const nextStatus: ShelfStorageStatus = !target.finished
+        ? "finished"
+        : target.isFrozen
+          ? "freezer"
+          : "active";
+      return this.setBagStorageStatus(target.id, nextStatus);
+    },
+    setBagStorageStatus(coffeeId: string, status: ShelfStorageStatus): SavedWorkspaceSnapshot {
+      const target = workspace.coffees.find((c) => matchesBagId(c, coffeeId));
+      if (!target) return workspace;
+      const now = new Date().toISOString();
+      const canonicalCoffeeId = target.coffeeId;
+      const overrides = parseBagOverridesFromExtra(workspace.preservedExtraKeys);
+      const prevOverride = overrides[canonicalCoffeeId] ?? overrides[target.id] ?? {};
+      const nextFinished = status === "finished";
+      const nextFrozen = status === "freezer";
+      const nextFrozenDate = nextFrozen ? (target.frozenDate ?? dateStamp()) : undefined;
+
+      overrides[canonicalCoffeeId] = {
+        ...prevOverride,
+        storageStatus: status,
+        finished: nextFinished,
+        isFrozen: nextFrozen,
+        ...(nextFrozenDate ? { frozenDate: nextFrozenDate } : { frozenDate: undefined }),
+        updatedAt: now,
+      };
+
+      const deletedIds = parseDeletedBagIdsFromExtra(workspace.preservedExtraKeys);
+      const existingUnbrewed = parseUnbrewedBagsFromExtra(workspace.preservedExtraKeys).map((c) =>
+        c.id === target.id || c.coffeeId === canonicalCoffeeId
+          ? {
+              ...c,
+              finished: nextFinished,
+              isFrozen: nextFrozen,
+              frozenDate: nextFrozenDate,
+              updatedAt: now,
+            }
+          : c,
+      );
+      const priceBags = workspace.priceBags.map((pb) => {
+        if (
+          pb.coffee.trim().toLowerCase() === target.name.trim().toLowerCase() &&
+          pb.roaster.trim().toLowerCase() === target.roaster.trim().toLowerCase()
+        ) {
+          return {
+            ...pb,
+            finished: nextFinished,
+            finishedRaw: nextFinished ? "yes" : "",
+          };
+        }
+        return pb;
       });
+
+      const { coffees, unbrewed } = mergeShelfWithUnbrewed(
+        existingUnbrewed,
+        workspace.tastings,
+        priceBags,
+        overrides,
+        deletedIds,
+      );
+      let nextExtra = syncUnbrewedExtraKey(workspace.preservedExtraKeys, unbrewed);
+      nextExtra = syncJsonExtraKey(
+        nextExtra,
+        BAG_OVERRIDES_EXTRA_KEY,
+        overrides,
+        Object.keys(overrides).length === 0,
+      );
+
+      workspace = {
+        ...workspace,
+        exportedAt: now,
+        coffees,
+        priceBags,
+        preservedExtraKeys: nextExtra,
+        counts: computeWorkspaceCounts({
+          coffeesCount: coffees.length,
+          tastings: workspace.tastings,
+          priceBags,
+          shopDrinks: workspace.shopDrinks,
+          historyHeaders: workspace.historyHeaders,
+          pricesHeaders: workspace.pricesHeaders,
+          shopsHeaders: workspace.shopsHeaders,
+        }),
+      };
+      persistCurrent();
+      emit();
+      return workspace;
+    },
+    setBagRemainingGrams(
+      coffeeId: string,
+      remainingG: number | null,
+    ): SavedWorkspaceSnapshot {
+      const target = workspace.coffees.find((c) => matchesBagId(c, coffeeId));
+      if (!target) return workspace;
+      const now = new Date().toISOString();
+      const canonicalCoffeeId = target.coffeeId;
+      const overrides = parseBagOverridesFromExtra(workspace.preservedExtraKeys);
+      const prevOverride = overrides[canonicalCoffeeId] ?? overrides[target.id] ?? {};
+      const maxG =
+        typeof target.bagWeightG === "number" &&
+        Number.isFinite(target.bagWeightG) &&
+        target.bagWeightG > 0
+          ? target.bagWeightG
+          : 10000;
+
+      const sanitized =
+        remainingG === null || !Number.isFinite(remainingG)
+          ? null
+          : Math.max(0, Math.min(maxG, Math.round(remainingG)));
+
+      const nextOverride: BagOverrideEntry = {
+        ...prevOverride,
+        remainingGramsOverride: sanitized,
+        updatedAt: now,
+      };
+      if (sanitized === null) {
+        delete nextOverride.remainingG;
+      } else {
+        nextOverride.remainingG = sanitized;
+      }
+      overrides[canonicalCoffeeId] = nextOverride;
+
+      const deletedIds = parseDeletedBagIdsFromExtra(workspace.preservedExtraKeys);
+      const existingUnbrewed = parseUnbrewedBagsFromExtra(workspace.preservedExtraKeys).map((c) => {
+        if (c.id !== target.id && c.coffeeId !== canonicalCoffeeId) return c;
+        const copy: CoffeeBag = { ...c, updatedAt: now };
+        if (sanitized === null) {
+          delete copy.remainingG;
+        } else {
+          copy.remainingG = sanitized;
+        }
+        return copy;
+      });
+
+      const { coffees, unbrewed } = mergeShelfWithUnbrewed(
+        existingUnbrewed,
+        workspace.tastings,
+        workspace.priceBags,
+        overrides,
+        deletedIds,
+      );
+      let nextExtra = syncUnbrewedExtraKey(workspace.preservedExtraKeys, unbrewed);
+      nextExtra = syncJsonExtraKey(
+        nextExtra,
+        BAG_OVERRIDES_EXTRA_KEY,
+        overrides,
+        Object.keys(overrides).length === 0,
+      );
+
+      workspace = {
+        ...workspace,
+        exportedAt: now,
+        coffees,
+        preservedExtraKeys: nextExtra,
+      };
+      persistCurrent();
+      emit();
+      return workspace;
+    },
+    getBagShelfOverrides(): Readonly<Record<string, ShelfBagMetaOverride>> {
+      const raw = parseBagOverridesFromExtra(workspace.preservedExtraKeys);
+      const out: Record<string, ShelfBagMetaOverride> = {};
+      for (const [id, entry] of Object.entries(raw)) {
+        if (
+          entry.storageStatus !== undefined ||
+          entry.remainingGramsOverride !== undefined
+        ) {
+          out[id] = {
+            ...(entry.storageStatus !== undefined
+              ? { storageStatus: entry.storageStatus }
+              : {}),
+            ...(entry.remainingGramsOverride !== undefined
+              ? { remainingGramsOverride: entry.remainingGramsOverride }
+              : {}),
+          };
+        }
+      }
+      return out;
     },
     deleteCoffeeBag(coffeeId: string): SavedWorkspaceSnapshot {
       const now = new Date().toISOString();
-      const target = workspace.coffees.find((c) => c.id === coffeeId || c.coffeeId === coffeeId);
+      const target = workspace.coffees.find((c) => matchesBagId(c, coffeeId));
       const deletedIds = parseDeletedBagIdsFromExtra(workspace.preservedExtraKeys);
       deletedIds.add(coffeeId);
       if (target) {
@@ -952,17 +1182,23 @@ export function createWorkspaceController(persistence: PersistenceAdapter): Work
       // Preserve createdAt & region when an unbrewed bag graduates to tasted shelf so reload, Edit-Mode & #PART never drop them (BT-090 / S8)
       let overridesChanged = false;
       const graduating = existingUnbrewed.find(
-        (c) => c.id === record.coffeeId || c.coffeeId === record.coffeeId,
+        (c) => matchesBagId(c, record.coffeeId),
       );
       if (graduating) {
         const curOverride = overrides[graduating.coffeeId] ?? {};
-        const nextOverride: Partial<CoffeeBag> = { ...curOverride };
+        const nextOverride: BagOverrideEntry = { ...curOverride };
         if (graduating.createdAt && !curOverride.createdAt) {
           nextOverride.createdAt = graduating.createdAt;
           overridesChanged = true;
         }
         if (graduating.region && !curOverride.region) {
           nextOverride.region = graduating.region;
+          overridesChanged = true;
+        }
+        if (graduating.legacyCoffeeIds && graduating.legacyCoffeeIds.length > 0) {
+          nextOverride.legacyCoffeeIds = [
+            ...new Set([...(curOverride.legacyCoffeeIds ?? []), ...graduating.legacyCoffeeIds]),
+          ];
           overridesChanged = true;
         }
         if (overridesChanged) {

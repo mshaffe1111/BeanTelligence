@@ -64,6 +64,7 @@ export function preloadStudioAssets(): Promise<void> {
 
 function hasUsableDimensions(el: HTMLElement): boolean {
   if (!el.isConnected) return false;
+  if (el.closest("[hidden]")) return false;
   const rect = el.getBoundingClientRect();
   const w = el.clientWidth || rect.width;
   const h = el.clientHeight || rect.height;
@@ -147,6 +148,7 @@ export function createStage3DBridge(options: Stage3DBridgeOptions = {}): Stage3D
   const pendingRafs = new Set<number>();
   let resizeDebounceHandle: ReturnType<typeof setTimeout> | null = null;
   let contextRecoveryHandle: ReturnType<typeof setTimeout> | null = null;
+  let hostResizeRafPending = false;
 
   const clearScheduledChecks = (): void => {
     for (const handle of pendingTimers) {
@@ -167,6 +169,7 @@ export function createStage3DBridge(options: Stage3DBridgeOptions = {}): Stage3D
       }
     }
     pendingRafs.clear();
+    hostResizeRafPending = false;
   };
 
   const stopDeferredObserver = (): void => {
@@ -207,11 +210,29 @@ export function createStage3DBridge(options: Stage3DBridgeOptions = {}): Stage3D
     }
   };
 
-  const syncAwakeResize = (): void => {
+  const syncAwakeResize = (resyncDisplayMode = false): void => {
     if (disposed || sleeping || !stage || !pendingHost) return;
     if (!isStageHealthy(stage)) return;
     if (!hasUsableDimensions(pendingHost)) return;
+    // BT-153: Measure live bounding rect before resizing Pixi renderer + camera frustum
+    void pendingHost.getBoundingClientRect();
     stage.resizeToHost();
+    if (resyncDisplayMode) {
+      const diag = stage.getDiagnostics();
+      if (!diag || diag.displayMode !== activeMode) {
+        stage.setDisplayMode(activeMode);
+        stage.resizeToHost();
+      }
+    }
+  };
+
+  const scheduleImmediateRafResize = (): void => {
+    if (disposed || sleeping || !stage || hostResizeRafPending) return;
+    hostResizeRafPending = true;
+    scheduleRaf(() => {
+      hostResizeRafPending = false;
+      syncAwakeResize(true);
+    });
   };
 
   const scheduleDebouncedResize = (): void => {
@@ -222,25 +243,28 @@ export function createStage3DBridge(options: Stage3DBridgeOptions = {}): Stage3D
     resizeDebounceHandle = setTimeout(() => {
       resizeDebounceHandle = null;
       scheduleRaf(() => {
-        syncAwakeResize();
+        syncAwakeResize(true);
       });
-    }, 90);
+    }, 60);
   };
 
   /**
-   * Post-attach/post-reparent layout confirmation across marathon route hops & breakpoint
-   * switches (360x780 / 390x844 / 844x390 / 1280x800): guarantees the single persistent
-   * WebGL2 canvas matches painted CSS bounds after flex/grid media queries settle.
+   * BT-153: Post-attach/post-reparent layout confirmation across cold open, marathon route hops,
+   * and breakpoint switches (360x780 / 390x844 / 844x390 / 1280x800): guarantees Frame 1 & Frame 2
+   * painted CSS bounds sync into WebGL2 renderer & camera distance WITHOUT needing window.resize.
    */
   const schedulePostAttachResize = (): void => {
     scheduleRaf(() => {
-      syncAwakeResize();
+      syncAwakeResize(true);
+      scheduleRaf(() => {
+        syncAwakeResize(true);
+      });
     });
     scheduleTimer(() => {
-      syncAwakeResize();
+      syncAwakeResize(true);
     }, 120);
     scheduleTimer(() => {
-      syncAwakeResize();
+      syncAwakeResize(true);
     }, 320);
   };
 
@@ -248,7 +272,7 @@ export function createStage3DBridge(options: Stage3DBridgeOptions = {}): Stage3D
     stopActiveHostObserver();
     if (disposed || sleeping || typeof ResizeObserver === "undefined") return;
     activeHostObserver = new ResizeObserver(() => {
-      scheduleDebouncedResize();
+      scheduleImmediateRafResize();
     });
     activeHostObserver.observe(host);
   };
@@ -377,10 +401,17 @@ export function createStage3DBridge(options: Stage3DBridgeOptions = {}): Stage3D
     }
     try {
       host.querySelector("[data-stage-svg-fallback]")?.remove();
-      // Wake the single persistent WebGL2 context & reparent cleanly without recreating GPU resources (BT-066)
+      // BT-153: Ensure ancestor [data-screen] is unhidden & measured BEFORE reparenting
+      const screenEl = host.closest<HTMLElement>("[data-screen]");
+      if (screenEl?.hidden) {
+        screenEl.hidden = false;
+      }
+      void host.getBoundingClientRect();
+      // Wake the single persistent WebGL2 context & switch mode BEFORE reparent so
+      // BrewStage3D's immediate resizeToHost() solves camera framing for the target mode!
       targetStage.setPaused(false);
-      targetStage.reparent(host);
       targetStage.setDisplayMode(mode);
+      targetStage.reparent(host);
       if (state) {
         targetStage.updateState(state);
       }
@@ -394,6 +425,7 @@ export function createStage3DBridge(options: Stage3DBridgeOptions = {}): Stage3D
       if (hasUsableDimensions(host)) {
         targetStage.resizeToHost();
       }
+      targetStage.setDisplayMode(mode);
       schedulePostAttachResize();
 
       const diag = targetStage.getDiagnostics();

@@ -764,6 +764,15 @@ export class SunlitBarDiorama {
   private _backdropPivot: Container3D | null = null;
   private _cafeArchGroup: Container3D | null = null;
   private _cafeLedgePropsGroup: Container3D | null = null;
+  private _welcomeCupMat: Material3D | null = null;
+  private _welcomeSaucerTrimMat: Material3D | null = null;
+  private _cupLastAccentHex: string | null = null;
+  private _cupCurR = ((SUNLIT_PALETTE.coralTangerine >> 16) & 0xff) / 255;
+  private _cupCurG = ((SUNLIT_PALETTE.coralTangerine >> 8) & 0xff) / 255;
+  private _cupCurB = (SUNLIT_PALETTE.coralTangerine & 0xff) / 255;
+  private _cupTargetR = ((SUNLIT_PALETTE.coralTangerine >> 16) & 0xff) / 255;
+  private _cupTargetG = ((SUNLIT_PALETTE.coralTangerine >> 8) & 0xff) / 255;
+  private _cupTargetB = (SUNLIT_PALETTE.coralTangerine & 0xff) / 255;
   private _brewUsesKettle = true;
   private _brewPlatformMode: 'scale' | 'trivet' | 'none' = 'scale';
   private _isBrewMode = false;
@@ -910,6 +919,89 @@ export class SunlitBarDiorama {
   }
 
   /**
+   * Sets the target Front Door (`#/`) Hasami matte stoneware cup & saucer-rim glaze harmony
+   * from the active coffee bag's `BagFlavorPalette.spineAccentHex` (`S13`), preserving warm
+   * matte clay PBR (`roughness: 0.80`, `clearcoat: 0`) and a minimum kiln-clay luminance floor
+   * (`>= 0.24`) so darker cacao tones read as warm toasted cinnamon-stoneware against walnut.
+   */
+  setWelcomeCupAccentHex(hex?: string | null): void {
+    const normalized = typeof hex === 'string' ? hex.trim().toLowerCase() : null;
+    if (normalized === this._cupLastAccentHex) return;
+    this._cupLastAccentHex = normalized;
+
+    const fallbackHex: number = SUNLIT_PALETTE.coralTangerine;
+    let baseNum: number = fallbackHex;
+    let hasCustomAccent = false;
+    if (normalized && /^#[0-9a-f]{6}$/.test(normalized)) {
+      baseNum = Number.parseInt(normalized.slice(1), 16);
+      hasCustomAccent = true;
+    }
+
+    let r = ((baseNum >> 16) & 0xff) / 255;
+    let g = ((baseNum >> 8) & 0xff) / 255;
+    let b = (baseNum & 0xff) / 255;
+
+    if (hasCustomAccent) {
+      // Blend 82% bag flavor accent + 18% warm sunlit kiln terracotta so glaze stays authentic Hasami stoneware
+      const kilnR = 0xe6 / 255;
+      const kilnG = 0xb6 / 255;
+      const kilnB = 0x95 / 255;
+      r = r * 0.82 + kilnR * 0.18;
+      g = g * 0.82 + kilnG * 0.18;
+      b = b * 0.82 + kilnB * 0.18;
+
+      // Enforce perceived kiln-clay luminance floor (`>= 0.24`) so dark cacao/roast hues pop cleanly off `#4A2C18` walnut
+      const lum = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+      if (lum < 0.24) {
+        const liftT = Math.min(0.65, (0.24 - lum) / Math.max(0.08, 0.56 - lum));
+        r = r + (0.78 - r) * liftT;
+        g = g + (0.48 - g) * liftT;
+        b = b + (0.31 - b) * liftT;
+      }
+    }
+
+    this._cupTargetR = Math.max(0, Math.min(1, r));
+    this._cupTargetG = Math.max(0, Math.min(1, g));
+    this._cupTargetB = Math.max(0, Math.min(1, b));
+  }
+
+  /** Smoothly eases the Front Door Hasami stoneware cup glaze & porcelain saucer rim band (`S13`). */
+  updateCupGlazeHarmony(dtSec: number, reducedMotion: boolean): void {
+    if (!this._welcomeCupMat && !this._welcomeSaucerTrimMat) return;
+    const dr = this._cupTargetR - this._cupCurR;
+    const dg = this._cupTargetG - this._cupCurG;
+    const db = this._cupTargetB - this._cupCurB;
+    if (Math.abs(dr) + Math.abs(dg) + Math.abs(db) < 0.0005) return;
+
+    const k = reducedMotion ? 1 : 1 - Math.exp(-6.0 * dtSec);
+    this._cupCurR += dr * k;
+    this._cupCurG += dg * k;
+    this._cupCurB += db * k;
+
+    const toHex = (cr: number, cg: number, cb: number): number =>
+      ((Math.round(Math.max(0, Math.min(1, cr)) * 255) & 0xff) << 16) |
+      ((Math.round(Math.max(0, Math.min(1, cg)) * 255) & 0xff) << 8) |
+      (Math.round(Math.max(0, Math.min(1, cb)) * 255) & 0xff);
+
+    const cupHex = toHex(this._cupCurR, this._cupCurG, this._cupCurB);
+    const specHex = toHex(
+      this._cupCurR * 0.65 + 0.35,
+      this._cupCurG * 0.65 + 0.32,
+      this._cupCurB * 0.65 + 0.28,
+    );
+
+    if (this._welcomeCupMat) {
+      this._welcomeCupMat.baseColor = cupHex;
+      if (this._welcomeCupMat.specular) {
+        this._welcomeCupMat.specular.color = specHex;
+      }
+    }
+    if (this._welcomeSaucerTrimMat) {
+      this._welcomeSaucerTrimMat.baseColor = cupHex;
+    }
+  }
+
+  /**
    * Smoothly yaws the outer feathered sunlit halo around bar center `(0.08, 0, 0)` so orbiting
    * never exposes a hard edge (`BT-092`), while keeping the grounded 3D slate arch & oak back-ledge
    * physically anchored in world space behind the walnut counter (`BT-125`).
@@ -937,6 +1029,8 @@ export class SunlitBarDiorama {
     this._backdropPivot = null;
     this._cafeArchGroup = null;
     this._cafeLedgePropsGroup = null;
+    this._welcomeCupMat = null;
+    this._welcomeSaucerTrimMat = null;
     this._cafeLedgePropsGroup = null;
 
     for (const g of this._disposableGeos) g.destroy(true);
@@ -1168,6 +1262,15 @@ export class SunlitBarDiorama {
       ior: 1.36,
       specular: { factor: 0.16, color: 0xf0b191 },
     });
+    const saucerTrimGlaze = new Material3D({
+      baseColor: SUNLIT_PALETTE.coralTangerine,
+      roughness: 0.82,
+      metallic: 0,
+      ior: 1.35,
+      specular: { factor: 0.14, color: 0xf4c8b2 },
+    });
+    this._welcomeCupMat = coralGlaze;
+    this._welcomeSaucerTrimMat = saucerTrimGlaze;
     const porcelainGlaze = new Material3D({
       baseColor: SUNLIT_PALETTE.ceramicCream,
       roughness: 0.82,
@@ -1222,6 +1325,7 @@ export class SunlitBarDiorama {
     });
     this._disposableMats.push(
       coralGlaze,
+      saucerTrimGlaze,
       porcelainGlaze,
       jadeGlaze,
       leafMat,
@@ -1310,9 +1414,24 @@ export class SunlitBarDiorama {
       ],
       radialSegments: 36,
     });
-    this._disposableGeos.push(saucerGeo, cupGeo, cupHandleGeo, coffeeTopGeo);
+    const saucerTrimGeo = new TorusGeometry({
+      radius: 0.404,
+      tube: 0.0085,
+      radialSegments: 10,
+      tubularSegments: 48,
+    });
+    this._disposableGeos.push(saucerGeo, saucerTrimGeo, cupGeo, cupHandleGeo, coffeeTopGeo);
 
     new Mesh3D({ label: 'welcomeSaucer', geometry: saucerGeo, material: porcelainGlaze, castShadow: true, receiveShadow: true, parent: cupGroup });
+    new Mesh3D({
+      label: 'welcomeSaucerAccentRim',
+      geometry: saucerTrimGeo,
+      material: saucerTrimGlaze,
+      position: { x: 0, y: 0.056, z: 0 },
+      castShadow: false,
+      receiveShadow: true,
+      parent: cupGroup,
+    });
     new Mesh3D({ label: 'welcomeCup', geometry: cupGeo, material: coralGlaze, castShadow: true, receiveShadow: true, parent: cupGroup });
     new Mesh3D({ label: 'welcomeCupHandle', geometry: cupHandleGeo, material: coralGlaze, castShadow: true, parent: cupGroup });
     new Mesh3D({ label: 'welcomeCoffeeCrema', geometry: coffeeTopGeo, material: cremaMat, parent: cupGroup });
@@ -1601,19 +1720,19 @@ export class SunlitBarDiorama {
       parent: this.brewScaleGroup,
     });
 
-    // Widened CNC-anodized display pod seamlessly supporting our enlarged angled OLED faceplate (`BT-093`)
+    // Widened CNC-anodized display pod supporting our arm's-length high-contrast OLED faceplate (`BT-093` / `BT-157`)
     const bezelGeo = createTubeAlongCurveGeometry({
       path: [
-        { x: -0.60, y: 0.065, z: 1.02 },
-        { x: 0.60, y: 0.065, z: 1.02 },
+        { x: -0.65, y: 0.068, z: 1.03 },
+        { x: 0.65, y: 0.068, z: 1.03 },
       ],
-      radius: 0.066,
+      radius: 0.068,
       ovalScale: 0.85,
       radialSegments: 16,
     });
     const backingPlateGeo = new CubeGeometry({
-      width: 1.24,
-      height: 0.42,
+      width: 1.36,
+      height: 0.46,
       depth: 0.036,
     });
     this._disposableGeos.push(bezelGeo, backingPlateGeo);
@@ -1629,81 +1748,81 @@ export class SunlitBarDiorama {
       label: 'scaleDisplayBackingPlate',
       geometry: backingPlateGeo,
       material: obsidianMat,
-      position: { x: 0, y: 0.143, z: 1.064 },
-      rotation: { x: -Math.PI * 0.24, y: 0, z: 0 },
+      position: { x: 0, y: 0.160, z: 1.076 },
+      rotation: { x: -Math.PI * 0.21, y: 0, z: 0 },
       castShadow: true,
       receiveShadow: true,
       parent: this.brewScaleGroup,
     });
 
-    // High-contrast 512x160 (`resolution: 2`) `@pixi/3d` `ContainerTexture` OLED Display (`BT-093`)
+    // Arm's-length high-contrast 560x172 (`resolution: 2`, exact 3.25:1 faceplate aspect!) OLED Display (`BT-157`)
     const oledContainer = new Container();
     const bg = new Graphics()
-      .roundRect(2, 2, 508, 156, 20)
-      .fill(0x0e1512)
-      .stroke({ width: 4, color: 0x3b6250 });
+      .roundRect(2, 2, 556, 168, 20)
+      .fill(0x060b09)
+      .stroke({ width: 6, color: 0x4b876d });
 
     const timeLabel = new Text({
       text: 'TIME',
       style: {
-        fill: 0x7fb39e,
+        fill: 0x9ce2c4,
         fontFamily: 'Plus Jakarta Sans, system-ui, sans-serif',
         fontWeight: '700',
-        fontSize: 18,
+        fontSize: 20,
         letterSpacing: 3,
       },
     });
-    timeLabel.position.set(30, 18);
+    timeLabel.position.set(24, 14);
 
     const weightLabel = new Text({
       text: 'WEIGHT',
       style: {
-        fill: 0xc7b69b,
+        fill: 0xe6d4b5,
         fontFamily: 'Plus Jakarta Sans, system-ui, sans-serif',
         fontWeight: '700',
-        fontSize: 18,
+        fontSize: 20,
         letterSpacing: 3,
       },
     });
     weightLabel.anchor.set(1, 0);
-    weightLabel.position.set(482, 18);
+    weightLabel.position.set(534, 14);
 
     const timeText = new Text({
       text: '00:00',
       style: {
-        fill: 0x86f2c6,
-        fontFamily: 'Plus Jakarta Sans, system-ui, sans-serif',
-        fontWeight: '700',
-        fontSize: 58,
-        letterSpacing: 1,
-      },
-    });
-    timeText.position.set(28, 52);
-
-    const divider = new Graphics().rect(222, 24, 2, 112).fill(0x284237);
-
-    const weightText = new Text({
-      text: '0.0 g',
-      style: {
-        fill: 0xfffbf2,
+        fill: 0x98ffd6,
         fontFamily: 'Plus Jakarta Sans, system-ui, sans-serif',
         fontWeight: '800',
         fontSize: 64,
         letterSpacing: 0.5,
       },
     });
+    timeText.position.set(22, 54);
+
+    const divider = new Graphics().rect(240, 20, 3, 132).fill(0x2f5a47);
+
+    const weightText = new Text({
+      text: '0.0 g',
+      style: {
+        fill: 0xffffff,
+        fontFamily: 'Plus Jakarta Sans, system-ui, sans-serif',
+        fontWeight: '800',
+        fontSize: 66,
+        letterSpacing: 0,
+      },
+    });
     weightText.anchor.set(1, 0);
-    weightText.position.set(484, 48);
+    weightText.position.set(536, 52);
 
     oledContainer.addChild(bg, timeLabel, weightLabel, timeText, divider, weightText);
 
     const oledTex = new ContainerTexture({
       container: oledContainer,
-      width: 512,
-      height: 160,
+      width: 560,
+      height: 172,
       resolution: 2,
       renderer,
-      clearColor: 0x0e1512,
+      clearColor: 0x060b09,
     });
     this._scaleTexture = oledTex;
     this._scaleTimeText = timeText;
@@ -1711,7 +1830,7 @@ export class SunlitBarDiorama {
     this._lastTimeLabel = '00:00';
     this._lastWeightLabel = '0.0 g';
 
-    const screenGeo = new PlaneGeometry({ width: 1.18, height: 0.36 });
+    const screenGeo = new PlaneGeometry({ width: 1.30, height: 0.40 });
     const screenMat = new FlatMaterial({
       baseColorTexture: oledTex,
       fog: false,
@@ -1723,8 +1842,8 @@ export class SunlitBarDiorama {
       label: 'scaleOledScreen',
       geometry: screenGeo,
       material: screenMat,
-      position: { x: 0, y: 0.160, z: 1.082 },
-      rotation: { x: -Math.PI * 0.24, y: 0, z: 0 },
+      position: { x: 0, y: 0.176, z: 1.094 },
+      rotation: { x: -Math.PI * 0.21, y: 0, z: 0 },
       castShadow: false,
       receiveShadow: false,
       parent: this.brewScaleGroup,

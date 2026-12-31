@@ -1180,13 +1180,13 @@ export function buildSensoryRadarAndFamilies(
 
     let summary: string;
     if (tastings.length === 0) {
-      summary = `Log a few tastings to compare ${bag.name} against your personal flavor profile.`;
+      summary = `Brew and taste a cup or two of ${bag.name} and we will map how it fits the flavors you love most.`;
     } else if (alignmentScorePct >= 80) {
-      summary = `${bag.name} aligns strongly (${alignmentScorePct}%) with your favorite flavor families.`;
+      summary = `${bag.name} sits right in your wheelhouse (${alignmentScorePct}% match with the flavor families you enjoy most).`;
     } else if (alignmentScorePct >= 58) {
-      summary = `${bag.name} offers a balanced overlap (${alignmentScorePct}%) with your usual palate plus fresh contrast.`;
+      summary = `${bag.name} hits a sweet middle ground (${alignmentScorePct}% overlap with your usual favorites plus fresh contrast).`;
     } else {
-      summary = `${bag.name} explores an adventurous flavor direction (${alignmentScorePct}% overlap with your usual favorites).`;
+      summary = `${bag.name} is a fun change of pace on your bar (${alignmentScorePct}% overlap with your usual shelf favorites).`;
     }
 
     currentBagOverlay = {
@@ -2135,24 +2135,24 @@ export function synthesizePalateInsights(
     const bitterCount = qc.bitterWeak + qc.bitterStrong;
     let driftPhrase: string;
     if (sourCount > bitterCount && sourCount >= 2) {
-      driftPhrase = `Off-target cups lean under-extracted (${sourCount} sour/hollow vs ${bitterCount} bitter).`;
+      driftPhrase = `When a cup misses, it tends to run bright and under-extracted (${sourCount} sour or hollow vs ${bitterCount} bitter), so a touch finer grind usually brings the sweetness right back.`;
     } else if (bitterCount > sourCount && bitterCount >= 2) {
-      driftPhrase = `Off-target cups lean over-extracted (${bitterCount} bitter/heavy vs ${sourCount} sour).`;
+      driftPhrase = `When a cup misses, it leans a bit heavy and over-extracted (${bitterCount} bitter or muddy vs ${sourCount} sour), so opening the grind slightly keeps your finish clean.`;
     } else {
       const cx = balanceAndControl.sweetSpotCentroid.extractionX;
       const cy = balanceAndControl.sweetSpotCentroid.strengthY;
-      driftPhrase = `Sweet-spot centroid sits at (${cx >= 0 ? '+' : ''}${cx.toFixed(2)}, ${cy >= 0 ? '+' : ''}${cy.toFixed(2)}).`;
+      driftPhrase = `Your favorite sips cluster right near the balanced sweet spot (${cx >= 0 ? '+' : ''}${cx.toFixed(2)}, ${cy >= 0 ? '+' : ''}${cy.toFixed(2)}).`;
     }
     const basisNote =
       iz.measuredCount > 0
-        ? ` (${iz.measuredCount} refractometer TDS, ${iz.modeledCount} physics-modeled)`
+        ? ` (${iz.measuredCount} measured on refractometer, ${iz.modeledCount} physics-modeled)`
         : '';
 
     insights.push({
       id: 'insight-sweet-spot',
       category: 'sweet_spot',
-      headline: `Ideal extraction hit rate: ${Math.round(iz.hitRatePct)}% inside target zone`,
-      detail: `${iz.inIdealCount} of ${iz.totalCount} brews${basisNote} landed inside their method target window. ${driftPhrase}`,
+      headline: `Your sweet-spot rhythm: ${Math.round(iz.hitRatePct)}% of cups right in the pocket`,
+      detail: `${iz.inIdealCount} of ${iz.totalCount} brews${basisNote} landed cleanly inside their brewer's sweet window. ${driftPhrase}`,
       metricBadge: `${iz.inIdealCount}/${iz.totalCount} ideal`,
       confidence:
         iz.totalCount >= 10 ? 'high' : iz.totalCount >= 4 ? 'medium' : 'low',
@@ -2192,9 +2192,9 @@ export function synthesizePalateInsights(
       category: 'roast_age',
       headline:
         deltaVsFresh !== null && deltaVsFresh >= 0.5
-          ? `Peak window: ${rangeText} off roast (+${deltaVsFresh.toFixed(1)} pts vs <8d fresh)`
-          : `Peak window: ${rangeText} off roast (${peak.peakScore0to100.toFixed(1)} pts)`,
-      detail: `Dated brews peaked in the ${peak.label} window across ${sampleCount} ${sampleCount === 1 ? 'cup' : 'cups'}${peakBucket && peakBucket.goldCount > 0 ? ` (${peakBucket.goldCount} Gold)` : ''}.`,
+          ? `Your beans sing brightest ${rangeText} off roast (+${deltaVsFresh.toFixed(1)} pts vs super-fresh)`
+          : `Your beans sing brightest ${rangeText} off roast (${peak.peakScore0to100.toFixed(1)} pts)`,
+      detail: `Giving beans a little rest pays off on your bar: cups in the ${peak.label} window tasted sweetest across ${sampleCount} ${sampleCount === 1 ? 'cup' : 'cups'}${peakBucket && peakBucket.goldCount > 0 ? ` (${peakBucket.goldCount} Gold)` : ''}.`,
       metricBadge:
         deltaVsFresh !== null && deltaVsFresh >= 0.5
           ? `+${deltaVsFresh.toFixed(1)} pts`
@@ -2213,20 +2213,19 @@ export function synthesizePalateInsights(
 
   if (topProcess || topOrigin) {
     const primary = topProcess ?? topOrigin!;
-    const kindWord = topProcess ? 'process' : 'origin';
     const originClause =
       topProcess && topOrigin
-        ? `Strongest origin is ${topOrigin.label} (${topOrigin.bayesianScore0to100.toFixed(1)} Bayesian score across ${topOrigin.brewCount} ${topOrigin.brewCount === 1 ? 'cup' : 'cups'}).`
-        : `${primary.goldCount} Gold ${primary.goldCount === 1 ? 'cup' : 'cups'} (${primary.goldRatePct}% Gold rate).`;
+        ? `You especially light up for ${topOrigin.label} coffees (${topOrigin.bayesianScore0to100.toFixed(1)} palate score across ${topOrigin.brewCount} ${topOrigin.brewCount === 1 ? 'cup' : 'cups'}).`
+        : `You have locked in ${primary.goldCount} Gold ${primary.goldCount === 1 ? 'cup' : 'cups'} (${primary.goldRatePct}% Gold rate) in this style.`;
     const famClause =
       topFamilies.length > 0
-        ? ` Dominant flavor families: ${topFamilies.map((f) => f.label).join(' and ')}.`
+        ? ` Your happiest sips lean toward ${topFamilies.map((f) => f.label).join(' and ')} notes.`
         : '';
 
     insights.push({
       id: 'insight-origin-process',
       category: 'origin_process',
-      headline: `Top ${kindWord}: ${primary.label} lots average ${primary.rawMean0to100.toFixed(1)} across ${primary.brewCount} ${primary.brewCount === 1 ? 'cup' : 'cups'}`,
+      headline: `Palate favorite: ${primary.label} coffees average ${primary.rawMean0to100.toFixed(1)} across ${primary.brewCount} ${primary.brewCount === 1 ? 'cup' : 'cups'}`,
       detail: `${originClause}${famClause}`,
       metricBadge: `${primary.bayesianScore0to100.toFixed(1)} score`,
       confidence:
@@ -2240,7 +2239,7 @@ export function synthesizePalateInsights(
     insights.push({
       id: 'insight-shelf-ready',
       category: 'origin_process',
-      headline: `Active shelf: ${filteredBagCount} ${filteredBagCount === 1 ? 'bag' : 'bags'} ready for first tasting`,
+      headline: `Your coffee shelf is ready: ${filteredBagCount} ${filteredBagCount === 1 ? 'bag' : 'bags'} waiting for a first pour`,
       detail: sensory.currentBagOverlay.summary,
       metricBadge: `${filteredBagCount} ${filteredBagCount === 1 ? 'bag' : 'bags'}`,
       confidence: 'low',
@@ -2264,11 +2263,11 @@ export function synthesizePalateInsights(
     insights.push({
       id: 'insight-brewer',
       category: 'brewer',
-      headline: `Top brewer: ${topBrewer.label} averages ${topBrewer.rawMean0to100.toFixed(1)} (${Math.round(topBrewer.goldRatePct)}% Gold)`,
+      headline: `Go-to brewer on your bar: ${topBrewer.label} averages ${topBrewer.rawMean0to100.toFixed(1)} (${Math.round(topBrewer.goldRatePct)}% Gold)`,
       detail:
         meanGain !== null && meanGain > 0
-          ? `Logged ${topBrewer.brewCount} ${topBrewer.brewCount === 1 ? 'cup' : 'cups'} on ${topBrewer.label}. Multi-brew dial-in gains +${meanGain.toFixed(1)} pts from Try #1 to best cup across ${multiTry.length} ${multiTry.length === 1 ? 'coffee' : 'coffees'}.`
-          : `Logged ${topBrewer.brewCount} ${topBrewer.brewCount === 1 ? 'cup' : 'cups'} on ${topBrewer.label} with ${topBrewer.goldCount} Gold ${topBrewer.goldCount === 1 ? 'lock' : 'locks'}.`,
+          ? `You have brewed ${topBrewer.brewCount} ${topBrewer.brewCount === 1 ? 'cup' : 'cups'} on ${topBrewer.label}, and dialing in lifts your cups by +${meanGain.toFixed(1)} pts from Try #1 to best cup across ${multiTry.length} ${multiTry.length === 1 ? 'coffee' : 'coffees'}.`
+          : `You have enjoyed ${topBrewer.brewCount} ${topBrewer.brewCount === 1 ? 'cup' : 'cups'} on ${topBrewer.label} with ${topBrewer.goldCount} Gold ${topBrewer.goldCount === 1 ? 'lock' : 'locks'}.`,
       metricBadge: `${Math.round(topBrewer.goldRatePct)}% Gold`,
       confidence:
         topBrewer.brewCount >= 6
@@ -2283,15 +2282,15 @@ export function synthesizePalateInsights(
   const cafe = progression.cafePassport;
   if (cafe.totalDrinks > 0) {
     const priceBit =
-      cafe.meanPrice !== null ? ` at $${cafe.meanPrice.toFixed(2)} avg price` : '';
+      cafe.meanPrice !== null ? ` averaging $${cafe.meanPrice.toFixed(2)} a cup` : '';
     const leadDrinkBit = cafe.topDrinks[0]
-      ? `, led by ${cafe.topDrinks[0].drink} (${cafe.topDrinks[0].count})`
+      ? `, with ${cafe.topDrinks[0].drink} leading your orders (${cafe.topDrinks[0].count}x)`
       : '';
     insights.push({
       id: 'insight-cafe',
       category: 'cafe',
-      headline: `Cafe passport: ${cafe.totalDrinks} ${cafe.totalDrinks === 1 ? 'drink' : 'drinks'} across ${cafe.uniqueShops} ${cafe.uniqueShops === 1 ? 'shop' : 'shops'}`,
-      detail: `${Math.round(cafe.orderAgainRatePct)}% order-again rate${priceBit}${leadDrinkBit}.`,
+      headline: `Your cafe passport: ${cafe.totalDrinks} ${cafe.totalDrinks === 1 ? 'drink' : 'drinks'} across ${cafe.uniqueShops} ${cafe.uniqueShops === 1 ? 'shop' : 'shops'}`,
+      detail: `You would happily order ${Math.round(cafe.orderAgainRatePct)}% of those drinks again${priceBit}${leadDrinkBit}.`,
       metricBadge: `${Math.round(cafe.orderAgainRatePct)}% reorder`,
       confidence:
         cafe.totalDrinks >= 8

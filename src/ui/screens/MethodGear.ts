@@ -216,6 +216,7 @@ export function createMethodGearScreen(
   let grinderSearch = '';
   let scienceDrawerOpen = false;
   let localRatioLocked = true;
+  let includeFilterRinse = false;
   let latestVm: UiViewModel | null = null;
 
   const coffeePicker = createCoffeePickerDropdown({
@@ -324,6 +325,13 @@ export function createMethodGearScreen(
             </div>
 
             <div class="bt-vessel-gauge-slot" data-vessel-gauge="1"></div>
+
+            <div class="bt-gear-remaining-row kp-hidden" data-gear-remaining-wrap="1">
+              <button type="button" id="bt-gear-use-remaining" class="bt-btn bt-btn--compact bt-btn--clay bt-gear-remaining-btn" data-use-remaining-grams="0">
+                ${renderUiIcon('shelf', { size: 16 })}
+                <span data-gear-remaining-label="1">Use Remaining 18g in Bag</span>
+              </button>
+            </div>
 
             <div class="bt-row bt-row--between" style="gap:6px;">
               <div class="bt-row" data-water-presets="1">
@@ -873,12 +881,22 @@ export function createMethodGearScreen(
     const coaching = buildRecipeCoaching(r);
     const compass = computeFlavorCompass(r.ratio, r.tempF);
     const kf = String(r.methodId) === 'xbloom' ? null : readKettleFill(r);
+    const activeKettleFillG = kf
+      ? includeFilterRinse && kf.filterRinseG > 0
+        ? kf.withRinseFillG
+        : kf.recommendedFillG
+      : 0;
     const kettleFillHtml = kf
       ? `<div class="bt-kettle-fill-strip" data-gear-kettle-fill="1">
           <span class="bt-kettle-fill-strip__icon">${renderUiIcon('brewer', { size: 20 })}</span>
           <div class="bt-kettle-fill-strip__body">
-            <span class="bt-kettle-fill-strip__title bt-tnum">Fill Kettle to ${Math.round(kf.recommendedFillG)} g</span>
-            <span class="bt-kettle-fill-strip__detail bt-tnum">${Math.round(kf.pourWaterG)}g pour + ~${Math.round(kf.evapLossG)}g steam evap + ${Math.round(kf.pourBufferG)}g buffer${kf.filterRinseG > 0 ? ` · ${Math.round(kf.withRinseFillG)}g w/ rinse` : ''}</span>
+            <span class="bt-kettle-fill-strip__title bt-tnum">Fill Kettle to ${Math.round(activeKettleFillG)} g${includeFilterRinse && kf.filterRinseG > 0 ? ' (w/ Rinse)' : ''}</span>
+            <span class="bt-kettle-fill-strip__detail bt-tnum">${Math.round(kf.pourWaterG)}g pour + ~${Math.round(kf.evapLossG)}g steam evap + ${Math.round(kf.pourBufferG)}g buffer${includeFilterRinse && kf.filterRinseG > 0 ? ` + ${Math.round(kf.filterRinseG)}g rinse` : ''}</span>
+            ${
+              kf.filterRinseG > 0
+                ? `<button type="button" id="bt-gear-rinse-toggle" class="bt-kettle-rinse-toggle bt-tnum" data-toggle-kettle-rinse="1" aria-pressed="${includeFilterRinse ? 'true' : 'false'}">${includeFilterRinse ? '✓ ' : '+ '}Include Filter Rinse (+${Math.round(kf.filterRinseG)}g)</button>`
+                : ''
+            }
           </div>
         </div>`
       : '';
@@ -964,6 +982,32 @@ export function createMethodGearScreen(
     const activeDoseG = vm.activeRecipe?.doseG ?? vm.manualDoseG ?? 15;
     if (document.activeElement !== directDoseInput) {
       directDoseInput.value = activeDoseG.toFixed(1);
+    }
+
+    const activeBag = vm.coffees.find(
+      (c) => c.id === vm.activeCoffeeId || c.coffeeId === vm.activeCoffeeId,
+    );
+    const shelfMatch = vm.shelfBags?.find(
+      (s) => activeBag && (s.bag.id === activeBag.id || s.bag.coffeeId === activeBag.coffeeId),
+    );
+    const remG =
+      typeof shelfMatch?.remainingWeightG === 'number'
+        ? shelfMatch.remainingWeightG
+        : typeof activeBag?.remainingG === 'number'
+          ? activeBag.remainingG
+          : null;
+    const remWrap = root.querySelector('[data-gear-remaining-wrap]') as HTMLElement | null;
+    const remBtn = root.querySelector('#bt-gear-use-remaining') as HTMLButtonElement | null;
+    const remLabel = root.querySelector('[data-gear-remaining-label]') as HTMLElement | null;
+    if (remWrap && remBtn && remLabel) {
+      if (remG !== null && Number.isFinite(remG) && remG > 4 && remG <= 32) {
+        const cleanRem = Math.round(remG * 10) / 10;
+        remWrap.classList.remove('kp-hidden');
+        remBtn.dataset.useRemainingGrams = String(cleanRem);
+        remLabel.textContent = `Use Remaining ${Number.isInteger(cleanRem) ? cleanRem : cleanRem.toFixed(1)}g in Bag`;
+      } else {
+        remWrap.classList.add('kp-hidden');
+      }
     }
     const isEspressoMethod =
       vm.activeMethodId === 'espresso' || vm.activeMethodId === 'flair_58';
@@ -1140,6 +1184,22 @@ export function createMethodGearScreen(
     if (target.closest('[data-reset-gram-auto]')) {
       actions.onSetRatioOverride?.(null);
       actions.onSetDoseOverride?.(null);
+      return;
+    }
+
+    const useRemBtn = target.closest<HTMLElement>('[data-use-remaining-grams]');
+    if (useRemBtn?.dataset.useRemainingGrams) {
+      const rem = Number(useRemBtn.dataset.useRemainingGrams);
+      if (Number.isFinite(rem) && rem >= 5 && rem <= 120) {
+        directDoseInput.value = rem.toFixed(1);
+        applyDirectDose(rem);
+      }
+      return;
+    }
+
+    if (target.closest('[data-toggle-kettle-rinse]')) {
+      includeFilterRinse = !includeFilterRinse;
+      if (latestVm) renderPreview(latestVm);
       return;
     }
 

@@ -19,11 +19,13 @@ import type {
 } from './contracts';
 import {
   COFFEE_ORIGIN_CATALOG,
+  findOriginCatalogEntry,
   inferCountryFromRegion,
   splitCombinedOriginAndRegion,
 } from './coffeeCatalogs';
 import {
   classifyElevationMeters,
+  crc32Hex,
   normalizeDecafProcess,
   normalizeElevationClass,
   normalizeProcessMethod,
@@ -2014,5 +2016,569 @@ export function validateCoffeeBag(
     valid: issues.length === 0,
     issues,
     fieldErrors,
+  };
+}
+
+// ---------------------------------------------------------------------------
+// 7. <= 5-Second 1-Field Express Bag Parser (`BT-135` — `parseQuickAddCoffeeLine`)
+// ---------------------------------------------------------------------------
+
+interface KnownRoasterEntry {
+  readonly canonical: string;
+  readonly aliases: readonly string[];
+  readonly nordicLightFocused?: boolean;
+}
+
+const KNOWN_QUICK_ROASTERS: readonly KnownRoasterEntry[] = [
+  { canonical: 'Onyx Coffee Lab', aliases: ['onyx coffee lab', 'onyx coffee', 'onyx'] },
+  { canonical: 'Counter Culture', aliases: ['counter culture coffee', 'counter culture'] },
+  { canonical: 'Sey Coffee', aliases: ['sey coffee', 'sey'], nordicLightFocused: true },
+  { canonical: 'DAK Coffee Roasters', aliases: ['dak coffee roasters', 'dak coffee', 'dak'], nordicLightFocused: true },
+  { canonical: 'La Cabra', aliases: ['la cabra coffee', 'la cabra'], nordicLightFocused: true },
+  { canonical: 'April Coffee', aliases: ['april coffee copenhagen', 'april coffee', 'april'], nordicLightFocused: true },
+  { canonical: 'Manhattan Coffee Roasters', aliases: ['manhattan coffee roasters', 'manhattan coffee', 'manhattan'], nordicLightFocused: true },
+  { canonical: 'Black & White', aliases: ['black & white coffee roasters', 'black & white coffee', 'black and white coffee', 'black & white', 'black and white', 'b&w coffee'] },
+  { canonical: 'Tim Wendelboe', aliases: ['tim wendelboe', 'wendelboe'], nordicLightFocused: true },
+  { canonical: 'Coffee Collective', aliases: ['the coffee collective', 'coffee collective'], nordicLightFocused: true },
+  { canonical: 'Intelligentsia', aliases: ['intelligentsia coffee', 'intelligentsia'] },
+  { canonical: 'Stumptown', aliases: ['stumptown coffee roasters', 'stumptown coffee', 'stumptown'] },
+  { canonical: 'Blue Bottle', aliases: ['blue bottle coffee', 'blue bottle'] },
+  { canonical: 'Verve Coffee', aliases: ['verve coffee roasters', 'verve coffee', 'verve'] },
+  { canonical: 'Glitch Coffee', aliases: ['glitch coffee & roasters', 'glitch coffee', 'glitch'], nordicLightFocused: true },
+  { canonical: 'Passenger Coffee', aliases: ['passenger coffee', 'passenger'], nordicLightFocused: true },
+  { canonical: 'Vibrant Coffee', aliases: ['vibrant coffee roasters', 'vibrant coffee', 'vibrant'], nordicLightFocused: true },
+  { canonical: 'Heart Roasters', aliases: ['heart coffee roasters', 'heart roasters', 'heart coffee'], nordicLightFocused: true },
+  { canonical: 'George Howell', aliases: ['george howell coffee', 'george howell'] },
+  { canonical: 'Sweet Bloom', aliases: ['sweet bloom coffee roasters', 'sweet bloom'] },
+  { canonical: 'Proud Mary', aliases: ['proud mary coffee', 'proud mary'] },
+  { canonical: 'Square Mile', aliases: ['square mile coffee roasters', 'square mile'] },
+  { canonical: 'Friedhats', aliases: ['friedhats coffee', 'friedhats'], nordicLightFocused: true },
+  { canonical: 'Five Elephant', aliases: ['five elephant'], nordicLightFocused: true },
+  { canonical: 'The Barn', aliases: ['the barn berlin', 'the barn'], nordicLightFocused: true },
+  { canonical: 'Gardelli', aliases: ['gardelli specialty coffees', 'gardelli'], nordicLightFocused: true },
+  { canonical: 'Nomad Coffee', aliases: ['nomad coffee', 'nomad'], nordicLightFocused: true },
+  { canonical: 'Metric Coffee', aliases: ['metric coffee', 'metric'] },
+  { canonical: 'Methodical', aliases: ['methodical coffee', 'methodical'] },
+  { canonical: 'Brandywine', aliases: ['brandywine coffee roasters', 'brandywine'] },
+  { canonical: 'Ruby Colorful Coffees', aliases: ['ruby coffee roasters', 'ruby colorful coffees', 'ruby coffee'] },
+  { canonical: 'Equator Coffees', aliases: ['equator coffees', 'equator coffee', 'equator'] },
+  { canonical: 'Fellow Drops', aliases: ['fellow drops', 'fellow'] },
+  { canonical: 'Cat & Cloud', aliases: ['cat & cloud', 'cat and cloud'] },
+  { canonical: 'Coava Coffee', aliases: ['coava coffee', 'coava'] },
+  { canonical: 'Olympia Coffee', aliases: ['olympia coffee', 'olympia'] },
+  { canonical: 'Monogram Coffee', aliases: ['monogram coffee', 'monogram'] },
+  { canonical: 'Subtext Coffee', aliases: ['subtext coffee', 'subtext'], nordicLightFocused: true },
+  { canonical: 'Rogue Wave', aliases: ['rogue wave coffee', 'rogue wave'], nordicLightFocused: true },
+  { canonical: 'Hatch Crafted', aliases: ['hatch crafted', 'hatch coffee'] },
+  { canonical: "Peet's Coffee", aliases: ["peet's coffee", 'peets coffee', "peet's", 'peets'] },
+  { canonical: 'Lavazza', aliases: ['lavazza'] },
+  { canonical: 'Illy', aliases: ['illy'] },
+  { canonical: "Trader Joe's", aliases: ["trader joe's", 'trader joes'] },
+  { canonical: 'Kirkland Signature', aliases: ['kirkland signature', 'costco kirkland', 'kirkland'] },
+  { canonical: 'Starbucks', aliases: ['starbucks reserve', 'starbucks'] },
+];
+
+const QUICK_ROASTER_PREFIXES: ReadonlyArray<{
+  readonly entry: KnownRoasterEntry;
+  readonly alias: string;
+  readonly regex: RegExp;
+}> = (() => {
+  const list: Array<{
+    entry: KnownRoasterEntry;
+    alias: string;
+    regex: RegExp;
+  }> = [];
+  for (const entry of KNOWN_QUICK_ROASTERS) {
+    for (const alias of entry.aliases) {
+      const escaped = alias.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+      list.push({
+        entry,
+        alias,
+        regex: new RegExp(`^${escaped}(?:\\s+|\\s*[-|/·•:–—]+\\s*|$)`, 'i'),
+      });
+    }
+  }
+  list.sort((a, b) => b.alias.length - a.alias.length);
+  return list;
+})();
+
+const QUICK_EXTRA_FLAVOR_NOTES: readonly string[] = [
+  'Dark Chocolate',
+  'Milk Chocolate',
+  'White Peach',
+  'Blood Orange',
+  'Brown Sugar',
+  'Maple Syrup',
+  'Black Tea',
+  'White Tea',
+  'Green Tea',
+  'Earl Grey',
+  'Red Wine',
+  'Passionfruit',
+  'Watermelon',
+  'Blackcurrant',
+  'Blackberry',
+  'Strawberry',
+  'Raspberry',
+  'Blueberry',
+  'Grapefruit',
+  'Tangerine',
+  'Nectarine',
+  'Pineapple',
+  'Pistachio',
+  'Chamomile',
+  'Marzipan',
+  'Cardamom',
+  'Cinnamon',
+  'Hazelnut',
+  'Hibiscus',
+  'Lavender',
+  'Molasses',
+  'Mandarin',
+  'Apricot',
+  'Bergamot',
+  'Caramel',
+  'Chocolate',
+  'Jasmine',
+  'Praline',
+  'Vanilla',
+  'Almond',
+  'Cherry',
+  'Citrus',
+  'Lychee',
+  'Nougat',
+  'Nutmeg',
+  'Papaya',
+  'Raisin',
+  'Toffee',
+  'Apple',
+  'Berry',
+  'Clove',
+  'Cocoa',
+  'Guava',
+  'Lemon',
+  'Mango',
+  'Maple',
+  'Peach',
+  'Grape',
+  'Lime',
+  'Plum',
+  'Rose',
+  'Yuzu',
+  'Fig',
+];
+
+function smartTitleCaseIfUniform(raw: string): string {
+  const trimmed = raw.trim();
+  if (!trimmed) return '';
+  const hasLetters = /[A-Za-z]/.test(trimmed);
+  if (!hasLetters) return trimmed;
+  const isAllLower = trimmed === trimmed.toLowerCase();
+  const isAllUpper = trimmed.length >= 4 && trimmed === trimmed.toUpperCase();
+  if (!isAllLower && !isAllUpper) return trimmed;
+
+  const minor = new Set(['of', 'and', 'the', 'de', 'del', 'la', 'el', 'by']);
+  return trimmed
+    .toLowerCase()
+    .split(/\s+/)
+    .map((w, i) =>
+      i > 0 && minor.has(w) ? w : w.charAt(0).toUpperCase() + w.slice(1),
+    )
+    .join(' ');
+}
+
+function detectStandaloneOneLineRoast(text: string): RoastLevel | undefined {
+  if (/\b(?:medium[-\s]?dark|med[-\s]?dark|full\s+city\+|vienna)\b/i.test(text)) {
+    return 'medium_dark';
+  }
+  if (/\b(?:medium[-\s]?light|med[-\s]?light|light[-\s]?medium|city\+)\b/i.test(text)) {
+    return 'medium_light';
+  }
+  if (
+    /\b(?:nordic|blonde|cinnamon|filter\s+roast)\b/i.test(text) ||
+    /(?<![A-Za-z])light(?:\s+roast)?\b(?!\s+(?:note|body))/i.test(text)
+  ) {
+    return 'light';
+  }
+  if (
+    /\b(?:french|italian)\s+roast\b/i.test(text) ||
+    /(?<!chocolate\s+|berry\s+)\bdark(?:\s+roast)?\b(?!\s+(?:chocolate|berry|cherry|cocoa|sugar|rum))/i.test(
+      text,
+    )
+  ) {
+    return 'dark';
+  }
+  if (/\bmedium(?:\s+roast)?\b/i.test(text)) {
+    return 'medium';
+  }
+  return undefined;
+}
+
+/**
+ * <= 5-second 1-field express coffee bag parser (`BT-135`).
+ *
+ * Accepts ANY natural 1-line human phrase (`"Onyx Geometry Ethiopia Washed"`,
+ * `"Counter Culture Hologram"`, `"Sey Worka Sakaro Light"`, `"Morning Blend"`,
+ * `"Decaf Colombia Huila"`, or even empty input) and produces a complete, valid
+ * `CoffeeBag` with inferred specialty metadata, honest `unknownFlags`, and warm,
+ * safe beginner defaults so zero fields are ever mandatory.
+ */
+export function parseQuickAddCoffeeLine(
+  rawLine: string,
+  todayIso?: string,
+): CoffeeBag {
+  const safeToday =
+    todayIso && /^\d{4}-\d{2}-\d{2}$/.test(todayIso.trim())
+      ? todayIso.trim()
+      : new Date().toISOString().slice(0, 10);
+
+  const normalizedLine = stripInlineCitations(
+    stripMarkdownFormatting((rawLine ?? '').replace(/\s+/g, ' ').trim()),
+  );
+
+  if (!normalizedLine) {
+    const emptyHash = crc32Hex(`morning-coffee|${safeToday}`);
+    return {
+      id: `bag-qa-${emptyHash}`,
+      coffeeId: `cid-qa-${emptyHash}`,
+      roaster: '',
+      name: 'Morning Coffee',
+      origin: '',
+      region: '',
+      varietal: '',
+      species: 'arabica',
+      blend: false,
+      roastLevel: 'medium',
+      process: 'washed',
+      decaf: false,
+      decafProcess: 'none',
+      elevationClass: 'unknown',
+      bagNotes: [],
+      bagWeightG: 340,
+      remainingG: 340,
+      currency: '$',
+      detailsGuessed: true,
+      unknownFlags: {
+        roastLevel: true,
+        process: true,
+        elevation: true,
+        roastDate: true,
+        origin: true,
+      },
+      createdAt: safeToday,
+      updatedAt: safeToday,
+    };
+  }
+
+  // Run full multi-strategy parser first (covers KV, JSON, pipes, prices, weights, dates, regions)
+  const base = parseCoffeeAiResponse(normalizedLine);
+  let workingRemainder = normalizedLine;
+  let matchedRoasterEntry: KnownRoasterEntry | undefined;
+  let detectedRoaster = (base.bag.roaster ?? '').trim();
+
+  // 1. Check "Coffee Name by Roaster Name" suffix pattern
+  if (!detectedRoaster) {
+    const byMatch = workingRemainder.match(
+      /^(.{2,65}?)\s+by\s+([A-Za-z][A-Za-z0-9 '&.-]{1,34})$/i,
+    );
+    if (
+      byMatch &&
+      !/^(?:washed|natural|honey|anaerobic|hand|machine|weight)\b/i.test(
+        byMatch[2]!.trim(),
+      )
+    ) {
+      const candRoaster = byMatch[2]!.trim();
+      const knownHit = QUICK_ROASTER_PREFIXES.find(({ regex }) =>
+        regex.test(candRoaster),
+      );
+      matchedRoasterEntry = knownHit?.entry;
+      detectedRoaster =
+        knownHit?.entry.canonical ?? smartTitleCaseIfUniform(candRoaster);
+      workingRemainder = byMatch[1]!.trim();
+    }
+  }
+
+  // 2. Check leading known specialty & everyday roasters ("Onyx Geometry Ethiopia Washed")
+  const prefixHit = QUICK_ROASTER_PREFIXES.find(({ regex }) =>
+    regex.test(workingRemainder),
+  );
+  if (prefixHit) {
+    matchedRoasterEntry = prefixHit.entry;
+    if (!detectedRoaster || detectedRoaster.toLowerCase() === prefixHit.alias) {
+      detectedRoaster = prefixHit.entry.canonical;
+    }
+    const stripped = workingRemainder.replace(prefixHit.regex, '').trim();
+    workingRemainder = stripped;
+  } else if (detectedRoaster) {
+    const knownFromBase = QUICK_ROASTER_PREFIXES.find(({ regex }) =>
+      regex.test(detectedRoaster),
+    );
+    if (knownFromBase) {
+      matchedRoasterEntry = knownFromBase.entry;
+      detectedRoaster = knownFromBase.entry.canonical;
+    }
+    const escR = (base.bag.roaster ?? detectedRoaster).replace(
+      /[.*+?^${}()|[\]\\]/g,
+      '\\$&',
+    );
+    workingRemainder = workingRemainder
+      .replace(new RegExp(`^${escR}\\s*(?:[-|/·•:–—]+\\s*)?`, 'i'), '')
+      .trim();
+  }
+
+  // 3. Origin & Nationality Adjective Detection (e.g. "Ethiopian", "Colombian", "Kenyan", or region-only "Huila")
+  let origin = (base.bag.origin ?? '').trim();
+  let region = (base.bag.region ?? '').trim();
+  if (!origin) {
+    for (const entry of COFFEE_ORIGIN_CATALOG) {
+      if (entry.id === 'multi_origin_blend') continue;
+      for (const alias of [entry.country, ...entry.aliases]) {
+        if (alias.length < 4) continue;
+        const re = new RegExp(
+          `\\b${alias.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`,
+          'i',
+        );
+        if (re.test(normalizedLine)) {
+          origin = entry.country;
+          if (/^sumatra/i.test(alias) && !region) region = 'Sumatra';
+          break;
+        }
+      }
+      if (origin) break;
+    }
+  }
+  if (!origin && region) {
+    origin = inferCountryFromRegion(region) ?? '';
+  }
+
+  // 4. Process, Roast Level, Varietal, Decaf, Blend & Notes Enrichment
+  const explicitProcess =
+    base.bag.process && base.bag.process !== 'unknown'
+      ? base.bag.process
+      : undefined;
+  const explicitRoast =
+    base.bag.roastLevel && base.bag.roastLevel !== 'unknown'
+      ? base.bag.roastLevel
+      : detectStandaloneOneLineRoast(normalizedLine);
+  const varietal = (base.bag.varietal ?? '').trim();
+  const decaf = Boolean(base.bag.decaf);
+  const decafProcess: DecafProcess = decaf
+    ? (base.bag.decafProcess ?? 'unknown')
+    : 'none';
+
+  // Expanded 1-line flavor note extraction
+  const notes: string[] = [...(base.bag.bagNotes ?? [])];
+  for (const kw of QUICK_EXTRA_FLAVOR_NOTES) {
+    const re = new RegExp(
+      `\\b${kw.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`,
+      'i',
+    );
+    if (!re.test(normalizedLine)) continue;
+    if (
+      kw === 'Orange' &&
+      (/\borange\s+bourbon\b/i.test(normalizedLine) ||
+        notes.some((n) => n.toLowerCase().includes('orange')))
+    ) {
+      continue;
+    }
+    if (
+      (kw === 'Chocolate' &&
+        notes.some((n) => n.toLowerCase().includes('chocolate'))) ||
+      (kw === 'Berry' &&
+        notes.some((n) => n.toLowerCase().includes('berry'))) ||
+      (kw === 'Peach' &&
+        notes.some((n) => n.toLowerCase().includes('peach'))) ||
+      (kw === 'Tea' && notes.some((n) => n.toLowerCase().includes('tea')))
+    ) {
+      continue;
+    }
+    if (!notes.some((n) => n.toLowerCase() === kw.toLowerCase())) {
+      notes.push(kw);
+    }
+  }
+
+  // 5. Smart Coffee Title Isolation (never leaving `name` empty!)
+  let candidateTitle =
+    base.sourceType !== 'raw_bag_text' && base.bag.name?.trim()
+      ? base.bag.name.trim()
+      : workingRemainder;
+
+  if (base.sourceType === 'raw_bag_text' && candidateTitle) {
+    // Remove inline weights, prices, and explicit "notes: ..." tails first
+    const withoutUnits = candidateTitle
+      .replace(/(?:tasting\s+notes|flavor\s+notes|notes(?:\s+of)?)\s*[:-].*$/i, '')
+      .replace(/[$€£¥]\s*\d+(?:[.,]\d{1,2})?/g, ' ')
+      .replace(/\b\d+(?:[.,]\d+)?\s*(?:g|grams?|oz|ounces?|lb|lbs|kg|masl|m|ft)\b/gi, ' ')
+      .replace(/\s+/g, ' ')
+      .trim();
+
+    let stripped = withoutUnits
+      .replace(
+        /\b(?:thermal\s+shock|co[-\s]?ferment(?:ed|ation)?|carbonic(?:\s+maceration)?|anaerobic|wet[-\s]?hulled|giling\s+basah|(?:black|red|yellow|white|golden)\s+honey|honey\s+process|pulped\s+natural|natural\s+process|fully\s+washed|washed|natural)\b/gi,
+        ' ',
+      )
+      .replace(
+        /\b(?:medium[-\s]?light|med[-\s]?light|medium[-\s]?dark|med[-\s]?dark|light\s+roast|medium\s+roast|dark\s+roast|french\s+roast|italian\s+roast|filter\s+roast|nordic(?:\s+light)?|omni\s+roast)\b/gi,
+        ' ',
+      )
+      .replace(/\b(?:swiss\s+water|mountain\s+water|ea\s+sugarcane|sugarcane\s+decaf)\b/gi, ' ');
+
+    // Strip standalone trailing Light / Medium / Dark token
+    stripped = stripped.replace(/\s+\b(?:light|medium|dark)\s*$/i, ' ');
+
+    if (origin) {
+      const originEntry = findOriginCatalogEntry(origin);
+      const originTokens = originEntry
+        ? [originEntry.country, ...originEntry.aliases]
+        : [origin];
+      for (const tok of originTokens) {
+        if (tok.length < 4) continue;
+        stripped = stripped.replace(
+          new RegExp(`\\b${tok.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'gi'),
+          ' ',
+        );
+      }
+    }
+    if (region) {
+      const afterRegion = stripped
+        .replace(
+          new RegExp(`\\b${region.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'gi'),
+          ' ',
+        )
+        .replace(/[-|/,·•:–—]+/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim();
+      if (/[A-Za-z]{2,}/.test(afterRegion)) {
+        stripped = afterRegion;
+      }
+    }
+    if (decaf) {
+      const afterDecaf = stripped
+        .replace(/\bdecaf(?:feinated)?\b/gi, ' ')
+        .replace(/[-|/,·•:–—]+/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim();
+      if (/[A-Za-z]{2,}/.test(afterDecaf)) {
+        stripped = afterDecaf;
+      }
+    }
+    for (const note of notes) {
+      const afterNote = stripped
+        .replace(
+          new RegExp(`\\b${note.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\b`, 'gi'),
+          ' ',
+        )
+        .replace(/[-|/,·•:–—]+/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim();
+      if (/[A-Za-z]{3,}/.test(afterNote)) {
+        stripped = afterNote;
+      }
+    }
+
+    stripped = stripped
+      .replace(/^[-|/,·•:–—\s]+|[-|/,·•:–—\s]+$/g, '')
+      .replace(/\s+/g, ' ')
+      .trim();
+
+    if (/[A-Za-z]{2,}/.test(stripped)) {
+      candidateTitle = stripped;
+    } else if (/[A-Za-z]{2,}/.test(withoutUnits)) {
+      candidateTitle = withoutUnits.replace(/^[-|/,·•:–—\s]+|[-|/,·•:–—\s]+$/g, '').trim();
+    }
+  }
+
+  const finalName = smartTitleCaseIfUniform(
+    candidateTitle || (origin ? `${origin} Single Origin` : 'House Coffee'),
+  );
+  const blend =
+    base.bag.blend === true ||
+    /\bblend\b/i.test(finalName) ||
+    (origin.includes(',') && !region);
+
+  // 6. Safe, Origin/Roaster-Aware Beginner Defaults + Honest `unknownFlags`
+  const unknownFlags: CoffeeUnknownFlags = { ...base.bag.unknownFlags };
+  if (!origin) unknownFlags.origin = true;
+  if (!base.bag.roastDate) unknownFlags.roastDate = true;
+
+  let roastLevel: RoastLevel;
+  if (explicitRoast) {
+    roastLevel = explicitRoast;
+  } else {
+    unknownFlags.roastLevel = true;
+    const isDelicateCultivar = /\b(?:gesha|geisha|pink\s+bourbon|sl28|sl34|chiroso|sidra)\b/i.test(
+      varietal,
+    );
+    if (matchedRoasterEntry?.nordicLightFocused || isDelicateCultivar) {
+      roastLevel = 'medium_light';
+    } else if (/\bespresso\b/i.test(finalName)) {
+      roastLevel = 'medium_dark';
+    } else {
+      roastLevel = 'medium';
+    }
+  }
+
+  let process: ProcessMethod;
+  if (explicitProcess) {
+    process = explicitProcess;
+  } else {
+    unknownFlags.process = true;
+    process = 'washed';
+  }
+
+  let elevationClass: ElevationClass = base.bag.elevationClass ?? 'unknown';
+  const elevationM = base.bag.elevationM;
+  if (elevationM === undefined && (elevationClass === 'unknown' || !elevationClass)) {
+    unknownFlags.elevation = true;
+    const catOrigin = origin ? findOriginCatalogEntry(origin) : undefined;
+    if (catOrigin) {
+      const midElevM = Math.round(
+        (catOrigin.typicalElevationM[0] + catOrigin.typicalElevationM[1]) / 2,
+      );
+      elevationClass = classifyElevationMeters(midElevM);
+    } else {
+      elevationClass = 'unknown';
+    }
+  }
+
+  const bagWeightG =
+    base.bag.bagWeightG !== undefined &&
+    Number.isFinite(base.bag.bagWeightG) &&
+    base.bag.bagWeightG > 0
+      ? base.bag.bagWeightG
+      : 340;
+  const hashSeed = `${detectedRoaster}|${finalName}|${origin}|${process}|${roastLevel}|${safeToday}|${normalizedLine}`;
+  const hash = crc32Hex(hashSeed);
+
+  return {
+    id: `bag-qa-${hash}`,
+    coffeeId: `cid-qa-${hash}`,
+    roaster: detectedRoaster,
+    name: finalName,
+    origin,
+    ...(region ? { region } : {}),
+    ...(varietal ? { varietal } : {}),
+    species: base.bag.species ?? 'arabica',
+    blend,
+    roastLevel,
+    process,
+    decaf,
+    decafProcess,
+    elevationClass,
+    ...(elevationM !== undefined ? { elevationM } : {}),
+    ...(base.bag.roastDate ? { roastDate: base.bag.roastDate } : {}),
+    bagNotes: notes,
+    ...(notes.length > 0 ? { bagNotesRaw: notes.join(', ') } : {}),
+    bagWeightG,
+    remainingG: bagWeightG,
+    ...(base.bag.price !== undefined ? { price: base.bag.price } : {}),
+    currency: base.bag.currency ?? '$',
+    ...(base.bag.roasterUrl ? { roasterUrl: base.bag.roasterUrl } : {}),
+    ...(base.bag.isFrozen !== undefined ? { isFrozen: base.bag.isFrozen } : {}),
+    ...(base.bag.frozenDate ? { frozenDate: base.bag.frozenDate } : {}),
+    detailsGuessed: Object.keys(unknownFlags).length > 0,
+    ...(Object.keys(unknownFlags).length > 0 ? { unknownFlags } : {}),
+    createdAt: safeToday,
+    updatedAt: safeToday,
   };
 }
